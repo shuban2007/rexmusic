@@ -1,4 +1,4 @@
-import { initAcousticStage } from './js/acoustic-scene.js';
+import { initAcousticStage } from './js/acoustic-scene.js?v=1.0.20c';
 
 const DEFAULT_RELEASE = {
   versionCode: 21,

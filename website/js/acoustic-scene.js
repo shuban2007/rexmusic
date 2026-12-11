@@ -1,4 +1,4 @@
-import * as THREE from './three.module.min.js';
+import * as THREE from './three.module.min.js?v=1.0.20c';
 
 /**
  * Spatial 3D Acoustic Stage powered by Three.js.
