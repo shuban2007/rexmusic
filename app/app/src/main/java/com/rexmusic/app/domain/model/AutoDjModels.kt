@@ -1,0 +1,133 @@
+package com.rexmusic.app.domain.model
+
+enum class DeckId {
+    A,
+    B
+}
+
+enum class TransitionPhase {
+    IDLE,
+    PRELOADING,
+    CROSSFADING,
+    COMPLETED,
+    HARD_CUT_FALLBACK
+}
+
+data class AutoDjSettings(
+    val automixEnabled: Boolean = true,
+    val autoDjEnabled: Boolean = false,
+    val crossfadeEnabled: Boolean = true,
+    val crossfadeDurationSec: Float = 5.0f,
+    val maxCrossfadeDurationSec: Float = 15.0f,
+    val beatMatchingEnabled: Boolean = true,
+    val energyMatchingEnabled: Boolean = true,
+    val harmonicMatchingEnabled: Boolean = true,
+    val bassSwapEnabled: Boolean = true,
+    val autoSkipSilenceEnabled: Boolean = false
+)
+
+data class DeckSnapshot(
+    val deckId: DeckId,
+    val track: Track? = null,
+    val positionMs: Long = 0L,
+    val durationMs: Long = 0L,
+    val gain: Float = 1f,
+    val bpm: Float? = null,
+    val energy: Float? = null,
+    val musicalKey: String? = null,
+    val isPlaying: Boolean = false
+)
+
+data class AutoDjLiveState(
+    val phase: TransitionPhase = TransitionPhase.IDLE,
+    val activeDeck: DeckId = DeckId.A,
+    val primaryDeck: DeckSnapshot = DeckSnapshot(DeckId.A),
+    val secondaryDeck: DeckSnapshot = DeckSnapshot(DeckId.B),
+    val transitionProgress: Float = 0f,
+    val compatibilityScore: Float? = null,
+    val nextRecommendedTrack: Track? = null,
+    val reason: String = "Standby"
+)
+
+enum class RepeatMode {
+    OFF,
+    ALL,
+    ONE
+}
+
+enum class TrackSortOrder(val label: String) {
+    TITLE_ASC("Title (A-Z)"),
+    ARTIST_ASC("Artist (A-Z)"),
+    ALBUM_ASC("Album (A-Z)"),
+    DATE_ADDED_DESC("Recently Added"),
+    DURATION_DESC("Duration"),
+    MOST_PLAYED("Most Played")
+}
+
+enum class GenreTrackSortMode(val label: String) {
+    SELECTED_ORDER("Genre Order"),
+    INTERLEAVE("Mix Genres"),
+    RECENTS("Recents"),
+    TITLE_ASC("Title A-Z"),
+    ARTIST_ASC("Artist A-Z")
+}
+
+enum class LibraryScanMode(val label: String) {
+    SELECTED_FOLDERS_ONLY("Selected Folders Only"),
+    SELECTED_AND_MEDIASTORE("Selected Folders + Device Audio")
+}
+
+enum class RexAppThemeStyle(val label: String, val subtitle: String) {
+    LIQUID_GLASS("Liquid Glass", "Apple Music optical refraction & AMOLED glass"),
+    VINYL_STUDIO("Vinyl Turntable", "Tactile Dieter Rams turntable UI with Light & Dark modes")
+}
+
+enum class RexThemeColorMode(val label: String, val subtitle: String) {
+    SYSTEM("Auto (System)", "Matches your Android system Light / Dark mode"),
+    LIGHT("Cream Light", "Warm ceramic studio palette"),
+    DARK("Charcoal Dark", "Matte anodized obsidian studio palette")
+}
+
+enum class LiquidGlassQuality(val label: String, val description: String) {
+    FULL_REFRACTION("Full Refraction", "Real-time AGSL lens refraction + blur (Android 13+)"),
+    FROSTED("Frosted", "Smooth RenderEffect / Haze frosted glass surfaces"),
+    PERFORMANCE("Performance", "Lightweight translucent surfaces for older devices & max battery")
+}
+
+enum class AlbumVisualizerStyle(val label: String, val description: String) {
+    PULSE_AURA("Bass Pulse & Aura", "Album art breathes smoothly with live sub-bass & kick energy"),
+    ORBITAL_SPECTRUM("Orbital Spectrum", "Breathing art framed by radial frequency equalizer bars"),
+    WAVEFORM_HALO("Reactive Halo", "Concentric liquid shockwave rings synced to bass hits"),
+    OFF("Static Cover", "Clean album artwork without beat animation")
+}
+
+data class VisualizerFrame(
+    val bassEnergy: Float = 0f,
+    val midEnergy: Float = 0f,
+    val highEnergy: Float = 0f,
+    val overallEnergy: Float = 0f,
+    val bands: List<Float> = List(16) { 0f }
+)
+
+data class LibraryScanProgress(
+    val isScanning: Boolean = false,
+    val currentFolderName: String = "",
+    val scannedFiles: Int = 0,
+    val indexedTracks: Int = 0,
+    val addedTracks: Int = 0,
+    val removedTracks: Int = 0,
+    val lastError: String? = null
+)
+
+data class PlaybackUiState(
+    val currentTrack: Track? = null,
+    val queue: List<Track> = emptyList(),
+    val currentIndex: Int = -1,
+    val isPlaying: Boolean = false,
+    val positionMs: Long = 0L,
+    val durationMs: Long = 0L,
+    val shuffleEnabled: Boolean = false,
+    val repeatMode: RepeatMode = RepeatMode.OFF,
+    val activeEngineLabel: String = "Dual-Deck PCM",
+    val errorMessage: String? = null
+)

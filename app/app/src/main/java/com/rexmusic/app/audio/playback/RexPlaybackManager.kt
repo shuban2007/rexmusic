@@ -1,0 +1,965 @@
+package com.rexmusic.app.audio.playback
+
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.util.LruCache
+import androidx.media3.common.util.UnstableApi
+import com.rexmusic.app.audio.autodj.AudioTrackAnalyzer
+import com.rexmusic.app.audio.autodj.TransitionScorer
+import com.rexmusic.app.audio.engine.DualDeckPcmEngine
+import com.rexmusic.app.core.preferences.UserPreferencesRepository
+import com.rexmusic.app.data.dao.TrackDao
+import com.rexmusic.app.data.lyrics.LyricsRepository
+import com.rexmusic.app.data.repository.LibraryRepository
+import com.rexmusic.app.domain.library.LibraryMetadataEngine
+import com.rexmusic.app.domain.model.AutoDjSettings
+import com.rexmusic.app.domain.model.GenreTrackSortMode
+import com.rexmusic.app.domain.model.LyricsDocument
+import com.rexmusic.app.domain.model.PlaybackUiState
+import com.rexmusic.app.domain.model.RepeatMode
+import com.rexmusic.app.domain.model.Track
+import com.rexmusic.app.domain.model.VisualizerFrame
+import com.rexmusic.app.service.MusicPlaybackService
+import com.rexmusic.app.service.RexBitmapLoader
+import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CoroutineExceptionHandler
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import javax.inject.Inject
+import javax.inject.Singleton
+
+/**
+ * Shared Application-Level Playback Manager.
+ * Single source of truth for playback queue, Auto DJ transitions, shuffle/repeat,
+ * and persistent queue restoration across app restarts.
+ */
+@Singleton
+@OptIn(UnstableApi::class)
+class RexPlaybackManager @Inject constructor(
+    @ApplicationContext private val appContext: Context,
+    private val engine: DualDeckPcmEngine,
+    private val libraryRepository: LibraryRepository,
+    private val trackDao: TrackDao,
+    private val analyzer: AudioTrackAnalyzer,
+    private val lyricsRepository: LyricsRepository,
+    private val bitmapLoader: RexBitmapLoader,
+    private val prefsRepo: UserPreferencesRepository
+) {
+    private val scopeErrorHandler = CoroutineExceptionHandler { _, throwable ->
+        _errorMessage.value = friendlyPlaybackError(throwable.message, _queue.value.getOrNull(_currentIndex.value))
+    }
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + scopeErrorHandler)
+
+    private val _queue = MutableStateFlow<List<Track>>(emptyList())
+    private val _currentIndex = MutableStateFlow(-1)
+    private val _shuffleEnabled = MutableStateFlow(false)
+    private val _repeatMode = MutableStateFlow(RepeatMode.OFF)
+    private val _errorMessage = MutableStateFlow<String?>(null)
+
+    private val _uiState = MutableStateFlow(PlaybackUiState())
+    val uiState: StateFlow<PlaybackUiState> = _uiState.asStateFlow()
+
+    private val artworkByteCache = LruCache<Long, ByteArray>(16)
+    private val _currentArtwork = MutableStateFlow<Pair<Long, ByteArray?>?>(null)
+    val currentArtwork: StateFlow<Pair<Long, ByteArray?>?> = _currentArtwork.asStateFlow()
+
+    private val lyricsMemoryCache = LruCache<Long, LyricsDocument>(24)
+    private val _currentLyrics = MutableStateFlow<Pair<Long, LyricsDocument?>?>(null)
+    val currentLyrics: StateFlow<Pair<Long, LyricsDocument?>?> = _currentLyrics.asStateFlow()
+    private val _isFetchingLyrics = MutableStateFlow(false)
+    val isFetchingLyrics: StateFlow<Boolean> = _isFetchingLyrics.asStateFlow()
+
+    val positionMs: StateFlow<Long> = engine.positionMs
+    val autoDjState = engine.autoDjState
+    val visualizerFrame: StateFlow<VisualizerFrame> = engine.visualizerFrame
+
+    // Tracks explicitly inserted by user ("Play Next" / queue) that Auto DJ must never reorder/skip
+    private val userPriorityTrackIds = HashSet<Long>()
+    private val recentlyPlayedIds = ArrayDeque<Long>()
+
+    private var currentAutoDjSettings = AutoDjSettings()
+    private var lyricsAutoFetchEnabled = true
+
+    @Volatile
+    var killMusicOnExitEnabled: Boolean = false
+        private set
+
+    private var restoredOnce = false
+    private var knownTrackIdsSnapshot: Set<Long> = emptySet()
+    private var lastFilteredGenreTracks: List<Track> = emptyList()
+    private var lastSelectedGenresSnapshot: List<String> = emptyList()
+    private var hadActiveGenreFilter = false
+    private var consecutivePlaybackErrors = 0
+    private var loadJob: Job? = null
+    private var artworkJob: Job? = null
+    private var lyricsJob: Job? = null
+    private var silenceAnalysisJob: Job? = null
+
+    fun artworkBytesForTrack(trackId: Long): ByteArray? = artworkByteCache.get(trackId)
+
+    private fun ensurePlaybackServiceAlive() {
+        runCatching {
+            val intent = Intent(appContext, MusicPlaybackService::class.java)
+            appContext.startService(intent)
+        }
+    }
+
+    private fun loadTrackOffMain(track: Track, completedPrevious: Track?, autoPlay: Boolean = true) {
+        _errorMessage.value = null
+        prefetchTrackContextOnChange(track)
+        loadJob?.cancel()
+        silenceAnalysisJob?.cancel()
+        loadJob = scope.launch(Dispatchers.IO) {
+            runCatching {
+                if (autoPlay) ensurePlaybackServiceAlive()
+                val cachedSilence = analyzer.getCachedSilence(track.id, track.fileSizeBytes)
+                engine.loadTrack(
+                    track = track,
+                    startPositionMs = 0L,
+                    autoPlay = autoPlay,
+                    initialSilence = cachedSilence
+                )
+                if (cachedSilence == null && currentAutoDjSettings.autoSkipSilenceEnabled) {
+                    launchSilenceAnalysisFor(track)
+                }
+                onTrackStarted(track, completedPrevious = completedPrevious)
+            }.onFailure { err ->
+                _errorMessage.value = friendlyPlaybackError(err.message, track)
+            }
+        }
+    }
+
+    private fun launchSilenceAnalysisFor(track: Track) {
+        silenceAnalysisJob?.cancel()
+        silenceAnalysisJob = scope.launch(Dispatchers.IO) {
+            val silence = runCatching {
+                analyzer.analyzeSilenceUri(
+                    uri = Uri.parse(track.contentUri),
+                    trackId = track.id,
+                    fileSizeBytes = track.fileSizeBytes,
+                    durationHintMs = track.durationMs
+                )
+            }.getOrNull() ?: return@launch
+            engine.setSilenceAnalysis(track.id, silence)
+        }
+    }
+
+    fun clearError() {
+        _errorMessage.value = null
+    }
+
+    private fun friendlyPlaybackError(rawMessage: String?, track: Track?): String {
+        val label = track?.title?.takeIf { it.isNotBlank() }?.let { "\"$it\"" } ?: "this song"
+        val lower = rawMessage.orEmpty().lowercase()
+        return when {
+            "permission" in lower || "revoked" in lower || "securityexception" in lower ->
+                "Folder access revoked while playing $label — reauthorize or re-add your music folder."
+            "missing" in lower || "removed" in lower || "enoent" in lower || "unable to open" in lower ->
+                "Stopped $label because the file or its music folder was removed."
+            "no audio track" in lower ->
+                "Cannot play $label: file has no readable audio stream."
+            else -> "Playback error on $label: ${rawMessage?.takeIf { it.isNotBlank() } ?: "Audio file unreadable."}"
+        }
+    }
+
+    private fun prefetchTrackContextOnChange(track: Track, forceLyricsRefresh: Boolean = false) {
+        val cachedArt = artworkByteCache.get(track.id)
+        if (cachedArt != null) {
+            _currentArtwork.value = track.id to cachedArt
+        } else {
+            _currentArtwork.value = track.id to null
+            artworkJob?.cancel()
+            artworkJob = scope.launch(Dispatchers.IO) {
+                val bytes = bitmapLoader.loadArtworkBytesForTrack(track)
+                if (bytes != null && bytes.isNotEmpty()) {
+                    artworkByteCache.put(track.id, bytes)
+                    if (_queue.value.getOrNull(_currentIndex.value)?.id == track.id) {
+                        _currentArtwork.value = track.id to bytes
+                    }
+                }
+            }
+        }
+
+        val cachedLyrics = if (!forceLyricsRefresh) lyricsMemoryCache.get(track.id) else null
+        if (cachedLyrics != null) {
+            _currentLyrics.value = track.id to cachedLyrics
+            _isFetchingLyrics.value = false
+        } else {
+            _currentLyrics.value = track.id to null
+            _isFetchingLyrics.value = true
+            lyricsJob?.cancel()
+            lyricsJob = scope.launch(Dispatchers.IO) {
+                val doc = runCatching {
+                    lyricsRepository.getLyricsForTrack(
+                        track = track,
+                        allowNetworkFetch = lyricsAutoFetchEnabled,
+                        forceRefresh = forceLyricsRefresh
+                    )
+                }.getOrNull()
+                if (doc != null) {
+                    lyricsMemoryCache.put(track.id, doc)
+                }
+                if (_queue.value.getOrNull(_currentIndex.value)?.id == track.id) {
+                    _currentLyrics.value = track.id to doc
+                    _isFetchingLyrics.value = false
+                }
+            }
+        }
+    }
+
+    fun refreshLyricsForCurrent() {
+        val current = _queue.value.getOrNull(_currentIndex.value) ?: return
+        prefetchTrackContextOnChange(current, forceLyricsRefresh = true)
+    }
+
+    fun saveCustomLrcForCurrent(rawLrc: String) {
+        val current = _queue.value.getOrNull(_currentIndex.value) ?: return
+        scope.launch(Dispatchers.IO) {
+            val saved = lyricsRepository.saveCustomLrc(current, rawLrc)
+            lyricsMemoryCache.put(current.id, saved)
+            if (_queue.value.getOrNull(_currentIndex.value)?.id == current.id) {
+                _currentLyrics.value = current.id to saved
+                _isFetchingLyrics.value = false
+            }
+        }
+    }
+
+    init {
+        scope.launch {
+            combine(
+                _queue,
+                _currentIndex,
+                engine.isPlaying,
+                engine.durationMs,
+                _shuffleEnabled,
+                _repeatMode,
+                _errorMessage
+            ) { values ->
+                @Suppress("UNCHECKED_CAST")
+                val queue = values[0] as List<Track>
+                val idx = values[1] as Int
+                val playing = values[2] as Boolean
+                val dur = values[3] as Long
+                val shuffle = values[4] as Boolean
+                val repeat = values[5] as RepeatMode
+                val error = values[6] as String?
+
+                val current = queue.getOrNull(idx)
+                PlaybackUiState(
+                    currentTrack = current,
+                    queue = queue,
+                    currentIndex = idx,
+                    isPlaying = playing,
+                    positionMs = engine.positionMs.value,
+                    durationMs = dur.takeIf { it > 0L } ?: (current?.durationMs ?: 0L),
+                    shuffleEnabled = shuffle,
+                    repeatMode = repeat,
+                    activeEngineLabel = when {
+                        !currentAutoDjSettings.automixEnabled -> "Direct PCM"
+                        currentAutoDjSettings.autoDjEnabled -> "Auto DJ Dual-Deck"
+                        else -> "Dual-Deck Automix"
+                    },
+                    errorMessage = error
+                )
+            }.collect { state ->
+                _uiState.value = state
+            }
+        }
+
+        scope.launch {
+            prefsRepo.preferences.collect { prefs ->
+                val wasSkipSilence = currentAutoDjSettings.autoSkipSilenceEnabled
+                currentAutoDjSettings = prefs.autoDjSettings
+                lyricsAutoFetchEnabled = prefs.lyricsAutoFetch
+                killMusicOnExitEnabled = prefs.killMusicOnExit
+                engine.updateAutoDjSettings(prefs.autoDjSettings)
+                if (!wasSkipSilence && prefs.autoDjSettings.autoSkipSilenceEnabled) {
+                    _queue.value.getOrNull(_currentIndex.value)?.let { active ->
+                        launchSilenceAnalysisFor(active)
+                    }
+                }
+            }
+        }
+
+        scope.launch {
+            engine.events.collect { event ->
+                when (event) {
+                    is DualDeckPcmEngine.EngineEvent.TrackPromoted -> {
+                        consecutivePlaybackErrors = 0
+                        val queue = _queue.value
+                        val newIdx = queue.indexOfFirst { it.id == event.newTrack.id }
+                        if (newIdx >= 0) {
+                            _currentIndex.value = newIdx
+                        }
+                        userPriorityTrackIds.remove(event.newTrack.id)
+                        prefetchTrackContextOnChange(event.newTrack)
+                        onTrackStarted(event.newTrack, completedPrevious = event.completedTrack)
+                    }
+                    is DualDeckPcmEngine.EngineEvent.TrackEnded -> {
+                        consecutivePlaybackErrors = 0
+                        onCurrentTrackEnded(event.track)
+                    }
+                    is DualDeckPcmEngine.EngineEvent.PlaybackError -> {
+                        handlePlaybackError(event.message, event.failedTrack)
+                    }
+                }
+            }
+        }
+
+        // Stop/skip gracefully immediately whenever a playing or queued folder is removed
+        scope.launch {
+            libraryRepository.folderRemovedEvents.collect { removed ->
+                handleRemovedFolderOrDeletedTracks(
+                    removedFolderUri = removed.folderUri,
+                    removedFolderName = removed.folderName,
+                    deletedIds = null
+                )
+            }
+        }
+
+        // Synchronize live Room track edits (favorite flag, play count, BPM/key, deletions) back into the active queue
+        scope.launch(Dispatchers.IO) {
+            libraryRepository.allTracks.collect { dbTracks ->
+                val byId = dbTracks.associateBy { it.id }
+                val previousIds = knownTrackIdsSnapshot
+                knownTrackIdsSnapshot = byId.keys
+                val deletedIds = previousIds - byId.keys
+
+                if (_queue.value.isNotEmpty() && deletedIds.isNotEmpty()) {
+                    scope.launch {
+                        handleRemovedFolderOrDeletedTracks(
+                            removedFolderUri = null,
+                            removedFolderName = "Removed folder",
+                            deletedIds = deletedIds
+                        )
+                    }
+                }
+
+                if (dbTracks.isEmpty() || _queue.value.isEmpty()) return@collect
+                _queue.update { curQueue ->
+                    var modified = false
+                    val refreshed = curQueue.map { item ->
+                        val dbTrack = byId[item.id]
+                        if (dbTrack != null && dbTrack != item) {
+                            modified = true
+                            dbTrack
+                        } else item
+                    }
+                    if (modified) refreshed else curQueue
+                }
+            }
+        }
+
+        // Dynamic multi-genre queue synchronization across every page (never auto-starts playback)
+        scope.launch {
+            combine(
+                libraryRepository.allTracks,
+                libraryRepository.selectedGenres,
+                libraryRepository.genreSortMode
+            ) { allTracks, genres, sortMode ->
+                Triple(allTracks, genres, sortMode)
+            }.collect { (allTracks, genres, sortMode) ->
+                if (genres.isNotEmpty()) {
+                    val sortedGenrePool = LibraryMetadataEngine.filterAndSortTracksByGenres(
+                        tracks = allTracks,
+                        selectedGenres = genres,
+                        sortMode = sortMode
+                    )
+                    lastSelectedGenresSnapshot = genres
+                    lastFilteredGenreTracks = sortedGenrePool
+                    hadActiveGenreFilter = true
+                    if (_queue.value.isNotEmpty() && sortedGenrePool.isNotEmpty()) {
+                        synchronizeQueueWithSortedPool(sortedGenrePool)
+                    }
+                } else {
+                    lastSelectedGenresSnapshot = emptyList()
+                    lastFilteredGenreTracks = emptyList()
+                    if (hadActiveGenreFilter) {
+                        hadActiveGenreFilter = false
+                        if (_queue.value.isNotEmpty() && allTracks.isNotEmpty()) {
+                            synchronizeQueueWithSortedPool(allTracks.sortedBy { it.title.lowercase() })
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun synchronizeQueueWithSortedPool(pool: List<Track>) {
+        if (pool.isEmpty() || _queue.value.isEmpty()) return
+        val curTrack = _queue.value.getOrNull(_currentIndex.value)
+        val priorityQueueTracks = _queue.value.filterIndexed { i, t ->
+            i > _currentIndex.value && t.id in userPriorityTrackIds && t.id != curTrack?.id
+        }
+        val priorityIds = priorityQueueTracks.map { it.id }.toSet()
+
+        val updatedQueue: List<Track>
+        val nextIndex: Int
+
+        if (curTrack == null) {
+            updatedQueue = if (_shuffleEnabled.value) pool.shuffled() else pool
+            nextIndex = 0
+        } else if (_shuffleEnabled.value) {
+            val rest = pool.filter { it.id != curTrack.id && it.id !in priorityIds }.shuffled()
+            updatedQueue = listOf(curTrack) + priorityQueueTracks + rest
+            nextIndex = 0
+        } else {
+            val idxInPool = pool.indexOfFirst { it.id == curTrack.id }
+            if (idxInPool >= 0 && priorityQueueTracks.isEmpty()) {
+                updatedQueue = pool
+                nextIndex = idxInPool
+            } else if (idxInPool >= 0) {
+                val afterCur = pool.drop(idxInPool + 1).filter { it.id !in priorityIds }
+                val beforeCur = pool.take(idxInPool).filter { it.id !in priorityIds }
+                updatedQueue = listOf(curTrack) + priorityQueueTracks + afterCur + beforeCur
+                nextIndex = 0
+            } else {
+                val poolFiltered = pool.filter { it.id !in priorityIds }
+                updatedQueue = listOf(curTrack) + priorityQueueTracks + poolFiltered
+                nextIndex = 0
+            }
+        }
+
+        if (updatedQueue != _queue.value || nextIndex != _currentIndex.value) {
+            _queue.value = updatedQueue
+            _currentIndex.value = nextIndex
+            prepareNextForPreload()
+            persistStateAsync()
+        }
+    }
+
+    private fun handlePlaybackError(message: String, failedTrack: Track) {
+        val friendly = friendlyPlaybackError(message, failedTrack)
+        val curQueue = _queue.value
+        val curTrack = curQueue.getOrNull(_currentIndex.value)
+        if (curTrack?.id != failedTrack.id || curQueue.size <= 1) {
+            consecutivePlaybackErrors = 0
+            _errorMessage.value = friendly
+            return
+        }
+        consecutivePlaybackErrors++
+        val maxAutoSkip = minOf(3, curQueue.size - 1)
+        if (consecutivePlaybackErrors <= maxAutoSkip) {
+            val removedIdx = _currentIndex.value
+            val remaining = curQueue.filterIndexed { i, _ -> i != removedIdx }
+            if (remaining.isNotEmpty()) {
+                val nextIdx = removedIdx.coerceIn(0, remaining.lastIndex)
+                _queue.value = remaining
+                _currentIndex.value = nextIdx
+                _errorMessage.value = "$friendly Skipped to ${remaining[nextIdx].title}."
+                val nextTarget = remaining[nextIdx]
+                prefetchTrackContextOnChange(nextTarget)
+                loadJob?.cancel()
+                loadJob = scope.launch(Dispatchers.IO) {
+                    runCatching {
+                        ensurePlaybackServiceAlive()
+                        engine.loadTrack(nextTarget, startPositionMs = 0L, autoPlay = true)
+                        onTrackStarted(nextTarget, completedPrevious = null)
+                    }.onFailure {
+                        _errorMessage.value = friendlyPlaybackError(it.message, nextTarget)
+                    }
+                }
+                persistStateAsync()
+                return
+            }
+        }
+        consecutivePlaybackErrors = 0
+        engine.stop()
+        _errorMessage.value = friendly
+    }
+
+    private fun handleRemovedFolderOrDeletedTracks(
+        removedFolderUri: String?,
+        removedFolderName: String,
+        deletedIds: Set<Long>?
+    ) {
+        val curQueue = _queue.value
+        if (curQueue.isEmpty()) return
+        val wasPlaying = _uiState.value.isPlaying
+        val curTrack = curQueue.getOrNull(_currentIndex.value)
+
+        fun isAffected(t: Track): Boolean {
+            val byFolder = removedFolderUri != null && t.folderUri == removedFolderUri
+            val byId = deletedIds != null && t.id in deletedIds
+            return byFolder || byId
+        }
+
+        val remaining = curQueue.filterNot(::isAffected)
+        if (remaining.size == curQueue.size) return
+
+        consecutivePlaybackErrors = 0
+        loadJob?.cancel()
+
+        if (remaining.isEmpty()) {
+            engine.stop()
+            _queue.value = emptyList()
+            _currentIndex.value = -1
+            _currentArtwork.value = null
+            _currentLyrics.value = null
+            _isFetchingLyrics.value = false
+            persistStateAsync()
+            _errorMessage.value = "Playback stopped: \"$removedFolderName\" was removed from your library."
+            return
+        }
+
+        if (curTrack != null && isAffected(curTrack)) {
+            val nextIdx = _currentIndex.value.coerceIn(0, remaining.lastIndex)
+            val nextTrack = remaining[nextIdx]
+            _queue.value = remaining
+            _currentIndex.value = nextIdx
+            if (wasPlaying) {
+                loadTrackOffMain(nextTrack, completedPrevious = null, autoPlay = true)
+                _errorMessage.value = "\"$removedFolderName\" removed — now playing ${nextTrack.title}."
+            } else {
+                loadTrackOffMain(nextTrack, completedPrevious = null, autoPlay = false)
+                _errorMessage.value = "\"$removedFolderName\" removed — loaded next track ${nextTrack.title}."
+            }
+            persistStateAsync()
+        } else {
+            _queue.value = remaining
+            if (curTrack != null) {
+                _currentIndex.value = remaining.indexOfFirst { it.id == curTrack.id }.coerceAtLeast(0)
+            }
+            prepareNextForPreload()
+            persistStateAsync()
+        }
+    }
+
+    fun setTrackFavorite(trackId: Long, isFavorite: Boolean) {
+        _queue.update { curQueue ->
+            curQueue.map { item ->
+                if (item.id == trackId) item.copy(isFavorite = isFavorite) else item
+            }
+        }
+        scope.launch(Dispatchers.IO) {
+            libraryRepository.toggleFavorite(trackId, isFavorite)
+        }
+    }
+
+    suspend fun restorePersistedSessionIfEmpty() {
+        if (restoredOnce || _queue.value.isNotEmpty()) return
+        restoredOnce = true
+        runCatching {
+            val prefs = withContext(Dispatchers.IO) { prefsRepo.preferences.first() }
+            _shuffleEnabled.value = prefs.shuffleEnabled
+            _repeatMode.value = prefs.repeatMode
+
+            if (prefs.persistedQueueIds.isEmpty()) return
+            val restoredTracks = withContext(Dispatchers.IO) {
+                prefs.persistedQueueIds.mapNotNull { id ->
+                    runCatching { libraryRepository.getTrackById(id) }.getOrNull()
+                }
+            }
+            if (restoredTracks.isEmpty()) return
+
+            val idx = restoredTracks.indexOfFirst { it.id == prefs.lastTrackId }.coerceAtLeast(0)
+            _queue.value = restoredTracks
+            _currentIndex.value = idx
+            val target = restoredTracks[idx]
+            prefetchTrackContextOnChange(target)
+            val cachedSilence = analyzer.getCachedSilence(target.id, target.fileSizeBytes)
+            withContext(Dispatchers.IO) {
+                engine.loadTrack(
+                    track = target,
+                    startPositionMs = prefs.lastPositionMs,
+                    autoPlay = false,
+                    initialSilence = cachedSilence
+                )
+                if (cachedSilence == null && prefs.autoDjSettings.autoSkipSilenceEnabled) {
+                    launchSilenceAnalysisFor(target)
+                }
+            }
+            prepareNextForPreload()
+        }
+    }
+
+    fun playTracks(tracks: List<Track>, startIndex: Int = 0) {
+        if (tracks.isEmpty()) return
+        consecutivePlaybackErrors = 0
+        val safeIdx = startIndex.coerceIn(0, tracks.lastIndex)
+        val chosen = tracks[safeIdx]
+
+        // If multi-genre sorting is active across pages, keep upcoming songs aligned with the sorted genre list
+        val genrePool = if (lastSelectedGenresSnapshot.isNotEmpty() && lastFilteredGenreTracks.isNotEmpty()) {
+            lastFilteredGenreTracks
+        } else null
+
+        val ordered: List<Track>
+        val targetIdx: Int
+        if (genrePool != null) {
+            if (_shuffleEnabled.value) {
+                val rest = genrePool.filter { it.id != chosen.id }.shuffled()
+                ordered = listOf(chosen) + rest
+                targetIdx = 0
+            } else {
+                val idxInPool = genrePool.indexOfFirst { it.id == chosen.id }
+                if (idxInPool >= 0) {
+                    ordered = genrePool
+                    targetIdx = idxInPool
+                } else {
+                    ordered = listOf(chosen) + genrePool
+                    targetIdx = 0
+                }
+            }
+        } else {
+            ordered = if (_shuffleEnabled.value && tracks.size > 1) {
+                val rest = tracks.filterIndexed { i, _ -> i != safeIdx }.shuffled()
+                listOf(chosen) + rest
+            } else {
+                tracks
+            }
+            targetIdx = if (_shuffleEnabled.value) 0 else safeIdx
+        }
+
+        _errorMessage.value = null
+        _queue.value = ordered
+        _currentIndex.value = targetIdx
+        val target = ordered[targetIdx]
+        loadTrackOffMain(target, completedPrevious = null, autoPlay = true)
+    }
+
+    fun playNext(track: Track) {
+        val currentQueue = _queue.value.toMutableList()
+        if (currentQueue.isEmpty() || _currentIndex.value < 0) {
+            playTracks(listOf(track), 0)
+            return
+        }
+        val insertPos = (_currentIndex.value + 1).coerceAtMost(currentQueue.size)
+        userPriorityTrackIds.add(track.id)
+        currentQueue.add(insertPos, track)
+        _queue.value = currentQueue
+        prepareNextForPreload()
+        persistStateAsync()
+    }
+
+    fun addToQueue(track: Track) {
+        val currentQueue = _queue.value.toMutableList()
+        if (currentQueue.isEmpty()) {
+            playTracks(listOf(track), 0)
+            return
+        }
+        userPriorityTrackIds.add(track.id)
+        currentQueue.add(track)
+        _queue.value = currentQueue
+        prepareNextForPreload()
+        persistStateAsync()
+    }
+
+    fun moveQueueItem(fromIndex: Int, toIndex: Int) {
+        val list = _queue.value.toMutableList()
+        if (fromIndex !in list.indices || toIndex !in list.indices || fromIndex == toIndex) return
+        val currentTrackId = list.getOrNull(_currentIndex.value)?.id
+        val item = list.removeAt(fromIndex)
+        userPriorityTrackIds.add(item.id)
+        list.add(toIndex, item)
+        _queue.value = list
+        if (currentTrackId != null) {
+            _currentIndex.value = list.indexOfFirst { it.id == currentTrackId }
+        }
+        prepareNextForPreload()
+        persistStateAsync()
+    }
+
+    fun removeQueueItem(index: Int) {
+        val list = _queue.value.toMutableList()
+        if (index !in list.indices) return
+        val curIdx = _currentIndex.value
+        list.removeAt(index)
+        _queue.value = list
+        if (list.isEmpty()) {
+            _currentIndex.value = -1
+            engine.stop()
+            return
+        }
+        if (index < curIdx) {
+            _currentIndex.value = curIdx - 1
+        } else if (index == curIdx) {
+            val nextIdx = curIdx.coerceAtMost(list.lastIndex)
+            _currentIndex.value = nextIdx
+            val nextTarget = list[nextIdx]
+            prefetchTrackContextOnChange(nextTarget)
+            engine.loadTrack(nextTarget, 0L, autoPlay = _uiState.value.isPlaying)
+        }
+        prepareNextForPreload()
+        persistStateAsync()
+    }
+
+    fun togglePlayPause() {
+        if (_uiState.value.isPlaying) {
+            engine.pause()
+            persistStateAsync()
+        } else {
+            val cur = _uiState.value.currentTrack
+            if (cur == null && _queue.value.isNotEmpty()) {
+                val idx = _currentIndex.value.coerceIn(0, _queue.value.lastIndex)
+                loadTrackOffMain(_queue.value[idx], completedPrevious = null, autoPlay = true)
+            } else if (cur != null) {
+                ensurePlaybackServiceAlive()
+                scope.launch(Dispatchers.IO) {
+                    engine.play()
+                }
+            }
+        }
+    }
+
+    fun play() = engine.play()
+
+    fun pause() {
+        engine.pause()
+        persistStateAsync()
+    }
+
+    fun stopPlaybackOnAppExit() {
+        loadJob?.cancel()
+        engine.stop()
+        persistStateAsync()
+    }
+
+    fun seekTo(positionMs: Long) {
+        engine.seekTo(positionMs)
+        persistStateAsync()
+    }
+
+    fun skipNext() {
+        val queue = _queue.value
+        if (queue.isEmpty()) return
+        val nextIdx = computeNextIndex()
+        if (nextIdx == null) {
+            engine.stop()
+            return
+        }
+        _currentIndex.value = nextIdx
+        val target = queue[nextIdx]
+        loadTrackOffMain(target, completedPrevious = _uiState.value.currentTrack, autoPlay = true)
+    }
+
+    fun skipPrevious() {
+        val queue = _queue.value
+        if (queue.isEmpty()) return
+        if (engine.positionMs.value > 3500L) {
+            engine.seekTo(0L)
+            return
+        }
+        val prevIdx = if (_currentIndex.value > 0) {
+            _currentIndex.value - 1
+        } else if (_repeatMode.value == RepeatMode.ALL) {
+            queue.lastIndex
+        } else {
+            engine.seekTo(0L)
+            return
+        }
+        _currentIndex.value = prevIdx
+        val target = queue[prevIdx]
+        loadTrackOffMain(target, completedPrevious = null, autoPlay = true)
+    }
+
+    fun skipToIndex(index: Int) {
+        val queue = _queue.value
+        if (index !in queue.indices) return
+        _currentIndex.value = index
+        val target = queue[index]
+        loadTrackOffMain(target, completedPrevious = null, autoPlay = true)
+    }
+
+    fun triggerManualMixNow() {
+        if (engine.autoDjState.value.nextRecommendedTrack == null) {
+            prepareNextForPreload()
+        }
+        if (engine.autoDjState.value.nextRecommendedTrack != null) {
+            engine.triggerManualCrossfadeNow()
+        }
+    }
+
+    fun toggleShuffle() {
+        val next = !_shuffleEnabled.value
+        _shuffleEnabled.value = next
+        val queue = _queue.value
+        val curIdx = _currentIndex.value
+        if (next && queue.size > 2 && curIdx in queue.indices) {
+            val current = queue[curIdx]
+            val rest = queue.filterIndexed { i, _ -> i != curIdx }.shuffled()
+            _queue.value = listOf(current) + rest
+            _currentIndex.value = 0
+        }
+        prepareNextForPreload()
+        persistStateAsync()
+    }
+
+    fun cycleRepeatMode() {
+        _repeatMode.value = when (_repeatMode.value) {
+            RepeatMode.OFF -> RepeatMode.ALL
+            RepeatMode.ALL -> RepeatMode.ONE
+            RepeatMode.ONE -> RepeatMode.OFF
+        }
+        prepareNextForPreload()
+        persistStateAsync()
+    }
+
+    private fun computeNextIndex(): Int? {
+        val queue = _queue.value
+        val cur = _currentIndex.value
+        if (queue.isEmpty() || cur < 0) return null
+        if (_repeatMode.value == RepeatMode.ONE) return cur
+        if (cur + 1 < queue.size) return cur + 1
+        return if (_repeatMode.value == RepeatMode.ALL) 0 else null
+    }
+
+    private fun onTrackStarted(track: Track, completedPrevious: Track?) {
+        recentlyPlayedIds.addLast(track.id)
+        while (recentlyPlayedIds.size > 20) recentlyPlayedIds.removeFirst()
+
+        scope.launch(Dispatchers.IO) {
+            if (completedPrevious != null) {
+                libraryRepository.recordPlayback(completedPrevious.id, completedPrevious.durationMs, completed = true)
+            }
+            libraryRepository.recordPlayback(track.id, 0L, completed = false)
+            delay(450L)
+            analyzeTrackIfNeeded(track)
+            prepareNextForPreload()
+        }
+        persistStateAsync()
+    }
+
+    private fun onCurrentTrackEnded(endedTrack: Track) {
+        val nextIdx = computeNextIndex()
+        if (nextIdx != null) {
+            val target = _queue.value[nextIdx]
+            _currentIndex.value = nextIdx
+            loadTrackOffMain(target, completedPrevious = endedTrack, autoPlay = true)
+        } else {
+            scope.launch(Dispatchers.IO) {
+                libraryRepository.recordPlayback(endedTrack.id, endedTrack.durationMs, completed = true)
+            }
+            persistStateAsync()
+        }
+    }
+
+    private fun prepareNextForPreload() {
+        val queue = _queue.value
+        val curIdx = _currentIndex.value
+        val current = queue.getOrNull(curIdx) ?: run {
+            engine.preloadNextTrack(null)
+            return
+        }
+
+        // Always respect RepeatMode.ONE and user-prioritized Play Next items first
+        val nextIdx = computeNextIndex()
+        if (nextIdx == null) {
+            engine.preloadNextTrack(null)
+            return
+        }
+
+        var nextTrack = queue[nextIdx]
+        val isManuallyPinned = nextTrack.id in userPriorityTrackIds
+
+        // If Auto DJ + Automix are enabled, item not pinned by user, and >1 upcoming items exist, select best BPM/key match
+        if (currentAutoDjSettings.automixEnabled && currentAutoDjSettings.autoDjEnabled && !isManuallyPinned && curIdx + 1 < queue.size - 1) {
+            val upcomingPool = queue.subList(curIdx + 1, queue.size)
+                .filter { it.id !in userPriorityTrackIds }
+            val picked = TransitionScorer.pickBestCandidate(
+                current = current,
+                candidates = upcomingPool,
+                recentlyPlayedIds = recentlyPlayedIds.toSet(),
+                settings = currentAutoDjSettings
+            )
+            if (picked != null && picked.first.id != nextTrack.id) {
+                // Reorder upcoming Auto DJ pool cleanly without touching user-pinned items
+                val mutable = queue.toMutableList()
+                val oldPos = mutable.indexOfFirst { it.id == picked.first.id }
+                if (oldPos > curIdx + 1) {
+                    val chosen = mutable.removeAt(oldPos)
+                    mutable.add(curIdx + 1, chosen)
+                    _queue.value = mutable
+                    nextTrack = chosen
+                }
+            }
+        }
+
+        scope.launch(Dispatchers.IO) {
+            analyzeTrackIfNeeded(nextTrack)
+            val refreshed = libraryRepository.getTrackById(nextTrack.id) ?: nextTrack
+            val nextSilence = if (currentAutoDjSettings.autoSkipSilenceEnabled) {
+                runCatching {
+                    analyzer.analyzeSilenceUri(
+                        uri = Uri.parse(refreshed.contentUri),
+                        trackId = refreshed.id,
+                        fileSizeBytes = refreshed.fileSizeBytes,
+                        durationHintMs = refreshed.durationMs
+                    )
+                }.getOrNull()
+            } else null
+            engine.preloadNextTrack(refreshed, nextSilence)
+            if (artworkByteCache.get(refreshed.id) == null) {
+                bitmapLoader.loadArtworkBytesForTrack(refreshed)?.let { bytes ->
+                    artworkByteCache.put(refreshed.id, bytes)
+                }
+            }
+            if (lyricsMemoryCache.get(refreshed.id) == null) {
+                runCatching {
+                    lyricsRepository.getLyricsForTrack(
+                        track = refreshed,
+                        allowNetworkFetch = lyricsAutoFetchEnabled,
+                        forceRefresh = false
+                    )
+                }.getOrNull()?.let { doc ->
+                    lyricsMemoryCache.put(refreshed.id, doc)
+                }
+            }
+        }
+    }
+
+    private suspend fun analyzeTrackIfNeeded(track: Track) {
+        if (track.bpm != null && track.energy != null && track.musicalKey != null) return
+        val result = runCatching {
+            analyzer.analyzeUri(Uri.parse(track.contentUri), track.durationMs)
+        }.getOrNull() ?: return
+        if (trackDao.getTrackById(track.id) == null) return
+        runCatching {
+            trackDao.updateAudioAnalysis(
+                trackId = track.id,
+                bpm = result.bpm,
+                energy = result.energy,
+                musicalKey = result.musicalKey,
+                introEndMs = result.introEndMs,
+                outroStartMs = result.outroStartMs
+            )
+        }
+        // Refresh in-memory queue item with computed BPM/Energy/Key
+        _queue.update { list ->
+            list.map { item ->
+                if (item.id == track.id) {
+                    item.copy(
+                        bpm = result.bpm,
+                        energy = result.energy,
+                        musicalKey = result.musicalKey,
+                        introEndMs = result.introEndMs,
+                        outroStartMs = result.outroStartMs
+                    )
+                } else item
+            }
+        }
+    }
+
+    private fun persistStateAsync() {
+        val ids = _queue.value.map { it.id }
+        val curId = _queue.value.getOrNull(_currentIndex.value)?.id
+        val pos = engine.positionMs.value
+        val shuffle = _shuffleEnabled.value
+        val repeat = _repeatMode.value
+        scope.launch(Dispatchers.IO) {
+            prefsRepo.savePlaybackState(ids, curId, pos, shuffle, repeat)
+        }
+    }
+}

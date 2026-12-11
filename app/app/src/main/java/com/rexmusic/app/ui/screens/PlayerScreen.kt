@@ -1,0 +1,1535 @@
+package com.rexmusic.app.ui.screens
+
+import android.content.Context
+import android.database.ContentObserver
+import android.media.AudioManager
+import android.os.Handler
+import android.os.Looper
+import android.provider.Settings
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitLongPressOrCancellation
+import androidx.compose.foundation.gestures.awaitVerticalTouchSlopOrCancellation
+import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.QueueMusic
+import androidx.compose.material.icons.automirrored.rounded.VolumeDown
+import androidx.compose.material.icons.automirrored.rounded.VolumeOff
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DragIndicator
+import androidx.compose.material.icons.rounded.Equalizer
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.material.icons.rounded.Headphones
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.Lyrics
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Repeat
+import androidx.compose.material.icons.rounded.RepeatOne
+import androidx.compose.material.icons.rounded.Shuffle
+import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material.icons.rounded.SkipPrevious
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import coil3.compose.AsyncImage
+import coil3.request.ImageRequest
+import coil3.request.crossfade
+import com.kyant.backdrop.backdrops.layerBackdrop
+import com.kyant.backdrop.backdrops.rememberLayerBackdrop
+import com.kyant.shapes.Capsule
+import com.kyant.shapes.RoundedRectangle
+import com.rexmusic.app.domain.model.AlbumVisualizerStyle
+import com.rexmusic.app.domain.model.LiquidGlassQuality
+import com.rexmusic.app.domain.model.RepeatMode
+import com.rexmusic.app.domain.model.TransitionPhase
+import com.rexmusic.app.domain.model.VisualizerFrame
+import com.rexmusic.app.ui.components.RexAmbientBackground
+import com.rexmusic.app.ui.components.RexArtwork
+import com.rexmusic.app.ui.components.RexLiquidIconCircle
+import com.rexmusic.app.ui.components.RexLiquidSlider
+import com.rexmusic.app.ui.components.formatDurationMs
+import com.rexmusic.app.ui.theme.LocalRexGlassEnv
+import com.rexmusic.app.ui.theme.RexColors
+import com.rexmusic.app.ui.theme.adaptiveLiquidGlass
+import com.rexmusic.app.ui.viewmodel.AudioLabViewModel
+import com.rexmusic.app.ui.viewmodel.PlaybackViewModel
+import dev.chrisbanes.haze.hazeSource
+import dev.chrisbanes.haze.rememberHazeState
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.StateFlow
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.round
+import kotlin.math.sin
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun PlayerScreen(
+    playbackViewModel: PlaybackViewModel,
+    audioLabViewModel: AudioLabViewModel,
+    onClose: () -> Unit,
+    onOpenLyrics: () -> Unit,
+    onOpenAutoDj: () -> Unit,
+    onOpenAudioLab: () -> Unit,
+    onOpenDeviceProfiles: () -> Unit,
+    onOpenArtist: (rawArtist: String, rawAlbumArtist: String) -> Unit = { _, _ -> }
+) {
+    val parentEnv = LocalRexGlassEnv.current
+    val context = LocalContext.current
+    val uiState by playbackViewModel.uiState.collectAsStateWithLifecycle()
+    val selectedGenres by playbackViewModel.selectedGenres.collectAsStateWithLifecycle()
+    val autoDjState by playbackViewModel.autoDjState.collectAsStateWithLifecycle()
+    val visualizerStyle by playbackViewModel.albumVisualizerStyle.collectAsStateWithLifecycle()
+    val visualizerIntensity by playbackViewModel.visualizerIntensity.collectAsStateWithLifecycle()
+    val activeDevice by audioLabViewModel.activeDevice.collectAsStateWithLifecycle()
+    val activeProfile by audioLabViewModel.activeProfile.collectAsStateWithLifecycle()
+    val autoDjSettings by audioLabViewModel.autoDjSettings.collectAsStateWithLifecycle()
+
+    // Dedicated local Backdrop + Haze for Apple Music style full-screen artwork refraction without RenderNode cycles
+    val playerBackdrop = rememberLayerBackdrop()
+    val playerHaze = rememberHazeState()
+    val playerEnv = remember(parentEnv, playerBackdrop, playerHaze) {
+        parentEnv.copy(
+            ambientBackdrop = playerBackdrop,
+            overlayBackdrop = playerBackdrop,
+            overlayHazeState = playerHaze
+        )
+    }
+
+    val audioManager = remember(context) {
+        context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+    }
+    val maxVolume = remember(audioManager) {
+        audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+    }
+    var mediaVolumeFraction by remember {
+        mutableFloatStateOf(
+            audioManager.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat() / maxVolume.toFloat()
+        )
+    }
+    var previousNonZeroVolume by remember {
+        mutableIntStateOf(audioManager.getStreamVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1))
+    }
+    var isAdjustingVolume by remember { mutableStateOf(false) }
+
+    DisposableEffect(audioManager) {
+        val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
+            override fun onChange(selfChange: Boolean) {
+                if (!isAdjustingVolume) {
+                    val cur = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
+                    mediaVolumeFraction = (cur.toFloat() / maxVolume.toFloat()).coerceIn(0f, 1f)
+                    if (cur > 0) previousNonZeroVolume = cur
+                }
+            }
+        }
+        runCatching {
+            context.contentResolver.registerContentObserver(Settings.System.CONTENT_URI, true, observer)
+        }
+        onDispose {
+            runCatching { context.contentResolver.unregisterContentObserver(observer) }
+        }
+    }
+
+    var showQueueSheet by remember { mutableStateOf(false) }
+    var heartPressedBump by remember { mutableStateOf(false) }
+
+    LaunchedEffect(heartPressedBump) {
+        if (heartPressedBump) {
+            delay(140L)
+            heartPressedBump = false
+        }
+    }
+
+    val track = uiState.currentTrack
+    val durationMs = uiState.durationMs.coerceAtLeast(1L)
+    val toggleMute = {
+        val cur = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
+        if (cur > 0) {
+            previousNonZeroVolume = cur
+            audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, 0, 0)
+            mediaVolumeFraction = 0f
+        } else {
+            val restore = previousNonZeroVolume.coerceIn(1, maxVolume)
+            audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, restore, 0)
+            mediaVolumeFraction = restore.toFloat() / maxVolume.toFloat()
+        }
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(if (parentEnv.isVinylStudio) RexColors.Obsidian else Color(0xFF040710))
+    ) {
+        if (parentEnv.isVinylStudio) {
+            VinylPlayerContent(
+                track = track,
+                uiState = uiState,
+                autoDjState = autoDjState,
+                activeDeviceLabel = "${activeDevice.displayName} • ${activeProfile?.profileName ?: "Flat"}",
+                activeProfile = activeProfile,
+                isLightTheme = parentEnv.isLightTheme,
+                reducedMotion = parentEnv.reducedMotion,
+                mediaVolumeFraction = mediaVolumeFraction,
+                playbackViewModel = playbackViewModel,
+                onVolumeChange = { fraction ->
+                    isAdjustingVolume = true
+                    mediaVolumeFraction = fraction.coerceIn(0f, 1f)
+                    val targetStep = round(mediaVolumeFraction * maxVolume).toInt().coerceIn(0, maxVolume)
+                    audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, targetStep, 0)
+                    if (targetStep > 0) previousNonZeroVolume = targetStep
+                },
+                onVolumeChangeFinished = { isAdjustingVolume = false },
+                onToggleMute = toggleMute,
+                onBack = onClose,
+                onOpenEqualizer = onOpenAudioLab,
+                onOpenLyrics = onOpenLyrics,
+                onOpenAutoDj = onOpenAutoDj,
+                onOpenDeviceProfiles = onOpenDeviceProfiles,
+                onShowQueue = { showQueueSheet = true },
+                automixEnabled = autoDjSettings.automixEnabled,
+                onArtistClick = { track?.let { onOpenArtist(it.artist, it.albumArtist) } }
+            )
+        } else {
+            // Layer 1 (Captured): Apple Music full-bleed blurred album art background + top/bottom glass contrast scrims
+            val bgCaptureModifier = when (parentEnv.quality) {
+                LiquidGlassQuality.FULL_REFRACTION -> Modifier.layerBackdrop(playerBackdrop)
+                LiquidGlassQuality.FROSTED -> Modifier.hazeSource(playerHaze)
+                LiquidGlassQuality.PERFORMANCE -> Modifier
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .then(bgCaptureModifier)
+            ) {
+                RexAmbientBackground(
+                    accentColor = parentEnv.accentColor,
+                    amoledPureBlack = parentEnv.amoledPureBlack
+                )
+
+                val artworkUri = track?.artworkUri
+                if (!artworkUri.isNullOrBlank()) {
+                    AsyncImage(
+                        model = ImageRequest.Builder(context)
+                            .data(artworkUri)
+                            .size(360)
+                            .crossfade(true)
+                            .build(),
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .blur(36.dp)
+                            .alpha(0.76f)
+                    )
+                }
+
+                // Apple Music style dreamy multi-stop blur vignette for legible top & bottom controls
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                0.0f to Color.Black.copy(alpha = 0.62f),
+                                0.18f to Color.Black.copy(alpha = 0.22f),
+                                0.52f to Color.Black.copy(alpha = 0.16f),
+                                0.74f to Color.Black.copy(alpha = 0.56f),
+                                1.0f to Color.Black.copy(alpha = 0.88f)
+                            )
+                        )
+                )
+            }
+
+            // Layer 2 (Foreground Siblings): Live Liquid Glass Controls sampling Layer 1 cleanly
+            CompositionLocalProvider(LocalRexGlassEnv provides playerEnv) {
+                BoxWithConstraints(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .statusBarsPadding()
+                        .navigationBarsPadding()
+                        .padding(horizontal = 18.dp, vertical = 8.dp)
+                ) {
+                    val maxW = maxWidth
+                    val maxH = maxHeight
+                    val isLandscape = maxW > maxH && maxW >= 540.dp
+                    val cleanSourceLabel = remember(track?.album, track?.folderName) {
+                        val album = track?.album?.trim().orEmpty()
+                        val folder = track?.folderName?.trim().orEmpty()
+                        when {
+                            album.isNotBlank() &&
+                                !album.equals("Unknown Album", ignoreCase = true) &&
+                                !album.startsWith("SpotiDown", ignoreCase = true) -> album
+                            folder.isNotBlank() &&
+                                !folder.startsWith("SpotiDown", ignoreCase = true) -> folder
+                            else -> "RexMusic"
+                        }
+                    }
+
+                    if (isLandscape) {
+                    // Apple Music / Spotify 2-Pane Landscape Player Layout (Zero artwork squishing!)
+                    Column(
+                        modifier = Modifier.fillMaxSize(),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        // Compact Top Header Bar
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            RexLiquidIconCircle(
+                                onClick = onClose,
+                                size = 38.dp,
+                                surfaceColor = Color(0xFF101829).copy(alpha = 0.44f),
+                                isOverlaySurface = true
+                            ) {
+                                Icon(Icons.Rounded.KeyboardArrowDown, "Collapse", tint = Color.White, modifier = Modifier.size(22.dp))
+                            }
+
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(horizontal = 12.dp)
+                            ) {
+                                Text(
+                                    text = if (autoDjState.phase == TransitionPhase.CROSSFADING) "MIXING DECKS A ↔ B" else "NOW PLAYING",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (autoDjState.phase == TransitionPhase.CROSSFADING) RexColors.EmeraldGlow else Color.White.copy(alpha = 0.72f)
+                                )
+                                Text("•", style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.48f))
+                                Text(
+                                    text = cleanSourceLabel,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = Color.White,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+
+                            RexLiquidIconCircle(
+                                onClick = onOpenAudioLab,
+                                size = 38.dp,
+                                surfaceColor = Color(0xFF101829).copy(alpha = 0.44f),
+                                isOverlaySurface = true
+                            ) {
+                                Icon(Icons.Rounded.Equalizer, "Audio Lab", tint = playerEnv.accentColor, modifier = Modifier.size(20.dp))
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(18.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            // Left Pane: Centered Beat-Reactive Square Artwork + Up Next Pill
+                            BoxWithConstraints(
+                                modifier = Modifier
+                                    .weight(0.43f)
+                                    .fillMaxHeight()
+                            ) {
+                                val hasUpNext = autoDjSettings.automixEnabled &&
+                                    (autoDjState.phase == TransitionPhase.CROSSFADING || autoDjState.nextRecommendedTrack != null)
+                                val artStageSize = minOf(maxWidth - 4.dp, maxHeight - if (hasUpNext) 40.dp else 6.dp)
+                                    .coerceIn(136.dp, 310.dp)
+
+                                Column(
+                                    modifier = Modifier.fillMaxSize(),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.Center
+                                ) {
+                                    BeatReactiveArtworkStage(
+                                        stageSize = artStageSize,
+                                        artworkUri = track?.artworkUri,
+                                        title = track?.title ?: "RexMusic",
+                                        isPlaying = uiState.isPlaying,
+                                        visualizerFrameFlow = playbackViewModel.visualizerFrame,
+                                        visualizerStyle = if (playerEnv.reducedMotion) AlbumVisualizerStyle.OFF else visualizerStyle,
+                                        intensity = visualizerIntensity,
+                                        accentColor = playerEnv.accentColor
+                                    )
+                                    AnimatedVisibility(
+                                        visible = hasUpNext,
+                                        enter = fadeIn(),
+                                        exit = fadeOut()
+                                    ) {
+                                        Spacer(Modifier.height(6.dp))
+                                        PlayerUpNextBadge(autoDjState = autoDjState, onOpenAutoDj = onOpenAutoDj)
+                                    }
+                                }
+                            }
+
+                            // Right Pane: Sleek Full Control Console
+                            Box(
+                                modifier = Modifier
+                                    .weight(0.57f)
+                                    .fillMaxHeight(),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                PlayerControlConsole(
+                                    track = track,
+                                    uiState = uiState,
+                                    autoDjState = autoDjState,
+                                    playerEnv = playerEnv,
+                                    activeDeviceLabel = "${activeDevice.displayName} • ${activeProfile?.profileName ?: "Flat"}",
+                                    durationMs = durationMs,
+                                    heartPressedBump = heartPressedBump,
+                                    mediaVolumeFraction = mediaVolumeFraction,
+                                    compact = true,
+                                    playbackViewModel = playbackViewModel,
+                                    onFavoriteClick = {
+                                        heartPressedBump = true
+                                        playbackViewModel.toggleCurrentFavorite()
+                                    },
+                                    onOpenDeviceProfiles = onOpenDeviceProfiles,
+                                    onVolumeChange = { fraction ->
+                                        isAdjustingVolume = true
+                                        mediaVolumeFraction = fraction.coerceIn(0f, 1f)
+                                        val targetStep = round(mediaVolumeFraction * maxVolume).toInt().coerceIn(0, maxVolume)
+                                        audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, targetStep, 0)
+                                        if (targetStep > 0) previousNonZeroVolume = targetStep
+                                    },
+                                    onVolumeChangeFinished = { isAdjustingVolume = false },
+                                    onToggleMute = toggleMute,
+                                    onOpenLyrics = onOpenLyrics,
+                                    onShowQueue = { showQueueSheet = true },
+                                    onArtistClick = { track?.let { onOpenArtist(it.artist, it.albumArtist) } },
+                                    modifier = Modifier.verticalScroll(rememberScrollState())
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    // Responsive Apple Music Portrait Layout
+                    val consoleEstimatedHeight = 355.dp
+                    val topHeaderEstimatedHeight = 56.dp
+                    val availableMiddle = (maxH - consoleEstimatedHeight - topHeaderEstimatedHeight - 24.dp)
+                        .coerceAtLeast(210.dp)
+                    val heroSize = minOf(maxW - 12.dp, availableMiddle * 0.90f).coerceIn(220.dp, 386.dp)
+
+                    Column(
+                        modifier = Modifier.fillMaxSize(),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        // Top Liquid Glass Header
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            RexLiquidIconCircle(
+                                onClick = onClose,
+                                size = 44.dp,
+                                surfaceColor = Color(0xFF101829).copy(alpha = 0.44f),
+                                isOverlaySurface = true
+                            ) {
+                                Icon(Icons.Rounded.KeyboardArrowDown, "Collapse", tint = Color.White, modifier = Modifier.size(26.dp))
+                            }
+
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(horizontal = 10.dp)
+                            ) {
+                                Text(
+                                    text = if (autoDjState.phase == TransitionPhase.CROSSFADING) "MIXING DECKS A ↔ B" else "NOW PLAYING",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (autoDjState.phase == TransitionPhase.CROSSFADING) RexColors.EmeraldGlow else Color.White.copy(alpha = 0.72f)
+                                )
+                                Text(
+                                    text = cleanSourceLabel,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = Color.White,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+
+                            RexLiquidIconCircle(
+                                onClick = onOpenAudioLab,
+                                size = 44.dp,
+                                surfaceColor = Color(0xFF101829).copy(alpha = 0.44f),
+                                isOverlaySurface = true
+                            ) {
+                                Icon(Icons.Rounded.Equalizer, "Audio Lab", tint = playerEnv.accentColor, modifier = Modifier.size(22.dp))
+                            }
+                        }
+
+                        // Responsive Hero Beat-Reactive Album Art Stage
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .weight(1f, fill = true)
+                                .fillMaxWidth()
+                        ) {
+                            BeatReactiveArtworkStage(
+                                stageSize = heroSize,
+                                artworkUri = track?.artworkUri,
+                                title = track?.title ?: "RexMusic",
+                                isPlaying = uiState.isPlaying,
+                                visualizerFrameFlow = playbackViewModel.visualizerFrame,
+                                visualizerStyle = if (playerEnv.reducedMotion) AlbumVisualizerStyle.OFF else visualizerStyle,
+                                intensity = visualizerIntensity,
+                                accentColor = playerEnv.accentColor
+                            )
+                        }
+
+                        // Bottom Control Area: Up Next / Mixing pill directly above player controls
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            AnimatedVisibility(
+                                visible = autoDjSettings.automixEnabled &&
+                                    (autoDjState.phase == TransitionPhase.CROSSFADING || autoDjState.nextRecommendedTrack != null),
+                                enter = fadeIn(),
+                                exit = fadeOut()
+                            ) {
+                                PlayerUpNextBadge(autoDjState = autoDjState, onOpenAutoDj = onOpenAutoDj)
+                            }
+
+                            PlayerControlConsole(
+                                track = track,
+                                uiState = uiState,
+                                autoDjState = autoDjState,
+                                playerEnv = playerEnv,
+                                activeDeviceLabel = "${activeDevice.displayName} • ${activeProfile?.profileName ?: "Flat"}",
+                                durationMs = durationMs,
+                                heartPressedBump = heartPressedBump,
+                                mediaVolumeFraction = mediaVolumeFraction,
+                                compact = false,
+                                playbackViewModel = playbackViewModel,
+                                onFavoriteClick = {
+                                    heartPressedBump = true
+                                    playbackViewModel.toggleCurrentFavorite()
+                                },
+                                onOpenDeviceProfiles = onOpenDeviceProfiles,
+                                onVolumeChange = { fraction ->
+                                    isAdjustingVolume = true
+                                    mediaVolumeFraction = fraction.coerceIn(0f, 1f)
+                                    val targetStep = round(mediaVolumeFraction * maxVolume).toInt().coerceIn(0, maxVolume)
+                                    audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, targetStep, 0)
+                                    if (targetStep > 0) previousNonZeroVolume = targetStep
+                                },
+                                onVolumeChangeFinished = { isAdjustingVolume = false },
+                                onToggleMute = toggleMute,
+                                onOpenLyrics = onOpenLyrics,
+                                onShowQueue = { showQueueSheet = true },
+                                onArtistClick = { track?.let { onOpenArtist(it.artist, it.albumArtist) } }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        }
+
+        // In-Window Up Next Queue Overlay (Liquid Glass OR Vinyl Studio Ceramic/Charcoal Sheet)
+        BackHandler(enabled = showQueueSheet) {
+            showQueueSheet = false
+        }
+        val qPrimary = if (parentEnv.isVinylStudio) RexColors.TextPrimary else Color.White
+        val qSecondary = if (parentEnv.isVinylStudio) RexColors.TextSecondary else Color.White.copy(alpha = 0.72f)
+        val qBorderNeutral = if (parentEnv.isVinylStudio) RexColors.SpecularBorder else Color.White.copy(alpha = 0.16f)
+        val qNeutralBg = if (parentEnv.isVinylStudio) RexColors.TextSecondary.copy(alpha = 0.10f) else Color.White.copy(alpha = 0.08f)
+        AnimatedVisibility(
+            visible = showQueueSheet,
+            enter = fadeIn(tween(180)),
+            exit = fadeOut(tween(160))
+        ) {
+            CompositionLocalProvider(LocalRexGlassEnv provides playerEnv) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color.Black.copy(alpha = 0.44f))
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = { showQueueSheet = false }
+                        ),
+                    contentAlignment = Alignment.BottomCenter
+                ) {
+                    val sheetShape = remember { RoundedRectangle(28.dp) }
+                    val queueListState = rememberLazyListState()
+                    val haptics = LocalHapticFeedback.current
+                    val density = LocalDensity.current
+                    val handleHitWidthPx = remember(density) { with(density) { 48.dp.toPx() } }
+                    val itemGapPx = remember(density) { with(density) { 8.dp.toPx() } }
+                    val latestQueueSize by rememberUpdatedState(uiState.queue.size)
+                    var draggingIdx by remember { mutableStateOf<Int?>(null) }
+                    var dragOffsetY by remember { mutableFloatStateOf(0f) }
+                    var viewportHeightPx by remember { mutableFloatStateOf(0f) }
+                    var pointerYInViewport by remember { mutableFloatStateOf(0f) }
+
+                    val queueItemKeys = remember(uiState.queue) {
+                        val seenCounts = HashMap<Long, Int>()
+                        uiState.queue.map { t ->
+                            val occ = (seenCounts[t.id] ?: 0) + 1
+                            seenCounts[t.id] = occ
+                            "${t.id}_occ_$occ"
+                        }
+                    }
+
+                    fun performDragDelta(deltaY: Float) {
+                        var curIdx = draggingIdx ?: return
+                        dragOffsetY += deltaY
+                        while (true) {
+                            val itemHeight = queueListState.layoutInfo.visibleItemsInfo
+                                .firstOrNull { it.index == curIdx }
+                                ?.size
+                                ?.toFloat()
+                                ?.coerceAtLeast(48f) ?: 136f
+                            val stepHeight = itemHeight + itemGapPx
+                            val threshold = stepHeight * 0.50f
+                            if (dragOffsetY > threshold && curIdx < latestQueueSize - 1) {
+                                playbackViewModel.moveQueueItem(curIdx, curIdx + 1)
+                                curIdx += 1
+                                draggingIdx = curIdx
+                                dragOffsetY -= stepHeight
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            } else if (dragOffsetY < -threshold && curIdx > 0) {
+                                playbackViewModel.moveQueueItem(curIdx, curIdx - 1)
+                                curIdx -= 1
+                                draggingIdx = curIdx
+                                dragOffsetY += stepHeight
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            } else {
+                                break
+                            }
+                        }
+                    }
+
+                    LaunchedEffect(draggingIdx) {
+                        while (draggingIdx != null) {
+                            val h = viewportHeightPx
+                            val y = pointerYInViewport
+                            val edgeZone = (h * 0.16f).coerceIn(64f, 140f)
+                            if (h > 0f && y < edgeZone &&
+                                (queueListState.firstVisibleItemIndex > 0 || queueListState.firstVisibleItemScrollOffset > 0)
+                            ) {
+                                val scrolled = queueListState.scrollBy(-14f)
+                                if (scrolled != 0f) performDragDelta(scrolled)
+                            } else if (h > 0f && y > h - edgeZone) {
+                                val scrolled = queueListState.scrollBy(14f)
+                                if (scrolled != 0f) performDragDelta(scrolled)
+                            }
+                            delay(16L)
+                        }
+                    }
+
+                    LaunchedEffect(showQueueSheet) {
+                        if (!showQueueSheet) {
+                            draggingIdx = null
+                            dragOffsetY = 0f
+                        }
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .widthIn(max = 580.dp)
+                            .navigationBarsPadding()
+                            .padding(start = 10.dp, end = 10.dp, bottom = 10.dp)
+                            .animateEnterExit(
+                                enter = slideInVertically(tween(240, easing = FastOutSlowInEasing)) { it },
+                                exit = slideOutVertically(tween(190)) { it }
+                            )
+                            .adaptiveLiquidGlass(
+                                shape = sheetShape,
+                                tint = Color(0xFF0B1326).copy(alpha = 0.68f),
+                                blurRadius = 24.dp,
+                                refractionHeight = 18.dp,
+                                refractionAmount = 28.dp,
+                                chromaticDispersion = true,
+                                elevatedShadow = true,
+                                isOverlaySurface = true
+                            )
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                onClick = {}
+                            )
+                            .padding(horizontal = 16.dp, vertical = 14.dp)
+                    ) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            // Glass Sheet Grabber Handle
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.CenterHorizontally)
+                                    .size(width = 40.dp, height = 4.dp)
+                                    .clip(CircleShape)
+                                    .background(qSecondary.copy(alpha = 0.45f))
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column {
+                                    Text(
+                                        "Up Next Queue (${uiState.queue.size})",
+                                        style = MaterialTheme.typography.headlineSmall,
+                                        color = qPrimary
+                                    )
+                                    Text(
+                                        "Hold any song pill (or drag handle) to move continuously",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = qSecondary
+                                    )
+                                }
+                                IconButton(onClick = { showQueueSheet = false }) {
+                                    Icon(Icons.Rounded.Close, "Close Queue", tint = qPrimary.copy(alpha = 0.85f))
+                                }
+                            }
+
+                            if (selectedGenres.isNotEmpty()) {
+                                LazyRow(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    items(selectedGenres, key = { "q_gen_$it" }) { genre ->
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(50))
+                                                .background(RexColors.EmeraldGlow.copy(alpha = 0.22f))
+                                                .border(
+                                                    BorderStroke(1.dp, RexColors.EmeraldGlow.copy(alpha = 0.65f)),
+                                                    RoundedCornerShape(50)
+                                                )
+                                                .clickable { playbackViewModel.removeSelectedGenre(genre) }
+                                                .padding(start = 10.dp, end = 6.dp, top = 4.dp, bottom = 4.dp)
+                                        ) {
+                                            Text(genre, style = MaterialTheme.typography.labelSmall, color = qPrimary)
+                                            Spacer(Modifier.width(4.dp))
+                                            Icon(
+                                                imageVector = Icons.Rounded.Close,
+                                                contentDescription = "Deselect $genre",
+                                                tint = qPrimary,
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                        }
+                                    }
+                                    item(key = "q_gen_clear") {
+                                        Text(
+                                            "Clear",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = RexColors.CrimsonRose,
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(50))
+                                                .clickable { playbackViewModel.clearSelectedGenres() }
+                                                .padding(horizontal = 8.dp, vertical = 4.dp)
+                                        )
+                                    }
+                                }
+                            }
+
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 180.dp, max = 400.dp)
+                                    .onSizeChanged { viewportHeightPx = it.height.toFloat() }
+                                    .pointerInput(Unit) {
+                                        awaitEachGesture {
+                                            val down = awaitFirstDown(requireUnconsumed = false)
+                                            val hitY = down.position.y + queueListState.layoutInfo.viewportStartOffset
+                                            val hitItem = queueListState.layoutInfo.visibleItemsInfo.firstOrNull {
+                                                hitY >= it.offset && hitY <= it.offset + it.size
+                                            } ?: return@awaitEachGesture
+
+                                            val startedOnHandle = down.position.x <= handleHitWidthPx
+                                            val startChange = if (startedOnHandle) {
+                                                awaitVerticalTouchSlopOrCancellation(down.id) { change, _ ->
+                                                    change.consume()
+                                                } ?: return@awaitEachGesture
+                                            } else {
+                                                awaitLongPressOrCancellation(down.id) ?: return@awaitEachGesture
+                                            }
+
+                                            draggingIdx = hitItem.index
+                                            dragOffsetY = 0f
+                                            pointerYInViewport = down.position.y
+                                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+
+                                            try {
+                                                var activePointer = startChange.id
+                                                while (true) {
+                                                    val event = awaitPointerEvent()
+                                                    val dragChange = event.changes.firstOrNull { it.id == activePointer }
+                                                        ?: event.changes.firstOrNull()
+                                                        ?: break
+                                                    if (!dragChange.pressed) {
+                                                        dragChange.consume()
+                                                        break
+                                                    }
+                                                    activePointer = dragChange.id
+                                                    val dy = dragChange.positionChange().y
+                                                    if (dy != 0f) {
+                                                        dragChange.consume()
+                                                        pointerYInViewport = dragChange.position.y
+                                                        performDragDelta(dy)
+                                                    }
+                                                }
+                                            } finally {
+                                                draggingIdx = null
+                                                dragOffsetY = 0f
+                                            }
+                                        }
+                                    }
+                            ) {
+                                LazyColumn(
+                                    state = queueListState,
+                                    userScrollEnabled = draggingIdx == null,
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    itemsIndexed(uiState.queue, key = { idx, _ -> queueItemKeys[idx] }) { idx, qTrack ->
+                                        val isCurrent = idx == uiState.currentIndex
+                                        val isDragging = draggingIdx == idx
+                                        val pillTint = when {
+                                            isDragging -> parentEnv.accentColor.copy(alpha = if (parentEnv.isVinylStudio) 0.22f else 0.34f)
+                                            isCurrent -> parentEnv.accentColor.copy(alpha = if (parentEnv.isVinylStudio) 0.14f else 0.24f)
+                                            else -> qNeutralBg
+                                        }
+                                        val pillScale by animateFloatAsState(
+                                            targetValue = if (isDragging) 1.032f else 1f,
+                                            animationSpec = spring(stiffness = 480f, dampingRatio = 0.78f),
+                                            label = "queuePillDragScale"
+                                        )
+
+                                        Row(
+                                            modifier = Modifier
+                                                .then(if (isDragging) Modifier else Modifier.animateItem())
+                                                .fillMaxWidth()
+                                                .zIndex(if (isDragging) 2f else 0f)
+                                                .graphicsLayer {
+                                                    translationY = if (isDragging) dragOffsetY else 0f
+                                                    scaleX = pillScale
+                                                    scaleY = pillScale
+                                                }
+                                                .clip(RoundedCornerShape(18.dp))
+                                                .background(pillTint)
+                                                .border(
+                                                    BorderStroke(
+                                                        0.85.dp,
+                                                        if (isDragging || isCurrent) parentEnv.accentColor.copy(alpha = 0.60f)
+                                                        else qBorderNeutral
+                                                    ),
+                                                    RoundedCornerShape(18.dp)
+                                                )
+                                                .clickable(enabled = draggingIdx == null) {
+                                                    playbackViewModel.skipToIndex(idx)
+                                                }
+                                                .padding(start = 8.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Box(
+                                                modifier = Modifier.size(32.dp),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Icon(
+                                                    Icons.Rounded.DragIndicator,
+                                                    contentDescription = "Reorder",
+                                                    tint = if (isDragging) qPrimary else qSecondary,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                            }
+                                            Spacer(Modifier.width(4.dp))
+                                            RexArtwork(qTrack.artworkUri, qTrack.title, size = 44.dp, cornerRadius = 11.dp)
+                                            Spacer(Modifier.width(10.dp))
+                                            Column(Modifier.weight(1f)) {
+                                                Text(
+                                                    qTrack.title,
+                                                    style = MaterialTheme.typography.titleMedium,
+                                                    color = if (isCurrent) parentEnv.accentColor else qPrimary,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                Text(
+                                                    qTrack.artist,
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    color = qSecondary,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                            IconButton(onClick = { playbackViewModel.removeQueueItem(idx) }) {
+                                                Icon(Icons.Rounded.Close, "Remove", tint = qSecondary)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PlayerUpNextBadge(
+    autoDjState: com.rexmusic.app.domain.model.AutoDjLiveState,
+    onOpenAutoDj: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .adaptiveLiquidGlass(
+                shape = Capsule(),
+                tint = if (autoDjState.phase == TransitionPhase.CROSSFADING) {
+                    RexColors.EmeraldGlow.copy(alpha = 0.28f)
+                } else Color(0xFF101829).copy(alpha = 0.56f),
+                blurRadius = 18.dp,
+                refractionHeight = 12.dp,
+                refractionAmount = 22.dp,
+                isOverlaySurface = true
+            )
+            .clickable(onClick = onOpenAutoDj)
+            .padding(horizontal = 14.dp, vertical = 6.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(
+                Icons.Rounded.AutoAwesome,
+                null,
+                tint = if (autoDjState.phase == TransitionPhase.CROSSFADING) RexColors.EmeraldGlow else RexColors.IceCyan,
+                modifier = Modifier.size(15.dp)
+            )
+            Spacer(Modifier.width(6.dp))
+            val text = if (autoDjState.phase == TransitionPhase.CROSSFADING) {
+                "Crossfading ${(autoDjState.transitionProgress * 100).toInt()}% → ${autoDjState.secondaryDeck.track?.title ?: ""}"
+            } else {
+                "Up Next: ${autoDjState.nextRecommendedTrack?.title ?: ""} • ${autoDjState.reason}"
+            }
+            Text(
+                text = text,
+                style = MaterialTheme.typography.labelSmall,
+                color = Color.White,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+private fun PlayerControlConsole(
+    track: com.rexmusic.app.domain.model.Track?,
+    uiState: com.rexmusic.app.domain.model.PlaybackUiState,
+    autoDjState: com.rexmusic.app.domain.model.AutoDjLiveState,
+    playerEnv: com.rexmusic.app.ui.theme.RexGlassEnvironment,
+    activeDeviceLabel: String,
+    durationMs: Long,
+    heartPressedBump: Boolean,
+    mediaVolumeFraction: Float,
+    compact: Boolean,
+    playbackViewModel: PlaybackViewModel,
+    onFavoriteClick: () -> Unit,
+    onOpenDeviceProfiles: () -> Unit,
+    onVolumeChange: (Float) -> Unit,
+    onVolumeChangeFinished: () -> Unit,
+    onToggleMute: () -> Unit,
+    onOpenLyrics: () -> Unit,
+    onShowQueue: () -> Unit,
+    modifier: Modifier = Modifier,
+    onArtistClick: () -> Unit = {}
+) {
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .adaptiveLiquidGlass(
+                shape = RoundedRectangle(if (compact) 26.dp else 30.dp),
+                tint = Color(0xFF0A101D).copy(alpha = 0.44f),
+                blurRadius = 18.dp,
+                refractionHeight = 14.dp,
+                refractionAmount = 24.dp,
+                elevatedShadow = true,
+                isOverlaySurface = true
+            )
+            .padding(horizontal = 16.dp, vertical = if (compact) 10.dp else 14.dp),
+        verticalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 8.dp)
+    ) {
+        // Title, Artist & Bouncy Favorite Heart
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = track?.title ?: "Select a song to play",
+                    style = if (compact) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable(enabled = track != null, onClick = onArtistClick)
+                        .padding(vertical = 2.dp)
+                ) {
+                    Text(
+                        text = track?.artist ?: "RexMusic Audiophile Engine",
+                        style = if (compact) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.titleMedium,
+                        color = Color.White.copy(alpha = 0.82f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    if (track != null) {
+                        Spacer(Modifier.width(2.dp))
+                        Icon(
+                            imageVector = Icons.Rounded.ChevronRight,
+                            contentDescription = "Open Artist Page",
+                            tint = Color.White.copy(alpha = 0.64f),
+                            modifier = Modifier.size(if (compact) 16.dp else 18.dp)
+                        )
+                    }
+                }
+            }
+            if (track != null) {
+                val heartScale by animateFloatAsState(
+                    targetValue = if (heartPressedBump) 1.34f else 1f,
+                    animationSpec = spring(dampingRatio = 0.45f, stiffness = 520f),
+                    label = "heartBounce"
+                )
+                IconButton(onClick = onFavoriteClick) {
+                    Icon(
+                        imageVector = if (track.isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                        contentDescription = if (track.isFavorite) "Remove from Favorites" else "Add to Favorites",
+                        tint = if (track.isFavorite) RexColors.CrimsonRose else Color.White.copy(alpha = 0.78f),
+                        modifier = Modifier.graphicsLayer {
+                            scaleX = heartScale
+                            scaleY = heartScale
+                        }
+                    )
+                }
+            }
+        }
+
+        // Audio Output Route & BPM / Key Metadata
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(10.dp))
+                .clickable(onClick = onOpenDeviceProfiles)
+                .padding(vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                Icon(Icons.Rounded.Headphones, null, tint = RexColors.IceCyan, modifier = Modifier.size(14.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = activeDeviceLabel,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = RexColors.IceCyan,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            if (track?.bpm != null) {
+                Text(
+                    text = "${track.bpm.toInt()} BPM${track.musicalKey?.let { " • $it" } ?: ""}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color.White.copy(alpha = 0.72f)
+                )
+            }
+        }
+
+        // Isolated 60FPS Scrubber leaf composable
+        PlayerSeekBarSection(
+            positionFlow = playbackViewModel.positionMs,
+            durationMs = durationMs,
+            accentColor = playerEnv.accentColor,
+            onSeekTo = playbackViewModel::seekTo
+        )
+
+        // Transport Controls
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceEvenly,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(onClick = { playbackViewModel.toggleShuffle() }) {
+                Icon(
+                    Icons.Rounded.Shuffle,
+                    "Shuffle",
+                    tint = if (uiState.shuffleEnabled) playerEnv.accentColor else Color.White.copy(alpha = 0.7f)
+                )
+            }
+            IconButton(
+                onClick = { playbackViewModel.skipPrevious() },
+                modifier = Modifier.size(if (compact) 44.dp else 50.dp)
+            ) {
+                Icon(Icons.Rounded.SkipPrevious, "Previous", tint = Color.White, modifier = Modifier.size(if (compact) 30.dp else 36.dp))
+            }
+            RexLiquidIconCircle(
+                onClick = { playbackViewModel.togglePlayPause() },
+                size = if (compact) 56.dp else 70.dp,
+                tint = playerEnv.accentColor.copy(alpha = 0.70f),
+                elevatedShadow = true,
+                isOverlaySurface = true
+            ) {
+                Icon(
+                    imageVector = if (uiState.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                    contentDescription = if (uiState.isPlaying) "Pause" else "Play",
+                    tint = Color.White,
+                    modifier = Modifier.size(if (compact) 30.dp else 38.dp)
+                )
+            }
+            IconButton(
+                onClick = { playbackViewModel.skipNext() },
+                modifier = Modifier.size(if (compact) 44.dp else 50.dp)
+            ) {
+                Icon(Icons.Rounded.SkipNext, "Next", tint = Color.White, modifier = Modifier.size(if (compact) 30.dp else 36.dp))
+            }
+            IconButton(onClick = { playbackViewModel.cycleRepeatMode() }) {
+                Icon(
+                    imageVector = if (uiState.repeatMode == RepeatMode.ONE) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
+                    contentDescription = "Repeat",
+                    tint = if (uiState.repeatMode != RepeatMode.OFF) playerEnv.accentColor else Color.White.copy(alpha = 0.7f)
+                )
+            }
+        }
+
+        // Volume Slider right below Play/Pause controls
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            IconButton(
+                onClick = onToggleMute,
+                modifier = Modifier.size(28.dp)
+            ) {
+                val volIcon = when {
+                    mediaVolumeFraction <= 0.01f -> Icons.AutoMirrored.Rounded.VolumeOff
+                    mediaVolumeFraction < 0.45f -> Icons.AutoMirrored.Rounded.VolumeDown
+                    else -> Icons.AutoMirrored.Rounded.VolumeUp
+                }
+                Icon(
+                    imageVector = volIcon,
+                    contentDescription = "Mute / Unmute Volume",
+                    tint = if (mediaVolumeFraction <= 0.01f) Color.White.copy(alpha = 0.5f) else RexColors.IceCyan,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+
+            RexLiquidSlider(
+                value = mediaVolumeFraction,
+                onValueChange = onVolumeChange,
+                onValueChangeFinished = onVolumeChangeFinished,
+                activeColor = RexColors.IceCyan,
+                trackColor = Color.White.copy(alpha = 0.24f),
+                isOverlaySurface = true,
+                modifier = Modifier.weight(1f)
+            )
+
+            Text(
+                text = "${(mediaVolumeFraction * 100).toInt()}%",
+                style = MaterialTheme.typography.labelSmall,
+                color = Color.White.copy(alpha = 0.72f),
+                modifier = Modifier.width(34.dp)
+            )
+        }
+
+        // Apple Music Bottom Utility Action Strip
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceAround,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            TextButton(onClick = onOpenLyrics, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) {
+                Icon(Icons.Rounded.Lyrics, null, tint = Color.White, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Lyrics", color = Color.White)
+            }
+            val canMixNow = autoDjState.nextRecommendedTrack != null || uiState.queue.size > 1
+            TextButton(
+                onClick = { playbackViewModel.triggerManualMixNow() },
+                enabled = canMixNow,
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+            ) {
+                val mixTint = if (canMixNow) RexColors.EmeraldGlow else Color.White.copy(alpha = 0.35f)
+                Icon(Icons.Rounded.AutoAwesome, null, tint = mixTint, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Mix Now", color = mixTint)
+            }
+            TextButton(onClick = onShowQueue, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) {
+                Icon(Icons.AutoMirrored.Rounded.QueueMusic, null, tint = Color.White, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Queue (${uiState.queue.size})", color = Color.White)
+            }
+        }
+    }
+}
+
+@Composable
+private fun PlayerSeekBarSection(
+    positionFlow: StateFlow<Long>,
+    durationMs: Long,
+    accentColor: Color,
+    onSeekTo: (Long) -> Unit
+) {
+    val positionMs by positionFlow.collectAsStateWithLifecycle()
+    var isScrubbing by remember { mutableStateOf(false) }
+    var scrubFraction by remember { mutableFloatStateOf(0f) }
+    // Default displays total track time (e.g. 3:10); tapping toggles remaining countdown (-1:04)
+    var showRemainingTime by rememberSaveable { mutableStateOf(false) }
+
+    val effectiveFraction = if (isScrubbing) {
+        scrubFraction
+    } else {
+        (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+    }
+
+    Column(modifier = Modifier.fillMaxWidth()) {
+        RexLiquidSlider(
+            value = effectiveFraction,
+            onValueChange = {
+                isScrubbing = true
+                scrubFraction = it
+            },
+            onValueChangeFinished = {
+                onSeekTo((scrubFraction * durationMs).toLong())
+                isScrubbing = false
+            },
+            activeColor = accentColor,
+            trackColor = Color.White.copy(alpha = 0.22f),
+            isOverlaySurface = true,
+            modifier = Modifier.fillMaxWidth()
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            val shownPos = if (isScrubbing) (scrubFraction * durationMs).toLong() else positionMs
+            val totalSafeMs = durationMs.coerceAtLeast(0L)
+            val rightLabel = if (showRemainingTime) {
+                "-${formatDurationMs((totalSafeMs - shownPos).coerceAtLeast(0L))}"
+            } else {
+                formatDurationMs(totalSafeMs)
+            }
+            Text(
+                text = formatDurationMs(shownPos),
+                style = MaterialTheme.typography.labelSmall,
+                color = Color.White.copy(alpha = 0.72f),
+                modifier = Modifier.padding(vertical = 2.dp)
+            )
+            Text(
+                text = rightLabel,
+                style = MaterialTheme.typography.labelSmall,
+                color = Color.White.copy(alpha = 0.80f),
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable { showRemainingTime = !showRemainingTime }
+                    .padding(horizontal = 6.dp, vertical = 2.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun BeatReactiveArtworkStage(
+    stageSize: Dp,
+    artworkUri: String?,
+    title: String,
+    isPlaying: Boolean,
+    visualizerFrameFlow: StateFlow<VisualizerFrame>,
+    visualizerStyle: AlbumVisualizerStyle,
+    intensity: Float,
+    accentColor: Color
+) {
+    val active = isPlaying && visualizerStyle != AlbumVisualizerStyle.OFF
+    val visualizerFrame by visualizerFrameFlow.collectAsStateWithLifecycle()
+    val bass = if (active) (visualizerFrame.bassEnergy * intensity).coerceIn(0f, 1.45f) else 0f
+    val mid = if (active) (visualizerFrame.midEnergy * intensity).coerceIn(0f, 1.45f) else 0f
+    val high = if (active) (visualizerFrame.highEnergy * intensity).coerceIn(0f, 1.45f) else 0f
+    val overall = if (active) (visualizerFrame.overallEnergy * intensity).coerceIn(0f, 1.45f) else 0f
+
+    val breatheScale by animateFloatAsState(
+        targetValue = if (active) 1f + (bass * 0.125f) + (overall * 0.025f) else 1f,
+        animationSpec = spring(
+            dampingRatio = 0.56f,
+            stiffness = 340f
+        ),
+        label = "artworkBassBreathe"
+    )
+    val glowElevation by animateDpAsState(
+        targetValue = if (active) (22f + bass * 18f).dp else 20.dp,
+        animationSpec = spring(stiffness = 280f),
+        label = "artworkShadowBloom"
+    )
+
+    val artCardSize = stageSize * 0.83f
+
+    Box(
+        modifier = Modifier.size(stageSize),
+        contentAlignment = Alignment.Center
+    ) {
+        if (visualizerStyle != AlbumVisualizerStyle.OFF) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val center = Offset(size.width / 2f, size.height / 2f)
+                val baseRadius = size.minDimension * 0.415f
+
+                when (visualizerStyle) {
+                    AlbumVisualizerStyle.PULSE_AURA -> {
+                        val haloAlpha = (0.22f + bass * 0.44f).coerceIn(0.14f, 0.72f)
+                        // Expansive ambient multi-stop iridescent bloom
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                colors = listOf(
+                                    accentColor.copy(alpha = haloAlpha),
+                                    RexColors.NeonViolet.copy(alpha = haloAlpha * 0.62f),
+                                    RexColors.IceCyan.copy(alpha = (haloAlpha * 0.28f + high * 0.18f).coerceIn(0f, 0.45f)),
+                                    Color.Transparent
+                                ),
+                                center = center,
+                                radius = size.minDimension * (0.50f + bass * 0.16f)
+                            )
+                        )
+                        if (active) {
+                            // Inner punchy sub-bass shock ring
+                            drawCircle(
+                                color = accentColor.copy(alpha = (0.34f + bass * 0.54f).coerceIn(0f, 0.88f)),
+                                radius = baseRadius * (1.03f + bass * 0.14f),
+                                style = Stroke(width = (3.2f + bass * 3.0f).dp.toPx())
+                            )
+                            // Outer mid-frequency harmonic wave ring
+                            drawCircle(
+                                color = RexColors.IceCyan.copy(alpha = (0.18f + mid * 0.42f).coerceIn(0f, 0.68f)),
+                                radius = baseRadius * (1.10f + overall * 0.18f),
+                                style = Stroke(width = (1.8f + high * 1.4f).dp.toPx())
+                            )
+                        }
+                    }
+
+                    AlbumVisualizerStyle.ORBITAL_SPECTRUM -> {
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                colors = listOf(
+                                    accentColor.copy(alpha = 0.22f + bass * 0.34f),
+                                    RexColors.NeonViolet.copy(alpha = 0.12f + mid * 0.18f),
+                                    Color.Transparent
+                                ),
+                                center = center,
+                                radius = size.minDimension * (0.52f + bass * 0.08f)
+                            )
+                        )
+                        val barCount = 64
+                        val bands = visualizerFrame.bands
+                        val maxBarLen = 28.dp.toPx() * intensity
+                        val ringRadius = size.minDimension * 0.425f
+                        for (i in 0 until barCount) {
+                            val angle = (i.toFloat() / barCount) * (2f * PI.toFloat()) - (PI.toFloat() / 2f)
+                            val bandIdx = ((i * bands.size) / barCount).coerceIn(0, bands.lastIndex)
+                            val rawLevel = bands[bandIdx]
+                            val level = if (active) (rawLevel * 0.82f + bass * 0.24f + high * 0.08f).coerceIn(0.06f, 1.30f) else 0.06f
+                            val barLen = 5.dp.toPx() + maxBarLen * level
+                            val cosA = cos(angle)
+                            val sinA = sin(angle)
+                            val start = Offset(center.x + cosA * ringRadius, center.y + sinA * ringRadius)
+                            val end = Offset(center.x + cosA * (ringRadius + barLen), center.y + sinA * (ringRadius + barLen))
+                            // Outer soft glow bloom pass
+                            drawLine(
+                                color = accentColor.copy(alpha = (0.16f + level * 0.24f).coerceIn(0.10f, 0.42f)),
+                                start = start,
+                                end = end,
+                                strokeWidth = 6.5.dp.toPx(),
+                                cap = StrokeCap.Round
+                            )
+                            // Sharp vibrant spectrum bar
+                            drawLine(
+                                brush = Brush.linearGradient(
+                                    colors = listOf(accentColor, RexColors.IceCyan, Color.White.copy(alpha = 0.90f)),
+                                    start = start,
+                                    end = end
+                                ),
+                                start = start,
+                                end = end,
+                                strokeWidth = 3.2.dp.toPx(),
+                                cap = StrokeCap.Round,
+                                alpha = (0.45f + level * 0.55f).coerceIn(0.32f, 1f)
+                            )
+                        }
+                    }
+
+                    AlbumVisualizerStyle.WAVEFORM_HALO -> {
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                colors = listOf(
+                                    accentColor.copy(alpha = 0.20f + bass * 0.30f),
+                                    RexColors.IceCyan.copy(alpha = 0.10f + mid * 0.20f),
+                                    Color.Transparent
+                                ),
+                                center = center,
+                                radius = size.minDimension * 0.55f
+                            )
+                        )
+                        val ringScales = floatArrayOf(
+                            1.01f + bass * 0.14f,
+                            1.06f + overall * 0.17f,
+                            1.12f + mid * 0.18f,
+                            1.18f + high * 0.16f
+                        )
+                        val ringColors = listOf(accentColor, RexColors.IceCyan, RexColors.NeonViolet, RexColors.EmeraldGlow)
+                        for (rIdx in ringScales.indices) {
+                            val energy = when (rIdx) {
+                                0 -> bass
+                                1 -> overall
+                                2 -> mid
+                                else -> high
+                            }
+                            val rAlpha = if (active) (0.72f - rIdx * 0.12f) * (0.42f + energy * 0.58f) else 0.14f
+                            val side = size.width * 0.80f * ringScales[rIdx]
+                            drawRoundRect(
+                                color = ringColors[rIdx].copy(alpha = rAlpha.coerceIn(0f, 0.85f)),
+                                topLeft = Offset(center.x - side * 0.5f, center.y - side * 0.5f),
+                                size = Size(side, side),
+                                cornerRadius = CornerRadius(34.dp.toPx(), 34.dp.toPx()),
+                                style = Stroke(width = (3.0f - rIdx * 0.45f + energy * 1.4f).dp.toPx())
+                            )
+                        }
+                    }
+
+                    AlbumVisualizerStyle.OFF -> Unit
+                }
+            }
+        }
+
+        Box(
+            modifier = Modifier
+                .size(artCardSize)
+                .graphicsLayer {
+                    scaleX = breatheScale
+                    scaleY = breatheScale
+                }
+                .shadow(
+                    elevation = glowElevation,
+                    shape = RoundedCornerShape(28.dp),
+                    ambientColor = accentColor,
+                    spotColor = RexColors.IceCyan
+                )
+                .adaptiveLiquidGlass(
+                    shape = RoundedCornerShape(28.dp),
+                    tint = Color.Black.copy(alpha = 0.22f)
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            RexArtwork(
+                artworkUri = artworkUri,
+                title = title,
+                size = artCardSize - 6.dp,
+                cornerRadius = 26.dp
+            )
+        }
+    }
+}

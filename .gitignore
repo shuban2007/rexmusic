@@ -1,0 +1,60 @@
+# Built application & binary artifacts
+*.apk
+*.aab
+*.ap_
+*.dex
+*.class
+bin/
+gen/
+out/
+release/
+
+# Gradle & Kotlin caches (root and nested under app/)
+.gradle/
+**/.gradle/
+.kotlin/
+**/.kotlin/
+build/
+**/build/
+
+# Local environment, SDK paths, keystores & secrets (NEVER commit)
+local.properties
+**/local.properties
+keystore.properties
+**/keystore.properties
+*.keystore
+*.jks
+.env
+**/.env
+*.env.local
+*.env.*.local
+.impeccable/
+**/.impeccable/
+.antideploy-token*
+*.pem
+*.p12
+secrets.*
+
+# Android Studio / IntelliJ
+*.iml
+**/*.iml
+.idea/
+**/.idea/
+.navigation/
+captures/
+.externalNativeBuild/
+.cxx/
+**/.cxx/
+
+# Python backend artifacts & databases
+**/.venv/
+**/__pycache__/
+**/*.pyc
+*.db
+**/*.db
+app/downloader-backend/downloads/*
+!app/downloader-backend/downloads/.gitkeep
+
+# OS files
+.DS_Store
+Thumbs.db

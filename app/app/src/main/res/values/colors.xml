@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="rex_black">#FF000000</color>
+    <color name="rex_obsidian">#FF05070D</color>
+    <color name="rex_accent">#FF2D9CFF</color>
+</resources>

@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.RexMusic" parent="Theme.Material3.Dark.NoActionBar">
+        <item name="android:windowBackground">@color/rex_black</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:enforceNavigationBarContrast" tools:targetApi="q" xmlns:tools="http://schemas.android.com/tools">false</item>
+    </style>
+
+    <style name="Theme.RexMusic.Splash" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">@color/rex_black</item>
+        <item name="windowSplashScreenAnimatedIcon">@mipmap/ic_launcher</item>
+        <item name="postSplashScreenTheme">@style/Theme.RexMusic</item>
+    </style>
+</resources>

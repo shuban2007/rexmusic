@@ -1,0 +1,662 @@
+package com.rexmusic.app.ui.screens
+
+import android.content.res.Configuration
+import android.os.Build
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.interaction.DragInteraction
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material.icons.rounded.SkipPrevious
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.BlurredEdgeTreatment
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import coil3.compose.AsyncImage
+import coil3.request.ImageRequest
+import com.rexmusic.app.domain.model.LyricLine
+import com.rexmusic.app.domain.model.LyricsSource
+import com.rexmusic.app.ui.components.RexArtwork
+import com.rexmusic.app.ui.components.RexGlassCard
+import com.rexmusic.app.ui.theme.LocalRexGlassEnv
+import com.rexmusic.app.ui.theme.RexColors
+import com.rexmusic.app.ui.viewmodel.PlaybackViewModel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.StateFlow
+import kotlin.math.abs
+import kotlin.math.roundToInt
+
+@Composable
+fun LyricsScreen(
+    playbackViewModel: PlaybackViewModel,
+    largeFont: Boolean,
+    onBack: () -> Unit
+) {
+    val env = LocalRexGlassEnv.current
+    val uiState by playbackViewModel.uiState.collectAsStateWithLifecycle()
+    val lyricsDoc by playbackViewModel.lyricsDocument.collectAsStateWithLifecycle()
+    val isFetching by playbackViewModel.isFetchingLyrics.collectAsStateWithLifecycle()
+
+    val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+    var showEditLrcDialog by remember { mutableStateOf(false) }
+    var customLrcInput by remember { mutableStateOf("") }
+
+    val track = uiState.currentTrack
+    val context = LocalContext.current
+
+    val sourceBadge = when {
+        lyricsDoc == null -> ""
+        lyricsDoc!!.synced && !lyricsDoc!!.isWordTimingEstimated -> "Enhanced LRC • Word-Synced"
+        lyricsDoc!!.synced && lyricsDoc!!.source == LyricsSource.SIDECAR_LRC -> "Local .LRC • Estimated Word Timing"
+        lyricsDoc!!.synced -> "${lyricsDoc!!.source.name} • Estimated Word Timing"
+        !lyricsDoc!!.plainLyrics.isNullOrBlank() -> "Unsynced Lyrics (${lyricsDoc!!.source.name})"
+        else -> "No Lyrics Found"
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0xFF040710))
+    ) {
+        // Apple Music Sing full-screen blurred artwork backdrop
+        val artworkUri = track?.artworkUri
+        if (!artworkUri.isNullOrBlank()) {
+            AsyncImage(
+                model = ImageRequest.Builder(context)
+                    .data(artworkUri)
+                    .size(360)
+                    .build(),
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .blur(36.dp)
+                    .alpha(0.58f)
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(
+                                Color.Black.copy(alpha = 0.65f),
+                                Color.Black.copy(alpha = 0.38f),
+                                Color.Black.copy(alpha = 0.72f)
+                            )
+                        )
+                    )
+            )
+        }
+
+        if (isLandscape && track != null) {
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(20.dp)
+        ) {
+            BoxWithConstraints(
+                modifier = Modifier
+                    .weight(0.38f)
+                    .fillMaxHeight()
+            ) {
+                val artSize = minOf(maxWidth * 0.72f, maxHeight - 132.dp).coerceIn(92.dp, 184.dp)
+                Column(
+                    modifier = Modifier.fillMaxSize(),
+                    verticalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(onClick = onBack) {
+                            Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back", tint = Color.White)
+                        }
+                        Text("Karaoke Lyrics", style = MaterialTheme.typography.titleMedium, color = Color.White, maxLines = 1)
+                    }
+                    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
+                        RexArtwork(track.artworkUri, track.title, size = artSize, cornerRadius = 20.dp)
+                        Spacer(Modifier.height(8.dp))
+                        Text(track.title, style = MaterialTheme.typography.titleMedium, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(track.artist, style = MaterialTheme.typography.bodyMedium, color = RexColors.TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        if (sourceBadge.isNotEmpty()) {
+                            Spacer(Modifier.height(2.dp))
+                            Text(sourceBadge, style = MaterialTheme.typography.labelSmall, color = RexColors.IceCyan, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        IconButton(onClick = { playbackViewModel.skipPrevious() }) {
+                            Icon(
+                                Icons.Rounded.SkipPrevious,
+                                "Previous Track",
+                                tint = Color.White,
+                                modifier = Modifier.size(28.dp)
+                            )
+                        }
+                        IconButton(onClick = { playbackViewModel.togglePlayPause() }) {
+                            Icon(
+                                if (uiState.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                "Play/Pause",
+                                tint = Color.White,
+                                modifier = Modifier.size(34.dp)
+                            )
+                        }
+                        IconButton(onClick = { playbackViewModel.skipNext() }) {
+                            Icon(
+                                Icons.Rounded.SkipNext,
+                                "Next Track",
+                                tint = Color.White,
+                                modifier = Modifier.size(28.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            Box(modifier = Modifier.weight(0.62f).fillMaxHeight()) {
+                KaraokeLyricsBody(
+                    lines = lyricsDoc?.lines.orEmpty(),
+                    plainLyrics = lyricsDoc?.plainLyrics,
+                    isLoading = isFetching,
+                    positionFlow = playbackViewModel.positionMs,
+                    largeFont = largeFont,
+                    reducedMotion = env.reducedMotion,
+                    onSeekToMs = playbackViewModel::seekTo,
+                    onRetryFetch = playbackViewModel::refreshLyrics,
+                    onOpenPasteLrc = {
+                        customLrcInput = ""
+                        showEditLrcDialog = true
+                    }
+                )
+            }
+        }
+    } else {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 16.dp, vertical = 10.dp)
+        ) {
+            // Compact 56dp Artwork Header
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(onClick = onBack) {
+                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back", tint = Color.White)
+                }
+                RexArtwork(
+                    artworkUri = track?.artworkUri,
+                    title = track?.title ?: "RexMusic",
+                    size = 56.dp,
+                    cornerRadius = 14.dp
+                )
+                Spacer(Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = track?.title ?: "No Track Playing",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = track?.artist ?: "Select a song from library",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = RexColors.TextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (sourceBadge.isNotEmpty()) {
+                        Text(
+                            text = sourceBadge,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = RexColors.IceCyan,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(10.dp))
+
+            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                KaraokeLyricsBody(
+                    lines = lyricsDoc?.lines.orEmpty(),
+                    plainLyrics = lyricsDoc?.plainLyrics,
+                    isLoading = isFetching,
+                    positionFlow = playbackViewModel.positionMs,
+                    largeFont = largeFont,
+                    reducedMotion = env.reducedMotion,
+                    onSeekToMs = playbackViewModel::seekTo,
+                    onRetryFetch = playbackViewModel::refreshLyrics,
+                onOpenPasteLrc = {
+                    customLrcInput = ""
+                    showEditLrcDialog = true
+                }
+            )
+        }
+    }
+    }
+    }
+
+    if (showEditLrcDialog) {
+        AlertDialog(
+            onDismissRequest = { showEditLrcDialog = false },
+            title = { Text("Paste LRC / Enhanced LRC Lyrics") },
+            text = {
+                OutlinedTextField(
+                    value = customLrcInput,
+                    onValueChange = { customLrcInput = it },
+                    placeholder = { Text("[00:12.40] <00:12.40>Word <00:12.90>by <00:13.30>word") },
+                    minLines = 6,
+                    maxLines = 10
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    if (customLrcInput.isNotBlank()) {
+                        playbackViewModel.saveCustomLrc(customLrcInput)
+                    }
+                    showEditLrcDialog = false
+                }) { Text("Save & Sync") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showEditLrcDialog = false }) { Text("Cancel") }
+            }
+        )
+    }
+}
+
+@Composable
+private fun KaraokeLyricsBody(
+    lines: List<LyricLine>,
+    plainLyrics: String?,
+    isLoading: Boolean,
+    positionFlow: StateFlow<Long>,
+    largeFont: Boolean,
+    reducedMotion: Boolean,
+    onSeekToMs: (Long) -> Unit,
+    onRetryFetch: () -> Unit,
+    onOpenPasteLrc: () -> Unit
+) {
+    val listState = rememberLazyListState()
+    var isFingerDown by remember { mutableStateOf(false) }
+    var isUserDragging by remember { mutableStateOf(false) }
+    var isUserBrowsing by remember { mutableStateOf(false) }
+
+    // Read State<Long> inside derivedStateOf so KaraokeLyricsBody itself ONLY recomposes when active line changes
+    val posState = positionFlow.collectAsStateWithLifecycle()
+    val activeLineIndex by remember(lines) {
+        derivedStateOf {
+            if (lines.isEmpty()) -1
+            else {
+                val p = posState.value
+                val idx = lines.indexOfLast { p >= it.startMs }
+                idx.coerceAtLeast(0)
+            }
+        }
+    }
+
+    // Track genuine finger drag interaction rather than programmatic animateScrollToItem
+    LaunchedEffect(listState.interactionSource) {
+        listState.interactionSource.interactions.collect { interaction ->
+            when (interaction) {
+                is DragInteraction.Start -> isUserDragging = true
+                is DragInteraction.Stop, is DragInteraction.Cancel -> isUserDragging = false
+            }
+        }
+    }
+
+    // Auto-clear surrounding blur on touch/scroll and auto-resume sync smoothly when finger lifts & fling stops
+    LaunchedEffect(isFingerDown, isUserDragging, listState.isScrollInProgress) {
+        if (isFingerDown || isUserDragging) {
+            isUserBrowsing = true
+        } else if (isUserBrowsing && !listState.isScrollInProgress) {
+            delay(550L)
+            if (!isFingerDown && !isUserDragging && !listState.isScrollInProgress) {
+                isUserBrowsing = false
+            }
+        }
+    }
+
+    when {
+        isLoading && lines.isEmpty() && plainLyrics.isNullOrBlank() -> {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    CircularProgressIndicator()
+                    Spacer(Modifier.height(10.dp))
+                    Text("Searching LRCLIB & offline cache...", color = RexColors.TextSecondary)
+                }
+            }
+        }
+
+        lines.isNotEmpty() -> {
+            BoxWithConstraints(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .pointerInput(Unit) {
+                        awaitEachGesture {
+                            awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                            isFingerDown = true
+                            do {
+                                val event = awaitPointerEvent(PointerEventPass.Initial)
+                            } while (event.changes.any { it.pressed })
+                            isFingerDown = false
+                        }
+                    }
+            ) {
+                val viewportHeightPx = constraints.maxHeight.coerceAtLeast(1)
+
+                LaunchedEffect(activeLineIndex, isUserBrowsing, viewportHeightPx) {
+                    if (!isUserBrowsing && activeLineIndex in lines.indices) {
+                        if (activeLineIndex < 3) {
+                            // Keep opening 3 lines anchored near top unless clipped below fold
+                            val itemInfo = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == activeLineIndex }
+                            val clippedBottom = itemInfo == null ||
+                                (itemInfo.offset + itemInfo.size) > (viewportHeightPx * 0.72f)
+                            val scrollIdx = if (clippedBottom && activeLineIndex > 0) activeLineIndex else 0
+                            val scrollOffset = if (scrollIdx == 0) 0 else -(viewportHeightPx * 0.24f).roundToInt()
+                            if (reducedMotion) {
+                                listState.scrollToItem(scrollIdx, scrollOffset)
+                            } else {
+                                listState.animateScrollToItem(scrollIdx, scrollOffset)
+                            }
+                        } else {
+                            // Scroll up smoothly once past line 3, keeping active line in comfortable upper-third window
+                            val comfortOffset = -(viewportHeightPx * 0.26f).roundToInt()
+                            if (reducedMotion) {
+                                listState.scrollToItem(activeLineIndex, comfortOffset)
+                            } else {
+                                listState.animateScrollToItem(activeLineIndex, comfortOffset)
+                            }
+                        }
+                    }
+                }
+
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(top = 24.dp, bottom = 260.dp, start = 8.dp, end = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(22.dp)
+                ) {
+                    itemsIndexed(lines, key = { idx, line -> "${idx}_${line.startMs}" }) { idx, line ->
+                        val isActiveLine = idx == activeLineIndex
+                        val distance = if (activeLineIndex >= 0) abs(idx - activeLineIndex) else 0
+                        KaraokeLineItem(
+                            line = line,
+                            isActiveLine = isActiveLine,
+                            distanceFromActive = distance,
+                            focusBlurEnabled = !isUserBrowsing && !reducedMotion,
+                            clearForBrowsing = isUserBrowsing,
+                            positionFlow = positionFlow,
+                            largeFont = largeFont,
+                            reducedMotion = reducedMotion,
+                            onSeekToMs = onSeekToMs
+                        )
+                    }
+                }
+            }
+        }
+
+        !plainLyrics.isNullOrBlank() -> {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(vertical = 16.dp, horizontal = 8.dp)
+            ) {
+                Text(
+                    text = plainLyrics,
+                    fontSize = if (largeFont) 24.sp else 20.sp,
+                    lineHeight = if (largeFont) 34.sp else 30.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color.White.copy(alpha = 0.88f)
+                )
+                Spacer(Modifier.height(140.dp))
+            }
+        }
+
+        else -> {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                RexGlassCard(modifier = Modifier.padding(16.dp)) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text("Lyrics Not Available Offline", style = MaterialTheme.typography.titleLarge, color = Color.White)
+                        Text(
+                            "RexMusic checks local cache, sidecar .lrc files, embedded tags, and LRCLIB.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = RexColors.TextSecondary
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Button(onClick = onRetryFetch) { Text("Search LRCLIB") }
+                            OutlinedButton(onClick = onOpenPasteLrc) { Text("Paste LRC") }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun KaraokeLineItem(
+    line: LyricLine,
+    isActiveLine: Boolean,
+    distanceFromActive: Int,
+    focusBlurEnabled: Boolean,
+    clearForBrowsing: Boolean,
+    positionFlow: StateFlow<Long>,
+    largeFont: Boolean,
+    reducedMotion: Boolean,
+    onSeekToMs: (Long) -> Unit
+) {
+    val fontSize = if (largeFont) 30.sp else 24.sp
+    val lineHeight = if (largeFont) 40.sp else 34.sp
+    val density = LocalDensity.current
+
+    val targetAlpha = when {
+        isActiveLine -> 1.0f
+        clearForBrowsing -> 0.88f
+        distanceFromActive == 1 -> 0.56f
+        distanceFromActive == 2 -> 0.40f
+        else -> 0.30f
+    }
+
+    val lineAlpha by animateFloatAsState(
+        targetValue = targetAlpha,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        label = "lineAlpha"
+    )
+
+    val lineFloatPx by animateFloatAsState(
+        targetValue = if (isActiveLine && !reducedMotion) with(density) { (-3).dp.toPx() } else 0f,
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessLow),
+        label = "lineFloatPx"
+    )
+
+    val lineScale by animateFloatAsState(
+        targetValue = if (isActiveLine && !reducedMotion) 1.02f else 0.96f,
+        animationSpec = spring(dampingRatio = 0.76f, stiffness = Spring.StiffnessMediumLow),
+        label = "lineScale"
+    )
+
+    // Collect playback position strictly inside the single currently active line
+    val currentPosMs = if (isActiveLine) {
+        positionFlow.collectAsStateWithLifecycle().value
+    } else {
+        0L
+    }
+
+    // Discrete cached blur buckets restore surrounding focus blur cleanly without per-frame shader recompilation
+    val discreteBlurDp = when {
+        isActiveLine || !focusBlurEnabled || Build.VERSION.SDK_INT < Build.VERSION_CODES.S -> 0.dp
+        distanceFromActive == 1 -> 1.6.dp
+        distanceFromActive == 2 -> 2.8.dp
+        else -> 4.0.dp
+    }
+    val blurModifier = if (discreteBlurDp > 0.dp) {
+        Modifier.blur(discreteBlurDp, BlurredEdgeTreatment.Unbounded)
+    } else {
+        Modifier
+    }
+
+    FlowRow(
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(blurModifier)
+            .graphicsLayer {
+                translationY = lineFloatPx
+                scaleX = lineScale
+                scaleY = lineScale
+                alpha = lineAlpha
+            }
+            .clip(RoundedCornerShape(14.dp))
+            .clickable { onSeekToMs(line.startMs) }
+            .padding(vertical = 4.dp, horizontal = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        for (word in line.words) {
+            if (!isActiveLine) {
+                Text(
+                    text = word.text,
+                    fontSize = fontSize,
+                    lineHeight = lineHeight,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White
+                )
+            } else {
+                val span = (word.endMs - word.startMs).coerceAtLeast(1L).toFloat()
+                val rawProgress = ((currentPosMs - word.startMs).toFloat() / span).coerceIn(0f, 1f)
+                val isCurrentlyLit = currentPosMs in word.startMs..word.endMs
+                val isAlreadySung = currentPosMs > word.endMs
+
+                val wordFloatPx by animateFloatAsState(
+                    targetValue = if (isCurrentlyLit && !reducedMotion) with(density) { (-3).dp.toPx() } else 0f,
+                    animationSpec = spring(dampingRatio = 0.68f, stiffness = Spring.StiffnessMediumLow),
+                    label = "wordFloatPx"
+                )
+                val wordScale by animateFloatAsState(
+                    targetValue = if (isCurrentlyLit && !reducedMotion) 1.06f else 1.0f,
+                    animationSpec = spring(dampingRatio = 0.65f, stiffness = Spring.StiffnessMedium),
+                    label = "wordScale"
+                )
+
+                val sweepStop = rawProgress.coerceIn(0.01f, 0.99f)
+                val wordBrush = when {
+                    isAlreadySung -> Brush.horizontalGradient(listOf(Color.White, Color.White))
+                    rawProgress <= 0.01f -> Brush.horizontalGradient(
+                        listOf(Color.White.copy(alpha = 0.42f), Color.White.copy(alpha = 0.42f))
+                    )
+                    else -> Brush.horizontalGradient(
+                        0.0f to Color.White,
+                        sweepStop to Color.White,
+                        (sweepStop + 0.08f).coerceAtMost(1f) to Color.White.copy(alpha = 0.42f),
+                        1.0f to Color.White.copy(alpha = 0.42f)
+                    )
+                }
+
+                val glowShadow = if (isCurrentlyLit || isAlreadySung) {
+                    Shadow(
+                        color = Color.White.copy(alpha = if (isCurrentlyLit) 0.82f else 0.38f),
+                        offset = Offset.Zero,
+                        blurRadius = if (isCurrentlyLit) 22f else 10f
+                    )
+                } else Shadow.None
+
+                Text(
+                    text = word.text,
+                    modifier = Modifier
+                        .graphicsLayer {
+                            translationY = wordFloatPx
+                            scaleX = wordScale
+                            scaleY = wordScale
+                        }
+                        .clickable { onSeekToMs(word.startMs) },
+                    style = TextStyle(
+                        fontSize = fontSize,
+                        lineHeight = lineHeight,
+                        fontWeight = FontWeight.ExtraBold,
+                        brush = wordBrush,
+                        shadow = glowShadow
+                    )
+                )
+            }
+        }
+    }
+}

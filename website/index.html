@@ -1,0 +1,446 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>RexMusic — Audiophile Android Music Player with Liquid Glass &amp; Float32 DSP</title>
+  <meta name="description" content="RexMusic is a native Android audiophile music player featuring adaptive Liquid Glass &amp; Vinyl Turntable themes, 12-stage 32-bit Float DSP, Dual-Deck Auto DJ, Auto-Skip Silence, Karaoke Lyrics, and on-device track &amp; Spotify playlist downloads." />
+  <meta name="theme-color" content="#06080F" />
+  <link rel="icon" type="image/jpeg" href="assets/logo.jpeg" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="ambient-bg" aria-hidden="true"></div>
+
+  <!-- Sticky Navigation Bar -->
+  <header class="site-header">
+    <div class="container nav-inner glass-pill">
+      <a href="#top" class="brand">
+        <img src="assets/logo.jpeg" alt="RexMusic logo" class="brand-logo" />
+        <span class="brand-text">
+          <span class="brand-name">RexMusic</span>
+          <span class="brand-tag">for Android</span>
+        </span>
+      </a>
+
+      <nav class="nav-links" aria-label="Primary navigation">
+        <a href="#features">Features</a>
+        <a href="#screenshots">Screenshots</a>
+        <a href="download.html">Download</a>
+      </nav>
+
+      <div class="nav-actions">
+        <a href="download.html" class="btn btn-primary btn-sm" data-download-trigger>
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+            <polyline points="7 10 12 15 17 10" />
+            <line x1="12" y1="15" x2="12" y2="3" />
+          </svg>
+          <span data-nav-download-label>Download APK</span>
+        </a>
+      </div>
+    </div>
+  </header>
+
+  <main id="top">
+    <!-- Hero Section -->
+    <section class="hero">
+      <div class="container hero-grid">
+        <div class="hero-copy">
+          <div class="status-pill glass-chip">
+            <span class="pulse-dot"></span>
+            <span data-version-badge>v1.0.20 • Android 8.0–15</span>
+          </div>
+
+          <h1>Your music, rebuilt in <span class="gradient-text">Liquid Glass</span> &amp; Studio DSP.</h1>
+
+          <p class="hero-subtitle">
+            RexMusic combines an offline-first Android music library, live optical refraction or tactile Vinyl Turntable themes,
+            a 12-stage 32-bit Float audio engine, glowing Karaoke lyrics, Dual-Deck Auto DJ, and standalone Spotify link &amp; track downloads.
+          </p>
+
+          <div class="hero-cta-row">
+            <a href="download.html" class="btn btn-primary btn-lg" data-download-trigger>
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                <polyline points="7 10 12 15 17 10" />
+                <line x1="12" y1="15" x2="12" y2="3" />
+              </svg>
+              <span data-hero-download-label>Go to Download Page</span>
+            </a>
+
+            <a href="#install-guide" class="btn btn-glass btn-lg">
+              Installation Guide
+            </a>
+          </div>
+
+          <div class="hero-meta-grid">
+            <div class="meta-item glass-surface">
+              <strong>No Root Needed</strong>
+              <span>App-local Float32 DSP &amp; EQ</span>
+            </div>
+            <div class="meta-item glass-surface">
+              <strong>FLAC &amp; Hi-Res</strong>
+              <span>SAF folders + MediaStore</span>
+            </div>
+            <div class="meta-item glass-surface">
+              <strong>Zero Forced Scan</strong>
+              <span>Pick only your folders</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Dual Hero Device Visual -->
+        <div class="hero-visual">
+          <div class="phone-stage">
+            <button type="button" class="device-frame device-back" data-lightbox-src="assets/screenshots/player-vinyl-dark.png" data-lightbox-title="Vinyl Turntable Studio — Dark Theme" aria-label="View Vinyl Turntable dark screenshot">
+              <img src="assets/screenshots/player-vinyl-dark.png" alt="RexMusic Vinyl Turntable dark theme player" loading="eager" />
+              <span class="device-caption">Vinyl Turntable Theme</span>
+            </button>
+
+            <button type="button" class="device-frame device-front" data-lightbox-src="assets/screenshots/player-liquid-glass.jpg" data-lightbox-title="Liquid Glass Now Playing &amp; Per-Device DSP" aria-label="View Liquid Glass player screenshot">
+              <img src="assets/screenshots/player-liquid-glass.jpg" alt="RexMusic Liquid Glass player screen" loading="eager" />
+              <span class="device-caption">Liquid Glass Player</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Features Section -->
+    <section id="features" class="section">
+      <div class="container">
+        <div class="section-head">
+          <h2>Engineered from the decoder buffer up.</h2>
+          <p>
+            Every screen runs on a single shared 48 kHz dual-deck PCM engine — designed for sound quality,
+            low CPU overhead, and full offline ownership.
+          </p>
+        </div>
+
+        <div class="features-grid">
+          <article class="feature-card glass-surface feature-highlight">
+            <div class="feature-title-row">
+              <span class="feature-icon-inline icon-emerald">
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+              </span>
+              <h3>On-Device Music Downloader &amp; Spotify Sync</h3>
+            </div>
+            <p>
+              Acquire music straight inside the Android app without running an external computer server.
+              Paste any Spotify track, album, or playlist link with zero API key needed, or connect Spotify directly.
+            </p>
+            <ul class="feature-bullets">
+              <li>Zero-server share link downloads directly into your library</li>
+              <li>High Quality lossless FLAC / 320 kbps MP3 or compact Low Quality MP3</li>
+              <li>Instant Select All, Deselect All &amp; library/queue duplicate protection</li>
+              <li>Optional Spotify PKCE login for Saved Tracks &amp; private playlists</li>
+            </ul>
+          </article>
+
+          <article class="feature-card glass-surface">
+            <div class="feature-title-row">
+              <span class="feature-icon-inline icon-blue">
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="3"/><path d="M12 2v3"/><path d="M12 19v3"/></svg>
+              </span>
+              <h3>Liquid Glass &amp; Vinyl Turntable Themes</h3>
+            </div>
+            <p>
+              Switch freely in Settings between live optical refraction Liquid Glass (with automatic blurred &amp; lightweight fallbacks)
+              and a Dieter Rams-inspired Vinyl Turntable Studio in Cream Light or Charcoal Dark — complete with an interactive clickable tonearm.
+            </p>
+          </article>
+
+          <article class="feature-card glass-surface">
+            <div class="feature-title-row">
+              <span class="feature-icon-inline icon-emerald">
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>
+              </span>
+              <h3>12-Stage Float32 DSP &amp; Per-Device EQ</h3>
+            </div>
+            <p>
+              Preamp, 10-band Graphic EQ, 5-band Parametric EQ, LUFS Loudness Normalization presets (Quiet / Normal / Loud),
+              BS2B Headphone Crossfeed, Compressor, Stereo Reverb, FFT Convolver (.wav/.irs), and Brickwall Limiter —
+              automatically applied per Bluetooth earbud, USB DAC, or wired headphone with 40 ms clickless gain ramping.
+            </p>
+          </article>
+
+          <article class="feature-card glass-surface">
+            <div class="feature-title-row">
+              <span class="feature-icon-inline icon-amber">
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 3 21 3 21 8"/><line x1="4" y1="20" x2="21" y2="3"/><polyline points="21 16 21 21 16 21"/><line x1="15" y1="15" x2="21" y2="21"/><line x1="4" y1="4" x2="9" y2="9"/></svg>
+              </span>
+              <h3>Dual-Deck Auto DJ &amp; Auto-Skip Silence</h3>
+            </div>
+            <p>
+              True two-deck PCM mixer with BPM, RMS energy &amp; Camelot key matching, equal-power crossfades, and sub-180 Hz DJ Bass Swap.
+              Prefer song-by-song playback? Turn off Automix right at the top of Audio Lab, or enable Auto-Skip Silence to skip silent intros,
+              mid-track dead air, and silent outros while keeping playback frame-accurate.
+            </p>
+          </article>
+
+          <article class="feature-card glass-surface">
+            <div class="feature-title-row">
+              <span class="feature-icon-inline icon-rose">
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
+              </span>
+              <h3>Word-by-Word Karaoke Lyrics</h3>
+            </div>
+            <p>
+              Loads sidecar <code>.lrc</code> files, embedded audio lyrics, offline cache, and synced LRCLIB lyrics automatically.
+              Renders glowing sweep highlights locked to real AudioTrack presentation timing so vocals never lag behind your speaker or Bluetooth buds.
+            </p>
+          </article>
+
+          <article class="feature-card glass-surface">
+            <div class="feature-title-row">
+              <span class="feature-icon-inline icon-blue">
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+              </span>
+              <h3>SAF Music Folders &amp; Smart Library</h3>
+            </div>
+            <p>
+              Pick exact folders via Android Storage Access Framework without exposing unrelated storage. Supports MP3, FLAC, WAV, M4A, AAC, OGG, and OPUS
+              with pin-to-top playlists/albums/artists, Deezer artist portraits, multi-genre queue mixing, and optional "Kill Music after app exit".
+            </p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- Screenshots Gallery -->
+    <section id="screenshots" class="section">
+      <div class="container">
+        <div class="section-head">
+          <h2>Inside RexMusic — Real App Captures</h2>
+          <p>Browse actual captures across Liquid Glass, Vinyl Turntable, Downloads, Auto DJ, and Audio Lab. Click any image to inspect full size.</p>
+        </div>
+
+        <div class="filter-bar" role="tablist" aria-label="Screenshot categories">
+          <button type="button" class="filter-chip is-active" data-filter="all">All Screens</button>
+          <button type="button" class="filter-chip" data-filter="player">Player &amp; Vinyl</button>
+          <button type="button" class="filter-chip" data-filter="downloads">Downloads &amp; Spotify</button>
+          <button type="button" class="filter-chip" data-filter="audio">Audio Lab &amp; DJ</button>
+          <button type="button" class="filter-chip" data-filter="library">Home &amp; Library</button>
+        </div>
+
+        <div class="screenshots-grid" id="screenshotsGrid">
+          <figure class="shot-card glass-surface" data-category="player">
+            <button type="button" class="shot-btn" data-lightbox-src="assets/screenshots/player-liquid-glass.jpg" data-lightbox-title="Full-Screen Liquid Glass Player with Beat Visualizer &amp; Active Per-Device EQ">
+              <img src="assets/screenshots/player-liquid-glass.jpg" alt="Liquid Glass full-screen player UI" loading="lazy" />
+            </button>
+            <figcaption>
+              <strong>Liquid Glass Player</strong>
+              <span>Beat-reactive art, Up Next mix indicator, hardware route &amp; volume slider</span>
+            </figcaption>
+          </figure>
+
+          <figure class="shot-card glass-surface" data-category="player">
+            <button type="button" class="shot-btn" data-lightbox-src="assets/screenshots/player-vinyl-dark.png" data-lightbox-title="Vinyl Turntable Studio (Charcoal Dark) with Interactive Clickable Tonearm">
+              <img src="assets/screenshots/player-vinyl-dark.png" alt="Vinyl Turntable dark theme" loading="lazy" />
+            </button>
+            <figcaption>
+              <strong>Vinyl Turntable Studio</strong>
+              <span>Spinning LP artwork &amp; clickable tonearm play/pause control</span>
+            </figcaption>
+          </figure>
+
+          <figure class="shot-card glass-surface shot-card-wide" data-category="player">
+            <button type="button" class="shot-btn shot-btn-landscape" data-lightbox-src="assets/screenshots/player-vinyl-landscape.png" data-lightbox-title="Responsive Landscape Turntable Split View">
+              <img src="assets/screenshots/player-vinyl-landscape.png" alt="Vinyl Turntable landscape layout" loading="lazy" />
+            </button>
+            <figcaption>
+              <strong>Adaptive Landscape Player</strong>
+              <span>Responsive two-column turntable layout for tablets &amp; wide orientation</span>
+            </figcaption>
+          </figure>
+
+          <figure class="shot-card glass-surface" data-category="library">
+            <button type="button" class="shot-btn" data-lightbox-src="assets/screenshots/home-light.jpg" data-lightbox-title="Home Feed (Cream Light Mode) with Quick Auto DJ, Smart Mix &amp; Device Pills">
+              <img src="assets/screenshots/home-light.jpg" alt="RexMusic light mode home screen" loading="lazy" />
+            </button>
+            <figcaption>
+              <strong>Home Feed (Light Mode)</strong>
+              <span>Recently Added, Recently Played, Smart Mix &amp; connected earbuds badge</span>
+            </figcaption>
+          </figure>
+
+          <figure class="shot-card glass-surface" data-category="library">
+            <button type="button" class="shot-btn" data-lightbox-src="assets/screenshots/library-glass.png" data-lightbox-title="Smart Library Grid with Pinned Collections, Deezer Portraits &amp; Optical Bottom Bar">
+              <img src="assets/screenshots/library-glass.png" alt="RexMusic smart library screen" loading="lazy" />
+            </button>
+            <figcaption>
+              <strong>Smart Library &amp; Refraction Bar</strong>
+              <span>Pinned playlists/albums/artists, Deezer artist portraits &amp; lens pill dock</span>
+            </figcaption>
+          </figure>
+
+          <figure class="shot-card glass-surface" data-category="downloads">
+            <button type="button" class="shot-btn" data-lightbox-src="assets/screenshots/downloads-hub.jpg" data-lightbox-title="Unified Downloads Hub — Paste Link, Top-10 Track Search &amp; Spotify Account">
+              <img src="assets/screenshots/downloads-hub.jpg" alt="RexMusic Downloads hub screen" loading="lazy" />
+            </button>
+            <figcaption>
+              <strong>On-Device Downloads Hub</strong>
+              <span>Paste Spotify links without keys, choose FLAC or MP3 &amp; track live progress</span>
+            </figcaption>
+          </figure>
+
+          <figure class="shot-card glass-surface" data-category="audio">
+            <button type="button" class="shot-btn" data-lightbox-src="assets/screenshots/autodj-mixer.jpg" data-lightbox-title="Dual-Deck Auto DJ &amp; Equal-Power Crossfade Live Monitor">
+              <img src="assets/screenshots/autodj-mixer.jpg" alt="Dual-Deck Auto DJ screen" loading="lazy" />
+            </button>
+            <figcaption>
+              <strong>Auto DJ &amp; Dual-Deck Mixer</strong>
+              <span>Deck A/B telemetry, BPM &amp; Camelot compatibility score + crossfade envelope</span>
+            </figcaption>
+          </figure>
+
+          <figure class="shot-card glass-surface" data-category="audio">
+            <button type="button" class="shot-btn" data-lightbox-src="assets/screenshots/audiolab-eq.jpg" data-lightbox-title="Audio Lab DSP — 10-Band Graphic EQ &amp; 5-Band Parametric EQ">
+              <img src="assets/screenshots/audiolab-eq.jpg" alt="RexMusic Audio Lab equalizer controls" loading="lazy" />
+            </button>
+            <figcaption>
+              <strong>Audio Lab &amp; Float32 EQ</strong>
+              <span>10-band ISO EQ, 5-band Parametric EQ, Normalization &amp; JamesDSP effects</span>
+            </figcaption>
+          </figure>
+        </div>
+      </div>
+    </section>
+
+    <!-- Download & Installation Guide -->
+    <section id="download" class="section">
+      <div class="container">
+        <div id="install-guide" class="download-card glass-surface">
+          <div class="download-top">
+            <div class="download-brand">
+              <img src="assets/logo.jpeg" alt="RexMusic badge" class="download-logo" />
+              <div>
+                <span class="release-chip" data-release-chip>Tentative Release • APK Upload Pending</span>
+                <h2>Download RexMusic for Android</h2>
+                <p class="download-specs">
+                  Package: <code>com.rexmusic.app</code> • Version: <code data-spec-version>1.0.20</code> • Android 8.0 – Android 15 (API 26–35)
+                </p>
+              </div>
+            </div>
+
+            <div class="download-cta-box">
+              <a href="download.html" class="btn btn-emerald btn-lg" id="primaryDownloadBtn" data-download-trigger>
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                  <polyline points="7 10 12 15 17 10" />
+                  <line x1="12" y1="15" x2="12" y2="3" />
+                </svg>
+                <span id="primaryDownloadText">Open Download Portal</span>
+              </a>
+              <p class="cta-note" id="primaryDownloadNote">
+                Visit <a href="download.html"><strong>download.html</strong></a> for release notes &amp; APK staging, or set <code>apkUrl</code> in <code>version.json</code> to activate one-tap downloads &amp; in-app updates.
+              </p>
+            </div>
+          </div>
+
+          <hr class="glass-divider" />
+
+          <div class="steps-header">
+            <h3>How to Download &amp; Install on Android</h3>
+            <p>Follow these four quick steps once the APK is live on this page:</p>
+          </div>
+
+          <ol class="install-steps">
+            <li class="step-card">
+              <span class="step-num">01</span>
+              <h4>Download the RexMusic APK</h4>
+              <p>
+                Tap <strong>Download APK</strong> above from Chrome or your mobile browser on Android 8.0 or newer.
+                Wait for the <code>.apk</code> file download to finish in your notification shade.
+              </p>
+            </li>
+            <li class="step-card">
+              <span class="step-num">02</span>
+              <h4>Allow "Install Unknown Apps"</h4>
+              <p>
+                Tap the downloaded APK in your browser or Files app. If Android asks for permission, tap <strong>Settings</strong>
+                and toggle on <strong>Allow from this source</strong>, then return and tap <strong>Install</strong>.
+              </p>
+            </li>
+            <li class="step-card">
+              <span class="step-num">03</span>
+              <h4>Choose Your Music Folders</h4>
+              <p>
+                Open RexMusic, go to <strong>Library → Folders icon</strong>, and pick one or more existing music folders via Android's folder picker.
+                RexMusic indexes subfolders cleanly without modifying or deleting your audio files.
+              </p>
+            </li>
+            <li class="step-card">
+              <span class="step-num">04</span>
+              <h4>Tune Your Sound &amp; Connect</h4>
+              <p>
+                Plug in headphones, earbuds, or a USB DAC to auto-create its dedicated EQ profile in <strong>Audio Lab</strong>,
+                toggle <strong>Automix</strong> or <strong>Auto-Skip Silence</strong>, or open <strong>Downloads</strong> to save tracks cleanly offline.
+              </p>
+            </li>
+          </ol>
+
+          <div class="requirements-strip">
+            <div><strong>Permissions Used:</strong> Internet (downloads/artwork/lyrics), Media Audio / SAF Folder Access, Notifications (playback &amp; downloads)</div>
+            <div><strong>Supported Formats:</strong> FLAC, MP3, WAV, M4A, AAC, OGG, OPUS</div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <div class="footer-brand">
+        <img src="assets/logo.jpeg" alt="RexMusic icon" class="footer-logo" />
+        <div>
+          <strong>RexMusic</strong>
+          <p>Native Android Audiophile Music Player • Package <code>com.rexmusic.app</code></p>
+        </div>
+      </div>
+      <p class="footer-disclaimer">
+        Independent Android audio player. RexMusic is not affiliated with, endorsed by, or sponsored by Spotify, Apple Music, or YouTube.
+        Please acquire and store only audio content you are authorized to download.
+      </p>
+    </div>
+  </footer>
+
+  <!-- Tentative Staging Info Modal (shown until apkUrl is configured) -->
+  <div class="modal-backdrop" id="stagingModal" hidden aria-hidden="true">
+    <div class="modal-dialog glass-surface" role="dialog" aria-modal="true" aria-labelledby="stagingModalTitle">
+      <div class="modal-header">
+        <h3 id="stagingModalTitle">APK Staging Slot Ready</h3>
+        <button type="button" class="icon-close" id="closeStagingModal" aria-label="Close modal">✕</button>
+      </div>
+      <div class="modal-body">
+        <p>
+          The RexMusic APK has not been uploaded to this static site yet. Once you connect this folder to your static host
+          (GitHub Pages, Cloudflare Pages, Netlify, or Vercel):
+        </p>
+        <ol class="modal-list">
+          <li>Upload your installable APK to <strong>GitHub Releases</strong>, <strong>Cloudflare R2</strong>, or a direct HTTPS URL.</li>
+          <li>Open <code>website/version.json</code> and update <code>versionCode</code>, <code>versionName</code>, and <code>apkUrl</code>.</li>
+          <li>Re-publish the <code>website/</code> folder — every <strong>Download APK</strong> button on the website goes live and installed apps automatically notify users.</li>
+        </ol>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-primary btn-sm" id="confirmStagingModal">Got It</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Fullscreen Screenshot Lightbox -->
+  <div class="lightbox-backdrop" id="lightboxModal" hidden aria-hidden="true">
+    <button type="button" class="lightbox-close" id="lightboxClose" aria-label="Close screenshot preview">✕</button>
+    <button type="button" class="lightbox-nav lightbox-prev" id="lightboxPrev" aria-label="Previous screenshot">‹</button>
+    <div class="lightbox-content">
+      <img id="lightboxImage" src="assets/screenshots/player-liquid-glass.jpg" alt="RexMusic screenshot preview" />
+      <p id="lightboxCaption"></p>
+    </div>
+    <button type="button" class="lightbox-nav lightbox-next" id="lightboxNext" aria-label="Next screenshot">›</button>
+  </div>
+
+  <script src="script.js"></script>
+</body>
+</html>

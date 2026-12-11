@@ -1,0 +1,488 @@
+package com.rexmusic.app.core.preferences
+
+import android.content.Context
+import android.os.Build
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.floatPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import com.rexmusic.app.domain.model.AlbumVisualizerStyle
+import com.rexmusic.app.domain.model.AutoDjSettings
+import com.rexmusic.app.domain.model.DownloadAudioQuality
+import com.rexmusic.app.domain.model.DownloaderServerConfig
+import com.rexmusic.app.domain.model.DspSettings
+import com.rexmusic.app.domain.model.LibraryScanMode
+import com.rexmusic.app.domain.model.LiquidGlassQuality
+import com.rexmusic.app.domain.model.RepeatMode
+import com.rexmusic.app.domain.model.RexAppThemeStyle
+import com.rexmusic.app.domain.model.RexThemeColorMode
+import com.rexmusic.app.domain.model.SpotifyUserSession
+import com.rexmusic.app.domain.model.TrackSortOrder
+import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+import kotlinx.serialization.json.Json
+import javax.inject.Inject
+import javax.inject.Singleton
+
+private val Context.rexDataStore: DataStore<Preferences> by preferencesDataStore(name = "rexmusic_prefs")
+
+fun defaultGlassQualityForDevice(): LiquidGlassQuality {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+        return LiquidGlassQuality.FROSTED
+    }
+    val isEmulator = Build.FINGERPRINT.contains("generic", ignoreCase = true) ||
+        Build.FINGERPRINT.contains("emulator", ignoreCase = true) ||
+        Build.HARDWARE.contains("ranchu", ignoreCase = true) ||
+        Build.HARDWARE.contains("goldfish", ignoreCase = true) ||
+        Build.MODEL.contains("Emulator", ignoreCase = true) ||
+        Build.MODEL.contains("sdk_gphone", ignoreCase = true)
+    return if (isEmulator) LiquidGlassQuality.FROSTED else LiquidGlassQuality.FULL_REFRACTION
+}
+
+data class UserPreferencesSnapshot(
+    val scanMode: LibraryScanMode = LibraryScanMode.SELECTED_FOLDERS_ONLY,
+    val lastSelectedFolderUri: String? = null,
+    val sortOrder: TrackSortOrder = TrackSortOrder.TITLE_ASC,
+    val appThemeStyle: RexAppThemeStyle = RexAppThemeStyle.LIQUID_GLASS,
+    val themeColorMode: RexThemeColorMode = RexThemeColorMode.SYSTEM,
+    val liquidGlassQuality: LiquidGlassQuality = defaultGlassQualityForDevice(),
+    val albumVisualizerStyle: AlbumVisualizerStyle = AlbumVisualizerStyle.PULSE_AURA,
+    val visualizerIntensity: Float = 0.85f,
+    val amoledPureBlack: Boolean = true,
+    val autoApplyDeviceProfile: Boolean = true,
+    val reducedMotion: Boolean = false,
+    val lyricsLargeFont: Boolean = false,
+    val lyricsAutoFetch: Boolean = true,
+    val shuffleEnabled: Boolean = false,
+    val repeatMode: RepeatMode = RepeatMode.OFF,
+    val lastTrackId: Long? = null,
+    val lastPositionMs: Long = 0L,
+    val persistedQueueIds: List<Long> = emptyList(),
+    val autoDjSettings: AutoDjSettings = AutoDjSettings(),
+    val spotifyClientId: String = "",
+    val spotifySession: SpotifyUserSession = SpotifyUserSession(),
+    val downloaderConfig: DownloaderServerConfig = DownloaderServerConfig(),
+    val fallbackDspSettings: DspSettings = DspSettings(),
+    val likedSongsPinned: Boolean = true,
+    val likedSongsPinnedAtMs: Long = 1L,
+    val downloadedPinned: Boolean = true,
+    val downloadedPinnedAtMs: Long = 2L,
+    val pinnedAlbums: Map<String, Long> = emptyMap(),
+    val pinnedArtists: Map<String, Long> = emptyMap(),
+    val killMusicOnExit: Boolean = false,
+    val autoCheckUpdates: Boolean = true
+)
+
+data class SpotifyTokens(
+    val accessToken: String = "",
+    val refreshToken: String = "",
+    val expiresAtMs: Long = 0L
+)
+
+@Singleton
+class UserPreferencesRepository @Inject constructor(
+    @ApplicationContext private val context: Context
+) {
+    private val json = Json {
+        ignoreUnknownKeys = true
+        encodeDefaults = true
+    }
+
+    private object Keys {
+        val SCAN_MODE = stringPreferencesKey("scan_mode")
+        val LAST_FOLDER_URI = stringPreferencesKey("last_folder_uri")
+        val SORT_ORDER = stringPreferencesKey("sort_order")
+        val APP_THEME_STYLE = stringPreferencesKey("app_theme_style")
+        val THEME_COLOR_MODE = stringPreferencesKey("theme_color_mode")
+        val LIQUID_GLASS_QUALITY = stringPreferencesKey("liquid_glass_quality")
+        val ALBUM_VISUALIZER_STYLE = stringPreferencesKey("album_visualizer_style")
+        val VISUALIZER_INTENSITY = floatPreferencesKey("visualizer_intensity")
+        val AMOLED_PURE_BLACK = booleanPreferencesKey("amoled_pure_black")
+        val AUTO_APPLY_DEVICE_PROFILE = booleanPreferencesKey("auto_apply_device_profile")
+        val REDUCED_MOTION = booleanPreferencesKey("reduced_motion")
+        val LYRICS_LARGE_FONT = booleanPreferencesKey("lyrics_large_font")
+        val LYRICS_AUTO_FETCH = booleanPreferencesKey("lyrics_auto_fetch")
+
+        val SHUFFLE = booleanPreferencesKey("shuffle_enabled")
+        val REPEAT = stringPreferencesKey("repeat_mode")
+        val LAST_TRACK_ID = longPreferencesKey("last_track_id")
+        val LAST_POSITION_MS = longPreferencesKey("last_position_ms")
+        val QUEUE_IDS = stringPreferencesKey("persisted_queue_ids")
+
+        val AUTOMIX_ENABLED = booleanPreferencesKey("automix_enabled")
+        val AUTO_DJ_ENABLED = booleanPreferencesKey("auto_dj_enabled")
+        val CROSSFADE_ENABLED = booleanPreferencesKey("crossfade_enabled")
+        val CROSSFADE_DURATION_SEC = floatPreferencesKey("crossfade_duration_sec")
+        val MAX_CROSSFADE_DURATION_SEC = floatPreferencesKey("max_crossfade_duration_sec")
+        val BEAT_MATCHING = booleanPreferencesKey("beat_matching_enabled")
+        val ENERGY_MATCHING = booleanPreferencesKey("energy_matching_enabled")
+        val HARMONIC_MATCHING = booleanPreferencesKey("harmonic_matching_enabled")
+        val BASS_SWAP = booleanPreferencesKey("bass_swap_enabled")
+        val AUTO_SKIP_SILENCE = booleanPreferencesKey("auto_skip_silence_enabled")
+
+        val SPOTIFY_CLIENT_ID = stringPreferencesKey("spotify_client_id")
+        val SPOTIFY_ACCESS_TOKEN = stringPreferencesKey("spotify_access_token")
+        val SPOTIFY_REFRESH_TOKEN = stringPreferencesKey("spotify_refresh_token")
+        val SPOTIFY_EXPIRES_AT = longPreferencesKey("spotify_expires_at")
+        val SPOTIFY_DISPLAY_NAME = stringPreferencesKey("spotify_display_name")
+        val SPOTIFY_USER_ID = stringPreferencesKey("spotify_user_id")
+        val SPOTIFY_LAST_SYNC = longPreferencesKey("spotify_last_sync")
+
+        val DOWNLOADER_URL = stringPreferencesKey("downloader_url")
+        val DOWNLOADER_TOKEN = stringPreferencesKey("downloader_token")
+        val DOWNLOADER_AUTO_IMPORT = booleanPreferencesKey("downloader_auto_import")
+        val DOWNLOADER_FORMAT = stringPreferencesKey("downloader_format")
+        val DOWNLOADER_QUALITY = stringPreferencesKey("downloader_quality")
+
+        val FALLBACK_DSP_JSON = stringPreferencesKey("fallback_dsp_json")
+        val LIKED_SONGS_PINNED = booleanPreferencesKey("liked_songs_pinned")
+        val LIKED_SONGS_PINNED_AT = longPreferencesKey("liked_songs_pinned_at_ms")
+        val DOWNLOADED_PINNED = booleanPreferencesKey("downloaded_pinned")
+        val DOWNLOADED_PINNED_AT = longPreferencesKey("downloaded_pinned_at_ms")
+        val PINNED_ALBUMS = stringSetPreferencesKey("pinned_albums_set")
+        val PINNED_ARTISTS = stringSetPreferencesKey("pinned_artists_set")
+        val KILL_MUSIC_ON_EXIT = booleanPreferencesKey("kill_music_on_exit")
+        val AUTO_CHECK_UPDATES = booleanPreferencesKey("auto_check_updates")
+    }
+
+    val preferences: Flow<UserPreferencesSnapshot> = context.rexDataStore.data.map { prefs ->
+        val queueIds = prefs[Keys.QUEUE_IDS]
+            ?.split(',')
+            ?.mapNotNull { it.toLongOrNull() }
+            ?: emptyList()
+
+        val fallbackDsp = prefs[Keys.FALLBACK_DSP_JSON]?.let { raw ->
+            runCatching { json.decodeFromString<DspSettings>(raw) }.getOrNull()
+        } ?: DspSettings()
+
+        UserPreferencesSnapshot(
+            scanMode = prefs[Keys.SCAN_MODE]?.let {
+                runCatching { LibraryScanMode.valueOf(it) }.getOrNull()
+            } ?: LibraryScanMode.SELECTED_FOLDERS_ONLY,
+            lastSelectedFolderUri = prefs[Keys.LAST_FOLDER_URI],
+            sortOrder = prefs[Keys.SORT_ORDER]?.let {
+                runCatching { TrackSortOrder.valueOf(it) }.getOrNull()
+            } ?: TrackSortOrder.TITLE_ASC,
+            appThemeStyle = prefs[Keys.APP_THEME_STYLE]?.let {
+                runCatching { RexAppThemeStyle.valueOf(it) }.getOrNull()
+            } ?: RexAppThemeStyle.LIQUID_GLASS,
+            themeColorMode = prefs[Keys.THEME_COLOR_MODE]?.let {
+                runCatching { RexThemeColorMode.valueOf(it) }.getOrNull()
+            } ?: RexThemeColorMode.SYSTEM,
+            liquidGlassQuality = prefs[Keys.LIQUID_GLASS_QUALITY]?.let {
+                runCatching { LiquidGlassQuality.valueOf(it) }.getOrNull()
+            } ?: defaultGlassQualityForDevice(),
+            albumVisualizerStyle = prefs[Keys.ALBUM_VISUALIZER_STYLE]?.let {
+                runCatching { AlbumVisualizerStyle.valueOf(it) }.getOrNull()
+            } ?: AlbumVisualizerStyle.PULSE_AURA,
+            visualizerIntensity = prefs[Keys.VISUALIZER_INTENSITY] ?: 0.85f,
+            amoledPureBlack = prefs[Keys.AMOLED_PURE_BLACK] ?: true,
+            autoApplyDeviceProfile = prefs[Keys.AUTO_APPLY_DEVICE_PROFILE] ?: true,
+            reducedMotion = prefs[Keys.REDUCED_MOTION] ?: false,
+            lyricsLargeFont = prefs[Keys.LYRICS_LARGE_FONT] ?: false,
+            lyricsAutoFetch = prefs[Keys.LYRICS_AUTO_FETCH] ?: true,
+            shuffleEnabled = prefs[Keys.SHUFFLE] ?: false,
+            repeatMode = prefs[Keys.REPEAT]?.let {
+                runCatching { RepeatMode.valueOf(it) }.getOrNull()
+            } ?: RepeatMode.OFF,
+            lastTrackId = prefs[Keys.LAST_TRACK_ID]?.takeIf { it > 0L },
+            lastPositionMs = prefs[Keys.LAST_POSITION_MS] ?: 0L,
+            persistedQueueIds = queueIds,
+            autoDjSettings = AutoDjSettings(
+                automixEnabled = prefs[Keys.AUTOMIX_ENABLED] ?: true,
+                autoDjEnabled = prefs[Keys.AUTO_DJ_ENABLED] ?: false,
+                crossfadeEnabled = prefs[Keys.CROSSFADE_ENABLED] ?: true,
+                crossfadeDurationSec = prefs[Keys.CROSSFADE_DURATION_SEC] ?: 5.0f,
+                maxCrossfadeDurationSec = prefs[Keys.MAX_CROSSFADE_DURATION_SEC] ?: 15.0f,
+                beatMatchingEnabled = prefs[Keys.BEAT_MATCHING] ?: true,
+                energyMatchingEnabled = prefs[Keys.ENERGY_MATCHING] ?: true,
+                harmonicMatchingEnabled = prefs[Keys.HARMONIC_MATCHING] ?: true,
+                bassSwapEnabled = prefs[Keys.BASS_SWAP] ?: true,
+                autoSkipSilenceEnabled = prefs[Keys.AUTO_SKIP_SILENCE] ?: false
+            ),
+            spotifyClientId = prefs[Keys.SPOTIFY_CLIENT_ID] ?: "",
+            spotifySession = SpotifyUserSession(
+                isConnected = !prefs[Keys.SPOTIFY_ACCESS_TOKEN].isNullOrBlank(),
+                displayName = prefs[Keys.SPOTIFY_DISPLAY_NAME] ?: "",
+                spotifyUserId = prefs[Keys.SPOTIFY_USER_ID] ?: "",
+                expiresAtMs = prefs[Keys.SPOTIFY_EXPIRES_AT] ?: 0L,
+                lastSyncedAtMs = prefs[Keys.SPOTIFY_LAST_SYNC] ?: 0L
+            ),
+            downloaderConfig = DownloaderServerConfig(
+                baseUrl = prefs[Keys.DOWNLOADER_URL] ?: "http://10.0.2.2:8765",
+                apiToken = prefs[Keys.DOWNLOADER_TOKEN] ?: "",
+                autoImportToLibrary = prefs[Keys.DOWNLOADER_AUTO_IMPORT] ?: true,
+                preferredFormat = prefs[Keys.DOWNLOADER_FORMAT]?.lowercase()
+                    ?.takeIf { it == "flac" || it == "mp3" } ?: "flac",
+                preferredQuality = prefs[Keys.DOWNLOADER_QUALITY]?.let {
+                    runCatching { DownloadAudioQuality.valueOf(it) }.getOrNull()
+                } ?: DownloadAudioQuality.HIGH
+            ),
+            fallbackDspSettings = fallbackDsp,
+            likedSongsPinned = prefs[Keys.LIKED_SONGS_PINNED] ?: true,
+            likedSongsPinnedAtMs = prefs[Keys.LIKED_SONGS_PINNED_AT] ?: 1L,
+            downloadedPinned = prefs[Keys.DOWNLOADED_PINNED] ?: true,
+            downloadedPinnedAtMs = prefs[Keys.DOWNLOADED_PINNED_AT] ?: 2L,
+            pinnedAlbums = decodePinnedMap(prefs[Keys.PINNED_ALBUMS]),
+            pinnedArtists = decodePinnedMap(prefs[Keys.PINNED_ARTISTS]),
+            killMusicOnExit = prefs[Keys.KILL_MUSIC_ON_EXIT] ?: false,
+            autoCheckUpdates = prefs[Keys.AUTO_CHECK_UPDATES] ?: true
+        )
+    }
+
+    val spotifyTokens: Flow<SpotifyTokens> = context.rexDataStore.data.map { prefs ->
+        SpotifyTokens(
+            accessToken = prefs[Keys.SPOTIFY_ACCESS_TOKEN] ?: "",
+            refreshToken = prefs[Keys.SPOTIFY_REFRESH_TOKEN] ?: "",
+            expiresAtMs = prefs[Keys.SPOTIFY_EXPIRES_AT] ?: 0L
+        )
+    }
+
+    suspend fun setScanMode(mode: LibraryScanMode) {
+        context.rexDataStore.edit { it[Keys.SCAN_MODE] = mode.name }
+    }
+
+    suspend fun setLastSelectedFolderUri(uri: String?) {
+        context.rexDataStore.edit {
+            if (uri == null) it.remove(Keys.LAST_FOLDER_URI) else it[Keys.LAST_FOLDER_URI] = uri
+        }
+    }
+
+    suspend fun setSortOrder(order: TrackSortOrder) {
+        context.rexDataStore.edit { it[Keys.SORT_ORDER] = order.name }
+    }
+
+    suspend fun setAppThemeStyle(style: RexAppThemeStyle) {
+        context.rexDataStore.edit { it[Keys.APP_THEME_STYLE] = style.name }
+    }
+
+    suspend fun setThemeColorMode(mode: RexThemeColorMode) {
+        context.rexDataStore.edit { it[Keys.THEME_COLOR_MODE] = mode.name }
+    }
+
+    suspend fun setLiquidGlassQuality(quality: LiquidGlassQuality) {
+        context.rexDataStore.edit { it[Keys.LIQUID_GLASS_QUALITY] = quality.name }
+    }
+
+    suspend fun setAlbumVisualizerStyle(style: AlbumVisualizerStyle) {
+        context.rexDataStore.edit { it[Keys.ALBUM_VISUALIZER_STYLE] = style.name }
+    }
+
+    suspend fun setVisualizerIntensity(intensity: Float) {
+        context.rexDataStore.edit { it[Keys.VISUALIZER_INTENSITY] = intensity.coerceIn(0.3f, 1.5f) }
+    }
+
+    suspend fun setAmoledPureBlack(enabled: Boolean) {
+        context.rexDataStore.edit { it[Keys.AMOLED_PURE_BLACK] = enabled }
+    }
+
+    suspend fun setAutoApplyDeviceProfile(enabled: Boolean) {
+        context.rexDataStore.edit { it[Keys.AUTO_APPLY_DEVICE_PROFILE] = enabled }
+    }
+
+    suspend fun setReducedMotion(enabled: Boolean) {
+        context.rexDataStore.edit { it[Keys.REDUCED_MOTION] = enabled }
+    }
+
+    suspend fun setLyricsLargeFont(enabled: Boolean) {
+        context.rexDataStore.edit { it[Keys.LYRICS_LARGE_FONT] = enabled }
+    }
+
+    suspend fun setLyricsAutoFetch(enabled: Boolean) {
+        context.rexDataStore.edit { it[Keys.LYRICS_AUTO_FETCH] = enabled }
+    }
+
+    suspend fun savePlaybackState(
+        queueTrackIds: List<Long>,
+        currentTrackId: Long?,
+        positionMs: Long,
+        shuffle: Boolean,
+        repeatMode: RepeatMode
+    ) {
+        context.rexDataStore.edit {
+            it[Keys.QUEUE_IDS] = queueTrackIds.joinToString(",")
+            if (currentTrackId != null) it[Keys.LAST_TRACK_ID] = currentTrackId else it.remove(Keys.LAST_TRACK_ID)
+            it[Keys.LAST_POSITION_MS] = positionMs.coerceAtLeast(0L)
+            it[Keys.SHUFFLE] = shuffle
+            it[Keys.REPEAT] = repeatMode.name
+        }
+    }
+
+    suspend fun saveAutoDjSettings(settings: AutoDjSettings) {
+        context.rexDataStore.edit {
+            it[Keys.AUTOMIX_ENABLED] = settings.automixEnabled
+            it[Keys.AUTO_DJ_ENABLED] = settings.autoDjEnabled
+            it[Keys.CROSSFADE_ENABLED] = settings.crossfadeEnabled
+            it[Keys.CROSSFADE_DURATION_SEC] = settings.crossfadeDurationSec
+            it[Keys.MAX_CROSSFADE_DURATION_SEC] = settings.maxCrossfadeDurationSec
+            it[Keys.BEAT_MATCHING] = settings.beatMatchingEnabled
+            it[Keys.ENERGY_MATCHING] = settings.energyMatchingEnabled
+            it[Keys.HARMONIC_MATCHING] = settings.harmonicMatchingEnabled
+            it[Keys.BASS_SWAP] = settings.bassSwapEnabled
+            it[Keys.AUTO_SKIP_SILENCE] = settings.autoSkipSilenceEnabled
+        }
+    }
+
+    suspend fun setSpotifyClientId(clientId: String) {
+        context.rexDataStore.edit { it[Keys.SPOTIFY_CLIENT_ID] = clientId.trim() }
+    }
+
+    suspend fun saveSpotifySession(
+        accessToken: String,
+        refreshToken: String,
+        expiresAtMs: Long,
+        displayName: String,
+        userId: String
+    ) {
+        context.rexDataStore.edit {
+            it[Keys.SPOTIFY_ACCESS_TOKEN] = accessToken
+            if (refreshToken.isNotBlank()) it[Keys.SPOTIFY_REFRESH_TOKEN] = refreshToken
+            it[Keys.SPOTIFY_EXPIRES_AT] = expiresAtMs
+            it[Keys.SPOTIFY_DISPLAY_NAME] = displayName
+            it[Keys.SPOTIFY_USER_ID] = userId
+        }
+    }
+
+    suspend fun updateSpotifySyncTimestamp(timestampMs: Long) {
+        context.rexDataStore.edit { it[Keys.SPOTIFY_LAST_SYNC] = timestampMs }
+    }
+
+    suspend fun clearSpotifySession() {
+        context.rexDataStore.edit {
+            it.remove(Keys.SPOTIFY_ACCESS_TOKEN)
+            it.remove(Keys.SPOTIFY_REFRESH_TOKEN)
+            it.remove(Keys.SPOTIFY_EXPIRES_AT)
+            it.remove(Keys.SPOTIFY_DISPLAY_NAME)
+            it.remove(Keys.SPOTIFY_USER_ID)
+        }
+    }
+
+    suspend fun saveDownloaderConfig(config: DownloaderServerConfig) {
+        context.rexDataStore.edit {
+            val normalizedQuality = config.preferredQuality
+            val normalizedFormat = if (normalizedQuality == DownloadAudioQuality.LOW) {
+                "mp3"
+            } else {
+                config.preferredFormat.lowercase().takeIf { f -> f == "flac" || f == "mp3" } ?: "flac"
+            }
+            it[Keys.DOWNLOADER_URL] = config.baseUrl.trim().trimEnd('/')
+            it[Keys.DOWNLOADER_TOKEN] = config.apiToken.trim()
+            it[Keys.DOWNLOADER_AUTO_IMPORT] = config.autoImportToLibrary
+            it[Keys.DOWNLOADER_FORMAT] = normalizedFormat
+            it[Keys.DOWNLOADER_QUALITY] = normalizedQuality.name
+        }
+    }
+
+    suspend fun updateDownloaderConfig(
+        transform: (DownloaderServerConfig) -> DownloaderServerConfig
+    ): DownloaderServerConfig {
+        var resulting = DownloaderServerConfig()
+        context.rexDataStore.edit { prefs ->
+            val current = DownloaderServerConfig(
+                baseUrl = prefs[Keys.DOWNLOADER_URL] ?: "http://10.0.2.2:8765",
+                apiToken = prefs[Keys.DOWNLOADER_TOKEN] ?: "",
+                autoImportToLibrary = prefs[Keys.DOWNLOADER_AUTO_IMPORT] ?: true,
+                preferredFormat = prefs[Keys.DOWNLOADER_FORMAT]?.lowercase()
+                    ?.takeIf { f -> f == "flac" || f == "mp3" } ?: "flac",
+                preferredQuality = prefs[Keys.DOWNLOADER_QUALITY]?.let { q ->
+                    runCatching { DownloadAudioQuality.valueOf(q) }.getOrNull()
+                } ?: DownloadAudioQuality.HIGH
+            )
+            val next = transform(current)
+            val normalizedQuality = next.preferredQuality
+            val normalizedFormat = if (normalizedQuality == DownloadAudioQuality.LOW) {
+                "mp3"
+            } else {
+                next.preferredFormat.lowercase().takeIf { f -> f == "flac" || f == "mp3" } ?: "flac"
+            }
+            resulting = next.copy(preferredFormat = normalizedFormat, preferredQuality = normalizedQuality)
+            prefs[Keys.DOWNLOADER_URL] = resulting.baseUrl.trim().trimEnd('/')
+            prefs[Keys.DOWNLOADER_TOKEN] = resulting.apiToken.trim()
+            prefs[Keys.DOWNLOADER_AUTO_IMPORT] = resulting.autoImportToLibrary
+            prefs[Keys.DOWNLOADER_FORMAT] = resulting.preferredFormat
+            prefs[Keys.DOWNLOADER_QUALITY] = resulting.preferredQuality.name
+        }
+        return resulting
+    }
+
+    suspend fun saveFallbackDspSettings(settings: DspSettings) {
+        context.rexDataStore.edit {
+            it[Keys.FALLBACK_DSP_JSON] = json.encodeToString(settings)
+        }
+    }
+
+    suspend fun setLikedSongsPinned(pinned: Boolean, pinnedAtMs: Long) {
+        context.rexDataStore.edit {
+            it[Keys.LIKED_SONGS_PINNED] = pinned
+            it[Keys.LIKED_SONGS_PINNED_AT] = if (pinned) pinnedAtMs else 0L
+        }
+    }
+
+    suspend fun setDownloadedPinned(pinned: Boolean, pinnedAtMs: Long) {
+        context.rexDataStore.edit {
+            it[Keys.DOWNLOADED_PINNED] = pinned
+            it[Keys.DOWNLOADED_PINNED_AT] = if (pinned) pinnedAtMs else 0L
+        }
+    }
+
+    suspend fun setKillMusicOnExit(enabled: Boolean) {
+        context.rexDataStore.edit {
+            it[Keys.KILL_MUSIC_ON_EXIT] = enabled
+        }
+    }
+
+    suspend fun setAutoCheckUpdates(enabled: Boolean) {
+        context.rexDataStore.edit {
+            it[Keys.AUTO_CHECK_UPDATES] = enabled
+        }
+    }
+
+    suspend fun setAlbumPinned(albumKey: String, pinned: Boolean, pinnedAtMs: Long) {
+        updatePinnedMap(Keys.PINNED_ALBUMS, albumKey, pinned, pinnedAtMs)
+    }
+
+    suspend fun setArtistPinned(artistKey: String, pinned: Boolean, pinnedAtMs: Long) {
+        updatePinnedMap(Keys.PINNED_ARTISTS, artistKey, pinned, pinnedAtMs)
+    }
+
+    private suspend fun updatePinnedMap(
+        key: Preferences.Key<Set<String>>,
+        itemKey: String,
+        pinned: Boolean,
+        pinnedAtMs: Long
+    ) {
+        val cleanKey = itemKey.trim()
+        if (cleanKey.isBlank()) return
+        context.rexDataStore.edit { prefs ->
+            val current = decodePinnedMap(prefs[key]).toMutableMap()
+            if (pinned) {
+                if (!current.containsKey(cleanKey)) {
+                    current[cleanKey] = pinnedAtMs
+                }
+            } else {
+                current.remove(cleanKey)
+            }
+            prefs[key] = current.entries.map { (k, ts) -> "$k|$ts" }.toSet()
+        }
+    }
+
+    private fun decodePinnedMap(rawSet: Set<String>?): Map<String, Long> {
+        if (rawSet.isNullOrEmpty()) return emptyMap()
+        val result = LinkedHashMap<String, Long>(rawSet.size)
+        for (entry in rawSet) {
+            val sepIdx = entry.lastIndexOf('|')
+            if (sepIdx > 0 && sepIdx < entry.lastIndex) {
+                val keyPart = entry.substring(0, sepIdx)
+                val tsPart = entry.substring(sepIdx + 1).toLongOrNull() ?: 0L
+                if (keyPart.isNotBlank()) result[keyPart] = tsPart
+            }
+        }
+        return result
+    }
+}

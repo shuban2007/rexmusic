@@ -1,0 +1,963 @@
+package com.rexmusic.app.data.spotify
+
+import com.rexmusic.app.core.preferences.UserPreferencesRepository
+import com.rexmusic.app.data.dao.PlaylistDao
+import com.rexmusic.app.data.dao.SpotifyImportDao
+import com.rexmusic.app.data.entity.toDomain
+import com.rexmusic.app.data.entity.toEntity
+import com.rexmusic.app.data.repository.LibraryRepository
+import com.rexmusic.app.domain.library.LibraryMetadataEngine
+import com.rexmusic.app.domain.model.MatchStatus
+import com.rexmusic.app.domain.model.SpotifyPlaylist
+import com.rexmusic.app.domain.model.SpotifyTrackCandidate
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.longOrNull
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import retrofit2.Response
+import retrofit2.Retrofit
+import retrofit2.converter.kotlinx.serialization.asConverterFactory
+import java.net.ConnectException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
+import javax.inject.Inject
+import javax.inject.Singleton
+
+data class SpotifyImportProgress(
+    val isImporting: Boolean = false,
+    val statusText: String = "",
+    val completedPlaylists: Int = 0,
+    val totalPlaylists: Int = 0,
+    val totalTracksFetched: Int = 0,
+    val matchedLocalCount: Int = 0,
+    val readyToDownloadCount: Int = 0,
+    val failedCount: Int = 0,
+    val lastError: String? = null
+)
+
+enum class SpotifyLinkType {
+    TRACK,
+    ALBUM,
+    PLAYLIST
+}
+
+data class ParsedSpotifyLink(
+    val type: SpotifyLinkType,
+    val id: String,
+    val canonicalUrl: String
+)
+
+data class ResolvedSpotifyCollection(
+    val collectionId: String,
+    val collectionName: String,
+    val tracks: List<SpotifyTrackCandidate>,
+    val artworkUrl: String? = null,
+    val description: String = "",
+    val isPlaylist: Boolean = false
+)
+
+data class EnrichedRemoteTrackMetadata(
+    val album: String = "",
+    val albumArtist: String = "",
+    val trackNumber: Int = 0,
+    val discNumber: Int = 1,
+    val releaseYear: Int = 0,
+    val genre: String = "",
+    val artworkUrl: String? = null
+)
+
+@Singleton
+class SpotifyImportRepository @Inject constructor(
+    private val authManager: SpotifyPkceAuthManager,
+    private val spotifyDao: SpotifyImportDao,
+    private val playlistDao: PlaylistDao,
+    private val libraryRepository: LibraryRepository,
+    private val prefsRepo: UserPreferencesRepository,
+    private val okHttpClient: OkHttpClient,
+    private val json: Json
+) {
+    private val webApi: SpotifyWebApiService = Retrofit.Builder()
+        .baseUrl("https://api.spotify.com/")
+        .client(okHttpClient)
+        .addConverterFactory(json.asConverterFactory("application/json".toMediaType()))
+        .build()
+        .create(SpotifyWebApiService::class.java)
+
+    private val _importProgress = MutableStateFlow(SpotifyImportProgress())
+    val importProgress: StateFlow<SpotifyImportProgress> = _importProgress.asStateFlow()
+
+    val playlists: Flow<List<SpotifyPlaylist>> = spotifyDao.observePlaylists()
+        .map { list -> list.map { it.toDomain() } }
+
+    val allCandidates: Flow<List<SpotifyTrackCandidate>> = spotifyDao.observeAllCandidates()
+        .map { list -> list.map { it.toDomain() } }
+
+    fun observeCandidatesForPlaylist(playlistId: String): Flow<List<SpotifyTrackCandidate>> =
+        spotifyDao.observeCandidatesForPlaylist(playlistId).map { list -> list.map { it.toDomain() } }
+
+    suspend fun getValidAccessTokenOrNull(): String? = authManager.getValidAccessToken().getOrNull()
+
+    suspend fun resolveClientId(): String = authManager.resolveClientId()
+
+    suspend fun syncLibraryMetadata(includeLikedSongs: Boolean = true): Result<Int> = withContext(Dispatchers.IO) {
+        val tokenResult = authManager.getValidAccessToken()
+        val token = tokenResult.getOrElse { err ->
+            _importProgress.value = SpotifyImportProgress(isImporting = false, lastError = err.message)
+            return@withContext Result.failure(err)
+        }
+        val bearer = "Bearer $token"
+
+        _importProgress.value = SpotifyImportProgress(
+            isImporting = true,
+            statusText = "Fetching Spotify playlists..."
+        )
+
+        return@withContext try {
+            val fetchedPlaylists = mutableListOf<SpotifyPlaylist>()
+
+            var savedErrorNote: String? = null
+            if (includeLikedSongs) {
+                val savedHeader = executeWithRateLimitRetry {
+                    webApi.getSavedTracks(bearer, limit = 1, offset = 0)
+                }
+                if (!savedHeader.isSuccessful) {
+                    if (savedHeader.code() == 401) {
+                        throw IllegalStateException(friendlySpotifyHttpError(401, "loading saved tracks"))
+                    }
+                    savedErrorNote = friendlySpotifyHttpError(savedHeader.code(), "loading Liked Songs")
+                }
+                val savedTotal = savedHeader.body()?.total ?: 0
+                fetchedPlaylists.add(
+                    SpotifyPlaylist(
+                        spotifyId = LIKED_SONGS_PLAYLIST_ID,
+                        name = "Liked Songs (Spotify)",
+                        description = "Your saved Spotify tracks",
+                        ownerName = "You",
+                        isPrivate = true,
+                        totalTracks = savedTotal,
+                        selectedForImport = false
+                    )
+                )
+            }
+
+            var offset = 0
+            while (true) {
+                val pageResp = executeWithRateLimitRetry {
+                    webApi.getUserPlaylists(bearer, limit = 50, offset = offset)
+                }
+                if (!pageResp.isSuccessful) {
+                    throw IllegalStateException(friendlySpotifyHttpError(pageResp.code(), "loading your playlists"))
+                }
+                val body = pageResp.body() ?: break
+                for (dto in body.items) {
+                    fetchedPlaylists.add(
+                        SpotifyPlaylist(
+                            spotifyId = dto.id,
+                            name = dto.name.ifBlank { "Untitled Playlist" },
+                            description = dto.description.orEmpty(),
+                            ownerName = dto.owner?.displayName ?: dto.owner?.id.orEmpty(),
+                            isCollaborative = dto.collaborative,
+                            isPrivate = dto.isPublic == false,
+                            artworkUrl = dto.images.firstOrNull()?.url,
+                            totalTracks = dto.resolvedTotalTracks(),
+                            selectedForImport = false
+                        )
+                    )
+                }
+                if (body.next == null || body.items.isEmpty()) break
+                offset += body.limit
+            }
+
+            // Always import the full library into staged memory first with zero pre-checked items,
+            // then swap atomically in Room so the UI never glitches or reorders mid-import.
+            val existingById = fetchedPlaylists.associate { it.spotifyId to spotifyDao.getPlaylist(it.spotifyId) }
+            val enriched = fetchedPlaylists.map { pl ->
+                val existing = existingById[pl.spotifyId]
+                pl.copy(
+                    selectedForImport = false,
+                    importedTracks = existing?.importedTracks ?: 0
+                )
+            }
+
+            val localTracks = libraryRepository.allTracks.first()
+            var totalFetchedTracks = 0
+            var matchedCount = 0
+            var readyCount = 0
+            var failedPlaylists = 0
+            var lastPlaylistError: String? = savedErrorNote
+
+            val stagedPlaylists = mutableListOf<com.rexmusic.app.data.entity.SpotifyPlaylistEntity>()
+            val stagedCandidates = mutableListOf<com.rexmusic.app.data.entity.SpotifyTrackCandidateEntity>()
+
+            for ((index, playlist) in enriched.withIndex()) {
+                _importProgress.value = SpotifyImportProgress(
+                    isImporting = true,
+                    statusText = "Importing ${playlist.name} (${index + 1}/${enriched.size})...",
+                    completedPlaylists = index,
+                    totalPlaylists = enriched.size,
+                    totalTracksFetched = totalFetchedTracks,
+                    matchedLocalCount = matchedCount,
+                    readyToDownloadCount = readyCount,
+                    failedCount = failedPlaylists,
+                    lastError = lastPlaylistError
+                )
+
+                val fetchOutcome = fetchPlaylistTracksInternal(
+                    bearer = bearer,
+                    playlistSpotifyId = playlist.spotifyId,
+                    expectedTotal = playlist.totalTracks,
+                    isPrivate = playlist.isPrivate
+                )
+                val tracks = fetchOutcome.tracks
+                if (fetchOutcome.errorNote != null && tracks.isEmpty()) {
+                    failedPlaylists++
+                    lastPlaylistError = "${playlist.name}: ${fetchOutcome.errorNote}"
+                    stagedPlaylists.add(
+                        playlist.copy(
+                            selectedForImport = false,
+                            lastSyncedAtMs = System.currentTimeMillis()
+                        ).toEntity()
+                    )
+                    continue
+                }
+
+                val evaluated = tracks.map { cand ->
+                    val eval = SpotifyTrackMatcher.evaluateAgainstLocalLibrary(cand, localTracks)
+                    if (eval.status == MatchStatus.EXACT_LOCAL || eval.status == MatchStatus.FUZZY_LOCAL) {
+                        matchedCount++
+                    } else {
+                        readyCount++
+                    }
+                    cand.copy(
+                        matchedLocalTrackId = eval.matchedTrack?.id,
+                        matchStatus = eval.status,
+                        matchConfidence = eval.confidence,
+                        matchNotes = eval.notes,
+                        approvedForDownload = false
+                    )
+                }
+
+                val matchedLocalInPl = evaluated.count { it.matchedLocalTrackId != null }
+                stagedPlaylists.add(
+                    playlist.copy(
+                        totalTracks = evaluated.size,
+                        importedTracks = matchedLocalInPl,
+                        selectedForImport = false,
+                        lastSyncedAtMs = System.currentTimeMillis()
+                    ).toEntity()
+                )
+                evaluated.forEach { stagedCandidates.add(it.toEntity()) }
+                totalFetchedTracks += evaluated.size
+            }
+
+            // Single atomic DB transaction after all playlists finish importing
+            spotifyDao.replaceSyncedLibrarySnapshot(stagedPlaylists, stagedCandidates)
+
+            for (playlist in enriched) {
+                // Preserve local playlist structure for already-matched local tracks
+                syncLocalPlaylistOrdering(playlist.spotifyId, playlist.name, playlist.description)
+            }
+
+            prefsRepo.updateSpotifySyncTimestamp(System.currentTimeMillis())
+            _importProgress.value = SpotifyImportProgress(
+                isImporting = false,
+                statusText = "Imported $totalFetchedTracks tracks across ${enriched.size} playlists",
+                completedPlaylists = enriched.size,
+                totalPlaylists = enriched.size,
+                totalTracksFetched = totalFetchedTracks,
+                matchedLocalCount = matchedCount,
+                readyToDownloadCount = readyCount,
+                failedCount = failedPlaylists,
+                lastError = lastPlaylistError
+            )
+            Result.success(totalFetchedTracks)
+        } catch (t: Throwable) {
+            val friendly = friendlySpotifyThrowable("Spotify library sync", t)
+            _importProgress.value = _importProgress.value.copy(
+                isImporting = false,
+                lastError = friendly
+            )
+            Result.failure(IllegalStateException(friendly, t))
+        }
+    }
+
+    /**
+     * Resolves any Spotify share link completely independently without requiring a Spotify Developer Key
+     * or user OAuth sign-in. Supports open.spotify.com links, spotify: URIs, and spotify.link short URLs.
+     */
+    suspend fun resolveShareLinkAnyMethod(rawUrl: String): Result<ResolvedSpotifyCollection> = withContext(Dispatchers.IO) {
+        val unwrapped = unwrapShortShareLink(rawUrl)
+        val parsed = parseSpotifyShareUrl(unwrapped)
+            ?: return@withContext Result.failure(IllegalArgumentException("Enter a valid Spotify track, album, or playlist link."))
+        return@withContext resolveShareLinkPublicEmbed(parsed)
+    }
+
+    suspend fun unwrapShortShareLink(rawUrl: String): String = withContext(Dispatchers.IO) {
+        val cleaned = rawUrl.trim()
+        if (parseSpotifyShareUrl(cleaned) != null) return@withContext cleaned
+        val lower = cleaned.lowercase()
+        if ("spotify.link/" !in lower && "spoti.fi/" !in lower && "spotify.app.link/" !in lower) {
+            return@withContext cleaned
+        }
+        return@withContext runCatching {
+            val req = Request.Builder()
+                .url(cleaned)
+                .header(
+                    "User-Agent",
+                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36"
+                )
+                .build()
+            okHttpClient.newCall(req).execute().use { resp ->
+                resp.request.url.toString()
+            }
+        }.getOrDefault(cleaned)
+    }
+
+    suspend fun resolveShareLinkPublicEmbed(parsed: ParsedSpotifyLink): Result<ResolvedSpotifyCollection> =
+        withContext(Dispatchers.IO) {
+            val embedKind = when (parsed.type) {
+                SpotifyLinkType.TRACK -> "track"
+                SpotifyLinkType.ALBUM -> "album"
+                SpotifyLinkType.PLAYLIST -> "playlist"
+            }
+            val url = "https://open.spotify.com/embed/$embedKind/${parsed.id}"
+            val req = Request.Builder()
+                .url(url)
+                .header(
+                    "User-Agent",
+                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36"
+                )
+                .build()
+            return@withContext runCatching {
+                okHttpClient.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) {
+                        error("Spotify metadata unavailable (HTTP ${resp.code})")
+                    }
+                    val html = resp.body.string()
+                    val match = NEXT_DATA_REGEX.find(html)
+                        ?: error("Could not locate track metadata in Spotify page")
+                    val root = json.parseToJsonElement(match.groupValues[1]).jsonObject
+                    val entity = root["props"]?.jsonObject
+                        ?.get("pageProps")?.jsonObject
+                        ?.get("state")?.jsonObject
+                        ?.get("data")?.jsonObject
+                        ?.get("entity")?.jsonObject
+                        ?: error("Unexpected Spotify metadata structure")
+
+                    val collectionName = entity["name"]?.jsonPrimitive?.contentOrNull
+                        ?: entity["title"]?.jsonPrimitive?.contentOrNull
+                        ?: "Spotify Collection"
+                    val collectionCover = extractEmbedImageUrl(entity)
+                    val collectionId = when (parsed.type) {
+                        SpotifyLinkType.ALBUM -> "album_${parsed.id}"
+                        SpotifyLinkType.PLAYLIST -> parsed.id
+                        SpotifyLinkType.TRACK -> "link_track_${parsed.id}"
+                    }
+
+                    val localTracks = libraryRepository.allTracks.first()
+                    val rawTrackList: List<JsonObject> = entity["trackList"]?.jsonArray
+                        ?.mapNotNull { it as? JsonObject }
+                        ?: if (parsed.type == SpotifyLinkType.TRACK) listOf(entity) else emptyList()
+
+                    val albumTitle = if (parsed.type == SpotifyLinkType.ALBUM) normalizeMetaText(collectionName) else ""
+                    val collectionMainArtist = if (parsed.type == SpotifyLinkType.ALBUM) {
+                        val headerArtists = entity["artists"]?.jsonArray
+                            ?.mapNotNull { (it as? JsonObject)?.get("name")?.jsonPrimitive?.contentOrNull }
+                            ?.map { normalizeMetaText(it) }
+                            ?.filter { it.isNotBlank() }
+                            ?.joinToString(", ")
+                            ?.ifBlank { null }
+                            ?: normalizeArtistSubtitle(entity["subtitle"]?.jsonPrimitive?.contentOrNull)
+                        headerArtists?.let { LibraryMetadataEngine.extractPrimaryArtist(it) }.orEmpty()
+                    } else ""
+                    val candidates = rawTrackList.mapIndexedNotNull { idx, obj ->
+                        val title = normalizeMetaText(
+                            obj["title"]?.jsonPrimitive?.contentOrNull
+                                ?: obj["name"]?.jsonPrimitive?.contentOrNull
+                        )
+                        if (title.isBlank()) return@mapIndexedNotNull null
+                        val artistsArray = obj["artists"]?.jsonArray
+                            ?.mapNotNull { (it as? JsonObject)?.get("name")?.jsonPrimitive?.contentOrNull }
+                            ?.map { normalizeMetaText(it) }
+                            ?.filter { it.isNotBlank() }
+                            ?.joinToString(", ")
+                            ?.ifBlank { null }
+                        val subtitleArtist = normalizeArtistSubtitle(obj["subtitle"]?.jsonPrimitive?.contentOrNull)
+                        val artist = artistsArray ?: subtitleArtist ?: "Unknown Artist"
+                        val uri = obj["uri"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                        val trackId = uri.removePrefix("spotify:track:").takeIf { it.isNotBlank() && it != uri }
+                            ?: obj["id"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+                            ?: "${collectionId}_$idx"
+                        val duration = obj["duration"]?.jsonPrimitive?.longOrNull ?: 0L
+                        val rawItemAlbum = (obj["album"] as? JsonObject)?.get("name")?.jsonPrimitive?.contentOrNull
+                            ?.let(::normalizeMetaText)
+                            ?.takeIf { it.isNotBlank() }
+                            ?: albumTitle
+                        val embedTrackNum = obj["trackNumber"]?.jsonPrimitive?.intOrNull
+                            ?: if (parsed.type == SpotifyLinkType.ALBUM) idx + 1 else 0
+                        val embedDiscNum = obj["discNumber"]?.jsonPrimitive?.intOrNull?.takeIf { it > 0 } ?: 1
+                        val itunesExtra = if ((rawItemAlbum.isBlank() || embedTrackNum <= 0) &&
+                            parsed.type == SpotifyLinkType.TRACK && artist != "Unknown Artist"
+                        ) {
+                            enrichTrackMetadataViaItunes(title, artist)
+                        } else null
+                        val resolvedAlbum = rawItemAlbum.ifBlank { itunesExtra?.album.orEmpty() }
+                        val resolvedAlbumArtist = collectionMainArtist.ifBlank {
+                            itunesExtra?.albumArtist.orEmpty().ifBlank {
+                                LibraryMetadataEngine.extractPrimaryArtist(artist)
+                            }
+                        }
+                        val cand = SpotifyTrackCandidate(
+                            spotifyTrackId = trackId,
+                            playlistSpotifyId = collectionId,
+                            positionInPlaylist = idx,
+                            title = title,
+                            artist = artist,
+                            album = resolvedAlbum,
+                            albumArtist = resolvedAlbumArtist,
+                            trackNumber = if (embedTrackNum > 0) embedTrackNum else (itunesExtra?.trackNumber ?: 0),
+                            discNumber = if (embedDiscNum > 1) embedDiscNum else (itunesExtra?.discNumber ?: 1),
+                            releaseYear = itunesExtra?.releaseYear ?: 0,
+                            genre = itunesExtra?.genre.orEmpty(),
+                            durationMs = duration,
+                            artworkUrl = extractEmbedImageUrl(obj) ?: collectionCover ?: itunesExtra?.artworkUrl
+                        )
+                        val eval = SpotifyTrackMatcher.evaluateAgainstLocalLibrary(cand, localTracks)
+                        cand.copy(
+                            matchedLocalTrackId = eval.matchedTrack?.id,
+                            matchStatus = eval.status,
+                            matchConfidence = eval.confidence,
+                            matchNotes = eval.notes,
+                            approvedForDownload = eval.matchedTrack == null
+                        )
+                    }
+                    if (candidates.isEmpty()) error("No tracks found in Spotify link")
+                    ResolvedSpotifyCollection(
+                        collectionId = collectionId,
+                        collectionName = collectionName,
+                        tracks = candidates,
+                        artworkUrl = collectionCover ?: candidates.firstOrNull { !it.artworkUrl.isNullOrBlank() }?.artworkUrl,
+                        isPlaylist = parsed.type == SpotifyLinkType.PLAYLIST
+                    )
+                }
+            }
+        }
+
+    private fun extractEmbedImageUrl(entity: JsonObject): String? {
+        fun bestImageFromSources(node: JsonElement?): String? {
+            val arr = (node as? JsonObject)?.get("sources") as? JsonArray
+                ?: node as? JsonArray
+                ?: return null
+            val best = arr.mapNotNull { it as? JsonObject }
+                .maxByOrNull { obj ->
+                    obj["maxWidth"]?.jsonPrimitive?.longOrNull
+                        ?: obj["width"]?.jsonPrimitive?.longOrNull
+                        ?: 0L
+                }
+            return best?.get("url")?.jsonPrimitive?.contentOrNull
+        }
+        return bestImageFromSources(entity["coverArt"])
+            ?: bestImageFromSources((entity["visualIdentity"] as? JsonObject)?.get("image"))
+    }
+
+    private fun normalizeMetaText(raw: String?): String =
+        raw.orEmpty()
+            .replace('\u00A0', ' ')
+            .replace(Regex("""\s+"""), " ")
+            .trim()
+
+    private fun normalizeArtistSubtitle(raw: String?): String? {
+        val cleaned = raw.orEmpty()
+            .replace('\u00A0', ' ')
+            .replace('\r', ' ')
+            .replace('\n', ',')
+            .replace("•", ",")
+            .replace(" · ", ", ")
+            .split(',')
+            .map { normalizeMetaText(it) }
+            .filter { it.isNotBlank() && it != "E" && !it.equals("Explicit", ignoreCase = true) }
+            .distinct()
+            .joinToString(", ")
+        return cleaned.ifBlank { null }
+    }
+
+    fun enrichTrackMetadataViaItunes(title: String, artist: String): EnrichedRemoteTrackMetadata? {
+        val primaryArtist = LibraryMetadataEngine.extractPrimaryArtist(artist)
+        val encoded = runCatching {
+            java.net.URLEncoder.encode("$primaryArtist $title", "UTF-8")
+        }.getOrNull() ?: return null
+        return runCatching {
+            val fastClient = okHttpClient.newBuilder()
+                .callTimeout(2200, java.util.concurrent.TimeUnit.MILLISECONDS)
+                .build()
+            val req = Request.Builder()
+                .url("https://itunes.apple.com/search?term=$encoded&entity=song&limit=4")
+                .build()
+            fastClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@use null
+                val body = resp.body.string().trimStart()
+                if (!body.startsWith("{")) return@use null
+                val root = json.parseToJsonElement(body) as? JsonObject ?: return@use null
+                val results = root["results"] as? JsonArray ?: return@use null
+                val normTitle = title.lowercase().replace(Regex("[^a-z0-9]"), "")
+                val matched = results.mapNotNull { it as? JsonObject }.firstOrNull { item ->
+                    val tName = item["trackName"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                        .lowercase().replace(Regex("[^a-z0-9]"), "")
+                    tName == normTitle || normTitle in tName || tName in normTitle
+                } ?: results.firstOrNull() as? JsonObject ?: return@use null
+
+                val albumName = normalizeMetaText(matched["collectionName"]?.jsonPrimitive?.contentOrNull)
+                val albumArtistRaw = normalizeMetaText(
+                    matched["collectionArtistName"]?.jsonPrimitive?.contentOrNull
+                        ?: matched["artistName"]?.jsonPrimitive?.contentOrNull
+                )
+                val albumArtist = LibraryMetadataEngine.extractPrimaryArtist(albumArtistRaw.ifBlank { primaryArtist })
+                val trk = matched["trackNumber"]?.jsonPrimitive?.intOrNull ?: 0
+                val dsc = matched["discNumber"]?.jsonPrimitive?.intOrNull?.takeIf { it > 0 } ?: 1
+                val yr = matched["releaseDate"]?.jsonPrimitive?.contentOrNull?.take(4)?.toIntOrNull() ?: 0
+                val genre = normalizeMetaText(matched["primaryGenreName"]?.jsonPrimitive?.contentOrNull)
+                val art = matched["artworkUrl100"]?.jsonPrimitive?.contentOrNull
+                    ?.replace("100x100bb", "600x600bb")
+                EnrichedRemoteTrackMetadata(
+                    album = albumName,
+                    albumArtist = albumArtist,
+                    trackNumber = trk,
+                    discNumber = dsc,
+                    releaseYear = yr,
+                    genre = genre,
+                    artworkUrl = art
+                )
+            }
+        }.getOrNull()
+    }
+
+    /**
+     * Resolves an open.spotify.com or spotify: share link (Track / Album / Playlist) using
+     * the authenticated user's Spotify OAuth PKCE token.
+     */
+    suspend fun resolveShareLinkWithUserToken(rawUrl: String): Result<ResolvedSpotifyCollection> = withContext(Dispatchers.IO) {
+        val parsed = parseSpotifyShareUrl(rawUrl)
+            ?: return@withContext Result.failure(IllegalArgumentException("Enter a valid Spotify track, album, or playlist link."))
+        val token = authManager.getValidAccessToken().getOrElse {
+            return@withContext Result.failure(it)
+        }
+        val bearer = "Bearer $token"
+
+        return@withContext try {
+            val localTracks = libraryRepository.allTracks.first()
+            when (parsed.type) {
+                SpotifyLinkType.TRACK -> {
+                    val resp = executeWithRateLimitRetry { webApi.getTrack(bearer, parsed.id) }
+                    val dto = resp.body()
+                    if (!resp.isSuccessful || dto == null) {
+                        return@withContext Result.failure(IllegalStateException("Spotify track lookup failed (${resp.code()})"))
+                    }
+                    val cand = dtoToCandidate(dto, "link_track_${parsed.id}", 0)
+                    val eval = SpotifyTrackMatcher.evaluateAgainstLocalLibrary(cand, localTracks)
+                    val enriched = cand.copy(
+                        matchedLocalTrackId = eval.matchedTrack?.id,
+                        matchStatus = eval.status,
+                        matchConfidence = eval.confidence,
+                        matchNotes = eval.notes,
+                        approvedForDownload = eval.matchedTrack == null
+                    )
+                    Result.success(
+                        ResolvedSpotifyCollection(
+                            collectionId = "link_track_${parsed.id}",
+                            collectionName = dto.name,
+                            tracks = listOf(enriched),
+                            artworkUrl = dto.album?.images?.firstOrNull()?.url,
+                            isPlaylist = false
+                        )
+                    )
+                }
+
+                SpotifyLinkType.ALBUM -> {
+                    val albumResp = executeWithRateLimitRetry { webApi.getAlbum(bearer, parsed.id) }
+                    val albumDto = albumResp.body()
+                    if (!albumResp.isSuccessful || albumDto == null) {
+                        return@withContext Result.failure(IllegalStateException("Spotify album lookup failed (${albumResp.code()})"))
+                    }
+                    val albumArt = albumDto.images.firstOrNull()?.url
+                    val albumMainArtist = albumDto.artists.firstOrNull()?.name
+                        ?.let { LibraryMetadataEngine.extractPrimaryArtist(it) }.orEmpty()
+                    val albumYear = albumDto.releaseDate?.take(4)?.toIntOrNull() ?: 0
+                    val albumGenre = albumDto.genres.firstOrNull().orEmpty()
+                    val tracks = mutableListOf<SpotifyTrackCandidate>()
+                    var offset = 0
+                    var pos = 0
+                    while (true) {
+                        val pageResp = executeWithRateLimitRetry {
+                            webApi.getAlbumTracks(bearer, parsed.id, limit = 50, offset = offset)
+                        }
+                        if (!pageResp.isSuccessful) break
+                        val body = pageResp.body() ?: break
+                        for (t in body.items) {
+                            if (t.name.isBlank()) continue
+                            val withAlbum = t.copy(
+                                album = t.album ?: SpotifyAlbumDto(
+                                    id = albumDto.id,
+                                    name = albumDto.name,
+                                    images = albumDto.images,
+                                    artists = albumDto.artists,
+                                    releaseDate = albumDto.releaseDate
+                                )
+                            )
+                            val cand = dtoToCandidate(withAlbum, "album_${parsed.id}", pos++).copy(
+                                albumArtist = albumMainArtist.ifBlank { LibraryMetadataEngine.extractPrimaryArtist(t.artists.firstOrNull()?.name.orEmpty()) },
+                                releaseYear = albumYear,
+                                genre = albumGenre,
+                                artworkUrl = albumArt ?: withAlbum.album?.images?.firstOrNull()?.url
+                            )
+                            val eval = SpotifyTrackMatcher.evaluateAgainstLocalLibrary(cand, localTracks)
+                            tracks.add(
+                                cand.copy(
+                                    matchedLocalTrackId = eval.matchedTrack?.id,
+                                    matchStatus = eval.status,
+                                    matchConfidence = eval.confidence,
+                                    matchNotes = eval.notes,
+                                    approvedForDownload = eval.matchedTrack == null
+                                )
+                            )
+                        }
+                        if (body.next == null || body.items.isEmpty()) break
+                        offset += body.limit
+                    }
+                    Result.success(
+                        ResolvedSpotifyCollection(
+                            collectionId = "album_${parsed.id}",
+                            collectionName = albumDto.name,
+                            tracks = tracks,
+                            artworkUrl = albumArt,
+                            isPlaylist = false
+                        )
+                    )
+                }
+
+                SpotifyLinkType.PLAYLIST -> {
+                    val plResp = executeWithRateLimitRetry { webApi.getPlaylistDetails(bearer, parsed.id) }
+                    val plDto = plResp.body()
+                    val plName = plDto?.name?.takeIf { it.isNotBlank() } ?: "Spotify Playlist"
+                    val expected = plDto?.items?.total ?: plDto?.tracks?.total ?: 0
+                    val plCover = plDto?.images?.firstOrNull()?.url
+                    val plDesc = plDto?.description.orEmpty()
+                    val outcome = fetchPlaylistTracksInternal(bearer, parsed.id, expectedTotal = expected)
+                    if (outcome.tracks.isEmpty() && outcome.errorNote != null) {
+                        return@withContext Result.failure(IllegalStateException(outcome.errorNote))
+                    }
+                    val evaluated = outcome.tracks.map { cand ->
+                        val eval = SpotifyTrackMatcher.evaluateAgainstLocalLibrary(cand, localTracks)
+                        cand.copy(
+                            matchedLocalTrackId = eval.matchedTrack?.id,
+                            matchStatus = eval.status,
+                            matchConfidence = eval.confidence,
+                            matchNotes = eval.notes,
+                            approvedForDownload = eval.matchedTrack == null
+                        )
+                    }
+                    Result.success(
+                        ResolvedSpotifyCollection(
+                            collectionId = parsed.id,
+                            collectionName = plName,
+                            tracks = evaluated,
+                            artworkUrl = plCover ?: evaluated.firstOrNull { !it.artworkUrl.isNullOrBlank() }?.artworkUrl,
+                            description = plDesc,
+                            isPlaylist = true
+                        )
+                    )
+                }
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun rematchAgainstLocalLibrary() = withContext(Dispatchers.IO) {
+        val localTracks = libraryRepository.allTracks.first()
+        val playlistsList = spotifyDao.observePlaylists().first()
+        for (pl in playlistsList) {
+            val candidates = spotifyDao.getCandidatesForPlaylistSnapshot(pl.spotifyId)
+            for (cand in candidates) {
+                val domain = cand.toDomain()
+                val eval = SpotifyTrackMatcher.evaluateAgainstLocalLibrary(domain, localTracks)
+                if (eval.matchedTrack != null) {
+                    spotifyDao.updateMatchResult(
+                        candidateId = cand.id,
+                        trackId = eval.matchedTrack.id,
+                        status = eval.status.name,
+                        confidence = eval.confidence,
+                        notes = eval.notes
+                    )
+                }
+            }
+            syncLocalPlaylistOrdering(pl.spotifyId, pl.name, pl.description)
+        }
+    }
+
+    suspend fun syncLocalPlaylistOrdering(
+        spotifyPlaylistId: String,
+        playlistName: String,
+        description: String = "",
+        artworkUrl: String? = null,
+        createIfEmpty: Boolean = false
+    ) {
+        if (spotifyPlaylistId == LIKED_SONGS_PLAYLIST_ID) {
+            // Liked Songs download into the root folder & merge into native Liked Songs;
+            // never duplicate them into a custom "Liked Songs (Spotify)" playlist.
+            playlistDao.getBySpotifyId(spotifyPlaylistId)?.let { playlistDao.deletePlaylist(it.id) }
+            return
+        }
+
+        val candidates = spotifyDao.getCandidatesForPlaylistSnapshot(spotifyPlaylistId)
+        val matchedTrackIds = candidates
+            .sortedBy { it.positionInPlaylist }
+            .mapNotNull { it.matchedLocalTrackId }
+            .distinct()
+        if (matchedTrackIds.isEmpty() && !createIfEmpty) return
+
+        val existingLocal = playlistDao.getBySpotifyId(spotifyPlaylistId)
+        val resolvedArt = artworkUrl?.takeIf { it.isNotBlank() }
+            ?: spotifyDao.getPlaylist(spotifyPlaylistId)?.artworkUrl?.takeIf { it.isNotBlank() }
+            ?: existingLocal?.artworkUri
+        val localPlaylistId = existingLocal?.id ?: libraryRepository.createPlaylist(
+            name = playlistName,
+            description = description,
+            spotifyId = spotifyPlaylistId,
+            artworkUri = resolvedArt
+        )
+        if (!resolvedArt.isNullOrBlank() && existingLocal != null && existingLocal.artworkUri.isNullOrBlank()) {
+            playlistDao.updatePlaylistArtwork(localPlaylistId, resolvedArt)
+        }
+        if (matchedTrackIds.isNotEmpty()) {
+            libraryRepository.replacePlaylistTracks(localPlaylistId, matchedTrackIds)
+        }
+    }
+
+    suspend fun setPlaylistSelected(spotifyId: String, selected: Boolean) {
+        spotifyDao.setPlaylistSelected(spotifyId, selected)
+    }
+
+    suspend fun setAllPlaylistsSelected(selected: Boolean) = withContext(Dispatchers.IO) {
+        spotifyDao.setAllPlaylistsSelected(selected)
+    }
+
+    suspend fun setCandidateApproved(candidateId: Long, approved: Boolean) {
+        spotifyDao.setCandidateApproved(candidateId, approved)
+    }
+
+    suspend fun setCandidatesApproved(candidateIds: List<Long>, approved: Boolean) = withContext(Dispatchers.IO) {
+        spotifyDao.setCandidatesApprovedBatch(candidateIds, approved)
+    }
+
+    suspend fun setAllUnmatchedCandidatesApproved(approved: Boolean) = withContext(Dispatchers.IO) {
+        spotifyDao.setAllUnmatchedCandidatesApproved(approved)
+    }
+
+    suspend fun setUnmatchedCandidatesApprovedForPlaylists(playlistIds: List<String>, approved: Boolean) =
+        withContext(Dispatchers.IO) {
+            spotifyDao.setUnmatchedCandidatesApprovedForPlaylists(playlistIds, approved)
+        }
+
+    private data class PlaylistFetchResult(
+        val tracks: List<SpotifyTrackCandidate>,
+        val errorNote: String? = null
+    )
+
+    private suspend fun fetchPlaylistTracksInternal(
+        bearer: String,
+        playlistSpotifyId: String,
+        expectedTotal: Int = 0,
+        isPrivate: Boolean = false
+    ): PlaylistFetchResult {
+        if (playlistSpotifyId == LIKED_SONGS_PLAYLIST_ID) {
+            val list = mutableListOf<SpotifyTrackCandidate>()
+            var offset = 0
+            var position = 0
+            while (true) {
+                val resp = executeWithRateLimitRetry {
+                    webApi.getSavedTracks(bearer, limit = 50, offset = offset)
+                }
+                if (!resp.isSuccessful) {
+                    return PlaylistFetchResult(list, if (list.isEmpty()) "HTTP ${resp.code()} fetching saved tracks" else null)
+                }
+                val body = resp.body() ?: break
+                for (entry in body.items) {
+                    val t = entry.resolvedTrack() ?: continue
+                    if (t.isLocal || t.name.isBlank()) continue
+                    list.add(dtoToCandidate(t, playlistSpotifyId, position++))
+                }
+                if (body.next == null || body.items.isEmpty()) break
+                offset += body.limit
+            }
+            return PlaylistFetchResult(list)
+        }
+
+        // Spotify Web API 2026+ uses /v1/playlists/{id}/items with item payloads, while legacy uses /tracks.
+        val itemsAttempt = fetchPagedPlaylistEndpoint(bearer, playlistSpotifyId, useItemsEndpoint = true)
+        if (itemsAttempt.tracks.isNotEmpty() || (itemsAttempt.errorNote == null && expectedTotal == 0)) {
+            return itemsAttempt
+        }
+
+        val tracksAttempt = fetchPagedPlaylistEndpoint(bearer, playlistSpotifyId, useItemsEndpoint = false)
+        if (tracksAttempt.tracks.isNotEmpty() || tracksAttempt.errorNote == null) {
+            return tracksAttempt
+        }
+
+        // Fallback to public embed metadata if OAuth Web API playlist endpoint is restricted
+        val embedFallback = resolveShareLinkPublicEmbed(
+            ParsedSpotifyLink(
+                type = SpotifyLinkType.PLAYLIST,
+                id = playlistSpotifyId,
+                canonicalUrl = "https://open.spotify.com/playlist/$playlistSpotifyId"
+            )
+        ).getOrNull()
+        if (embedFallback != null && embedFallback.tracks.isNotEmpty()) {
+            return PlaylistFetchResult(embedFallback.tracks)
+        }
+        return itemsAttempt
+    }
+
+    private suspend fun fetchPagedPlaylistEndpoint(
+        bearer: String,
+        playlistSpotifyId: String,
+        useItemsEndpoint: Boolean
+    ): PlaylistFetchResult {
+        val list = mutableListOf<SpotifyTrackCandidate>()
+        var offset = 0
+        var position = 0
+        var errorNote: String? = null
+
+        while (true) {
+            val resp = executeWithRateLimitRetry {
+                if (useItemsEndpoint) {
+                    webApi.getPlaylistItems(bearer, playlistSpotifyId, limit = 50, offset = offset)
+                } else {
+                    webApi.getPlaylistTracks(bearer, playlistSpotifyId, limit = 50, offset = offset)
+                }
+            }
+            if (!resp.isSuccessful) {
+                errorNote = friendlySpotifyHttpError(
+                    resp.code(),
+                    "reading playlist (${if (useItemsEndpoint) "/items" else "/tracks"})"
+                )
+                break
+            }
+            val body = resp.body() ?: break
+            for (entry in body.items) {
+                val t = entry.resolvedTrack() ?: continue
+                if (t.isLocal || t.name.isBlank()) continue
+                list.add(dtoToCandidate(t, playlistSpotifyId, position++))
+            }
+            if (body.next == null || body.items.isEmpty()) break
+            offset += body.limit
+        }
+        return PlaylistFetchResult(list, errorNote)
+    }
+
+    private fun dtoToCandidate(
+        t: SpotifyTrackDto,
+        playlistSpotifyId: String,
+        position: Int
+    ): SpotifyTrackCandidate {
+        val joinedArtists = t.artists.joinToString(", ") { it.name }.ifBlank { "Unknown Artist" }
+        val albumArtistRaw = t.album?.artists?.firstOrNull()?.name
+            ?.takeIf { it.isNotBlank() }
+            ?: LibraryMetadataEngine.extractPrimaryArtist(joinedArtists)
+        val releaseYr = t.album?.releaseDate?.take(4)?.toIntOrNull() ?: 0
+        return SpotifyTrackCandidate(
+            spotifyTrackId = t.id ?: "${playlistSpotifyId}_$position",
+            playlistSpotifyId = playlistSpotifyId,
+            positionInPlaylist = position,
+            title = t.name,
+            artist = joinedArtists,
+            album = t.album?.name.orEmpty(),
+            albumArtist = albumArtistRaw,
+            trackNumber = if (t.trackNumber > 0) t.trackNumber else 0,
+            discNumber = if (t.discNumber > 0) t.discNumber else 1,
+            releaseYear = releaseYr,
+            durationMs = t.durationMs,
+            artworkUrl = t.album?.images?.firstOrNull()?.url,
+            isrc = t.externalIds?.isrc
+        )
+    }
+
+    private fun friendlySpotifyHttpError(code: Int, context: String): String = when (code) {
+        401 -> "Spotify session expired (401) while $context. Please reconnect Spotify."
+        403 -> "Spotify access denied (403) while $context. Ensure your Developer App has access to this account/playlist."
+        404 -> "Playlist or tracks not found (404) while $context."
+        429 -> "Spotify rate limit reached (429) while $context. Wait a few seconds and retry."
+        in 500..599 -> "Spotify server error (HTTP $code) while $context. Please try again."
+        else -> "Spotify error (HTTP $code) while $context."
+    }
+
+    private fun friendlySpotifyThrowable(action: String, t: Throwable): String = when (t) {
+        is UnknownHostException, is ConnectException ->
+            "$action failed: no internet connection. Check Wi-Fi or mobile data."
+        is SocketTimeoutException ->
+            "$action timed out. Spotify servers took too long to respond."
+        else -> t.message?.takeIf { it.isNotBlank() } ?: "$action failed unexpectedly."
+    }
+
+    private suspend fun <T> executeWithRateLimitRetry(call: suspend () -> Response<T>): Response<T> {
+        var attempt = 0
+        while (true) {
+            val resp = call()
+            if (resp.code() == 429 && attempt < 4) {
+                val retryAfterSec = resp.headers()["Retry-After"]?.toLongOrNull() ?: (2L shl attempt)
+                delay(retryAfterSec.coerceIn(1L, 30L) * 1000L)
+                attempt++
+                continue
+            }
+            return resp
+        }
+    }
+
+    companion object {
+        const val LIKED_SONGS_PLAYLIST_ID = "__liked_songs__"
+
+        private val NEXT_DATA_REGEX = Regex(
+            """<script\s+id="__NEXT_DATA__"[^>]*>(.*?)</script>""",
+            setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE)
+        )
+
+        private val SPOTIFY_URL_REGEX = Regex(
+            """(?:https?://open\.spotify\.com/(?:intl-[a-z-]+/)?|spotify:)(track|album|playlist)[/:]([A-Za-z0-9]{10,})""",
+            RegexOption.IGNORE_CASE
+        )
+
+        fun parseSpotifyShareUrl(raw: String): ParsedSpotifyLink? {
+            val match = SPOTIFY_URL_REGEX.find(raw.trim()) ?: return null
+            val kind = match.groupValues[1].lowercase()
+            val id = match.groupValues[2]
+            val type = when (kind) {
+                "track" -> SpotifyLinkType.TRACK
+                "album" -> SpotifyLinkType.ALBUM
+                "playlist" -> SpotifyLinkType.PLAYLIST
+                else -> return null
+            }
+            return ParsedSpotifyLink(
+                type = type,
+                id = id,
+                canonicalUrl = "https://open.spotify.com/$kind/$id"
+            )
+        }
+    }
+}

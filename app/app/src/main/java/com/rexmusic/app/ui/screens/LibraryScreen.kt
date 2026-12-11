@@ -1,0 +1,2360 @@
+package com.rexmusic.app.ui.screens
+
+import android.content.res.Configuration
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
+import androidx.compose.material.icons.automirrored.rounded.QueueMusic
+import androidx.compose.material.icons.automirrored.rounded.ViewList
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.GridView
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.PushPin
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Shuffle
+import androidx.compose.material.icons.rounded.SwapVert
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.kyant.shapes.Capsule
+import com.kyant.shapes.RoundedRectangle
+import com.rexmusic.app.domain.model.AlbumSummary
+import com.rexmusic.app.domain.model.ArtistSummary
+import com.rexmusic.app.domain.model.GenreTrackSortMode
+import com.rexmusic.app.domain.model.MusicFolder
+import com.rexmusic.app.domain.model.Playlist
+import com.rexmusic.app.domain.model.Track
+import com.rexmusic.app.ui.components.DownloadedCollectionCoverArt
+import com.rexmusic.app.ui.components.LikedSongsCoverArt
+import com.rexmusic.app.ui.components.RexArtwork
+import com.rexmusic.app.ui.components.RexGlassCard
+import com.rexmusic.app.ui.components.TrackRowItem
+import com.rexmusic.app.ui.components.formatDurationMs
+import com.rexmusic.app.ui.theme.LocalRexGlassEnv
+import com.rexmusic.app.ui.theme.RexColors
+import com.rexmusic.app.ui.theme.adaptiveLiquidGlass
+import com.rexmusic.app.ui.viewmodel.LibraryPendingNavigation
+import com.rexmusic.app.ui.viewmodel.LibraryViewModel
+import com.rexmusic.app.ui.viewmodel.PlaybackViewModel
+import androidx.compose.runtime.LaunchedEffect
+import kotlinx.coroutines.flow.flowOf
+
+enum class LibraryTab(val label: String) {
+    ALL("All"),
+    PLAYLISTS("Playlists"),
+    ALBUMS("Albums"),
+    ARTISTS("Artists"),
+    DOWNLOADED("Downloaded"),
+    SONGS("Songs"),
+    FOLDERS("Folders"),
+    GENRES("Genres"),
+    FAVORITES("Liked Songs")
+}
+
+private enum class LibrarySortOption(val label: String) {
+    RECENTS("Recents"),
+    RECENTLY_ADDED("Recently added"),
+    ALPHABETICAL("Alphabetical"),
+    CREATOR("Creator")
+}
+
+private sealed interface LibraryDetailView {
+    data object LikedSongs : LibraryDetailView
+    data class PlaylistDetail(val playlist: Playlist) : LibraryDetailView
+    data class AlbumDetail(val album: AlbumSummary) : LibraryDetailView
+    data class ArtistDetail(val artist: ArtistSummary) : LibraryDetailView
+    data class FolderDetail(val folder: MusicFolder) : LibraryDetailView
+}
+
+private sealed interface PlaylistSheetTarget {
+    data object LikedSongs : PlaylistSheetTarget
+    data object Downloaded : PlaylistSheetTarget
+    data class CustomPlaylist(val playlist: Playlist) : PlaylistSheetTarget
+    data class AlbumTarget(val album: AlbumSummary) : PlaylistSheetTarget
+    data class ArtistTarget(val artist: ArtistSummary) : PlaylistSheetTarget
+}
+
+private sealed interface UnifiedLibraryEntry {
+    val stableKey: String
+    val sortTitle: String
+    val sortCreator: String
+    val sortUpdatedMs: Long
+    val isPinned: Boolean
+    val pinnedAtMs: Long
+
+    data class LikedSongsEntry(
+        val trackCount: Int,
+        val totalDurationMs: Long,
+        override val isPinned: Boolean = true,
+        override val pinnedAtMs: Long = 1L
+    ) : UnifiedLibraryEntry {
+        override val stableKey = "entry_liked_songs"
+        override val sortTitle = "Liked Songs"
+        override val sortCreator = "You"
+        override val sortUpdatedMs = Long.MAX_VALUE
+    }
+
+    data class PlaylistEntry(val playlist: Playlist) : UnifiedLibraryEntry {
+        override val stableKey = "entry_pl_${playlist.id}"
+        override val sortTitle = playlist.name
+        override val sortCreator = if (playlist.isSpotifySynced) "Spotify" else "You"
+        override val sortUpdatedMs = playlist.updatedAtMs
+        override val isPinned = playlist.isPinned
+        override val pinnedAtMs = playlist.pinnedAtMs
+    }
+
+    data class DownloadedEntry(
+        val trackCount: Int,
+        override val isPinned: Boolean = true,
+        override val pinnedAtMs: Long = 2L
+    ) : UnifiedLibraryEntry {
+        override val stableKey = "entry_downloaded"
+        override val sortTitle = "Downloaded Music"
+        override val sortCreator = "RexMusic"
+        override val sortUpdatedMs = Long.MAX_VALUE - 1L
+    }
+
+    data class AlbumEntry(
+        val album: AlbumSummary,
+        val activityMs: Long,
+        override val isPinned: Boolean = false,
+        override val pinnedAtMs: Long = 0L
+    ) : UnifiedLibraryEntry {
+        override val stableKey = "entry_alb_${album.album}_${album.artist}"
+        override val sortTitle = album.album
+        override val sortCreator = album.artist
+        override val sortUpdatedMs = activityMs
+    }
+
+    data class ArtistEntry(
+        val artist: ArtistSummary,
+        val activityMs: Long,
+        override val isPinned: Boolean = false,
+        override val pinnedAtMs: Long = 0L
+    ) : UnifiedLibraryEntry {
+        override val stableKey = "entry_art_${artist.artist}"
+        override val sortTitle = artist.artist
+        override val sortCreator = artist.artist
+        override val sortUpdatedMs = activityMs
+    }
+}
+
+@Composable
+fun LibraryScreen(
+    playbackViewModel: PlaybackViewModel,
+    libraryViewModel: LibraryViewModel,
+    onOpenFolders: () -> Unit,
+    onOpenSearch: () -> Unit,
+    onOpenPlaylists: () -> Unit
+) {
+    val env = LocalRexGlassEnv.current
+    val haptics = LocalHapticFeedback.current
+    val configuration = LocalConfiguration.current
+    val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE && configuration.screenWidthDp >= 540
+    val listBottomPad = if (isLandscape) 96.dp else 180.dp
+
+    var selectedTab by rememberSaveable { mutableStateOf(LibraryTab.ALL) }
+    var sortOption by rememberSaveable { mutableStateOf(LibrarySortOption.RECENTS) }
+    var isGridView by rememberSaveable { mutableStateOf(true) }
+    var showSortSheet by remember { mutableStateOf(false) }
+    var playlistSheetTarget by remember { mutableStateOf<PlaylistSheetTarget?>(null) }
+    var renamingPlaylistTarget by remember { mutableStateOf<Playlist?>(null) }
+    var showDuplicatesDialog by remember { mutableStateOf(false) }
+    var showCreatePlaylistDialog by remember { mutableStateOf(false) }
+    var newPlaylistName by remember { mutableStateOf("") }
+    var addToPlaylistTrack by remember { mutableStateOf<Track?>(null) }
+    var detailView by remember { mutableStateOf<LibraryDetailView?>(null) }
+
+    val tracks by libraryViewModel.sortedTracks.collectAsStateWithLifecycle()
+    val albums by libraryViewModel.albums.collectAsStateWithLifecycle()
+    val artists by libraryViewModel.artists.collectAsStateWithLifecycle()
+    val genres by libraryViewModel.genres.collectAsStateWithLifecycle()
+    val selectedGenres by libraryViewModel.selectedGenres.collectAsStateWithLifecycle()
+    val genreSortMode by libraryViewModel.genreSortMode.collectAsStateWithLifecycle()
+    val genreFilteredTracks by libraryViewModel.genreFilteredTracks.collectAsStateWithLifecycle()
+    val folders by libraryViewModel.folders.collectAsStateWithLifecycle()
+    val playlists by libraryViewModel.playlists.collectAsStateWithLifecycle()
+    val favorites by libraryViewModel.favorites.collectAsStateWithLifecycle()
+    val downloadedTracks by libraryViewModel.downloadedTracks.collectAsStateWithLifecycle()
+    val recentlyPlayed by libraryViewModel.recentlyPlayed.collectAsStateWithLifecycle()
+    val duplicates by libraryViewModel.duplicates.collectAsStateWithLifecycle()
+    val playbackState by playbackViewModel.uiState.collectAsStateWithLifecycle()
+    val likedPinned by libraryViewModel.likedSongsPinned.collectAsStateWithLifecycle()
+    val likedPinnedAt by libraryViewModel.likedSongsPinnedAtMs.collectAsStateWithLifecycle()
+    val downloadedPinned by libraryViewModel.downloadedPinned.collectAsStateWithLifecycle()
+    val downloadedPinnedAt by libraryViewModel.downloadedPinnedAtMs.collectAsStateWithLifecycle()
+    val pinnedAlbums by libraryViewModel.pinnedAlbums.collectAsStateWithLifecycle()
+    val pinnedArtists by libraryViewModel.pinnedArtists.collectAsStateWithLifecycle()
+    val pendingNavigation by libraryViewModel.pendingNavigation.collectAsStateWithLifecycle()
+
+    LaunchedEffect(pendingNavigation) {
+        when (val pending = pendingNavigation) {
+            is LibraryPendingNavigation.OpenArtist -> {
+                selectedTab = LibraryTab.ARTISTS
+                detailView = LibraryDetailView.ArtistDetail(pending.artist)
+                libraryViewModel.consumePendingNavigation()
+            }
+            is LibraryPendingNavigation.OpenAlbum -> {
+                selectedTab = LibraryTab.ALBUMS
+                detailView = LibraryDetailView.AlbumDetail(pending.album)
+                libraryViewModel.consumePendingNavigation()
+            }
+            is LibraryPendingNavigation.OpenPlaylist -> {
+                selectedTab = LibraryTab.PLAYLISTS
+                detailView = LibraryDetailView.PlaylistDetail(pending.playlist)
+                libraryViewModel.consumePendingNavigation()
+            }
+            null -> Unit
+        }
+    }
+
+    BackHandler(enabled = detailView != null && !showSortSheet && playlistSheetTarget == null) {
+        detailView = null
+    }
+
+    val currentDetail = detailView
+    if (currentDetail != null) {
+        LibraryDetailContainer(
+            detailView = currentDetail,
+            favorites = favorites,
+            tracks = tracks,
+            artists = artists,
+            playlists = playlists,
+            playbackState = playbackState,
+            libraryViewModel = libraryViewModel,
+            playbackViewModel = playbackViewModel,
+            listBottomPad = listBottomPad,
+            isLandscape = isLandscape,
+            onBack = { detailView = null },
+            onNavigateArtist = { artistSummary ->
+                detailView = LibraryDetailView.ArtistDetail(artistSummary)
+            },
+            onNavigateAlbum = { albumSummary ->
+                detailView = LibraryDetailView.AlbumDetail(albumSummary)
+            },
+            onAddToPlaylistRequest = { addToPlaylistTrack = it }
+        )
+    } else {
+        // Compute sort lookup maps once per track update
+        val recentArtistPriority = remember(recentlyPlayed) {
+            val map = HashMap<String, Int>()
+            recentlyPlayed.forEachIndexed { i, t ->
+                val key = com.rexmusic.app.domain.library.LibraryMetadataEngine
+                    .extractPrimaryArtist(t.artist, t.albumArtist).lowercase()
+                map.putIfAbsent(key, i)
+            }
+            map
+        }
+
+        val albumAddedSecMap = remember(tracks) {
+            val map = HashMap<String, Long>()
+            for (t in tracks) {
+                val key = com.rexmusic.app.domain.library.LibraryMetadataEngine.normalizeMatchKey(t.album)
+                val prev = map[key] ?: 0L
+                if (t.dateAddedSec > prev) map[key] = t.dateAddedSec
+            }
+            map
+        }
+
+        val albumLastPlayedMap = remember(tracks) {
+            val map = HashMap<String, Long>()
+            for (t in tracks) {
+                val lp = t.lastPlayedAtMs ?: continue
+                val key = com.rexmusic.app.domain.library.LibraryMetadataEngine.normalizeMatchKey(t.album)
+                val prev = map[key] ?: 0L
+                if (lp > prev) map[key] = lp
+            }
+            map
+        }
+
+        val artistAddedSecMap = remember(tracks) {
+            val map = HashMap<String, Long>()
+            for (t in tracks) {
+                val key = com.rexmusic.app.domain.library.LibraryMetadataEngine
+                    .extractPrimaryArtist(t.artist, t.albumArtist).lowercase()
+                val prev = map[key] ?: 0L
+                if (t.dateAddedSec > prev) map[key] = t.dateAddedSec
+            }
+            map
+        }
+
+        val artistLastPlayedMap = remember(tracks) {
+            val map = HashMap<String, Long>()
+            for (t in tracks) {
+                val lp = t.lastPlayedAtMs ?: continue
+                val key = com.rexmusic.app.domain.library.LibraryMetadataEngine
+                    .extractPrimaryArtist(t.artist, t.albumArtist).lowercase()
+                val prev = map[key] ?: 0L
+                if (lp > prev) map[key] = lp
+            }
+            map
+        }
+
+        val sortedPlaylists = remember(playlists, sortOption) {
+            val pinned = playlists.filter { it.isPinned }.sortedBy { it.pinnedAtMs }
+            val unpinned = when (sortOption) {
+                LibrarySortOption.RECENTS, LibrarySortOption.RECENTLY_ADDED ->
+                    playlists.filterNot { it.isPinned }.sortedByDescending { it.updatedAtMs }
+                LibrarySortOption.ALPHABETICAL ->
+                    playlists.filterNot { it.isPinned }.sortedBy { it.name.lowercase() }
+                LibrarySortOption.CREATOR ->
+                    playlists.filterNot { it.isPinned }.sortedBy { if (it.isSpotifySynced) "spotify" else "you" }
+            }
+            pinned + unpinned
+        }
+
+        val sortedPlaylistSectionEntries = remember(
+            favorites,
+            sortedPlaylists,
+            sortOption,
+            likedPinned,
+            likedPinnedAt
+        ) {
+            val likedEntry = UnifiedLibraryEntry.LikedSongsEntry(
+                trackCount = favorites.size,
+                totalDurationMs = favorites.sumOf { it.durationMs },
+                isPinned = likedPinned,
+                pinnedAtMs = likedPinnedAt
+            )
+            val allPl = buildList {
+                add(likedEntry)
+                sortedPlaylists.forEach { add(UnifiedLibraryEntry.PlaylistEntry(it)) }
+            }
+            val pinnedFirst = allPl.filter { it.isPinned }.sortedBy { it.pinnedAtMs }
+            val unpinned = when (sortOption) {
+                LibrarySortOption.RECENTS, LibrarySortOption.RECENTLY_ADDED ->
+                    allPl.filterNot { it.isPinned }.sortedByDescending { it.sortUpdatedMs }
+                LibrarySortOption.ALPHABETICAL ->
+                    allPl.filterNot { it.isPinned }.sortedBy { it.sortTitle.lowercase() }
+                LibrarySortOption.CREATOR ->
+                    allPl.filterNot { it.isPinned }.sortedBy { it.sortCreator.lowercase() }
+            }
+            pinnedFirst + unpinned
+        }
+
+        val sortedAlbums = remember(albums, sortOption, albumLastPlayedMap, albumAddedSecMap) {
+            when (sortOption) {
+                LibrarySortOption.RECENTS -> albums.sortedWith(
+                    compareByDescending<AlbumSummary> {
+                        val key = com.rexmusic.app.domain.library.LibraryMetadataEngine.normalizeMatchKey(it.album)
+                        albumLastPlayedMap[key] ?: ((albumAddedSecMap[key] ?: 0L) * 1000L)
+                    }.thenBy { it.album.lowercase() }
+                )
+                LibrarySortOption.RECENTLY_ADDED -> albums.sortedByDescending {
+                    albumAddedSecMap[com.rexmusic.app.domain.library.LibraryMetadataEngine.normalizeMatchKey(it.album)] ?: 0L
+                }
+                LibrarySortOption.ALPHABETICAL -> albums.sortedBy { it.album.lowercase() }
+                LibrarySortOption.CREATOR -> albums.sortedBy { it.artist.lowercase() }
+            }
+        }
+
+        val sortedArtists = remember(artists, sortOption, recentArtistPriority, artistLastPlayedMap, artistAddedSecMap) {
+            when (sortOption) {
+                LibrarySortOption.RECENTS -> artists.sortedWith(
+                    compareBy<ArtistSummary> { recentArtistPriority[it.artist.lowercase()] ?: Int.MAX_VALUE }
+                        .thenByDescending { artistLastPlayedMap[it.artist.lowercase()] ?: ((artistAddedSecMap[it.artist.lowercase()] ?: 0L) * 1000L) }
+                        .thenBy { it.artist.lowercase() }
+                )
+                LibrarySortOption.RECENTLY_ADDED -> artists.sortedByDescending {
+                    artistAddedSecMap[it.artist.lowercase()] ?: 0L
+                }
+                LibrarySortOption.ALPHABETICAL, LibrarySortOption.CREATOR ->
+                    artists.sortedBy { it.artist.lowercase() }
+            }
+        }
+
+        val unifiedEntries = remember(
+            favorites,
+            sortedPlaylists,
+            downloadedTracks,
+            sortedAlbums,
+            sortedArtists,
+            sortOption,
+            likedPinned,
+            likedPinnedAt,
+            downloadedPinned,
+            downloadedPinnedAt,
+            pinnedAlbums,
+            pinnedArtists,
+            albumAddedSecMap,
+            albumLastPlayedMap,
+            artistLastPlayedMap,
+            artistAddedSecMap
+        ) {
+            val allEntries = buildList {
+                add(
+                    UnifiedLibraryEntry.LikedSongsEntry(
+                        trackCount = favorites.size,
+                        totalDurationMs = favorites.sumOf { it.durationMs },
+                        isPinned = likedPinned,
+                        pinnedAtMs = likedPinnedAt
+                    )
+                )
+                if (downloadedTracks.isNotEmpty()) {
+                    add(
+                        UnifiedLibraryEntry.DownloadedEntry(
+                            trackCount = downloadedTracks.size,
+                            isPinned = downloadedPinned,
+                            pinnedAtMs = downloadedPinnedAt
+                        )
+                    )
+                }
+                sortedPlaylists.forEach { add(UnifiedLibraryEntry.PlaylistEntry(it)) }
+                sortedAlbums.forEach { alb ->
+                    val k = com.rexmusic.app.domain.library.LibraryMetadataEngine.normalizeMatchKey(alb.album)
+                    val stamp = if (sortOption == LibrarySortOption.RECENTS) {
+                        albumLastPlayedMap[k] ?: ((albumAddedSecMap[k] ?: 0L) * 1000L)
+                    } else {
+                        (albumAddedSecMap[k] ?: 0L) * 1000L
+                    }
+                    val pinAt = pinnedAlbums[libraryViewModel.albumPinKey(alb)]
+                    add(UnifiedLibraryEntry.AlbumEntry(alb, stamp, isPinned = pinAt != null, pinnedAtMs = pinAt ?: 0L))
+                }
+                sortedArtists.forEach { art ->
+                    val k = art.artist.lowercase()
+                    val stamp = if (sortOption == LibrarySortOption.RECENTS) {
+                        artistLastPlayedMap[k] ?: ((artistAddedSecMap[k] ?: 0L) * 1000L)
+                    } else {
+                        (artistAddedSecMap[k] ?: 0L) * 1000L
+                    }
+                    val pinAt = pinnedArtists[libraryViewModel.artistPinKey(art.artist)]
+                    add(UnifiedLibraryEntry.ArtistEntry(art, stamp, isPinned = pinAt != null, pinnedAtMs = pinAt ?: 0L))
+                }
+            }
+            // First pinned playlist stays #1 at the top (Spotify-style pinnedAtMs ASC)
+            val pinnedFirst = allEntries.filter { it.isPinned }.sortedBy { it.pinnedAtMs }
+            val unpinned = allEntries.filterNot { it.isPinned }
+            val orderedUnpinned = when (sortOption) {
+                LibrarySortOption.RECENTS, LibrarySortOption.RECENTLY_ADDED ->
+                    unpinned.sortedByDescending { it.sortUpdatedMs }
+                LibrarySortOption.ALPHABETICAL -> unpinned.sortedBy { it.sortTitle.lowercase() }
+                LibrarySortOption.CREATOR -> unpinned.sortedBy { it.sortCreator.lowercase() }
+            }
+            pinnedFirst + orderedUnpinned
+        }
+
+        Box(modifier = Modifier.fillMaxSize()) {
+            Column(modifier = Modifier.fillMaxSize()) {
+                // Header: Your Library + Create Playlist (+), Folders, Search, Duplicates
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Your Library", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold, color = RexColors.TextPrimary)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (duplicates.isNotEmpty()) {
+                            IconButton(onClick = { showDuplicatesDialog = true }) {
+                                Icon(Icons.Rounded.ContentCopy, "Duplicates (${duplicates.size})", tint = RexColors.WarmAmber)
+                            }
+                        }
+                        IconButton(onClick = onOpenFolders) {
+                            Icon(Icons.Rounded.FolderOpen, "Music Folders", tint = env.accentColor)
+                        }
+                        IconButton(onClick = onOpenSearch) {
+                            Icon(Icons.Rounded.Search, "Search", tint = RexColors.TextPrimary)
+                        }
+                        IconButton(onClick = {
+                            newPlaylistName = ""
+                            showCreatePlaylistDialog = true
+                        }) {
+                            Icon(Icons.Rounded.Add, "New Playlist", tint = RexColors.TextPrimary)
+                        }
+                    }
+                }
+
+                // Spotify-style horizontal Filter Pills (with X reset pill when filtered!)
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (selectedTab != LibraryTab.ALL) {
+                        item(key = "filter_clear") {
+                            Box(
+                                modifier = Modifier
+                                    .size(32.dp)
+                                    .clip(CircleShape)
+                                    .background(RexColors.TextSecondary.copy(alpha = 0.16f))
+                                    .clickable { selectedTab = LibraryTab.ALL },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(Icons.Rounded.Close, "Reset Filter", tint = RexColors.TextPrimary, modifier = Modifier.size(16.dp))
+                            }
+                        }
+                    }
+                    val visibleTabs = listOf(
+                        LibraryTab.ALL,
+                        LibraryTab.PLAYLISTS,
+                        LibraryTab.ALBUMS,
+                        LibraryTab.ARTISTS,
+                        LibraryTab.DOWNLOADED,
+                        LibraryTab.SONGS,
+                        LibraryTab.FOLDERS,
+                        LibraryTab.GENRES
+                    )
+                    items(visibleTabs, key = { it.name }) { tab ->
+                        val isSelected = selectedTab == tab
+                        val pillShape = remember { Capsule() }
+                        Box(
+                            modifier = Modifier
+                                .clip(pillShape)
+                                .background(
+                                    if (isSelected) RexColors.EmeraldGlow.copy(alpha = 0.24f)
+                                    else RexColors.TextSecondary.copy(alpha = 0.11f)
+                                )
+                                .border(
+                                    BorderStroke(
+                                        0.9.dp,
+                                        if (isSelected) RexColors.EmeraldGlow.copy(alpha = 0.72f)
+                                        else RexColors.SpecularBorder
+                                    ),
+                                    pillShape
+                                )
+                                .clickable {
+                                    selectedTab = if (isSelected && tab != LibraryTab.ALL) LibraryTab.ALL else tab
+                                }
+                                .padding(horizontal = 14.dp, vertical = 7.dp)
+                        ) {
+                            Text(
+                                text = tab.label,
+                                style = MaterialTheme.typography.labelLarge,
+                                color = if (isSelected) {
+                                    if (RexColors.isLightVinylMode) RexColors.EmeraldGlow else Color.White
+                                } else {
+                                    RexColors.TextPrimary
+                                }
+                            )
+                        }
+                    }
+                }
+
+                // Sub-header: Sort trigger + Refresh + Spotify Grid/List View Toggle
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable { showSortSheet = true }
+                            .padding(vertical = 4.dp, horizontal = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Rounded.SwapVert, "Sort", tint = RexColors.TextPrimary, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(sortOption.label, style = MaterialTheme.typography.labelLarge, color = RexColors.TextPrimary)
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(onClick = { libraryViewModel.rescanAll() }, modifier = Modifier.size(34.dp)) {
+                            Icon(Icons.Rounded.Refresh, "Rescan", tint = RexColors.TextSecondary, modifier = Modifier.size(19.dp))
+                        }
+                        if (selectedTab in setOf(LibraryTab.ALL, LibraryTab.PLAYLISTS, LibraryTab.ALBUMS, LibraryTab.ARTISTS)) {
+                            IconButton(onClick = { isGridView = !isGridView }, modifier = Modifier.size(34.dp)) {
+                                Icon(
+                                    imageVector = if (isGridView) Icons.AutoMirrored.Rounded.ViewList else Icons.Rounded.GridView,
+                                    contentDescription = if (isGridView) "Switch to List View" else "Switch to Grid View",
+                                    tint = RexColors.TextPrimary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Content Body (Responsive dynamic column count across Portrait & Landscape)
+                BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                    val gridColumns = ((maxWidth.value - 12f) / 116f).toInt().coerceIn(3, 7)
+
+                    when (selectedTab) {
+                        LibraryTab.ALL -> {
+                            if (isGridView) {
+                                LazyVerticalGrid(
+                                    columns = GridCells.Fixed(gridColumns),
+                                    modifier = Modifier.fillMaxSize(),
+                                    contentPadding = PaddingValues(start = 12.dp, end = 12.dp, bottom = listBottomPad),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                                ) {
+                                    if (tracks.isEmpty() && folders.isEmpty() && playlists.isEmpty()) {
+                                        item(span = { GridItemSpan(gridColumns) }) { EmptyLibraryCard(onOpenFolders) }
+                                    }
+                                    items(unifiedEntries, key = { it.stableKey }) { entry ->
+                                        UnifiedGridTile(
+                                            entry = entry,
+                                            onClick = {
+                                                when (entry) {
+                                                    is UnifiedLibraryEntry.LikedSongsEntry -> detailView = LibraryDetailView.LikedSongs
+                                                    is UnifiedLibraryEntry.PlaylistEntry -> detailView = LibraryDetailView.PlaylistDetail(entry.playlist)
+                                                    is UnifiedLibraryEntry.DownloadedEntry -> selectedTab = LibraryTab.DOWNLOADED
+                                                    is UnifiedLibraryEntry.AlbumEntry -> detailView = LibraryDetailView.AlbumDetail(entry.album)
+                                                    is UnifiedLibraryEntry.ArtistEntry -> detailView = LibraryDetailView.ArtistDetail(entry.artist)
+                                                }
+                                            },
+                                            onLongClick = when (entry) {
+                                                is UnifiedLibraryEntry.LikedSongsEntry -> {
+                                                    {
+                                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                        playlistSheetTarget = PlaylistSheetTarget.LikedSongs
+                                                    }
+                                                }
+                                                is UnifiedLibraryEntry.DownloadedEntry -> {
+                                                    {
+                                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                        playlistSheetTarget = PlaylistSheetTarget.Downloaded
+                                                    }
+                                                }
+                                                is UnifiedLibraryEntry.PlaylistEntry -> {
+                                                    {
+                                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                        playlistSheetTarget = PlaylistSheetTarget.CustomPlaylist(entry.playlist)
+                                                    }
+                                                }
+                                                is UnifiedLibraryEntry.AlbumEntry -> {
+                                                    {
+                                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                        playlistSheetTarget = PlaylistSheetTarget.AlbumTarget(entry.album)
+                                                    }
+                                                }
+                                                is UnifiedLibraryEntry.ArtistEntry -> {
+                                                    {
+                                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                        playlistSheetTarget = PlaylistSheetTarget.ArtistTarget(entry.artist)
+                                                    }
+                                                }
+                                            }
+                                        )
+                                    }
+                                }
+                            } else {
+                                LazyColumn(
+                                    modifier = Modifier.fillMaxSize(),
+                                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = listBottomPad),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    items(unifiedEntries, key = { it.stableKey }) { entry ->
+                                        UnifiedListRow(
+                                            entry = entry,
+                                            onClick = {
+                                                when (entry) {
+                                                    is UnifiedLibraryEntry.LikedSongsEntry -> detailView = LibraryDetailView.LikedSongs
+                                                    is UnifiedLibraryEntry.PlaylistEntry -> detailView = LibraryDetailView.PlaylistDetail(entry.playlist)
+                                                    is UnifiedLibraryEntry.DownloadedEntry -> selectedTab = LibraryTab.DOWNLOADED
+                                                    is UnifiedLibraryEntry.AlbumEntry -> detailView = LibraryDetailView.AlbumDetail(entry.album)
+                                                    is UnifiedLibraryEntry.ArtistEntry -> detailView = LibraryDetailView.ArtistDetail(entry.artist)
+                                                }
+                                            },
+                                            onLongClick = when (entry) {
+                                                is UnifiedLibraryEntry.LikedSongsEntry -> {
+                                                    {
+                                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                        playlistSheetTarget = PlaylistSheetTarget.LikedSongs
+                                                    }
+                                                }
+                                                is UnifiedLibraryEntry.DownloadedEntry -> {
+                                                    {
+                                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                        playlistSheetTarget = PlaylistSheetTarget.Downloaded
+                                                    }
+                                                }
+                                                is UnifiedLibraryEntry.PlaylistEntry -> {
+                                                    {
+                                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                        playlistSheetTarget = PlaylistSheetTarget.CustomPlaylist(entry.playlist)
+                                                    }
+                                                }
+                                                is UnifiedLibraryEntry.AlbumEntry -> {
+                                                    {
+                                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                        playlistSheetTarget = PlaylistSheetTarget.AlbumTarget(entry.album)
+                                                    }
+                                                }
+                                                is UnifiedLibraryEntry.ArtistEntry -> {
+                                                    {
+                                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                        playlistSheetTarget = PlaylistSheetTarget.ArtistTarget(entry.artist)
+                                                    }
+                                                }
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        LibraryTab.PLAYLISTS -> {
+                            if (isGridView) {
+                                LazyVerticalGrid(
+                                    columns = GridCells.Fixed(gridColumns),
+                                    modifier = Modifier.fillMaxSize(),
+                                    contentPadding = PaddingValues(start = 12.dp, end = 12.dp, bottom = listBottomPad),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                                ) {
+                                    items(sortedPlaylistSectionEntries, key = { "pl_grid_${it.stableKey}" }) { entry ->
+                                        UnifiedGridTile(
+                                            entry = entry,
+                                            onClick = {
+                                                when (entry) {
+                                                    is UnifiedLibraryEntry.LikedSongsEntry -> detailView = LibraryDetailView.LikedSongs
+                                                    is UnifiedLibraryEntry.PlaylistEntry -> detailView = LibraryDetailView.PlaylistDetail(entry.playlist)
+                                                    else -> Unit
+                                                }
+                                            },
+                                            onLongClick = when (entry) {
+                                                is UnifiedLibraryEntry.LikedSongsEntry -> {
+                                                    {
+                                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                        playlistSheetTarget = PlaylistSheetTarget.LikedSongs
+                                                    }
+                                                }
+                                                is UnifiedLibraryEntry.PlaylistEntry -> {
+                                                    {
+                                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                        playlistSheetTarget = PlaylistSheetTarget.CustomPlaylist(entry.playlist)
+                                                    }
+                                                }
+                                                else -> null
+                                            }
+                                        )
+                                    }
+                                    item(span = { GridItemSpan(gridColumns) }) {
+                                        RexGlassCard(tint = env.accentColor.copy(alpha = 0.14f), onClick = onOpenPlaylists) {
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                Icon(Icons.AutoMirrored.Rounded.PlaylistPlay, null, tint = env.accentColor)
+                                                Spacer(Modifier.width(10.dp))
+                                                Text("Open Playlist Manager", style = MaterialTheme.typography.titleMedium, color = RexColors.TextPrimary)
+                                            }
+                                        }
+                                    }
+                                }
+                            } else {
+                                LazyColumn(
+                                    modifier = Modifier.fillMaxSize(),
+                                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = listBottomPad),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    items(sortedPlaylistSectionEntries, key = { "pl_list_${it.stableKey}" }) { entry ->
+                                        UnifiedListRow(
+                                            entry = entry,
+                                            onClick = {
+                                                when (entry) {
+                                                    is UnifiedLibraryEntry.LikedSongsEntry -> detailView = LibraryDetailView.LikedSongs
+                                                    is UnifiedLibraryEntry.PlaylistEntry -> detailView = LibraryDetailView.PlaylistDetail(entry.playlist)
+                                                    else -> Unit
+                                                }
+                                            },
+                                            onLongClick = when (entry) {
+                                                is UnifiedLibraryEntry.LikedSongsEntry -> {
+                                                    {
+                                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                        playlistSheetTarget = PlaylistSheetTarget.LikedSongs
+                                                    }
+                                                }
+                                                is UnifiedLibraryEntry.PlaylistEntry -> {
+                                                    {
+                                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                        playlistSheetTarget = PlaylistSheetTarget.CustomPlaylist(entry.playlist)
+                                                    }
+                                                }
+                                                else -> null
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        LibraryTab.ALBUMS -> {
+                            if (isGridView) {
+                                LazyVerticalGrid(
+                                    columns = GridCells.Fixed(gridColumns),
+                                    modifier = Modifier.fillMaxSize(),
+                                    contentPadding = PaddingValues(start = 12.dp, end = 12.dp, bottom = listBottomPad),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                                ) {
+                                    items(sortedAlbums, key = { "alb_grid_${it.album}_${it.artist}" }) { alb ->
+                                        val pinAt = pinnedAlbums[libraryViewModel.albumPinKey(alb)]
+                                        UnifiedGridTile(
+                                            entry = UnifiedLibraryEntry.AlbumEntry(alb, 0L, isPinned = pinAt != null, pinnedAtMs = pinAt ?: 0L),
+                                            onClick = { detailView = LibraryDetailView.AlbumDetail(alb) },
+                                            onLongClick = {
+                                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                playlistSheetTarget = PlaylistSheetTarget.AlbumTarget(alb)
+                                            }
+                                        )
+                                    }
+                                }
+                            } else {
+                                LazyColumn(
+                                    modifier = Modifier.fillMaxSize(),
+                                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = listBottomPad),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    items(sortedAlbums, key = { "alb_list_${it.album}_${it.artist}" }) { alb ->
+                                        val pinAt = pinnedAlbums[libraryViewModel.albumPinKey(alb)]
+                                        UnifiedListRow(
+                                            entry = UnifiedLibraryEntry.AlbumEntry(alb, 0L, isPinned = pinAt != null, pinnedAtMs = pinAt ?: 0L),
+                                            onClick = { detailView = LibraryDetailView.AlbumDetail(alb) },
+                                            onLongClick = {
+                                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                playlistSheetTarget = PlaylistSheetTarget.AlbumTarget(alb)
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        LibraryTab.ARTISTS -> {
+                            if (isGridView) {
+                                LazyVerticalGrid(
+                                    columns = GridCells.Fixed(gridColumns),
+                                    modifier = Modifier.fillMaxSize(),
+                                    contentPadding = PaddingValues(start = 12.dp, end = 12.dp, bottom = listBottomPad),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                                ) {
+                                    items(sortedArtists, key = { "art_grid_${it.artist}" }) { art ->
+                                        val pinAt = pinnedArtists[libraryViewModel.artistPinKey(art.artist)]
+                                        UnifiedGridTile(
+                                            entry = UnifiedLibraryEntry.ArtistEntry(art, 0L, isPinned = pinAt != null, pinnedAtMs = pinAt ?: 0L),
+                                            onClick = { detailView = LibraryDetailView.ArtistDetail(art) },
+                                            onLongClick = {
+                                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                playlistSheetTarget = PlaylistSheetTarget.ArtistTarget(art)
+                                            }
+                                        )
+                                    }
+                                }
+                            } else {
+                                LazyColumn(
+                                    modifier = Modifier.fillMaxSize(),
+                                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = listBottomPad),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    items(sortedArtists, key = { "art_list_${it.artist}" }) { art ->
+                                        val pinAt = pinnedArtists[libraryViewModel.artistPinKey(art.artist)]
+                                        UnifiedListRow(
+                                            entry = UnifiedLibraryEntry.ArtistEntry(art, 0L, isPinned = pinAt != null, pinnedAtMs = pinAt ?: 0L),
+                                            onClick = { detailView = LibraryDetailView.ArtistDetail(art) },
+                                            onLongClick = {
+                                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                playlistSheetTarget = PlaylistSheetTarget.ArtistTarget(art)
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        LibraryTab.DOWNLOADED -> {
+                            LazyColumn(
+                                modifier = Modifier.fillMaxSize(),
+                                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = listBottomPad),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                if (downloadedTracks.isEmpty()) {
+                                    item {
+                                        RexGlassCard {
+                                            Text(
+                                                "No downloaded tracks in library yet. Paste any Spotify link in Downloads to acquire FLAC or MP3 audio with full metadata.",
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                color = RexColors.TextSecondary
+                                            )
+                                        }
+                                    }
+                                } else {
+                                    item {
+                                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                            Button(
+                                                onClick = { playbackViewModel.playTracks(downloadedTracks, 0) },
+                                                colors = ButtonDefaults.buttonColors(containerColor = RexColors.EmeraldGlow)
+                                            ) {
+                                                Icon(Icons.Rounded.PlayArrow, null, tint = Color.Black)
+                                                Spacer(Modifier.width(4.dp))
+                                                Text("Play All (${downloadedTracks.size})", color = Color.Black)
+                                            }
+                                        }
+                                    }
+                                    itemsIndexed(downloadedTracks, key = { _, t -> "dl_${t.id}" }) { idx, track ->
+                                        TrackRowItem(
+                                            track = track,
+                                            isCurrent = playbackState.currentTrack?.id == track.id,
+                                            isPlaying = playbackState.isPlaying,
+                                            onClick = { playbackViewModel.playTracks(downloadedTracks, idx) },
+                                            onToggleFavorite = { libraryViewModel.toggleFavorite(track) },
+                                            onPlayNext = { playbackViewModel.playNext(track) },
+                                            onAddToQueue = { playbackViewModel.addToQueue(track) },
+                                            onAddToPlaylist = { addToPlaylistTrack = track }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        LibraryTab.SONGS -> {
+                            LazyColumn(
+                                modifier = Modifier.fillMaxSize(),
+                                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = listBottomPad),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                if (tracks.isEmpty()) {
+                                    item { EmptyLibraryCard(onOpenFolders) }
+                                } else {
+                                    itemsIndexed(tracks, key = { _, t -> "song_${t.id}" }) { idx, track ->
+                                        TrackRowItem(
+                                            track = track,
+                                            isCurrent = playbackState.currentTrack?.id == track.id,
+                                            isPlaying = playbackState.isPlaying,
+                                            onClick = { playbackViewModel.playTracks(tracks, idx) },
+                                            onToggleFavorite = { libraryViewModel.toggleFavorite(track) },
+                                            onPlayNext = { playbackViewModel.playNext(track) },
+                                            onAddToQueue = { playbackViewModel.addToQueue(track) },
+                                            onAddToPlaylist = { addToPlaylistTrack = track }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        LibraryTab.FOLDERS -> {
+                            LazyColumn(
+                                modifier = Modifier.fillMaxSize(),
+                                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = listBottomPad),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                item {
+                                    RexGlassCard(tint = env.accentColor.copy(alpha = 0.16f), onClick = onOpenFolders) {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Icon(Icons.Rounded.FolderOpen, null, tint = env.accentColor)
+                                            Spacer(Modifier.width(12.dp))
+                                            Text("Manage SAF Music Folders", style = MaterialTheme.typography.titleMedium, color = RexColors.TextPrimary)
+                                        }
+                                    }
+                                }
+                                items(folders, key = { it.uri }) { folder ->
+                                    RexGlassCard(
+                                        contentPadding = PaddingValues(14.dp),
+                                        onClick = { detailView = LibraryDetailView.FolderDetail(folder) }
+                                    ) {
+                                        Column {
+                                            Text(folder.displayName, style = MaterialTheme.typography.titleMedium, color = RexColors.TextPrimary)
+                                            Text(
+                                                "${folder.locationSummary} • ${folder.trackCount} songs",
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                color = if (folder.hasValidPermission) RexColors.TextSecondary else RexColors.CrimsonRose
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        LibraryTab.GENRES -> {
+                            LazyColumn(
+                                modifier = Modifier.fillMaxSize(),
+                                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = listBottomPad),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                if (selectedGenres.isNotEmpty()) {
+                                    // Selected Genres strip with explicit 'X' cross beside each to deselect + Multi-Genre Sorting
+                                    item(key = "selected_genres_header") {
+                                        RexGlassCard(
+                                            tint = env.accentColor.copy(alpha = 0.14f),
+                                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp)
+                                        ) {
+                                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    Column(Modifier.weight(1f)) {
+                                                        Text(
+                                                            "Selected Genres (${selectedGenres.size})",
+                                                            style = MaterialTheme.typography.titleMedium,
+                                                            color = RexColors.TextPrimary
+                                                        )
+                                                        Text(
+                                                            "Tap × to remove a genre • Up Next stays synced across pages",
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = RexColors.TextSecondary
+                                                        )
+                                                    }
+                                                    TextButton(onClick = { libraryViewModel.clearSelectedGenres() }) {
+                                                        Text("Clear All", color = RexColors.CrimsonRose)
+                                                    }
+                                                }
+
+                                                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                    items(selectedGenres, key = { "sel_gen_$it" }) { selGenre ->
+                                                        Row(
+                                                            verticalAlignment = Alignment.CenterVertically,
+                                                            modifier = Modifier
+                                                                .clip(RoundedCornerShape(50))
+                                                                .background(RexColors.EmeraldGlow.copy(alpha = 0.22f))
+                                                                .border(
+                                                                    BorderStroke(1.dp, RexColors.EmeraldGlow.copy(alpha = 0.72f)),
+                                                                    RoundedCornerShape(50)
+                                                                )
+                                                                .clickable { libraryViewModel.removeSelectedGenre(selGenre) }
+                                                                .padding(start = 12.dp, end = 8.dp, top = 6.dp, bottom = 6.dp)
+                                                        ) {
+                                                            Text(
+                                                                text = selGenre,
+                                                                style = MaterialTheme.typography.labelLarge,
+                                                                color = RexColors.TextPrimary
+                                                            )
+                                                            Spacer(Modifier.width(6.dp))
+                                                            Icon(
+                                                                imageVector = Icons.Rounded.Close,
+                                                                contentDescription = "Deselect $selGenre",
+                                                                tint = RexColors.TextPrimary,
+                                                                modifier = Modifier.size(16.dp)
+                                                            )
+                                                        }
+                                                    }
+                                                }
+
+                                                // Multi-Genre Sort Selector
+                                                Text(
+                                                    "Multi-Genre Sort Order",
+                                                    style = MaterialTheme.typography.labelLarge,
+                                                    color = RexColors.TextSecondary
+                                                )
+                                                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                    items(GenreTrackSortMode.entries) { mode ->
+                                                        FilterChip(
+                                                            selected = genreSortMode == mode,
+                                                            onClick = { libraryViewModel.setGenreSortMode(mode) },
+                                                            label = { Text(mode.label) }
+                                                        )
+                                                    }
+                                                }
+
+                                                // Compact picker to add/toggle more genres into the sorted set
+                                                if (genres.size > selectedGenres.size) {
+                                                    Text(
+                                                        "Add More Genres",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = RexColors.TextSecondary
+                                                    )
+                                                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                        items(genres, key = { "add_gen_${it.genre}" }) { genre ->
+                                                            val picked = selectedGenres.any { it.equals(genre.genre, ignoreCase = true) }
+                                                            FilterChip(
+                                                                selected = picked,
+                                                                onClick = { libraryViewModel.toggleGenreSelection(genre.genre) },
+                                                                leadingIcon = if (picked) {
+                                                                    { Icon(Icons.Rounded.Check, null, modifier = Modifier.size(16.dp)) }
+                                                                } else null,
+                                                                label = { Text("${genre.genre} (${genre.trackCount})") }
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    item(key = "selected_genres_actions") {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                "${genreFilteredTracks.size} Songs",
+                                                style = MaterialTheme.typography.titleMedium,
+                                                color = RexColors.TextPrimary
+                                            )
+                                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                Button(
+                                                    onClick = {
+                                                        if (genreFilteredTracks.isNotEmpty()) {
+                                                            playbackViewModel.playTracks(genreFilteredTracks, 0)
+                                                        }
+                                                    },
+                                                    enabled = genreFilteredTracks.isNotEmpty(),
+                                                    colors = ButtonDefaults.buttonColors(containerColor = RexColors.EmeraldGlow)
+                                                ) {
+                                                    Icon(Icons.Rounded.PlayArrow, null, tint = Color.Black, modifier = Modifier.size(18.dp))
+                                                    Spacer(Modifier.width(4.dp))
+                                                    Text("Play Sorted", color = Color.Black)
+                                                }
+                                                OutlinedButton(
+                                                    onClick = {
+                                                        if (genreFilteredTracks.isNotEmpty()) {
+                                                            playbackViewModel.playTracks(genreFilteredTracks.shuffled(), 0)
+                                                        }
+                                                    },
+                                                    enabled = genreFilteredTracks.isNotEmpty()
+                                                ) {
+                                                    Icon(Icons.Rounded.Shuffle, null, modifier = Modifier.size(18.dp))
+                                                    Spacer(Modifier.width(4.dp))
+                                                    Text("Mix")
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    if (genreFilteredTracks.isEmpty()) {
+                                        item(key = "selected_genres_empty") {
+                                            RexGlassCard {
+                                                Text(
+                                                    "No tracks matched the selected genre tags.",
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    color = RexColors.TextSecondary
+                                                )
+                                            }
+                                        }
+                                    } else {
+                                        itemsIndexed(genreFilteredTracks, key = { _, t -> "gen_tr_${t.id}" }) { idx, track ->
+                                            TrackRowItem(
+                                                track = track,
+                                                isCurrent = playbackState.currentTrack?.id == track.id,
+                                                isPlaying = playbackState.isPlaying,
+                                                onClick = { playbackViewModel.playTracks(genreFilteredTracks, idx) },
+                                                onToggleFavorite = { libraryViewModel.toggleFavorite(track) },
+                                                onPlayNext = { playbackViewModel.playNext(track) },
+                                                onAddToQueue = { playbackViewModel.addToQueue(track) },
+                                                onAddToPlaylist = { addToPlaylistTrack = track }
+                                            )
+                                        }
+                                    }
+                                } else {
+                                    item(key = "genres_hint") {
+                                        Text(
+                                            "Tap any genres to view songs and build a multi-genre sorted queue without interrupting playback.",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = RexColors.TextSecondary
+                                        )
+                                    }
+                                    items(genres, key = { it.genre }) { genre ->
+                                        RexGlassCard(
+                                            contentPadding = PaddingValues(14.dp),
+                                            onClick = { libraryViewModel.toggleGenreSelection(genre.genre) }
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Text(genre.genre, style = MaterialTheme.typography.titleMedium, color = RexColors.TextPrimary)
+                                                Text("${genre.trackCount} songs", style = MaterialTheme.typography.bodyMedium, color = RexColors.TextSecondary)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        LibraryTab.FAVORITES -> {
+                            detailView = LibraryDetailView.LikedSongs
+                            selectedTab = LibraryTab.PLAYLISTS
+                        }
+                    }
+                }
+            }
+
+            // Crash-safe Liquid Glass Sort By Sheet (isOverlaySurface = false prevents cyclic overlayBackdrop crash inside NavHost!)
+            BackHandler(enabled = showSortSheet) {
+                showSortSheet = false
+            }
+            AnimatedVisibility(
+                visible = showSortSheet,
+                enter = fadeIn(tween(160)),
+                exit = fadeOut(tween(150))
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color.Black.copy(alpha = 0.52f))
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = { showSortSheet = false }
+                        ),
+                    contentAlignment = Alignment.BottomCenter
+                ) {
+                    val sheetShape = remember { RoundedRectangle(28.dp) }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .widthIn(max = 520.dp)
+                            .navigationBarsPadding()
+                            .padding(start = 12.dp, end = 12.dp, bottom = if (isLandscape) 78.dp else 92.dp)
+                            .animateEnterExit(
+                                enter = slideInVertically(tween(220, easing = FastOutSlowInEasing)) { it },
+                                exit = slideOutVertically(tween(170)) { it }
+                            )
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .adaptiveLiquidGlass(
+                                    shape = sheetShape,
+                                    tint = Color(0xFF0E162A).copy(alpha = 0.84f),
+                                    blurRadius = 16.dp,
+                                    refractionHeight = 10.dp,
+                                    refractionAmount = 16.dp,
+                                    elevatedShadow = true,
+                                    isOverlaySurface = false
+                                )
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null,
+                                    onClick = {}
+                                )
+                                .padding(horizontal = 20.dp, vertical = 16.dp)
+                        ) {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.CenterHorizontally)
+                                        .size(width = 40.dp, height = 4.dp)
+                                        .clip(CircleShape)
+                                        .background(RexColors.TextSecondary.copy(alpha = 0.34f))
+                                )
+                                Text(
+                                    "Sort by",
+                                    style = MaterialTheme.typography.titleLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = RexColors.TextPrimary,
+                                    modifier = Modifier
+                                        .align(Alignment.CenterHorizontally)
+                                        .padding(vertical = 4.dp)
+                                )
+                                LibrarySortOption.entries.forEach { option ->
+                                    val selected = sortOption == option
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .clickable {
+                                                sortOption = option
+                                                showSortSheet = false
+                                            }
+                                            .padding(horizontal = 6.dp, vertical = 12.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            option.label,
+                                            style = MaterialTheme.typography.titleMedium,
+                                            color = if (selected) RexColors.EmeraldGlow else RexColors.TextPrimary
+                                        )
+                                        if (selected) {
+                                            Icon(Icons.Rounded.Check, "Selected", tint = RexColors.EmeraldGlow)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Spotify-style Long-Press Playlist Edit / Pin / Unpin Sheet
+            BackHandler(enabled = playlistSheetTarget != null) {
+                playlistSheetTarget = null
+            }
+            AnimatedVisibility(
+                visible = playlistSheetTarget != null,
+                enter = fadeIn(tween(160)),
+                exit = fadeOut(tween(150))
+            ) {
+                val target = playlistSheetTarget
+                if (target != null) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(Color.Black.copy(alpha = 0.54f))
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                onClick = { playlistSheetTarget = null }
+                            ),
+                        contentAlignment = Alignment.BottomCenter
+                    ) {
+                        val sheetShape = remember { RoundedRectangle(28.dp) }
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .widthIn(max = 520.dp)
+                                .navigationBarsPadding()
+                                .padding(start = 12.dp, end = 12.dp, bottom = if (isLandscape) 78.dp else 92.dp)
+                                .animateEnterExit(
+                                    enter = slideInVertically(tween(220, easing = FastOutSlowInEasing)) { it },
+                                    exit = slideOutVertically(tween(170)) { it }
+                                )
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .adaptiveLiquidGlass(
+                                        shape = sheetShape,
+                                        tint = Color(0xFF0E162A).copy(alpha = 0.86f),
+                                        blurRadius = 16.dp,
+                                        refractionHeight = 10.dp,
+                                        refractionAmount = 16.dp,
+                                        elevatedShadow = true,
+                                        isOverlaySurface = false
+                                    )
+                                    .clickable(
+                                        interactionSource = remember { MutableInteractionSource() },
+                                        indication = null,
+                                        onClick = {}
+                                    )
+                                    .padding(horizontal = 20.dp, vertical = 16.dp)
+                            ) {
+                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.CenterHorizontally)
+                                            .size(width = 40.dp, height = 4.dp)
+                                            .clip(CircleShape)
+                                            .background(RexColors.TextSecondary.copy(alpha = 0.34f))
+                                    )
+                                    Spacer(Modifier.height(4.dp))
+                                    when (target) {
+                                        is PlaylistSheetTarget.LikedSongs -> {
+                                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                                LikedSongsCoverArt(size = 48.dp, cornerRadius = 10.dp)
+                                                Column(Modifier.weight(1f)) {
+                                                    Text("Liked Songs", style = MaterialTheme.typography.titleMedium, color = RexColors.TextPrimary)
+                                                    Text(
+                                                        "${favorites.size} songs" + if (likedPinned) " • Pinned" else "",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = RexColors.TextSecondary
+                                                    )
+                                                }
+                                            }
+                                            Spacer(Modifier.height(6.dp))
+                                            PlaylistSheetActionRow(
+                                                icon = Icons.Rounded.PushPin,
+                                                label = if (likedPinned) "Unpin playlist" else "Pin playlist",
+                                                tint = RexColors.EmeraldGlow
+                                            ) {
+                                                libraryViewModel.setLikedSongsPinned(!likedPinned)
+                                                playlistSheetTarget = null
+                                            }
+                                            if (favorites.isNotEmpty()) {
+                                                PlaylistSheetActionRow(
+                                                    icon = Icons.Rounded.PlayArrow,
+                                                    label = "Play Liked Songs",
+                                                    tint = RexColors.TextPrimary
+                                                ) {
+                                                    playbackViewModel.playTracks(favorites, 0)
+                                                    playlistSheetTarget = null
+                                                }
+                                                PlaylistSheetActionRow(
+                                                    icon = Icons.AutoMirrored.Rounded.QueueMusic,
+                                                    label = "Add all to Queue",
+                                                    tint = RexColors.TextPrimary
+                                                ) {
+                                                    favorites.forEach { playbackViewModel.addToQueue(it) }
+                                                    playlistSheetTarget = null
+                                                }
+                                            }
+                                        }
+
+                                        is PlaylistSheetTarget.Downloaded -> {
+                                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                                DownloadedCollectionCoverArt(size = 48.dp, cornerRadius = 10.dp)
+                                                Column(Modifier.weight(1f)) {
+                                                    Text("Downloaded Music", style = MaterialTheme.typography.titleMedium, color = RexColors.TextPrimary)
+                                                    Text(
+                                                        "${downloadedTracks.size} songs" + if (downloadedPinned) " • Pinned" else "",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = RexColors.TextSecondary
+                                                    )
+                                                }
+                                            }
+                                            Spacer(Modifier.height(6.dp))
+                                            PlaylistSheetActionRow(
+                                                icon = Icons.Rounded.PushPin,
+                                                label = if (downloadedPinned) "Unpin Downloaded Music" else "Pin Downloaded Music",
+                                                tint = RexColors.EmeraldGlow
+                                            ) {
+                                                libraryViewModel.setDownloadedPinned(!downloadedPinned)
+                                                playlistSheetTarget = null
+                                            }
+                                            if (downloadedTracks.isNotEmpty()) {
+                                                PlaylistSheetActionRow(
+                                                    icon = Icons.Rounded.PlayArrow,
+                                                    label = "Play Downloaded Music",
+                                                    tint = RexColors.TextPrimary
+                                                ) {
+                                                    playbackViewModel.playTracks(downloadedTracks, 0)
+                                                    playlistSheetTarget = null
+                                                }
+                                            }
+                                        }
+
+                                        is PlaylistSheetTarget.CustomPlaylist -> {
+                                            val pl = playlists.firstOrNull { it.id == target.playlist.id } ?: target.playlist
+                                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                                RexArtwork(pl.artworkUri, pl.name, size = 48.dp, cornerRadius = 10.dp)
+                                                Column(Modifier.weight(1f)) {
+                                                    Text(pl.name, style = MaterialTheme.typography.titleMedium, color = RexColors.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                    Text(
+                                                        "${pl.trackCount} songs" + if (pl.isPinned) " • Pinned" else "",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = RexColors.TextSecondary
+                                                    )
+                                                }
+                                            }
+                                            Spacer(Modifier.height(6.dp))
+                                            PlaylistSheetActionRow(
+                                                icon = Icons.Rounded.PushPin,
+                                                label = if (pl.isPinned) "Unpin playlist" else "Pin playlist",
+                                                tint = RexColors.EmeraldGlow
+                                            ) {
+                                                libraryViewModel.setPlaylistPinned(pl.id, !pl.isPinned)
+                                                playlistSheetTarget = null
+                                            }
+                                            PlaylistSheetActionRow(
+                                                icon = Icons.Rounded.Edit,
+                                                label = "Rename playlist",
+                                                tint = RexColors.IceCyan
+                                            ) {
+                                                newPlaylistName = pl.name
+                                                renamingPlaylistTarget = pl
+                                                playlistSheetTarget = null
+                                            }
+                                            PlaylistSheetActionRow(
+                                                icon = Icons.Rounded.PlayArrow,
+                                                label = "Open & Play playlist",
+                                                tint = RexColors.TextPrimary
+                                            ) {
+                                                playlistSheetTarget = null
+                                                detailView = LibraryDetailView.PlaylistDetail(pl)
+                                            }
+                                            PlaylistSheetActionRow(
+                                                icon = Icons.Rounded.Delete,
+                                                label = "Delete playlist",
+                                                tint = RexColors.CrimsonRose
+                                            ) {
+                                                libraryViewModel.deletePlaylist(pl.id)
+                                                playlistSheetTarget = null
+                                            }
+                                        }
+
+                                        is PlaylistSheetTarget.AlbumTarget -> {
+                                            val alb = target.album
+                                            val isPinned = pinnedAlbums[libraryViewModel.albumPinKey(alb)] != null
+                                            val albumTracks = com.rexmusic.app.domain.library.LibraryMetadataEngine.tracksForAlbum(
+                                                tracks,
+                                                alb.album,
+                                                alb.artist
+                                            )
+                                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                                RexArtwork(alb.artworkUri, alb.album, size = 48.dp, cornerRadius = 10.dp)
+                                                Column(Modifier.weight(1f)) {
+                                                    Text(alb.album, style = MaterialTheme.typography.titleMedium, color = RexColors.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                    Text(
+                                                        "Album • ${alb.artist} • ${alb.trackCount} tracks" + if (isPinned) " • Pinned" else "",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = RexColors.TextSecondary,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                            }
+                                            Spacer(Modifier.height(6.dp))
+                                            PlaylistSheetActionRow(
+                                                icon = Icons.Rounded.PushPin,
+                                                label = if (isPinned) "Unpin album" else "Pin album",
+                                                tint = RexColors.EmeraldGlow
+                                            ) {
+                                                libraryViewModel.setAlbumPinned(alb, !isPinned)
+                                                playlistSheetTarget = null
+                                            }
+                                            if (albumTracks.isNotEmpty()) {
+                                                PlaylistSheetActionRow(
+                                                    icon = Icons.Rounded.PlayArrow,
+                                                    label = "Play album",
+                                                    tint = RexColors.TextPrimary
+                                                ) {
+                                                    playbackViewModel.playTracks(albumTracks, 0)
+                                                    playlistSheetTarget = null
+                                                }
+                                                PlaylistSheetActionRow(
+                                                    icon = Icons.AutoMirrored.Rounded.QueueMusic,
+                                                    label = "Add album to Queue",
+                                                    tint = RexColors.TextPrimary
+                                                ) {
+                                                    albumTracks.forEach { playbackViewModel.addToQueue(it) }
+                                                    playlistSheetTarget = null
+                                                }
+                                            }
+                                        }
+
+                                        is PlaylistSheetTarget.ArtistTarget -> {
+                                            val art = target.artist
+                                            val isPinned = pinnedArtists[libraryViewModel.artistPinKey(art.artist)] != null
+                                            val artistTracks = com.rexmusic.app.domain.library.LibraryMetadataEngine.tracksForArtist(tracks, art.artist)
+                                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                                RexArtwork(art.artworkUri, art.artist, size = 48.dp, cornerRadius = 24.dp)
+                                                Column(Modifier.weight(1f)) {
+                                                    Text(art.artist, style = MaterialTheme.typography.titleMedium, color = RexColors.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                    Text(
+                                                        "Artist • ${art.trackCount} tracks" + if (isPinned) " • Pinned" else "",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = RexColors.TextSecondary,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                            }
+                                            Spacer(Modifier.height(6.dp))
+                                            PlaylistSheetActionRow(
+                                                icon = Icons.Rounded.PushPin,
+                                                label = if (isPinned) "Unpin artist" else "Pin artist",
+                                                tint = RexColors.EmeraldGlow
+                                            ) {
+                                                libraryViewModel.setArtistPinned(art.artist, !isPinned)
+                                                playlistSheetTarget = null
+                                            }
+                                            if (artistTracks.isNotEmpty()) {
+                                                PlaylistSheetActionRow(
+                                                    icon = Icons.Rounded.PlayArrow,
+                                                    label = "Play artist tracks",
+                                                    tint = RexColors.TextPrimary
+                                                ) {
+                                                    playbackViewModel.playTracks(artistTracks, 0)
+                                                    playlistSheetTarget = null
+                                                }
+                                                PlaylistSheetActionRow(
+                                                    icon = Icons.AutoMirrored.Rounded.QueueMusic,
+                                                    label = "Add artist to Queue",
+                                                    tint = RexColors.TextPrimary
+                                                ) {
+                                                    artistTracks.forEach { playbackViewModel.addToQueue(it) }
+                                                    playlistSheetTarget = null
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    renamingPlaylistTarget?.let { renameTarget ->
+        AlertDialog(
+            onDismissRequest = { renamingPlaylistTarget = null },
+            title = { Text("Rename Playlist") },
+            text = {
+                OutlinedTextField(
+                    value = newPlaylistName,
+                    onValueChange = { newPlaylistName = it },
+                    label = { Text("Playlist Name") },
+                    singleLine = true
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    if (newPlaylistName.isNotBlank()) {
+                        libraryViewModel.renamePlaylist(renameTarget.id, newPlaylistName)
+                    }
+                    renamingPlaylistTarget = null
+                }) { Text("Save") }
+            },
+            dismissButton = {
+                TextButton(onClick = { renamingPlaylistTarget = null }) { Text("Cancel") }
+            }
+        )
+    }
+
+    if (showCreatePlaylistDialog) {
+        AlertDialog(
+            onDismissRequest = { showCreatePlaylistDialog = false },
+            title = { Text("Create Playlist") },
+            text = {
+                OutlinedTextField(
+                    value = newPlaylistName,
+                    onValueChange = { newPlaylistName = it },
+                    label = { Text("Playlist Name") },
+                    singleLine = true
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    if (newPlaylistName.isNotBlank()) {
+                        libraryViewModel.createPlaylist(newPlaylistName)
+                    }
+                    showCreatePlaylistDialog = false
+                }) { Text("Create") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showCreatePlaylistDialog = false }) { Text("Cancel") }
+            }
+        )
+    }
+
+    if (showDuplicatesDialog) {
+        AlertDialog(
+            onDismissRequest = { showDuplicatesDialog = false },
+            title = { Text("Detected Duplicate Tracks (${duplicates.size})") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    duplicates.take(8).forEach { grp ->
+                        val first = grp.tracks.firstOrNull()
+                        if (first != null) {
+                            Text(
+                                "${first.title} — ${first.artist} (${grp.tracks.size} copies)",
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showDuplicatesDialog = false }) { Text("Close") }
+            }
+        )
+    }
+
+    addToPlaylistTrack?.let { targetTrack ->
+        AlertDialog(
+            onDismissRequest = { addToPlaylistTrack = null },
+            title = { Text("Add to Playlist") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (playlists.isEmpty()) {
+                        Text("Create a playlist first using the + button.")
+                    } else {
+                        playlists.forEach { pl ->
+                            Text(
+                                text = pl.name,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        libraryViewModel.addTrackToPlaylist(pl.id, targetTrack.id)
+                                        addToPlaylistTrack = null
+                                    }
+                                    .padding(vertical = 8.dp),
+                                style = MaterialTheme.typography.titleMedium
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { addToPlaylistTrack = null }) { Text("Cancel") }
+            }
+        )
+    }
+}
+
+@Composable
+private fun PlaylistSheetActionRow(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    tint: Color,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 6.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Icon(icon, null, tint = tint, modifier = Modifier.size(21.dp))
+        Text(label, style = MaterialTheme.typography.titleMedium, color = tint)
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun UnifiedGridTile(
+    entry: UnifiedLibraryEntry,
+    onClick: () -> Unit,
+    onLongClick: (() -> Unit)? = null
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = onLongClick
+            )
+            .padding(horizontal = 2.dp, vertical = 2.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+            val tileSize = maxWidth
+            when (entry) {
+                is UnifiedLibraryEntry.LikedSongsEntry -> {
+                    LikedSongsCoverArt(size = tileSize, cornerRadius = 14.dp)
+                }
+                is UnifiedLibraryEntry.DownloadedEntry -> {
+                    DownloadedCollectionCoverArt(size = tileSize, cornerRadius = 14.dp)
+                }
+                is UnifiedLibraryEntry.PlaylistEntry -> {
+                    RexArtwork(
+                        artworkUri = entry.playlist.artworkUri,
+                        title = entry.playlist.name,
+                        size = tileSize,
+                        cornerRadius = 14.dp
+                    )
+                }
+                is UnifiedLibraryEntry.AlbumEntry -> {
+                    RexArtwork(
+                        artworkUri = entry.album.artworkUri,
+                        title = entry.album.album,
+                        size = tileSize,
+                        cornerRadius = 14.dp
+                    )
+                }
+                is UnifiedLibraryEntry.ArtistEntry -> {
+                    RexArtwork(
+                        artworkUri = entry.artist.artworkUri,
+                        title = entry.artist.artist,
+                        size = tileSize,
+                        cornerRadius = tileSize / 2
+                    )
+                }
+            }
+        }
+
+        val isArtist = entry is UnifiedLibraryEntry.ArtistEntry
+        Text(
+            text = entry.sortTitle,
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.SemiBold,
+            color = RexColors.TextPrimary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = if (isArtist) TextAlign.Center else TextAlign.Start,
+            modifier = Modifier.fillMaxWidth()
+        )
+        when (entry) {
+            is UnifiedLibraryEntry.LikedSongsEntry -> {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (entry.isPinned) {
+                        Icon(Icons.Rounded.PushPin, null, tint = RexColors.EmeraldGlow, modifier = Modifier.size(12.dp))
+                        Spacer(Modifier.width(4.dp))
+                    }
+                    Text(
+                        "Playlist • ${entry.trackCount} songs",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = RexColors.TextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            is UnifiedLibraryEntry.PlaylistEntry -> {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (entry.playlist.isPinned) {
+                        Icon(Icons.Rounded.PushPin, null, tint = RexColors.EmeraldGlow, modifier = Modifier.size(12.dp))
+                        Spacer(Modifier.width(4.dp))
+                    }
+                    Text(
+                        "Playlist • ${entry.playlist.trackCount} songs",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = RexColors.TextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            is UnifiedLibraryEntry.DownloadedEntry -> {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (entry.isPinned) {
+                        Icon(Icons.Rounded.PushPin, null, tint = RexColors.EmeraldGlow, modifier = Modifier.size(12.dp))
+                        Spacer(Modifier.width(4.dp))
+                    }
+                    Text(
+                        "Playlist • ${entry.trackCount} songs",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = RexColors.TextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            is UnifiedLibraryEntry.AlbumEntry -> {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (entry.isPinned) {
+                        Icon(Icons.Rounded.PushPin, null, tint = RexColors.EmeraldGlow, modifier = Modifier.size(12.dp))
+                        Spacer(Modifier.width(4.dp))
+                    }
+                    Text(
+                        "Album • ${entry.album.artist}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = RexColors.TextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            is UnifiedLibraryEntry.ArtistEntry -> {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    if (entry.isPinned) {
+                        Icon(Icons.Rounded.PushPin, null, tint = RexColors.EmeraldGlow, modifier = Modifier.size(12.dp))
+                        Spacer(Modifier.width(4.dp))
+                    }
+                    Text(
+                        "Artist",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = RexColors.TextSecondary
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun UnifiedListRow(
+    entry: UnifiedLibraryEntry,
+    onClick: () -> Unit,
+    onLongClick: (() -> Unit)? = null
+) {
+    RexGlassCard(
+        contentPadding = PaddingValues(12.dp),
+        onClick = onClick,
+        onLongClick = onLongClick
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            when (entry) {
+                is UnifiedLibraryEntry.LikedSongsEntry -> LikedSongsCoverArt(size = 56.dp, cornerRadius = 12.dp)
+                is UnifiedLibraryEntry.DownloadedEntry -> DownloadedCollectionCoverArt(size = 56.dp, cornerRadius = 12.dp)
+                is UnifiedLibraryEntry.PlaylistEntry -> RexArtwork(entry.playlist.artworkUri, entry.playlist.name, size = 56.dp, cornerRadius = 12.dp)
+                is UnifiedLibraryEntry.AlbumEntry -> RexArtwork(entry.album.artworkUri, entry.album.album, size = 56.dp, cornerRadius = 12.dp)
+                is UnifiedLibraryEntry.ArtistEntry -> RexArtwork(entry.artist.artworkUri, entry.artist.artist, size = 56.dp, cornerRadius = 28.dp)
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    text = entry.sortTitle,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = RexColors.TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                when (entry) {
+                    is UnifiedLibraryEntry.LikedSongsEntry -> Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (entry.isPinned) {
+                            Icon(Icons.Rounded.PushPin, null, tint = RexColors.EmeraldGlow, modifier = Modifier.size(13.dp))
+                            Spacer(Modifier.width(4.dp))
+                        }
+                        Text("Playlist • ${entry.trackCount} songs", style = MaterialTheme.typography.bodyMedium, color = RexColors.TextSecondary)
+                    }
+                    is UnifiedLibraryEntry.PlaylistEntry -> Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (entry.playlist.isPinned) {
+                            Icon(Icons.Rounded.PushPin, null, tint = RexColors.EmeraldGlow, modifier = Modifier.size(13.dp))
+                            Spacer(Modifier.width(4.dp))
+                        }
+                        Text(
+                            "Playlist • ${entry.playlist.trackCount} songs",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = RexColors.TextSecondary
+                        )
+                    }
+                    is UnifiedLibraryEntry.DownloadedEntry -> Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (entry.isPinned) {
+                            Icon(Icons.Rounded.PushPin, null, tint = RexColors.EmeraldGlow, modifier = Modifier.size(13.dp))
+                            Spacer(Modifier.width(4.dp))
+                        }
+                        Text("Downloaded • ${entry.trackCount} songs", style = MaterialTheme.typography.bodyMedium, color = RexColors.TextSecondary)
+                    }
+                    is UnifiedLibraryEntry.AlbumEntry -> Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (entry.isPinned) {
+                            Icon(Icons.Rounded.PushPin, null, tint = RexColors.EmeraldGlow, modifier = Modifier.size(13.dp))
+                            Spacer(Modifier.width(4.dp))
+                        }
+                        Text(
+                            "Album • ${entry.album.artist} • ${entry.album.trackCount} tracks",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = RexColors.TextSecondary
+                        )
+                    }
+                    is UnifiedLibraryEntry.ArtistEntry -> Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (entry.isPinned) {
+                            Icon(Icons.Rounded.PushPin, null, tint = RexColors.EmeraldGlow, modifier = Modifier.size(13.dp))
+                            Spacer(Modifier.width(4.dp))
+                        }
+                        Text(
+                            "Artist • ${entry.artist.albumCount} albums • ${entry.artist.trackCount} tracks",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = RexColors.TextSecondary
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LibraryDetailContainer(
+    detailView: LibraryDetailView,
+    favorites: List<Track>,
+    tracks: List<Track>,
+    artists: List<ArtistSummary>,
+    playlists: List<Playlist>,
+    playbackState: com.rexmusic.app.domain.model.PlaybackUiState,
+    libraryViewModel: LibraryViewModel,
+    playbackViewModel: PlaybackViewModel,
+    listBottomPad: androidx.compose.ui.unit.Dp,
+    isLandscape: Boolean,
+    onBack: () -> Unit,
+    onNavigateArtist: (ArtistSummary) -> Unit,
+    onNavigateAlbum: (AlbumSummary) -> Unit,
+    onAddToPlaylistRequest: (Track) -> Unit
+) {
+    val env = LocalRexGlassEnv.current
+    var showRenameDialog by remember { mutableStateOf(false) }
+    var renameInput by remember { mutableStateOf("") }
+    val activePlaylist = if (detailView is LibraryDetailView.PlaylistDetail) {
+        playlists.firstOrNull { it.id == detailView.playlist.id } ?: detailView.playlist
+    } else null
+
+    LaunchedEffect(detailView) {
+        if (detailView is LibraryDetailView.ArtistDetail) {
+            libraryViewModel.ensureArtistPortrait(detailView.artist.artist)
+        }
+    }
+
+    val liveArtistArt = if (detailView is LibraryDetailView.ArtistDetail) {
+        artists.firstOrNull { it.artist.equals(detailView.artist.artist, ignoreCase = true) }?.artworkUri
+            ?: detailView.artist.artworkUri
+    } else null
+
+    val detailTracks by remember(detailView, favorites, tracks) {
+        when (detailView) {
+            is LibraryDetailView.LikedSongs -> flowOf(favorites)
+            is LibraryDetailView.PlaylistDetail -> libraryViewModel.observePlaylistTracks(detailView.playlist.id)
+            is LibraryDetailView.AlbumDetail -> libraryViewModel.observeTracksForAlbum(
+                detailView.album.album,
+                detailView.album.artist
+            )
+            is LibraryDetailView.ArtistDetail -> libraryViewModel.observeTracksForArtist(detailView.artist.artist)
+            is LibraryDetailView.FolderDetail -> libraryViewModel.observeFolderTracks(detailView.folder.uri)
+        }
+    }.collectAsStateWithLifecycle(initialValue = emptyList())
+
+    val artistAlbums by remember(detailView) {
+        if (detailView is LibraryDetailView.ArtistDetail) {
+            libraryViewModel.observeAlbumsForArtist(detailView.artist.artist)
+        } else {
+            flowOf(emptyList())
+        }
+    }.collectAsStateWithLifecycle(initialValue = emptyList())
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = listBottomPad),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back", tint = RexColors.TextPrimary)
+                    }
+                    Text(
+                        text = when (detailView) {
+                            is LibraryDetailView.LikedSongs -> "Liked Songs"
+                            is LibraryDetailView.PlaylistDetail -> activePlaylist?.name ?: detailView.playlist.name
+                            is LibraryDetailView.AlbumDetail -> detailView.album.album
+                            is LibraryDetailView.ArtistDetail -> detailView.artist.artist
+                            is LibraryDetailView.FolderDetail -> detailView.folder.displayName
+                        },
+                        style = MaterialTheme.typography.headlineSmall,
+                        color = RexColors.TextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                if (detailView is LibraryDetailView.PlaylistDetail && activePlaylist != null) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(onClick = {
+                            libraryViewModel.setPlaylistPinned(activePlaylist.id, !activePlaylist.isPinned)
+                        }) {
+                            Icon(
+                                Icons.Rounded.PushPin,
+                                if (activePlaylist.isPinned) "Unpin Playlist" else "Pin Playlist",
+                                tint = if (activePlaylist.isPinned) RexColors.EmeraldGlow else RexColors.TextSecondary
+                            )
+                        }
+                        IconButton(onClick = {
+                            renameInput = activePlaylist.name
+                            showRenameDialog = true
+                        }) {
+                            Icon(Icons.Rounded.Edit, "Rename Playlist", tint = RexColors.TextSecondary)
+                        }
+                        IconButton(onClick = {
+                            libraryViewModel.deletePlaylist(activePlaylist.id)
+                            onBack()
+                        }) {
+                            Icon(Icons.Rounded.Delete, "Delete Playlist", tint = RexColors.CrimsonRose)
+                        }
+                    }
+                }
+            }
+        }
+
+        // Hero Banner (compact adaptive side-by-side row in Landscape)
+        item {
+            RexGlassCard(
+                tint = when (detailView) {
+                    is LibraryDetailView.LikedSongs -> Color(0xFF5D46F6).copy(alpha = 0.24f)
+                    else -> env.accentColor.copy(alpha = 0.16f)
+                }
+            ) {
+                val heroArtSize = if (isLandscape) 66.dp else 86.dp
+                Column(verticalArrangement = Arrangement.spacedBy(if (isLandscape) 8.dp else 12.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        when (detailView) {
+                            is LibraryDetailView.LikedSongs -> LikedSongsCoverArt(size = heroArtSize, cornerRadius = 16.dp)
+                            is LibraryDetailView.PlaylistDetail -> {
+                                val topArt = activePlaylist?.artworkUri
+                                    ?: detailTracks.firstOrNull { !it.artworkUri.isNullOrBlank() }?.artworkUri
+                                RexArtwork(topArt, activePlaylist?.name ?: detailView.playlist.name, size = heroArtSize, cornerRadius = 16.dp)
+                            }
+                            is LibraryDetailView.AlbumDetail -> RexArtwork(
+                                detailView.album.artworkUri,
+                                detailView.album.album,
+                                size = heroArtSize,
+                                cornerRadius = 16.dp
+                            )
+                            is LibraryDetailView.ArtistDetail -> RexArtwork(
+                                liveArtistArt,
+                                detailView.artist.artist,
+                                size = heroArtSize,
+                                cornerRadius = heroArtSize / 2
+                            )
+                            is LibraryDetailView.FolderDetail -> Box(
+                                modifier = Modifier
+                                    .size(heroArtSize)
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(env.accentColor.copy(alpha = 0.20f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(Icons.Rounded.FolderOpen, null, tint = env.accentColor, modifier = Modifier.size(34.dp))
+                            }
+                        }
+                        Spacer(Modifier.width(14.dp))
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(
+                                text = when (detailView) {
+                                    is LibraryDetailView.LikedSongs -> "Liked Songs"
+                                    is LibraryDetailView.PlaylistDetail -> activePlaylist?.name ?: detailView.playlist.name
+                                    is LibraryDetailView.AlbumDetail -> detailView.album.album
+                                    is LibraryDetailView.ArtistDetail -> detailView.artist.artist
+                                    is LibraryDetailView.FolderDetail -> detailView.folder.displayName
+                                },
+                                style = MaterialTheme.typography.titleLarge,
+                                color = RexColors.TextPrimary
+                            )
+                            val metaLine = when (detailView) {
+                                is LibraryDetailView.LikedSongs -> "${detailTracks.size} liked tracks • ${formatDurationMs(detailTracks.sumOf { it.durationMs })}"
+                                is LibraryDetailView.PlaylistDetail -> "Playlist • ${detailTracks.size} tracks • ${formatDurationMs(detailTracks.sumOf { it.durationMs })}"
+                                is LibraryDetailView.AlbumDetail -> buildString {
+                                    append("Album • ${detailView.album.artist}")
+                                    if (detailView.album.year > 0) append(" • ${detailView.album.year}")
+                                }
+                                is LibraryDetailView.ArtistDetail -> "Artist • ${detailTracks.size} songs (incl. features) • ${artistAlbums.size} albums"
+                                is LibraryDetailView.FolderDetail -> "${detailTracks.size} songs in folder"
+                            }
+                            Text(metaLine, style = MaterialTheme.typography.bodyMedium, color = RexColors.TextSecondary)
+                            if (detailView is LibraryDetailView.AlbumDetail) {
+                                val matchingArt = artists.firstOrNull {
+                                    it.artist.equals(detailView.album.artist, ignoreCase = true)
+                                } ?: ArtistSummary(
+                                    artist = detailView.album.artist,
+                                    albumCount = 1,
+                                    trackCount = detailTracks.size,
+                                    artworkUri = detailView.album.artworkUri
+                                )
+                                Text(
+                                    text = "View Artist & Collaborations →",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = env.accentColor,
+                                    modifier = Modifier.clickable { onNavigateArtist(matchingArt) }
+                                )
+                            }
+                        }
+                        if (isLandscape) {
+                            Spacer(Modifier.width(10.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Button(
+                                    onClick = { if (detailTracks.isNotEmpty()) playbackViewModel.playTracks(detailTracks, 0) },
+                                    enabled = detailTracks.isNotEmpty(),
+                                    colors = ButtonDefaults.buttonColors(containerColor = RexColors.EmeraldGlow)
+                                ) {
+                                    Icon(Icons.Rounded.PlayArrow, null, tint = Color.Black)
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Play", color = Color.Black)
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        if (detailTracks.isNotEmpty()) {
+                                            playbackViewModel.playTracks(detailTracks.shuffled(), 0)
+                                        }
+                                    },
+                                    enabled = detailTracks.isNotEmpty()
+                                ) {
+                                    Icon(Icons.Rounded.Shuffle, null)
+                                }
+                            }
+                        }
+                    }
+
+                    if (!isLandscape) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Button(
+                                onClick = { if (detailTracks.isNotEmpty()) playbackViewModel.playTracks(detailTracks, 0) },
+                                enabled = detailTracks.isNotEmpty(),
+                                colors = ButtonDefaults.buttonColors(containerColor = RexColors.EmeraldGlow),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(Icons.Rounded.PlayArrow, null, tint = Color.Black)
+                                Spacer(Modifier.width(4.dp))
+                                Text("Play All", color = Color.Black)
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    if (detailTracks.isNotEmpty()) {
+                                        playbackViewModel.playTracks(detailTracks.shuffled(), 0)
+                                    }
+                                },
+                                enabled = detailTracks.isNotEmpty(),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(Icons.Rounded.Shuffle, null)
+                                Spacer(Modifier.width(4.dp))
+                                Text("Shuffle")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // For Artist Detail, display Albums horizontal carousel above tracklist
+        if (detailView is LibraryDetailView.ArtistDetail && artistAlbums.isNotEmpty()) {
+            item {
+                Text(
+                    "Albums & Releases",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = RexColors.TextPrimary,
+                    modifier = Modifier.padding(top = 4.dp)
+                )
+            }
+            item {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    items(artistAlbums, key = { "art_alb_${it.album}_${it.artist}" }) { alb ->
+                        RexGlassCard(
+                            modifier = Modifier.width(140.dp),
+                            contentPadding = PaddingValues(10.dp),
+                            onClick = { onNavigateAlbum(alb) }
+                        ) {
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                RexArtwork(alb.artworkUri, alb.album, size = 120.dp, cornerRadius = 12.dp)
+                                Text(alb.album, style = MaterialTheme.typography.labelLarge, color = RexColors.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text("${alb.trackCount} tracks", style = MaterialTheme.typography.labelSmall, color = RexColors.TextSecondary)
+                            }
+                        }
+                    }
+                }
+            }
+            item {
+                Text(
+                    "Songs & Collaborations (${detailTracks.size})",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = RexColors.TextPrimary,
+                    modifier = Modifier.padding(top = 6.dp)
+                )
+            }
+        }
+
+        if (detailTracks.isEmpty()) {
+            item {
+                RexGlassCard {
+                    Text(
+                        if (detailView is LibraryDetailView.LikedSongs) "Tap the heart icon on any song to save it to Liked Songs."
+                        else "No songs available in this section yet.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = RexColors.TextSecondary
+                    )
+                }
+            }
+        } else {
+            itemsIndexed(detailTracks, key = { idx, t -> "det_${t.id}_$idx" }) { idx, track ->
+                val badge = if (detailView is LibraryDetailView.AlbumDetail) {
+                    if (track.trackNumber > 0) "${track.trackNumber}." else "${idx + 1}."
+                } else null
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (badge != null) {
+                        Text(
+                            text = badge,
+                            style = MaterialTheme.typography.labelLarge,
+                            color = RexColors.TextSecondary,
+                            modifier = Modifier.width(28.dp)
+                        )
+                    }
+                    Box(Modifier.weight(1f)) {
+                        TrackRowItem(
+                            track = track,
+                            isCurrent = playbackState.currentTrack?.id == track.id,
+                            isPlaying = playbackState.isPlaying,
+                            onClick = { playbackViewModel.playTracks(detailTracks, idx) },
+                            onToggleFavorite = { libraryViewModel.toggleFavorite(track) },
+                            onPlayNext = { playbackViewModel.playNext(track) },
+                            onAddToQueue = { playbackViewModel.addToQueue(track) },
+                            onAddToPlaylist = if (detailView !is LibraryDetailView.PlaylistDetail && playlists.isNotEmpty()) {
+                                { onAddToPlaylistRequest(track) }
+                            } else null,
+                            onRemoveFromPlaylist = activePlaylist?.let { pl ->
+                                { libraryViewModel.removeTrackFromPlaylist(pl.id, track.id) }
+                            }
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    if (showRenameDialog && activePlaylist != null) {
+        AlertDialog(
+            onDismissRequest = { showRenameDialog = false },
+            title = { Text("Rename Playlist") },
+            text = {
+                OutlinedTextField(
+                    value = renameInput,
+                    onValueChange = { renameInput = it },
+                    label = { Text("Playlist Name") },
+                    singleLine = true
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    if (renameInput.isNotBlank()) {
+                        libraryViewModel.renamePlaylist(activePlaylist.id, renameInput)
+                    }
+                    showRenameDialog = false
+                }) { Text("Save") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showRenameDialog = false }) { Text("Cancel") }
+            }
+        )
+    }
+}
+
+@Composable
+private fun EmptyLibraryCard(onOpenFolders: () -> Unit) {
+    RexGlassCard(shape = RoundedCornerShape(20.dp), onClick = onOpenFolders) {
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("No Music Indexed Yet", style = MaterialTheme.typography.titleMedium, color = RexColors.TextPrimary)
+            Text("Tap here to pick your music folder via Storage Access Framework.", style = MaterialTheme.typography.bodyMedium, color = RexColors.TextSecondary)
+        }
+    }
+}

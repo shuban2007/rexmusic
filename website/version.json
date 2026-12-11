@@ -1,0 +1,19 @@
+{
+  "versionCode": 21,
+  "versionName": "1.0.20",
+  "publishedAt": "2026-12-11",
+  "downloadPageUrl": "https://rexmusic.antideploy.app/download.html",
+  "apkUrl": "",
+  "fileName": "RexMusic-1.0.20.apk",
+  "fileSizeLabel": "~134 MB",
+  "minAndroid": "Android 8.0 (API 26)",
+  "targetSdk": 35,
+  "sha256": "",
+  "releaseNotes": [
+    "Dedicated RexMusic Download Portal synchronized with live website version manifest",
+    "Automatic website update check on app launch & relaunch with Update / Later notice popup",
+    "New App Updates management card inside Settings with manual check & direct download link",
+    "Turntable Mode Auto Mix quick button beside Like, synced live with Audio Lab's Automix toggle",
+    "Unified Search for Artists, Albums, Playlists & Songs, clickable Player Artist links, and Mini Player Like button"
+  ]
+}

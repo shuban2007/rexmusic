@@ -1,0 +1,527 @@
+package com.rexmusic.app.ui.screens
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.QueueMusic
+import androidx.compose.material.icons.rounded.Album
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.rexmusic.app.domain.model.AlbumSummary
+import com.rexmusic.app.domain.model.ArtistSummary
+import com.rexmusic.app.domain.model.Playlist
+import com.rexmusic.app.ui.components.RexArtwork
+import com.rexmusic.app.ui.components.RexGlassCard
+import com.rexmusic.app.ui.components.TrackRowItem
+import com.rexmusic.app.ui.components.formatDurationMs
+import com.rexmusic.app.ui.components.rexChromeBottomPadding
+import com.rexmusic.app.ui.theme.LocalRexGlassEnv
+import com.rexmusic.app.ui.theme.RexColors
+import com.rexmusic.app.ui.viewmodel.LibraryViewModel
+import com.rexmusic.app.ui.viewmodel.PlaybackViewModel
+
+private enum class SearchCategoryFilter(val label: String) {
+    ALL("All"),
+    ARTISTS("Artists"),
+    ALBUMS("Albums"),
+    PLAYLISTS("Playlists"),
+    SONGS("Songs")
+}
+
+@Composable
+fun SearchScreen(
+    libraryViewModel: LibraryViewModel,
+    playbackViewModel: PlaybackViewModel,
+    onBack: () -> Unit,
+    onOpenLibraryDestination: () -> Unit = {}
+) {
+    val env = LocalRexGlassEnv.current
+    val query by libraryViewModel.searchQuery.collectAsStateWithLifecycle()
+    val bundle by libraryViewModel.searchBundle.collectAsStateWithLifecycle()
+    val playbackState by playbackViewModel.uiState.collectAsStateWithLifecycle()
+    var activeFilter by rememberSaveable { mutableStateOf(SearchCategoryFilter.ALL) }
+
+    val showArtists = (activeFilter == SearchCategoryFilter.ALL || activeFilter == SearchCategoryFilter.ARTISTS) &&
+        bundle.artists.isNotEmpty()
+    val showAlbums = (activeFilter == SearchCategoryFilter.ALL || activeFilter == SearchCategoryFilter.ALBUMS) &&
+        bundle.albums.isNotEmpty()
+    val showPlaylists = (activeFilter == SearchCategoryFilter.ALL || activeFilter == SearchCategoryFilter.PLAYLISTS) &&
+        bundle.playlists.isNotEmpty()
+    val showSongs = (activeFilter == SearchCategoryFilter.ALL || activeFilter == SearchCategoryFilter.SONGS) &&
+        bundle.tracks.isNotEmpty()
+
+    val hasAnyVisibleResults = showArtists || showAlbums || showPlaylists || showSongs
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(onClick = onBack) {
+                Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back", tint = RexColors.TextPrimary)
+            }
+            OutlinedTextField(
+                value = query,
+                onValueChange = { libraryViewModel.updateSearchQuery(it) },
+                placeholder = { Text("Songs, artists, albums, playlists...") },
+                leadingIcon = { Icon(Icons.Rounded.Search, null) },
+                trailingIcon = {
+                    if (query.isNotEmpty()) {
+                        IconButton(onClick = { libraryViewModel.updateSearchQuery("") }) {
+                            Icon(Icons.Rounded.Close, "Clear")
+                        }
+                    }
+                },
+                singleLine = true,
+                shape = RoundedCornerShape(18.dp),
+                modifier = Modifier.weight(1f)
+            )
+        }
+
+        LazyRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            items(SearchCategoryFilter.entries) { filter ->
+                val count = when (filter) {
+                    SearchCategoryFilter.ALL ->
+                        bundle.artists.size + bundle.albums.size + bundle.playlists.size + bundle.tracks.size
+                    SearchCategoryFilter.ARTISTS -> bundle.artists.size
+                    SearchCategoryFilter.ALBUMS -> bundle.albums.size
+                    SearchCategoryFilter.PLAYLISTS -> bundle.playlists.size
+                    SearchCategoryFilter.SONGS -> bundle.tracks.size
+                }
+                val label = if (query.isNotBlank() && filter != SearchCategoryFilter.ALL) {
+                    "${filter.label} ($count)"
+                } else {
+                    filter.label
+                }
+                FilterChip(
+                    selected = activeFilter == filter,
+                    onClick = { activeFilter = filter },
+                    label = { Text(label) }
+                )
+            }
+        }
+
+        LazyColumn(
+            modifier = Modifier.weight(1f),
+            contentPadding = PaddingValues(bottom = rexChromeBottomPadding()),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            if (!hasAnyVisibleResults) {
+                item {
+                    RexGlassCard(tint = env.accentColor.copy(alpha = 0.12f)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(
+                                text = if (query.isBlank()) "Nothing in your library yet" else "No matches found",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = RexColors.TextPrimary
+                            )
+                            Text(
+                                text = if (query.isBlank()) {
+                                    "Add a music folder or download songs to search artists, albums, playlists, and tracks."
+                                } else {
+                                    "Try another artist, album, playlist, or song name for \"${query.trim()}\"."
+                                },
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = RexColors.TextSecondary
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (showArtists) {
+                item(key = "search_hdr_artists") {
+                    SearchSectionHeader(
+                        title = "Artists (${bundle.artists.size})",
+                        icon = Icons.Rounded.Person
+                    )
+                }
+                if (activeFilter == SearchCategoryFilter.ALL) {
+                    item(key = "search_row_artists") {
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            items(bundle.artists, key = { "sr_art_${it.artist}" }) { artist ->
+                                SearchArtistCard(
+                                    artist = artist,
+                                    accentColor = env.accentColor,
+                                    onEnsurePortrait = { libraryViewModel.ensureArtistPortrait(artist.artist) },
+                                    onClick = {
+                                        libraryViewModel.openArtist(artist)
+                                        onOpenLibraryDestination()
+                                    }
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    items(bundle.artists, key = { "sl_art_${it.artist}" }) { artist ->
+                        SearchArtistRow(
+                            artist = artist,
+                            accentColor = env.accentColor,
+                            onEnsurePortrait = { libraryViewModel.ensureArtistPortrait(artist.artist) },
+                            onClick = {
+                                libraryViewModel.openArtist(artist)
+                                onOpenLibraryDestination()
+                            }
+                        )
+                    }
+                }
+            }
+
+            if (showAlbums) {
+                item(key = "search_hdr_albums") {
+                    SearchSectionHeader(
+                        title = "Albums (${bundle.albums.size})",
+                        icon = Icons.Rounded.Album
+                    )
+                }
+                if (activeFilter == SearchCategoryFilter.ALL) {
+                    item(key = "search_row_albums") {
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            items(bundle.albums, key = { "sr_alb_${it.album}_${it.artist}" }) { album ->
+                                SearchAlbumCard(
+                                    album = album,
+                                    accentColor = env.accentColor,
+                                    onClick = {
+                                        libraryViewModel.openAlbum(album)
+                                        onOpenLibraryDestination()
+                                    }
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    items(bundle.albums, key = { "sl_alb_${it.album}_${it.artist}" }) { album ->
+                        SearchAlbumRow(
+                            album = album,
+                            accentColor = env.accentColor,
+                            onClick = {
+                                libraryViewModel.openAlbum(album)
+                                onOpenLibraryDestination()
+                            }
+                        )
+                    }
+                }
+            }
+
+            if (showPlaylists) {
+                item(key = "search_hdr_playlists") {
+                    SearchSectionHeader(
+                        title = "Playlists (${bundle.playlists.size})",
+                        icon = Icons.AutoMirrored.Rounded.QueueMusic
+                    )
+                }
+                items(bundle.playlists, key = { "sl_pl_${it.id}" }) { playlist ->
+                    SearchPlaylistRow(
+                        playlist = playlist,
+                        accentColor = env.accentColor,
+                        onClick = {
+                            libraryViewModel.openPlaylist(playlist)
+                            onOpenLibraryDestination()
+                        }
+                    )
+                }
+            }
+
+            if (showSongs) {
+                item(key = "search_hdr_songs") {
+                    SearchSectionHeader(
+                        title = "Songs (${bundle.tracks.size})",
+                        icon = Icons.Rounded.Search
+                    )
+                }
+                itemsIndexed(bundle.tracks, key = { _, track -> "sr_trk_${track.id}" }) { index, track ->
+                    TrackRowItem(
+                        track = track,
+                        isCurrent = playbackState.currentTrack?.id == track.id,
+                        isPlaying = playbackState.isPlaying,
+                        onClick = { playbackViewModel.playTracks(bundle.tracks, index) },
+                        onToggleFavorite = { libraryViewModel.toggleFavorite(track) },
+                        onPlayNext = { playbackViewModel.playNext(track) },
+                        onAddToQueue = { playbackViewModel.addToQueue(track) }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SearchSectionHeader(
+    title: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier.padding(top = 4.dp)
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = RexColors.TextSecondary,
+            modifier = Modifier.size(18.dp)
+        )
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.SemiBold,
+            color = RexColors.TextPrimary
+        )
+    }
+}
+
+@Composable
+private fun SearchArtistCard(
+    artist: ArtistSummary,
+    accentColor: androidx.compose.ui.graphics.Color,
+    onEnsurePortrait: () -> Unit,
+    onClick: () -> Unit
+) {
+    LaunchedEffect(artist.artist) {
+        onEnsurePortrait()
+    }
+    RexGlassCard(
+        tint = accentColor.copy(alpha = 0.14f),
+        contentPadding = PaddingValues(12.dp),
+        onClick = onClick,
+        modifier = Modifier.width(126.dp)
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            RexArtwork(
+                artworkUri = artist.artworkUri,
+                title = artist.artist,
+                size = 76.dp,
+                cornerRadius = 38.dp
+            )
+            Text(
+                text = artist.artist,
+                style = MaterialTheme.typography.titleSmall,
+                color = RexColors.TextPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center
+            )
+            Text(
+                text = "${artist.trackCount} songs • ${artist.albumCount} albums",
+                style = MaterialTheme.typography.labelSmall,
+                color = RexColors.TextSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center
+            )
+        }
+    }
+}
+
+@Composable
+private fun SearchArtistRow(
+    artist: ArtistSummary,
+    accentColor: androidx.compose.ui.graphics.Color,
+    onEnsurePortrait: () -> Unit,
+    onClick: () -> Unit
+) {
+    LaunchedEffect(artist.artist) {
+        onEnsurePortrait()
+    }
+    RexGlassCard(
+        tint = accentColor.copy(alpha = 0.12f),
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+        onClick = onClick,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            RexArtwork(
+                artworkUri = artist.artworkUri,
+                title = artist.artist,
+                size = 52.dp,
+                cornerRadius = 26.dp
+            )
+            Spacer(Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = artist.artist,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = RexColors.TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = "Artist • ${artist.trackCount} songs • ${artist.albumCount} albums",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = RexColors.TextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SearchAlbumCard(
+    album: AlbumSummary,
+    accentColor: androidx.compose.ui.graphics.Color,
+    onClick: () -> Unit
+) {
+    RexGlassCard(
+        tint = accentColor.copy(alpha = 0.14f),
+        contentPadding = PaddingValues(10.dp),
+        onClick = onClick,
+        modifier = Modifier.width(142.dp)
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            RexArtwork(
+                artworkUri = album.artworkUri,
+                title = album.album,
+                size = 122.dp,
+                cornerRadius = 12.dp
+            )
+            Text(
+                text = album.album,
+                style = MaterialTheme.typography.titleSmall,
+                color = RexColors.TextPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = "${album.artist} • ${album.trackCount} tracks",
+                style = MaterialTheme.typography.labelSmall,
+                color = RexColors.TextSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+private fun SearchAlbumRow(
+    album: AlbumSummary,
+    accentColor: androidx.compose.ui.graphics.Color,
+    onClick: () -> Unit
+) {
+    RexGlassCard(
+        tint = accentColor.copy(alpha = 0.12f),
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+        onClick = onClick,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            RexArtwork(
+                artworkUri = album.artworkUri,
+                title = album.album,
+                size = 52.dp,
+                cornerRadius = 12.dp
+            )
+            Spacer(Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = album.album,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = RexColors.TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = buildString {
+                        append("Album • ${album.artist} • ${album.trackCount} tracks")
+                        if (album.year > 0) append(" • ${album.year}")
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = RexColors.TextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SearchPlaylistRow(
+    playlist: Playlist,
+    accentColor: androidx.compose.ui.graphics.Color,
+    onClick: () -> Unit
+) {
+    RexGlassCard(
+        tint = accentColor.copy(alpha = 0.12f),
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+        onClick = onClick,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            RexArtwork(
+                artworkUri = playlist.artworkUri,
+                title = playlist.name,
+                size = 52.dp,
+                cornerRadius = 12.dp
+            )
+            Spacer(Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = playlist.name,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = RexColors.TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                val durationLabel = if (playlist.totalDurationMs > 0L) {
+                    " • ${formatDurationMs(playlist.totalDurationMs)}"
+                } else ""
+                Text(
+                    text = "Playlist • ${playlist.trackCount} tracks$durationLabel",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = RexColors.TextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}

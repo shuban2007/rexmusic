@@ -1,0 +1,968 @@
+package com.rexmusic.app.ui.navigation
+
+import android.content.Context
+import android.content.ContextWrapper
+import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.displayCutoutPadding
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.zIndex
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.CloudDownload
+import androidx.compose.material.icons.rounded.Equalizer
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.LibraryMusic
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.SystemUpdate
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import kotlinx.coroutines.delay
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.ViewModelStoreOwner
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.rememberNavController
+import coil3.SingletonImageLoader
+import coil3.request.ImageRequest
+import com.kyant.backdrop.backdrops.layerBackdrop
+import com.rexmusic.app.R
+import com.rexmusic.app.domain.model.LiquidGlassQuality
+import com.rexmusic.app.domain.model.RexAppThemeStyle
+import com.rexmusic.app.domain.model.TransitionPhase
+import com.rexmusic.app.ui.theme.LocalRexGlassEnv
+import com.rexmusic.app.ui.theme.RexColors
+import com.rexmusic.app.ui.components.FloatingMiniPlayer
+import com.rexmusic.app.ui.components.RexAmbientBackground
+import com.rexmusic.app.ui.components.RexDockTabItem
+import com.rexmusic.app.ui.components.RexLiquidBottomDock
+import com.rexmusic.app.ui.components.rememberDynamicArtworkAccent
+import com.rexmusic.app.ui.screens.AutoDJScreen
+import com.rexmusic.app.ui.screens.DeviceProfilesScreen
+import com.rexmusic.app.ui.screens.DownloadsScreen
+import com.rexmusic.app.ui.screens.EqualizerScreen
+import com.rexmusic.app.ui.screens.FolderPickerScreen
+import com.rexmusic.app.ui.screens.HomeScreen
+import com.rexmusic.app.ui.screens.LibraryScreen
+import com.rexmusic.app.ui.screens.LyricsScreen
+import com.rexmusic.app.ui.screens.PlayerScreen
+import com.rexmusic.app.ui.screens.PlaylistsScreen
+import com.rexmusic.app.ui.screens.SearchScreen
+import com.rexmusic.app.ui.screens.SettingsScreen
+import com.rexmusic.app.ui.screens.SpotifyImportScreen
+import com.rexmusic.app.ui.theme.RexMusicTheme
+import com.rexmusic.app.ui.viewmodel.AudioLabViewModel
+import com.rexmusic.app.ui.viewmodel.LibraryViewModel
+import com.rexmusic.app.ui.viewmodel.PlaybackViewModel
+import com.rexmusic.app.ui.viewmodel.SettingsViewModel
+import com.rexmusic.app.ui.viewmodel.SpotifyAndDownloadsViewModel
+import dev.chrisbanes.haze.hazeSource
+
+object RexRoutes {
+    const val HOME = "home"
+    const val LIBRARY = "library"
+    const val FOLDERS = "folders"
+    const val PLAYER = "player"
+    const val LYRICS = "lyrics"
+    const val SEARCH = "search"
+    const val SPOTIFY = "spotify"
+    const val DOWNLOADS = "downloads"
+    const val AUTODJ = "autodj"
+    const val AUDIOLAB = "audiolab"
+    const val DEVICES = "devices"
+    const val PLAYLISTS = "playlists"
+    const val SETTINGS = "settings"
+}
+
+private fun rexRouteAxisIndex(route: String?): Int = when (route) {
+    RexRoutes.HOME -> 0
+    RexRoutes.LIBRARY, RexRoutes.FOLDERS, RexRoutes.PLAYLISTS, RexRoutes.SEARCH -> 1
+    RexRoutes.SPOTIFY, RexRoutes.DOWNLOADS -> 2
+    RexRoutes.AUDIOLAB, RexRoutes.AUTODJ, RexRoutes.DEVICES -> 3
+    RexRoutes.SETTINGS -> 4
+    RexRoutes.PLAYER -> 5
+    RexRoutes.LYRICS -> 6
+    else -> 0
+}
+
+private val TOP_LEVEL_TABS = listOf(
+    RexDockTabItem(RexRoutes.HOME, "Home", Icons.Rounded.Home),
+    RexDockTabItem(RexRoutes.LIBRARY, "Library", Icons.Rounded.LibraryMusic),
+    RexDockTabItem(RexRoutes.DOWNLOADS, "Downloads", Icons.Rounded.CloudDownload),
+    RexDockTabItem(RexRoutes.AUDIOLAB, "Audio Lab", Icons.Rounded.Equalizer),
+    RexDockTabItem(RexRoutes.SETTINGS, "Settings", Icons.Rounded.Settings)
+)
+
+@Composable
+private fun rememberActivitySpotifyViewModel(): SpotifyAndDownloadsViewModel {
+    val context = LocalContext.current
+    val owner = remember(context) {
+        var ctx: Context = context
+        while (ctx is ContextWrapper) {
+            if (ctx is ComponentActivity) break
+            ctx = ctx.baseContext
+        }
+        ctx as? ViewModelStoreOwner
+    }
+    return if (owner != null) hiltViewModel(owner) else hiltViewModel()
+}
+
+private object StartupSplashTracker {
+    const val DURATION_MS = 5000L
+    @Volatile var startedAtMs: Long = 0L
+    @Volatile var completedOnce: Boolean = false
+}
+
+@Composable
+fun RexAppShell(
+    playbackViewModel: PlaybackViewModel = hiltViewModel(),
+    libraryViewModel: LibraryViewModel = hiltViewModel(),
+    audioLabViewModel: AudioLabViewModel = hiltViewModel(),
+    settingsViewModel: SettingsViewModel = hiltViewModel()
+) {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val prefs by settingsViewModel.preferences.collectAsStateWithLifecycle()
+    val updateState by settingsViewModel.updateState.collectAsStateWithLifecycle()
+    val playbackState by playbackViewModel.uiState.collectAsStateWithLifecycle()
+    val autoDjState by playbackViewModel.autoDjState.collectAsStateWithLifecycle()
+    val warmedTracks by libraryViewModel.sortedTracks.collectAsStateWithLifecycle()
+    val warmedPlaylists by libraryViewModel.playlists.collectAsStateWithLifecycle()
+    val warmedAlbums by libraryViewModel.albums.collectAsStateWithLifecycle()
+
+    val dynamicAccent = rememberDynamicArtworkAccent(playbackState.currentTrack?.artworkUri)
+    val navController = rememberNavController()
+    val navBackStack by navController.currentBackStackEntryAsState()
+    val currentRoute = navBackStack?.destination?.route ?: RexRoutes.HOME
+
+    val snackbarHostState = remember { SnackbarHostState() }
+    var homeScrollToTopNonce by rememberSaveable { mutableIntStateOf(0) }
+    var liveGlassReady by remember { mutableStateOf(false) }
+    var showStartupSplash by remember { mutableStateOf(!StartupSplashTracker.completedOnce) }
+    val splashProgress = remember { Animatable(0f) }
+
+    LaunchedEffect(Unit) {
+        delay(650)
+        liveGlassReady = true
+    }
+
+    LaunchedEffect(Unit) {
+        settingsViewModel.checkUpdatesOnAppLaunch()
+    }
+
+    DisposableEffect(lifecycleOwner) {
+        var wasBackgrounded = false
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_STOP -> wasBackgrounded = true
+                Lifecycle.Event.ON_START -> {
+                    if (wasBackgrounded) {
+                        wasBackgrounded = false
+                        settingsViewModel.checkUpdatesOnForegroundRelaunch()
+                    }
+                }
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    LaunchedEffect(showStartupSplash) {
+        if (showStartupSplash) {
+            val now = System.currentTimeMillis()
+            if (StartupSplashTracker.startedAtMs == 0L) {
+                StartupSplashTracker.startedAtMs = now
+            }
+            val elapsed = (now - StartupSplashTracker.startedAtMs).coerceAtLeast(0L)
+            val remaining = (StartupSplashTracker.DURATION_MS - elapsed).coerceAtLeast(0L)
+            val startFrac = (elapsed.toFloat() / StartupSplashTracker.DURATION_MS.toFloat()).coerceIn(0f, 1f)
+            splashProgress.snapTo(startFrac)
+            if (remaining > 0L) {
+                splashProgress.animateTo(
+                    targetValue = 1f,
+                    animationSpec = tween(durationMillis = remaining.toInt(), easing = LinearEasing)
+                )
+            }
+            StartupSplashTracker.completedOnce = true
+            showStartupSplash = false
+        }
+    }
+
+    LaunchedEffect(showStartupSplash, warmedTracks.size, warmedPlaylists.size) {
+        if (showStartupSplash && (warmedTracks.isNotEmpty() || warmedPlaylists.isNotEmpty())) {
+            val loader = runCatching { SingletonImageLoader.get(context) }.getOrNull() ?: return@LaunchedEffect
+            val uris = (warmedTracks.take(18).mapNotNull { it.artworkUri } +
+                warmedAlbums.take(10).mapNotNull { it.artworkUri } +
+                warmedPlaylists.take(8).mapNotNull { it.artworkUri }).distinct()
+            uris.forEach { uri ->
+                loader.enqueue(
+                    ImageRequest.Builder(context)
+                        .data(uri)
+                        .size(256)
+                        .build()
+                )
+            }
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        audioLabViewModel.profileSwitchBanner.collect { msg ->
+            snackbarHostState.showSnackbar(msg)
+        }
+    }
+
+    LaunchedEffect(playbackState.errorMessage) {
+        val err = playbackState.errorMessage
+        if (!err.isNullOrBlank()) {
+            snackbarHostState.showSnackbar(err)
+            playbackViewModel.clearError()
+        }
+    }
+
+    RexMusicTheme(
+        quality = prefs.liquidGlassQuality,
+        reducedMotion = prefs.reducedMotion,
+        amoledPureBlack = prefs.amoledPureBlack,
+        accentColor = dynamicAccent,
+        liveShadersEnabled = liveGlassReady,
+        themeStyle = prefs.appThemeStyle,
+        themeColorMode = prefs.themeColorMode
+    ) { ambientBackdrop, overlayBackdrop, overlayHaze ->
+        val glassEnv = LocalRexGlassEnv.current
+        LaunchedEffect(glassEnv.isVinylStudio, glassEnv.isLightTheme) {
+            val activity = context as? ComponentActivity ?: return@LaunchedEffect
+            val barStyle = if (glassEnv.isVinylStudio && glassEnv.isLightTheme) {
+                SystemBarStyle.light(
+                    android.graphics.Color.TRANSPARENT,
+                    android.graphics.Color.TRANSPARENT
+                )
+            } else {
+                SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+            }
+            activity.enableEdgeToEdge(statusBarStyle = barStyle, navigationBarStyle = barStyle)
+        }
+        Box(modifier = Modifier.fillMaxSize()) {
+            val isLiquidGlass = prefs.appThemeStyle == RexAppThemeStyle.LIQUID_GLASS
+            val ambientCaptureModifier = if (!isLiquidGlass || !liveGlassReady) {
+                Modifier
+            } else {
+                when (prefs.liquidGlassQuality) {
+                    LiquidGlassQuality.FULL_REFRACTION -> Modifier.layerBackdrop(ambientBackdrop)
+                    else -> Modifier
+                }
+            }
+            // Attach capture modifier only after frame 1 has drawn to avoid cold-start RenderThread stalls
+            val captureModifier = if (!isLiquidGlass || !liveGlassReady) {
+                Modifier
+            } else {
+                when (prefs.liquidGlassQuality) {
+                    LiquidGlassQuality.FULL_REFRACTION -> Modifier.layerBackdrop(overlayBackdrop)
+                    LiquidGlassQuality.FROSTED -> Modifier.hazeSource(overlayHaze)
+                    LiquidGlassQuality.PERFORMANCE -> Modifier
+                }
+            }
+            // Captured overlay backdrop layer (strictly outside overlay siblings to avoid RenderNode cycles)
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .then(captureModifier)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .then(ambientCaptureModifier)
+                ) {
+                    RexAmbientBackground(
+                        accentColor = dynamicAccent,
+                        amoledPureBlack = prefs.amoledPureBlack
+                    )
+                }
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .statusBarsPadding()
+                        .displayCutoutPadding()
+                ) {
+                    val opaqueScreenModifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            if (glassEnv.isVinylStudio) MaterialTheme.colorScheme.background
+                            else if (prefs.amoledPureBlack) Color(0xFF03050B)
+                            else Color(0xFF060B16)
+                        )
+                    NavHost(
+                        navController = navController,
+                        startDestination = RexRoutes.HOME,
+                        enterTransition = {
+                            if (prefs.reducedMotion) fadeIn(tween(0))
+                            else {
+                                val target = targetState.destination.route
+                                when (target) {
+                                    RexRoutes.LYRICS -> {
+                                        fadeIn(tween(220, easing = FastOutSlowInEasing)) +
+                                            scaleIn(initialScale = 0.94f, animationSpec = tween(220, easing = FastOutSlowInEasing))
+                                    }
+                                    RexRoutes.PLAYER -> {
+                                        slideInVertically(tween(220, easing = FastOutSlowInEasing)) { h -> h / 8 } +
+                                            fadeIn(tween(200, easing = FastOutSlowInEasing))
+                                    }
+                                    else -> {
+                                        val fromIdx = rexRouteAxisIndex(initialState.destination.route)
+                                        val toIdx = rexRouteAxisIndex(target)
+                                        val dir = if (toIdx < fromIdx) -1 else 1
+                                        slideInHorizontally(tween(210, easing = FastOutSlowInEasing)) { w ->
+                                            dir * (w / 7)
+                                        } + fadeIn(tween(210, easing = FastOutSlowInEasing))
+                                    }
+                                }
+                            }
+                        },
+                        exitTransition = {
+                            if (prefs.reducedMotion) fadeOut(tween(0))
+                            else {
+                                val fromRoute = initialState.destination.route
+                                val target = targetState.destination.route
+                                when {
+                                    target == RexRoutes.LYRICS || target == RexRoutes.PLAYER -> fadeOut(tween(180))
+                                    fromRoute == RexRoutes.PLAYER -> fadeOut(tween(180))
+                                    else -> {
+                                        val fromIdx = rexRouteAxisIndex(fromRoute)
+                                        val toIdx = rexRouteAxisIndex(target)
+                                        val dir = if (toIdx < fromIdx) -1 else 1
+                                        slideOutHorizontally(tween(190, easing = FastOutSlowInEasing)) { w ->
+                                            -dir * (w / 7)
+                                        } + fadeOut(tween(190, easing = FastOutSlowInEasing))
+                                    }
+                                }
+                            }
+                        },
+                        popEnterTransition = {
+                            if (prefs.reducedMotion) fadeIn(tween(0))
+                            else {
+                                val fromRoute = initialState.destination.route
+                                val target = targetState.destination.route
+                                when {
+                                    fromRoute == RexRoutes.LYRICS || fromRoute == RexRoutes.PLAYER -> fadeIn(tween(200))
+                                    target == RexRoutes.LYRICS -> {
+                                        fadeIn(tween(220, easing = FastOutSlowInEasing)) +
+                                            scaleIn(initialScale = 0.95f, animationSpec = tween(220, easing = FastOutSlowInEasing))
+                                    }
+                                    else -> {
+                                        val fromIdx = rexRouteAxisIndex(fromRoute)
+                                        val toIdx = rexRouteAxisIndex(target)
+                                        val dir = if (toIdx <= fromIdx) -1 else 1
+                                        slideInHorizontally(tween(210, easing = FastOutSlowInEasing)) { w ->
+                                            dir * (w / 7)
+                                        } + fadeIn(tween(210, easing = FastOutSlowInEasing))
+                                    }
+                                }
+                            }
+                        },
+                        popExitTransition = {
+                            if (prefs.reducedMotion) fadeOut(tween(0))
+                            else {
+                                val fromRoute = initialState.destination.route
+                                when (fromRoute) {
+                                    RexRoutes.LYRICS -> {
+                                        fadeOut(tween(180, easing = FastOutSlowInEasing)) +
+                                            scaleOut(targetScale = 0.95f, animationSpec = tween(180, easing = FastOutSlowInEasing))
+                                    }
+                                    RexRoutes.PLAYER -> {
+                                        slideOutVertically(tween(200, easing = FastOutSlowInEasing)) { h -> h / 8 } +
+                                            fadeOut(tween(180, easing = FastOutSlowInEasing))
+                                    }
+                                    else -> {
+                                        val fromIdx = rexRouteAxisIndex(fromRoute)
+                                        val toIdx = rexRouteAxisIndex(targetState.destination.route)
+                                        val dir = if (toIdx <= fromIdx) -1 else 1
+                                        slideOutHorizontally(tween(190, easing = FastOutSlowInEasing)) { w ->
+                                            -dir * (w / 7)
+                                        } + fadeOut(tween(190, easing = FastOutSlowInEasing))
+                                    }
+                                }
+                            }
+                        }
+                    ) {
+                        composable(RexRoutes.HOME) {
+                            Box(opaqueScreenModifier) {
+                                RexAmbientBackground(accentColor = dynamicAccent, amoledPureBlack = prefs.amoledPureBlack)
+                                HomeScreen(
+                                    playbackViewModel = playbackViewModel,
+                                    libraryViewModel = libraryViewModel,
+                                    audioLabViewModel = audioLabViewModel,
+                                    scrollToTopTrigger = homeScrollToTopNonce,
+                                    onOpenSearch = { navController.navigate(RexRoutes.SEARCH) },
+                                    onOpenFolders = { navController.navigate(RexRoutes.FOLDERS) },
+                                    onOpenAutoDj = { navController.navigate(RexRoutes.AUTODJ) },
+                                    onOpenAudioLab = { navController.navigate(RexRoutes.AUDIOLAB) },
+                                    onOpenDeviceProfiles = { navController.navigate(RexRoutes.DEVICES) },
+                                    onOpenDownloads = { navController.navigate(RexRoutes.DOWNLOADS) },
+                                    onOpenPlaylists = { navController.navigate(RexRoutes.PLAYLISTS) }
+                                )
+                            }
+                        }
+
+                        composable(RexRoutes.LIBRARY) {
+                            Box(opaqueScreenModifier) {
+                                RexAmbientBackground(accentColor = dynamicAccent, amoledPureBlack = prefs.amoledPureBlack)
+                                LibraryScreen(
+                                    playbackViewModel = playbackViewModel,
+                                    libraryViewModel = libraryViewModel,
+                                    onOpenFolders = { navController.navigate(RexRoutes.FOLDERS) },
+                                    onOpenSearch = { navController.navigate(RexRoutes.SEARCH) },
+                                    onOpenPlaylists = { navController.navigate(RexRoutes.PLAYLISTS) }
+                                )
+                            }
+                        }
+
+                        composable(RexRoutes.FOLDERS) {
+                            Box(opaqueScreenModifier) {
+                                RexAmbientBackground(accentColor = dynamicAccent, amoledPureBlack = prefs.amoledPureBlack)
+                                FolderPickerScreen(
+                                    libraryViewModel = libraryViewModel,
+                                    onBack = { navController.popBackStack() }
+                                )
+                            }
+                        }
+
+                        composable(RexRoutes.PLAYER) {
+                            PlayerScreen(
+                                playbackViewModel = playbackViewModel,
+                                audioLabViewModel = audioLabViewModel,
+                                onClose = { navController.popBackStack() },
+                                onOpenLyrics = { navController.navigate(RexRoutes.LYRICS) },
+                                onOpenAutoDj = { navController.navigate(RexRoutes.AUTODJ) },
+                                onOpenAudioLab = { navController.navigate(RexRoutes.AUDIOLAB) },
+                                onOpenDeviceProfiles = { navController.navigate(RexRoutes.DEVICES) },
+                                onOpenArtist = { rawArtist, rawAlbumArtist ->
+                                    libraryViewModel.openArtistByName(rawArtist, rawAlbumArtist)
+                                    val poppedExisting = navController.popBackStack(RexRoutes.LIBRARY, inclusive = false)
+                                    if (!poppedExisting) {
+                                        navController.navigate(RexRoutes.LIBRARY) {
+                                            popUpTo(RexRoutes.HOME) { saveState = false }
+                                            launchSingleTop = true
+                                        }
+                                    }
+                                }
+                            )
+                        }
+
+                        composable(RexRoutes.LYRICS) {
+                            LyricsScreen(
+                                playbackViewModel = playbackViewModel,
+                                largeFont = prefs.lyricsLargeFont,
+                                onBack = { navController.popBackStack() }
+                            )
+                        }
+
+                        composable(RexRoutes.SEARCH) {
+                            Box(opaqueScreenModifier) {
+                                RexAmbientBackground(accentColor = dynamicAccent, amoledPureBlack = prefs.amoledPureBlack)
+                                SearchScreen(
+                                    libraryViewModel = libraryViewModel,
+                                    playbackViewModel = playbackViewModel,
+                                    onBack = { navController.popBackStack() },
+                                    onOpenLibraryDestination = {
+                                        val poppedExisting = navController.popBackStack(RexRoutes.LIBRARY, inclusive = false)
+                                        if (!poppedExisting) {
+                                            navController.navigate(RexRoutes.LIBRARY) {
+                                                popUpTo(RexRoutes.HOME) { saveState = false }
+                                                launchSingleTop = true
+                                            }
+                                        }
+                                    }
+                                )
+                            }
+                        }
+
+                        composable(RexRoutes.SPOTIFY) {
+                            Box(opaqueScreenModifier) {
+                                RexAmbientBackground(accentColor = dynamicAccent, amoledPureBlack = prefs.amoledPureBlack)
+                                val spotifyVm = rememberActivitySpotifyViewModel()
+                                DownloadsScreen(
+                                    viewModel = spotifyVm,
+                                    onPlayImportedTrack = { trackId -> playbackViewModel.playTrackById(trackId) },
+                                    initialMode = 1,
+                                    onBack = null
+                                )
+                            }
+                        }
+
+                        composable(RexRoutes.DOWNLOADS) {
+                            Box(opaqueScreenModifier) {
+                                RexAmbientBackground(accentColor = dynamicAccent, amoledPureBlack = prefs.amoledPureBlack)
+                                val downloadsVm = rememberActivitySpotifyViewModel()
+                                DownloadsScreen(
+                                    viewModel = downloadsVm,
+                                    onPlayImportedTrack = { trackId -> playbackViewModel.playTrackById(trackId) },
+                                    initialMode = 0,
+                                    onBack = if (navController.previousBackStackEntry != null) {
+                                        { navController.popBackStack() }
+                                    } else null
+                                )
+                            }
+                        }
+
+                        composable(RexRoutes.AUTODJ) {
+                            Box(opaqueScreenModifier) {
+                                RexAmbientBackground(accentColor = dynamicAccent, amoledPureBlack = prefs.amoledPureBlack)
+                                AutoDJScreen(
+                                    playbackViewModel = playbackViewModel,
+                                    audioLabViewModel = audioLabViewModel,
+                                    onBack = { navController.popBackStack() }
+                                )
+                            }
+                        }
+
+                        composable(RexRoutes.AUDIOLAB) {
+                            Box(opaqueScreenModifier) {
+                                RexAmbientBackground(accentColor = dynamicAccent, amoledPureBlack = prefs.amoledPureBlack)
+                                EqualizerScreen(
+                                    audioLabViewModel = audioLabViewModel,
+                                    onBack = if (navController.previousBackStackEntry != null) {
+                                        { navController.popBackStack() }
+                                    } else null,
+                                    onOpenDeviceProfiles = { navController.navigate(RexRoutes.DEVICES) },
+                                    onOpenAutoDj = { navController.navigate(RexRoutes.AUTODJ) }
+                                )
+                            }
+                        }
+
+                        composable(RexRoutes.DEVICES) {
+                            Box(opaqueScreenModifier) {
+                                RexAmbientBackground(accentColor = dynamicAccent, amoledPureBlack = prefs.amoledPureBlack)
+                                DeviceProfilesScreen(
+                                    audioLabViewModel = audioLabViewModel,
+                                    onBack = { navController.popBackStack() }
+                                )
+                            }
+                        }
+
+                        composable(RexRoutes.PLAYLISTS) {
+                            Box(opaqueScreenModifier) {
+                                RexAmbientBackground(accentColor = dynamicAccent, amoledPureBlack = prefs.amoledPureBlack)
+                                PlaylistsScreen(
+                                    libraryViewModel = libraryViewModel,
+                                    playbackViewModel = playbackViewModel,
+                                    onBack = { navController.popBackStack() }
+                                )
+                            }
+                        }
+
+                        composable(RexRoutes.SETTINGS) {
+                            Box(opaqueScreenModifier) {
+                                RexAmbientBackground(accentColor = dynamicAccent, amoledPureBlack = prefs.amoledPureBlack)
+                                SettingsScreen(
+                                    viewModel = settingsViewModel,
+                                    onOpenFolders = { navController.navigate(RexRoutes.FOLDERS) },
+                                    onOpenSpotify = { navController.navigate(RexRoutes.SPOTIFY) },
+                                    onOpenDownloads = { navController.navigate(RexRoutes.DOWNLOADS) },
+                                    onOpenAutoDj = { navController.navigate(RexRoutes.AUTODJ) },
+                                    onOpenDeviceProfiles = { navController.navigate(RexRoutes.DEVICES) }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Floating Liquid Glass Mini-Player + Bottom Bar overlay (adaptive horizontal bar in Landscape)
+            val hideChrome = currentRoute == RexRoutes.PLAYER || currentRoute == RexRoutes.LYRICS
+            BoxWithConstraints(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .displayCutoutPadding()
+                    .padding(bottom = 8.dp)
+            ) {
+                val isCompactLandscape = maxWidth > maxHeight && maxWidth >= 560.dp && maxHeight < 580.dp
+                val mappedRoute = when (currentRoute) {
+                    RexRoutes.SPOTIFY -> RexRoutes.DOWNLOADS
+                    RexRoutes.FOLDERS, RexRoutes.PLAYLISTS, RexRoutes.SEARCH -> RexRoutes.LIBRARY
+                    RexRoutes.AUTODJ, RexRoutes.DEVICES -> RexRoutes.AUDIOLAB
+                    else -> currentRoute
+                }
+                val activeIdx = remember(mappedRoute) {
+                    TOP_LEVEL_TABS.indexOfFirst { it.route == mappedRoute }.coerceAtLeast(0)
+                }
+                val onDockTabSelected: (Int) -> Unit = { idx ->
+                    val targetRoute = TOP_LEVEL_TABS.getOrNull(idx)?.route
+                    if (targetRoute != null) {
+                        if (targetRoute == RexRoutes.HOME) {
+                            if (currentRoute == RexRoutes.HOME) {
+                                homeScrollToTopNonce++
+                            } else {
+                                val popped = navController.popBackStack(RexRoutes.HOME, inclusive = false)
+                                if (!popped) {
+                                    navController.navigate(RexRoutes.HOME) {
+                                        popUpTo(navController.graph.id) { inclusive = false }
+                                        launchSingleTop = true
+                                    }
+                                }
+                            }
+                        } else if (currentRoute != targetRoute) {
+                            val poppedExisting = navController.popBackStack(targetRoute, inclusive = false)
+                            if (!poppedExisting) {
+                                navController.navigate(targetRoute) {
+                                    popUpTo(RexRoutes.HOME) { saveState = false }
+                                    launchSingleTop = true
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    SnackbarHost(
+                        hostState = snackbarHostState,
+                        modifier = Modifier.widthIn(max = 580.dp)
+                    )
+
+                    if (isCompactLandscape) {
+                        AnimatedVisibility(
+                            visible = !hideChrome,
+                            enter = fadeIn() + slideInVertically { it / 2 },
+                            exit = fadeOut() + slideOutVertically { it / 2 }
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                RexLiquidBottomDock(
+                                    tabs = TOP_LEVEL_TABS,
+                                    selectedIndex = activeIdx,
+                                    onTabSelected = onDockTabSelected,
+                                    accentColor = dynamicAccent,
+                                    modifier = if (playbackState.currentTrack != null) {
+                                        Modifier.weight(1.25f)
+                                    } else {
+                                        Modifier.widthIn(max = 520.dp)
+                                    }
+                                )
+                                playbackState.currentTrack?.let { current ->
+                                    FloatingMiniPlayer(
+                                        track = current,
+                                        isPlaying = playbackState.isPlaying,
+                                        positionFlow = playbackViewModel.positionMs,
+                                        durationMs = playbackState.durationMs,
+                                        isCrossfading = autoDjState.phase == TransitionPhase.CROSSFADING,
+                                        onTogglePlayPause = { playbackViewModel.togglePlayPause() },
+                                        onSkipPrevious = { playbackViewModel.skipPrevious() },
+                                        onSkipNext = { playbackViewModel.skipNext() },
+                                        onClick = { navController.navigate(RexRoutes.PLAYER) },
+                                        compact = true,
+                                        modifier = Modifier.weight(1f),
+                                        onToggleFavorite = { playbackViewModel.toggleCurrentFavorite() }
+                                    )
+                                }
+                            }
+                        }
+                    } else {
+                        AnimatedVisibility(
+                            visible = !hideChrome && playbackState.currentTrack != null,
+                            enter = fadeIn() + slideInVertically { it / 2 },
+                            exit = fadeOut() + slideOutVertically { it / 2 }
+                        ) {
+                            playbackState.currentTrack?.let { current ->
+                                FloatingMiniPlayer(
+                                    track = current,
+                                    isPlaying = playbackState.isPlaying,
+                                    positionFlow = playbackViewModel.positionMs,
+                                    durationMs = playbackState.durationMs,
+                                    isCrossfading = autoDjState.phase == TransitionPhase.CROSSFADING,
+                                    onTogglePlayPause = { playbackViewModel.togglePlayPause() },
+                                    onSkipPrevious = { playbackViewModel.skipPrevious() },
+                                    onSkipNext = { playbackViewModel.skipNext() },
+                                    onClick = { navController.navigate(RexRoutes.PLAYER) },
+                                    onToggleFavorite = { playbackViewModel.toggleCurrentFavorite() }
+                                )
+                            }
+                        }
+
+                        AnimatedVisibility(
+                            visible = !hideChrome,
+                            enter = fadeIn(),
+                            exit = fadeOut()
+                        ) {
+                            RexLiquidBottomDock(
+                                tabs = TOP_LEVEL_TABS,
+                                selectedIndex = activeIdx,
+                                onTabSelected = onDockTabSelected,
+                                accentColor = dynamicAccent
+                            )
+                        }
+                    }
+                }
+            }
+
+            AnimatedVisibility(
+                visible = showStartupSplash,
+                enter = fadeIn(tween(0)),
+                exit = fadeOut(tween(420, easing = FastOutSlowInEasing)),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .zIndex(100f)
+            ) {
+                RexStartupLoadingOverlay(
+                    progress = splashProgress.value,
+                    trackCount = warmedTracks.size,
+                    playlistCount = warmedPlaylists.size,
+                    accentColor = dynamicAccent
+                )
+            }
+
+            if (updateState.showPopupPrompt && updateState.hasUpdate && !showStartupSplash) {
+                AlertDialog(
+                    onDismissRequest = { settingsViewModel.dismissUpdatePopup() },
+                    icon = {
+                        Icon(
+                            imageVector = Icons.Rounded.SystemUpdate,
+                            contentDescription = "Update Available",
+                            tint = RexColors.EmeraldGlow,
+                            modifier = Modifier.size(32.dp)
+                        )
+                    },
+                    title = {
+                        Text(
+                            text = "RexMusic Update Available",
+                            fontWeight = FontWeight.Bold
+                        )
+                    },
+                    text = {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 260.dp)
+                                .verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = buildString {
+                                    append("Version ${updateState.latestVersionName ?: "Latest"} is live on the website")
+                                    append(" (currently installed: v${updateState.currentVersionName}).")
+                                },
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                            val metaLine = listOfNotNull(
+                                updateState.publishedAt?.let { "Released $it" },
+                                updateState.fileSizeLabel
+                            ).joinToString(" • ")
+                            if (metaLine.isNotBlank()) {
+                                Text(
+                                    text = metaLine,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = RexColors.EmeraldGlow
+                                )
+                            }
+                            if (updateState.releaseNotes.isNotEmpty()) {
+                                Text(
+                                    text = "What's new:",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                updateState.releaseNotes.forEach { note ->
+                                    Text(
+                                        text = "• $note",
+                                        style = MaterialTheme.typography.bodySmall
+                                    )
+                                }
+                            }
+                            Text(
+                                text = "You can also update anytime later from Settings → App Updates.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = RexColors.TextSecondary
+                            )
+                        }
+                    },
+                    confirmButton = {
+                        Button(
+                            onClick = {
+                                val opened = settingsViewModel.openAppUpdate(context)
+                                if (!opened) {
+                                    settingsViewModel.dismissUpdatePopup()
+                                }
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = RexColors.EmeraldGlow)
+                        ) {
+                            Text("Update", color = Color.White, fontWeight = FontWeight.SemiBold)
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { settingsViewModel.dismissUpdatePopup() }) {
+                            Text("Later")
+                        }
+                    }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun RexStartupLoadingOverlay(
+    progress: Float,
+    trackCount: Int,
+    playlistCount: Int,
+    accentColor: Color
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val statusLine = when {
+        progress < 0.28f -> "Starting audiophile engine..."
+        progress < 0.62f && trackCount > 0 -> "Preloading $trackCount songs & artwork..."
+        progress < 0.86f -> "Preparing Liquid Glass & $playlistCount playlists..."
+        else -> "Ready for smooth playback"
+    }
+
+    val glassEnv = LocalRexGlassEnv.current
+    val bgColors = when {
+        glassEnv.isVinylStudio && glassEnv.isLightTheme -> listOf(
+            Color(0xFFF6F3ED),
+            Color(0xFFEFECE5),
+            Color(0xFFE8E4DB)
+        )
+        glassEnv.isVinylStudio -> listOf(
+            Color(0xFF28292C),
+            Color(0xFF232426),
+            Color(0xFF1D1E20)
+        )
+        else -> listOf(
+            Color(0xFF04070F),
+            accentColor.copy(alpha = 0.24f),
+            Color(0xFF03050B)
+        )
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Brush.verticalGradient(colors = bgColors))
+            .clickable(interactionSource = interactionSource, indication = null, onClick = {}),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            modifier = Modifier
+                .widthIn(max = 320.dp)
+                .padding(horizontal = 28.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(104.dp)
+                    .clip(RoundedCornerShape(28.dp))
+                    .border(1.2.dp, Color.White.copy(alpha = 0.28f), RoundedCornerShape(28.dp)),
+                contentAlignment = Alignment.Center
+            ) {
+                Image(
+                    painter = painterResource(R.drawable.rex_brand_logo),
+                    contentDescription = "RexMusic",
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Text(
+                    text = "RexMusic",
+                    style = MaterialTheme.typography.headlineMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = RexColors.TextPrimary
+                )
+                Text(
+                    text = statusLine,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = RexColors.TextSecondary
+                )
+            }
+
+            LinearProgressIndicator(
+                progress = { progress.coerceIn(0f, 1f) },
+                color = accentColor,
+                trackColor = Color.White.copy(alpha = 0.14f),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(6.dp)
+                    .clip(RoundedCornerShape(50))
+            )
+        }
+    }
+}

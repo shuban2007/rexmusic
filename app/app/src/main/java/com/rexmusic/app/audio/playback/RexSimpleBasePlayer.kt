@@ -1,0 +1,211 @@
+package com.rexmusic.app.audio.playback
+
+import android.net.Uri
+import android.os.Looper
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
+import androidx.media3.common.Player
+import androidx.media3.common.SimpleBasePlayer
+import com.google.common.util.concurrent.Futures
+import com.google.common.util.concurrent.ListenableFuture
+import com.rexmusic.app.domain.library.LibraryMetadataEngine
+import com.rexmusic.app.domain.model.RepeatMode
+import com.rexmusic.app.domain.model.Track
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.launch
+
+/**
+ * Media3 SimpleBasePlayer adapter bridging RexPlaybackManager & DualDeckPcmEngine
+ * to MediaLibraryService (lock screen controls, notifications, Bluetooth AVRCP,
+ * headphone buttons, and Android Auto).
+ */
+class RexSimpleBasePlayer(
+    looper: Looper,
+    private val playbackManager: RexPlaybackManager
+) : SimpleBasePlayer(looper) {
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    init {
+        scope.launch {
+            combine(
+                playbackManager.uiState,
+                playbackManager.currentArtwork
+            ) { ui, art -> ui to (art?.first to art?.second?.size) }
+                .collectLatest {
+                    invalidateState()
+                }
+        }
+    }
+
+    override fun getState(): State {
+        val ui = playbackManager.uiState.value
+        val activeTrackId = ui.currentTrack?.id
+        val loadedActiveArtwork = playbackManager.currentArtwork.value
+            ?.takeIf { it.first == activeTrackId }
+            ?.second
+        val mediaItems = ui.queue.map { track ->
+            val bytes = if (track.id == activeTrackId) {
+                loadedActiveArtwork ?: playbackManager.artworkBytesForTrack(track.id)
+            } else {
+                playbackManager.artworkBytesForTrack(track.id)
+            }
+            track.toMediaItemData(bytes)
+        }
+        val media3Repeat = when (ui.repeatMode) {
+            RepeatMode.OFF -> Player.REPEAT_MODE_OFF
+            RepeatMode.ALL -> Player.REPEAT_MODE_ALL
+            RepeatMode.ONE -> Player.REPEAT_MODE_ONE
+        }
+        val playbackState = when {
+            ui.queue.isEmpty() -> Player.STATE_IDLE
+            else -> Player.STATE_READY
+        }
+
+        val commands = Player.Commands.Builder()
+            .addAll(
+                Player.COMMAND_PLAY_PAUSE,
+                Player.COMMAND_PREPARE,
+                Player.COMMAND_STOP,
+                Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM,
+                Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM,
+                Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM,
+                Player.COMMAND_SEEK_TO_NEXT,
+                Player.COMMAND_SEEK_TO_PREVIOUS,
+                Player.COMMAND_SEEK_TO_MEDIA_ITEM,
+                Player.COMMAND_SET_SHUFFLE_MODE,
+                Player.COMMAND_SET_REPEAT_MODE,
+                Player.COMMAND_GET_CURRENT_MEDIA_ITEM,
+                Player.COMMAND_GET_TIMELINE,
+                Player.COMMAND_GET_METADATA,
+                Player.COMMAND_SET_MEDIA_ITEM
+            )
+            .build()
+
+        val builder = State.Builder()
+            .setAvailableCommands(commands)
+            .setPlaybackState(playbackState)
+            .setPlayWhenReady(ui.isPlaying, Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST)
+            .setRepeatMode(media3Repeat)
+            .setShuffleModeEnabled(ui.shuffleEnabled)
+            .setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(C.USAGE_MEDIA)
+                    .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
+                    .build()
+            )
+            .setPlaylist(mediaItems)
+            .setContentPositionMs { playbackManager.positionMs.value }
+
+        if (ui.currentIndex in mediaItems.indices) {
+            builder.setCurrentMediaItemIndex(ui.currentIndex)
+        }
+        return builder.build()
+    }
+
+    override fun handleSetPlayWhenReady(playWhenReady: Boolean): ListenableFuture<*> {
+        if (playWhenReady) playbackManager.play() else playbackManager.pause()
+        return Futures.immediateVoidFuture()
+    }
+
+    override fun handlePrepare(): ListenableFuture<*> {
+        return Futures.immediateVoidFuture()
+    }
+
+    override fun handleStop(): ListenableFuture<*> {
+        playbackManager.pause()
+        return Futures.immediateVoidFuture()
+    }
+
+    override fun handleSeek(
+        mediaItemIndex: Int,
+        positionMs: Long,
+        seekCommand: Int
+    ): ListenableFuture<*> {
+        when (seekCommand) {
+            Player.COMMAND_SEEK_TO_NEXT,
+            Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM -> playbackManager.skipNext()
+            Player.COMMAND_SEEK_TO_PREVIOUS,
+            Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM -> playbackManager.skipPrevious()
+            else -> {
+                val curIdx = playbackManager.uiState.value.currentIndex
+                if (mediaItemIndex != C.INDEX_UNSET && mediaItemIndex != curIdx) {
+                    playbackManager.skipToIndex(mediaItemIndex)
+                } else if (positionMs != C.TIME_UNSET) {
+                    playbackManager.seekTo(positionMs)
+                }
+            }
+        }
+        return Futures.immediateVoidFuture()
+    }
+
+    override fun handleSetRepeatMode(repeatMode: Int): ListenableFuture<*> {
+        playbackManager.cycleRepeatMode()
+        return Futures.immediateVoidFuture()
+    }
+
+    override fun handleSetShuffleModeEnabled(shuffleModeEnabled: Boolean): ListenableFuture<*> {
+        if (shuffleModeEnabled != playbackManager.uiState.value.shuffleEnabled) {
+            playbackManager.toggleShuffle()
+        }
+        return Futures.immediateVoidFuture()
+    }
+
+    override fun handleRelease(): ListenableFuture<*> {
+        scope.cancel()
+        return Futures.immediateVoidFuture()
+    }
+
+    private fun Track.toMediaItemData(artworkBytes: ByteArray?): MediaItemData {
+        val cleanAlbum = album.trim()
+            .takeIf { it.isNotBlank() && !it.startsWith("SpotiDown", ignoreCase = true) }
+            ?: folderName.takeUnless { it.startsWith("SpotiDown", ignoreCase = true) }
+            ?: "RexMusic"
+        val resolvedAlbumArtist = albumArtist.trim()
+            .ifBlank { LibraryMetadataEngine.extractPrimaryArtist(artist, albumArtist) }
+
+        val metaBuilder = MediaMetadata.Builder()
+            .setTitle(title)
+            .setDisplayTitle(title)
+            .setArtist(artist)
+            .setAlbumTitle(cleanAlbum)
+            .setAlbumArtist(resolvedAlbumArtist)
+            .setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC)
+            .setIsBrowsable(false)
+            .setIsPlayable(true)
+
+        if (genre.isNotBlank()) metaBuilder.setGenre(genre)
+        if (year > 0) metaBuilder.setReleaseYear(year)
+        if (trackNumber > 0) metaBuilder.setTrackNumber(trackNumber)
+        if (discNumber > 0) metaBuilder.setDiscNumber(discNumber)
+        if (durationMs > 0L) metaBuilder.setDurationMs(durationMs)
+        artworkUri?.takeIf { it.isNotBlank() }?.let { uriStr ->
+            metaBuilder.setArtworkUri(Uri.parse(uriStr))
+        }
+        if (artworkBytes != null && artworkBytes.isNotEmpty()) {
+            metaBuilder.setArtworkData(artworkBytes, MediaMetadata.PICTURE_TYPE_FRONT_COVER)
+        }
+
+        val metadata = metaBuilder.build()
+
+        val mediaItem = MediaItem.Builder()
+            .setMediaId(id.toString())
+            .setUri(contentUri)
+            .setMediaMetadata(metadata)
+            .build()
+
+        return MediaItemData.Builder(id)
+            .setMediaItem(mediaItem)
+            .setMediaMetadata(metadata)
+            .setDurationUs(durationMs.coerceAtLeast(0L) * 1000L)
+            .setIsSeekable(durationMs > 0L)
+            .build()
+    }
+}
