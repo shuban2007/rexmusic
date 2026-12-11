@@ -6,21 +6,22 @@
   <title>RexMusic — Lossless Android Music Player for IEMs, USB-C DACs &amp; Audiophiles</title>
   <meta name="description" content="Built for listeners using wired In-Ear Monitors, USB-C DACs, and studio headphones. Enjoy lossless FLAC downloads, Liquid Glass and Vinyl Turntable players, Dual-Deck Auto DJ, word-by-word lyrics, and per-device EQ on Android." />
   <meta name="theme-color" content="#09090b" />
+  <link rel="canonical" href="https://rexmusic.antideploy.app/" />
   <meta property="og:title" content="RexMusic for Android — Lossless Player for IEMs &amp; USB DACs" />
   <meta property="og:description" content="Download RexMusic v1.0.20 for Android. Lossless FLAC acquisition, per-headphone EQ profiles, Dual-Deck Auto DJ, and synchronized Karaoke lyrics." />
   <meta property="og:image" content="https://rexmusic.antideploy.app/assets/iem-dac-hero.jpg" />
   <meta property="og:url" content="https://rexmusic.antideploy.app/" />
-  <link rel="icon" type="image/jpeg" href="assets/logo.jpeg" />
-  <script>try{var t=localStorage.getItem('rexmusic_theme_v1');if(!t&&window.matchMedia&&window.matchMedia('(prefers-color-scheme:light)').matches)t='light';if(t==='light'||t==='dark'){document.documentElement.setAttribute('data-theme',t);}}catch(e){}</script>
-  <link rel="stylesheet" href="styles.css?v=1.0.20c" />
+  <link rel="icon" type="image/jpeg" href="/assets/logo.jpeg" />
+  <script>try{var t=localStorage.getItem('rexmusic_theme_v1');if(!t&&window.matchMedia&&window.matchMedia('(prefers-color-scheme:light)').matches)t='light';if(t==='light'||t==='dark'){document.documentElement.setAttribute('data-theme',t);}var p=location.pathname.replace(/\/+$/,'')||'/';if(p==='/download.html'){location.replace('/download');}else if(p==='/terms.html'){location.replace('/terms');}else if(p==='/privacy.html'){location.replace('/privacy');}else if(p==='/cookies.html'){location.replace('/cookies');}else if(p==='/index.html'){history.replaceState(null,'','/');}else if(p==='/download'||p==='/terms'||p==='/privacy'||p==='/cookies'){document.documentElement.setAttribute('data-hydrating','1');}}catch(e){}</script>
+  <link rel="stylesheet" href="/styles.css?v=1.0.20d" />
 </head>
-<body>
+<body data-page="home">
   <canvas id="acousticStageCanvas" class="stage-canvas" aria-hidden="true"></canvas>
 
   <header class="site-header">
     <div class="container nav-inner">
-      <a href="#top" class="brand">
-        <img src="assets/logo.jpeg" alt="RexMusic logo" class="brand-logo" />
+      <a href="/" class="brand" data-nav-route>
+        <img src="/assets/logo.jpeg" alt="RexMusic logo" class="brand-logo" />
         <span class="brand-text">
           <span class="brand-name">RexMusic</span>
           <span class="brand-tag">for Android</span>
@@ -28,10 +29,10 @@
       </a>
 
       <nav class="nav-links" aria-label="Primary navigation">
-        <a href="#top" class="is-active">Overview</a>
-        <a href="#features">App Walkthrough</a>
-        <a href="#audiophile">IEM &amp; DAC Audio</a>
-        <a href="download.html">Download</a>
+        <a href="/" class="is-active" data-nav-route>Overview</a>
+        <a href="/walkthrough" data-nav-route>App Walkthrough</a>
+        <a href="/audio" data-nav-route>IEM &amp; DAC Audio</a>
+        <a href="/download">Download</a>
         <a href="https://github.com/shuban2007/rexmusic" target="_blank" rel="noopener noreferrer">GitHub</a>
       </nav>
 
@@ -61,10 +62,10 @@
 
     <div class="mobile-drawer" id="mobileDrawer">
       <nav class="mobile-drawer-links" aria-label="Mobile navigation">
-        <a href="#top" class="is-active">Overview</a>
-        <a href="#features">App Walkthrough</a>
-        <a href="#audiophile">IEM &amp; DAC Audio</a>
-        <a href="download.html">Download Portal &amp; Install Guide</a>
+        <a href="/" class="is-active" data-nav-route>Overview</a>
+        <a href="/walkthrough" data-nav-route>App Walkthrough</a>
+        <a href="/audio" data-nav-route>IEM &amp; DAC Audio</a>
+        <a href="/download">Download Portal &amp; Install Guide</a>
         <a href="https://github.com/shuban2007/rexmusic" target="_blank" rel="noopener noreferrer">GitHub Repository</a>
         <button type="button" data-theme-toggle><span data-theme-label>Switch to Light Mode</span></button>
       </nav>
@@ -76,7 +77,7 @@
     <div class="consent-bar-inner">
       <div class="consent-copy">
         <strong>Your Privacy &amp; Cookie Consent:</strong> RexMusic uses zero advertising trackers. We use essential local storage solely for saving your preferences and release info.
-        Read <a href="privacy.html">User Policy</a>, <a href="cookies.html">Cookie Policy</a> &amp; <a href="terms.html">Terms</a>.
+        Read <a href="/privacy">User Policy</a>, <a href="/cookies">Cookie Policy</a> &amp; <a href="/terms">Terms</a>.
       </div>
       <div class="consent-actions">
         <button type="button" class="btn btn-secondary btn-sm" data-open-consent>Manage</button>
@@ -108,7 +109,7 @@
               <span data-apk-cta-label>Download APK v1.0.20 (133.9 MB)</span>
             </a>
 
-            <a href="download.html" class="btn btn-secondary btn-lg">
+            <a href="/download" class="btn btn-secondary btn-lg">
               Download Page &amp; Guide
             </a>
 
@@ -131,15 +132,15 @@
 
         <div class="hero-stage">
           <div class="hardware-frame">
-            <img src="assets/iem-dac-hero.jpg" alt="Precision machined multi-driver In-Ear Monitors connected via braided cable to a brushed aluminum USB-C DAC amplifier" loading="eager" />
+            <img src="/assets/iem-dac-hero.jpg" alt="Precision machined multi-driver In-Ear Monitors connected via braided cable to a brushed aluminum USB-C DAC amplifier" loading="eager" />
             <div class="hardware-caption">
               <strong>Reference Portable Rig</strong>
               <span>Machined IEMs + USB-C DAC auto-detected on plug-in</span>
             </div>
           </div>
 
-          <button type="button" class="hero-phone-inset" data-lightbox-src="assets/screenshots/LiquidGlassPlayer.jpeg" data-lightbox-title="RexMusic Liquid Glass Player with live route badge, BPM telemetry, and artwork-tinted acoustics" aria-label="Inspect Liquid Glass Player capture">
-            <img src="assets/screenshots/LiquidGlassPlayer.jpeg" alt="RexMusic Now Playing screen on Android" loading="eager" />
+          <button type="button" class="hero-phone-inset" data-lightbox-src="/assets/screenshots/LiquidGlassPlayer.jpeg" data-lightbox-title="RexMusic Liquid Glass Player with live route badge, BPM telemetry, and artwork-tinted acoustics" aria-label="Inspect Liquid Glass Player capture">
+            <img src="/assets/screenshots/LiquidGlassPlayer.jpeg" alt="RexMusic Now Playing screen on Android" loading="eager" />
           </button>
         </div>
       </div>
@@ -178,8 +179,8 @@
               </div>
 
               <div class="device-bezel" id="walkthroughBezel">
-                <button type="button" class="device-screen-btn" id="walkthroughScreenBtn" data-lightbox-src="assets/screenshots/HomePage.jpeg" data-lightbox-title="Home Feed">
-                  <img src="assets/screenshots/HomePage.jpeg" alt="RexMusic Home Feed screenshot" class="device-screen-img" id="walkthroughImage" />
+                <button type="button" class="device-screen-btn" id="walkthroughScreenBtn" data-lightbox-src="/assets/screenshots/HomePage.jpeg" data-lightbox-title="Home Feed">
+                  <img src="/assets/screenshots/HomePage.jpeg" alt="RexMusic Home Feed screenshot" class="device-screen-img" id="walkthroughImage" />
                 </button>
               </div>
 
@@ -205,7 +206,7 @@
                 <li>Persistent floating mini player with Favorite heart toggle, previous/next, and scrub line</li>
               </ul>
               <div class="chapter-mobile-media">
-                <img src="assets/screenshots/HomePage.jpeg" alt="RexMusic Home Feed" class="chapter-mobile-shot" data-lightbox-src="assets/screenshots/HomePage.jpeg" data-lightbox-title="Home Feed" loading="lazy" />
+                <img src="/assets/screenshots/HomePage.jpeg" alt="RexMusic Home Feed" class="chapter-mobile-shot" data-lightbox-src="/assets/screenshots/HomePage.jpeg" data-lightbox-title="Home Feed" loading="lazy" />
               </div>
             </article>
 
@@ -220,7 +221,7 @@
                 <li>Up Next Equal-Power blend pill previews incoming tracks or opens the dual-deck mixer</li>
               </ul>
               <div class="chapter-mobile-media">
-                <img src="assets/screenshots/LiquidGlassPlayer.jpeg" alt="Liquid Glass Player screen" class="chapter-mobile-shot" data-lightbox-src="assets/screenshots/LiquidGlassPlayer.jpeg" data-lightbox-title="Liquid Glass Now Playing" loading="lazy" />
+                <img src="/assets/screenshots/LiquidGlassPlayer.jpeg" alt="Liquid Glass Player screen" class="chapter-mobile-shot" data-lightbox-src="/assets/screenshots/LiquidGlassPlayer.jpeg" data-lightbox-title="Liquid Glass Now Playing" loading="lazy" />
               </div>
             </article>
 
@@ -235,7 +236,7 @@
                 <li>Adaptive system light/dark switching or manual studio look lock</li>
               </ul>
               <div class="chapter-mobile-media">
-                <img src="assets/screenshots/TurnTablePlayer.jpeg" alt="Vinyl Turntable Studio Dark" class="chapter-mobile-shot" data-lightbox-src="assets/screenshots/TurnTablePlayer.jpeg" data-lightbox-title="Vinyl Turntable Studio (Dark)" loading="lazy" />
+                <img src="/assets/screenshots/TurnTablePlayer.jpeg" alt="Vinyl Turntable Studio Dark" class="chapter-mobile-shot" data-lightbox-src="/assets/screenshots/TurnTablePlayer.jpeg" data-lightbox-title="Vinyl Turntable Studio (Dark)" loading="lazy" />
               </div>
             </article>
 
@@ -250,7 +251,7 @@
                 <li>Tap any stanza line to jump straight to that moment in the song</li>
               </ul>
               <div class="chapter-mobile-media">
-                <img src="assets/screenshots/PotraitLyrics.jpeg" alt="Word-by-Word Karaoke Lyrics" class="chapter-mobile-shot" data-lightbox-src="assets/screenshots/PotraitLyrics.jpeg" data-lightbox-title="Word-by-Word Karaoke Lyrics" loading="lazy" />
+                <img src="/assets/screenshots/PotraitLyrics.jpeg" alt="Word-by-Word Karaoke Lyrics" class="chapter-mobile-shot" data-lightbox-src="/assets/screenshots/PotraitLyrics.jpeg" data-lightbox-title="Word-by-Word Karaoke Lyrics" loading="lazy" />
               </div>
             </article>
 
@@ -265,7 +266,7 @@
                 <li>Pin favorite collections or albums to the top with automatic artist portrait matching</li>
               </ul>
               <div class="chapter-mobile-media">
-                <img src="assets/screenshots/LibraryWithSpotifySync.jpeg" alt="Library & Spotify Sync screen" class="chapter-mobile-shot" data-lightbox-src="assets/screenshots/LibraryWithSpotifySync.jpeg" data-lightbox-title="Your Library & Unified Search" loading="lazy" />
+                <img src="/assets/screenshots/LibraryWithSpotifySync.jpeg" alt="Library & Spotify Sync screen" class="chapter-mobile-shot" data-lightbox-src="/assets/screenshots/LibraryWithSpotifySync.jpeg" data-lightbox-title="Your Library & Unified Search" loading="lazy" />
               </div>
             </article>
 
@@ -280,7 +281,7 @@
                 <li>Batch queue management with Pause All, Resume, Retry, and one-tap Queue Clear</li>
               </ul>
               <div class="chapter-mobile-media">
-                <img src="assets/screenshots/DownloadByLink.jpeg" alt="On-Device Downloads Hub" class="chapter-mobile-shot" data-lightbox-src="assets/screenshots/DownloadByLink.jpeg" data-lightbox-title="Direct Link & Spotify Playlist Downloads" loading="lazy" />
+                <img src="/assets/screenshots/DownloadByLink.jpeg" alt="On-Device Downloads Hub" class="chapter-mobile-shot" data-lightbox-src="/assets/screenshots/DownloadByLink.jpeg" data-lightbox-title="Direct Link & Spotify Playlist Downloads" loading="lazy" />
               </div>
             </article>
 
@@ -295,7 +296,7 @@
                 <li>Manual DJ Transition button blends immediately into the queued track on demand</li>
               </ul>
               <div class="chapter-mobile-media">
-                <img src="assets/screenshots/DJ-Mix.jpeg" alt="Dual-Deck Auto DJ Mixer screen" class="chapter-mobile-shot" data-lightbox-src="assets/screenshots/DJ-Mix.jpeg" data-lightbox-title="Dual-Deck Auto DJ Mixer" loading="lazy" />
+                <img src="/assets/screenshots/DJ-Mix.jpeg" alt="Dual-Deck Auto DJ Mixer screen" class="chapter-mobile-shot" data-lightbox-src="/assets/screenshots/DJ-Mix.jpeg" data-lightbox-title="Dual-Deck Auto DJ Mixer" loading="lazy" />
               </div>
             </article>
 
@@ -310,7 +311,7 @@
                 <li>Studio Compressor, Crossfeed, Stereo Widening, Reverb, and impulse response loader with instant Restore</li>
               </ul>
               <div class="chapter-mobile-media">
-                <img src="assets/screenshots/AudioLab.jpeg" alt="Audio Lab Studio Equalizer screen" class="chapter-mobile-shot" data-lightbox-src="assets/screenshots/AudioLab.jpeg" data-lightbox-title="Audio Lab Studio Equalizer" loading="lazy" />
+                <img src="/assets/screenshots/AudioLab.jpeg" alt="Audio Lab Studio Equalizer screen" class="chapter-mobile-shot" data-lightbox-src="/assets/screenshots/AudioLab.jpeg" data-lightbox-title="Audio Lab Studio Equalizer" loading="lazy" />
               </div>
             </article>
 
@@ -325,7 +326,7 @@
                 <li>Create, duplicate, rename, or reassign hardware profiles anytime</li>
               </ul>
               <div class="chapter-mobile-media">
-                <img src="assets/screenshots/EquilizerProfiles.jpeg" alt="Per-Device Sound Profiles screen" class="chapter-mobile-shot" data-lightbox-src="assets/screenshots/EquilizerProfiles.jpeg" data-lightbox-title="Automatic Per-Device Sound Profiles" loading="lazy" />
+                <img src="/assets/screenshots/EquilizerProfiles.jpeg" alt="Per-Device Sound Profiles screen" class="chapter-mobile-shot" data-lightbox-src="/assets/screenshots/EquilizerProfiles.jpeg" data-lightbox-title="Automatic Per-Device Sound Profiles" loading="lazy" />
               </div>
             </article>
 
@@ -340,7 +341,7 @@
                 <li>Fluid layout transitions engineered cleanly without sluggish lag</li>
               </ul>
               <div class="chapter-mobile-media">
-                <img src="assets/screenshots/LandscapeTurntable(Dark).jpeg" alt="Landscape Turntable Split View" class="chapter-mobile-shot is-landscape" data-lightbox-src="assets/screenshots/LandscapeTurntable(Dark).jpeg" data-lightbox-title="Adaptive Landscape Turntable Mode" loading="lazy" />
+                <img src="/assets/screenshots/LandscapeTurntable(Dark).jpeg" alt="Landscape Turntable Split View" class="chapter-mobile-shot is-landscape" data-lightbox-src="/assets/screenshots/LandscapeTurntable(Dark).jpeg" data-lightbox-title="Adaptive Landscape Turntable Mode" loading="lazy" />
               </div>
             </article>
           </div>
@@ -390,7 +391,7 @@
         <div class="surface-panel portal-card">
           <div class="portal-top">
             <div class="portal-identity">
-              <img src="assets/logo.jpeg" alt="RexMusic app icon" class="portal-logo" />
+              <img src="/assets/logo.jpeg" alt="RexMusic app icon" class="portal-logo" />
               <div>
                 <h2>Ready for Android 8.0 through Android 15</h2>
                 <p class="portal-sub">
@@ -403,7 +404,7 @@
               <a href="https://github.com/shuban2007/rexmusic/releases/download/v1.0.20/RexMusic-1.0.20.apk" class="btn btn-emerald btn-lg" data-apk-download>
                 <span data-apk-cta-label>Download APK v1.0.20 (133.9 MB)</span>
               </a>
-              <a href="download.html" class="btn btn-secondary btn-lg">
+              <a href="/download" class="btn btn-secondary btn-lg">
                 Full Installation Guide
               </a>
               <button type="button" class="btn btn-secondary btn-lg btn-icon" data-share-download aria-label="Copy APK download link" title="Copy APK download link">
@@ -420,7 +421,7 @@
     <div class="container">
       <div class="footer-grid">
         <div class="footer-brand">
-          <img src="assets/logo.jpeg" alt="RexMusic mark" class="footer-logo" />
+          <img src="/assets/logo.jpeg" alt="RexMusic mark" class="footer-logo" />
           <div>
             <strong>RexMusic</strong>
             <p>
@@ -432,19 +433,19 @@
         <div>
           <div class="footer-col-title">Project &amp; Downloads</div>
           <ul class="footer-links">
-            <li><a href="download.html">Download Portal &amp; Install Guide</a></li>
+            <li><a href="/download">Download Portal &amp; Install Guide</a></li>
             <li><a href="https://github.com/shuban2007/rexmusic/releases/tag/v1.0.20" target="_blank" rel="noopener noreferrer" data-github-release>Latest GitHub Release (v1.0.20)</a></li>
             <li><a href="https://github.com/shuban2007/rexmusic" target="_blank" rel="noopener noreferrer">GitHub Source Repository</a></li>
-            <li><button type="button" class="footer-link-btn" data-share-download>Share APK Download Page</button></li>
+            <li><button type="button" class="footer-link-btn" data-share-download>Copy Download Link</button></li>
           </ul>
         </div>
 
         <div>
           <div class="footer-col-title">Legal &amp; Consent</div>
           <ul class="footer-links">
-            <li><a href="terms.html">Terms &amp; Conditions</a></li>
-            <li><a href="privacy.html">User &amp; Privacy Policy</a></li>
-            <li><a href="cookies.html">Cookie Policy</a></li>
+            <li><a href="/terms">Terms &amp; Conditions</a></li>
+            <li><a href="/privacy">User &amp; Privacy Policy</a></li>
+            <li><a href="/cookies">Cookie Policy</a></li>
             <li><button type="button" class="footer-link-btn" data-open-consent>Manage User Consent</button></li>
           </ul>
         </div>
@@ -466,7 +467,7 @@
       <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
     </button>
     <div class="lightbox-content">
-      <img id="lightboxImage" src="assets/screenshots/LiquidGlassPlayer.jpeg" alt="RexMusic screenshot preview" />
+      <img id="lightboxImage" src="/assets/screenshots/LiquidGlassPlayer.jpeg" alt="RexMusic screenshot preview" />
       <p id="lightboxCaption"></p>
     </div>
     <button type="button" class="lightbox-nav" id="lightboxNext" aria-label="Next screenshot">
@@ -512,7 +513,7 @@
       </label>
 
       <div class="modal-footer">
-        <a href="cookies.html" class="btn btn-ghost btn-sm">Read Cookie Policy</a>
+        <a href="/cookies" class="btn btn-ghost btn-sm">Read Cookie Policy</a>
         <button type="button" class="btn btn-emerald btn-sm" id="consentSavePrefs">Save Preferences</button>
       </div>
     </div>
@@ -520,6 +521,6 @@
 
   <div class="toast-banner" id="siteToast" hidden role="status" aria-live="polite"></div>
 
-  <script type="module" src="script.js?v=1.0.20c"></script>
+  <script type="module" src="/script.js?v=1.0.20d"></script>
 </body>
 </html>

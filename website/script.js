@@ -1,10 +1,10 @@
-import { initAcousticStage } from './js/acoustic-scene.js?v=1.0.20c';
+import { initAcousticStage } from '/js/acoustic-scene.js?v=1.0.20d';
 
 const DEFAULT_RELEASE = {
   versionCode: 21,
   versionName: '1.0.20',
   publishedAt: '2026-12-11',
-  downloadPageUrl: 'https://rexmusic.antideploy.app/download.html',
+  downloadPageUrl: 'https://rexmusic.antideploy.app/download',
   apkUrl: 'https://github.com/shuban2007/rexmusic/releases/download/v1.0.20/RexMusic-1.0.20.apk',
   githubReleaseUrl: 'https://github.com/shuban2007/rexmusic/releases/tag/v1.0.20',
   fileName: 'RexMusic-1.0.20.apk',
@@ -24,7 +24,7 @@ const SCREEN_CHAPTERS = [
     variants: [
       {
         label: 'Home View',
-        src: 'assets/screenshots/HomePage.jpeg',
+        src: '/assets/screenshots/HomePage.jpeg',
         caption: 'Quick Auto DJ & Device pills, Recently Added, Recently Played, Spotify-imported playlists, and quick-like mini player.',
         landscape: false,
       },
@@ -39,7 +39,7 @@ const SCREEN_CHAPTERS = [
     variants: [
       {
         label: 'Liquid Glass',
-        src: 'assets/screenshots/LiquidGlassPlayer.jpeg',
+        src: '/assets/screenshots/LiquidGlassPlayer.jpeg',
         caption: 'Dynamic artwork tinting, beat aura, active route & BPM readout, hardware volume slider, and Up Next blend badge.',
         landscape: false,
       },
@@ -54,13 +54,13 @@ const SCREEN_CHAPTERS = [
     variants: [
       {
         label: 'Dark Anodized',
-        src: 'assets/screenshots/TurnTablePlayer.jpeg',
+        src: '/assets/screenshots/TurnTablePlayer.jpeg',
         caption: 'Dark studio platter with spinning 33 1/3 RPM record, clickable tonearm play/pause, hardware keycaps, and Auto Mix toggle.',
         landscape: false,
       },
       {
         label: 'Cream Light',
-        src: 'assets/screenshots/Turntable(Light).jpeg',
+        src: '/assets/screenshots/Turntable(Light).jpeg',
         caption: 'Warm Cream Light turntable studio matching daytime lighting with tactile rocker controls.',
         landscape: false,
       },
@@ -75,13 +75,13 @@ const SCREEN_CHAPTERS = [
     variants: [
       {
         label: 'Portrait',
-        src: 'assets/screenshots/PotraitLyrics.jpeg',
+        src: '/assets/screenshots/PotraitLyrics.jpeg',
         caption: 'Syllable-synced glow highlight locked to audio output timing with focus blur around upcoming lines and tap-to-seek.',
         landscape: false,
       },
       {
         label: 'Landscape',
-        src: 'assets/screenshots/LandscapeLyrics.jpeg',
+        src: '/assets/screenshots/LandscapeLyrics.jpeg',
         caption: 'Split-pane landscape lyrics with persistent artwork and quick track navigation.',
         landscape: true,
       },
@@ -96,7 +96,7 @@ const SCREEN_CHAPTERS = [
     variants: [
       {
         label: 'Library Grid',
-        src: 'assets/screenshots/LibraryWithSpotifySync.jpeg',
+        src: '/assets/screenshots/LibraryWithSpotifySync.jpeg',
         caption: 'Unified browsing for Liked Songs, playlists, clean artist portraits, albums, downloads, and selected music folders.',
         landscape: false,
       },
@@ -111,13 +111,13 @@ const SCREEN_CHAPTERS = [
     variants: [
       {
         label: 'Link Downloader',
-        src: 'assets/screenshots/DownloadByLink.jpeg',
+        src: '/assets/screenshots/DownloadByLink.jpeg',
         caption: 'Paste track, album, or playlist links directly on your phone — pick lossless FLAC, 320 kbps MP3, or compact Low Quality.',
         landscape: false,
       },
       {
         label: 'Spotify Sync',
-        src: 'assets/screenshots/SpotifyConnect.jpeg',
+        src: '/assets/screenshots/SpotifyConnect.jpeg',
         caption: 'Connect your Spotify library with Spotify sign-in to pick playlists and tracks directly for batch high-quality offline download.',
         landscape: false,
       },
@@ -132,7 +132,7 @@ const SCREEN_CHAPTERS = [
     variants: [
       {
         label: 'Deck A & B Mixer',
-        src: 'assets/screenshots/DJ-Mix.jpeg',
+        src: '/assets/screenshots/DJ-Mix.jpeg',
         caption: 'True two-deck mixer displaying BPM, harmonic key match %, equal-power curves, beat matching, or one-tap Automix off.',
         landscape: false,
       },
@@ -147,7 +147,7 @@ const SCREEN_CHAPTERS = [
     variants: [
       {
         label: 'Studio Equalizer',
-        src: 'assets/screenshots/AudioLab.jpeg',
+        src: '/assets/screenshots/AudioLab.jpeg',
         caption: 'Master Automix and Auto-Skip Silence toggles, 10-band graphic EQ, 5-band parametric EQ, normalization presets, and DSP stages.',
         landscape: false,
       },
@@ -162,7 +162,7 @@ const SCREEN_CHAPTERS = [
     variants: [
       {
         label: 'Hardware Profiles',
-        src: 'assets/screenshots/EquilizerProfiles.jpeg',
+        src: '/assets/screenshots/EquilizerProfiles.jpeg',
         caption: 'Remembers a dedicated EQ curve for every wired IEM, USB-C DAC dongle, and Bluetooth headset with seamless 40 ms cross-ramping.',
         landscape: false,
       },
@@ -177,13 +177,13 @@ const SCREEN_CHAPTERS = [
     variants: [
       {
         label: 'Dark Turntable',
-        src: 'assets/screenshots/LandscapeTurntable(Dark).jpeg',
+        src: '/assets/screenshots/LandscapeTurntable(Dark).jpeg',
         caption: 'Side-by-side Dark Turntable split view engineered for tablets, foldables, and horizontal desk docks.',
         landscape: true,
       },
       {
         label: 'Light Turntable',
-        src: 'assets/screenshots/LandscapeTurntable(Light).jpeg',
+        src: '/assets/screenshots/LandscapeTurntable(Light).jpeg',
         caption: 'Daylight Cream Turntable split layout keeping full transport sliders and tonearm within easy reach.',
         landscape: true,
       },
@@ -194,7 +194,56 @@ const SCREEN_CHAPTERS = [
 const CONSENT_STORAGE_KEY = 'rexmusic_consent_v1';
 const THEME_STORAGE_KEY = 'rexmusic_theme_v1';
 
+const CLEAN_SUBPAGE_SOURCES = {
+  '/download': '/download/index.html',
+  '/terms': '/terms/index.html',
+  '/privacy': '/privacy/index.html',
+  '/cookies': '/cookies/index.html',
+};
+
+function normalizeCleanPath(rawPath) {
+  let clean = (rawPath || '/').replace(/\/+$/, '') || '/';
+  clean = clean.replace(/\/index\.html$/, '') || '/';
+  clean = clean.replace(/\.html$/, '') || '/';
+  return clean;
+}
+
 document.addEventListener('DOMContentLoaded', async () => {
+  // Handle clean extensionless subpage paths even when served via SPA fallback (e.g. /download -> /download/index.html)
+  const rawPathname = window.location.pathname || '/';
+  const normalizedPath = normalizeCleanPath(rawPathname);
+  if (rawPathname !== normalizedPath) {
+    try {
+      window.history.replaceState(null, '', normalizedPath);
+    } catch {}
+  }
+
+  const pageKind = document.body.getAttribute('data-page') || 'home';
+  if (pageKind === 'home' && CLEAN_SUBPAGE_SOURCES[normalizedPath]) {
+    try {
+      const subRes = await fetch(CLEAN_SUBPAGE_SOURCES[normalizedPath], { cache: 'no-store' });
+      if (subRes.ok) {
+        const html = await subRes.text();
+        const doc = new DOMParser().parseFromString(html, 'text/html');
+        const nextMain = doc.querySelector('main');
+        const currMain = document.querySelector('main');
+        const nextHeader = doc.querySelector('header');
+        const currHeader = document.querySelector('header');
+        if (nextMain && currMain) {
+          currMain.replaceWith(document.importNode(nextMain, true));
+        }
+        if (nextHeader && currHeader) {
+          currHeader.replaceWith(document.importNode(nextHeader, true));
+        }
+        document.title = doc.title || document.title;
+        document.body.setAttribute('data-page', doc.body.getAttribute('data-page') || 'subpage');
+      }
+    } catch {
+      // Continue safely if fetch fails offline
+    }
+  }
+  document.documentElement.removeAttribute('data-hydrating');
+
   const acousticStage = initAcousticStage(document.getElementById('acousticStageCanvas'));
 
   // Theme Manager (Dark Obsidian Default + Smooth Light Studio Mode Sync Across All Pages)
@@ -275,10 +324,10 @@ document.addEventListener('DOMContentLoaded', async () => {
     }, 3000);
   }
 
-  // Hydrate live release manifest from version.json cleanly
+  // Hydrate live release manifest from /version.json cleanly
   let release = { ...DEFAULT_RELEASE };
   try {
-    const res = await fetch(`./version.json?ts=${Date.now()}`, { cache: 'no-store' });
+    const res = await fetch(`/version.json?ts=${Date.now()}`, { cache: 'no-store' });
     if (res.ok) {
       const parsed = await res.json();
       if (parsed && typeof parsed === 'object') {
@@ -382,7 +431,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   // Share icon triggers direct link copy cleanly (with Share API fallback if clipboard unavailable)
   document.querySelectorAll('[data-share-download]').forEach((shareBtn) => {
     shareBtn.addEventListener('click', async () => {
-      const shareUrl = release.downloadPageUrl || 'https://rexmusic.antideploy.app/download.html';
+      const shareUrl = release.downloadPageUrl || 'https://rexmusic.antideploy.app/download';
       const copied = await copyTextWithFallback(shareUrl);
       if (copied) {
         showToast('Download link copied to clipboard');
@@ -562,18 +611,68 @@ document.addEventListener('DOMContentLoaded', async () => {
       });
     });
 
-    // Smooth in-page hash navigation without interfering with programmatic restores
-    document.querySelectorAll('a[href^="#"]').forEach((anchor) => {
+    // Clean hash-free Home section routing (Overview -> /, App Walkthrough -> /walkthrough, Audio -> /audio)
+    const sectionRoutes = {
+      '/': { selector: '#top', label: 'Overview' },
+      '/walkthrough': { selector: '#features', label: 'App Walkthrough' },
+      '/audio': { selector: '#audiophile', label: 'IEM & DAC Audio' },
+    };
+
+    function updateSectionNavHighlight(routePath) {
+      document.querySelectorAll('.nav-links a, .mobile-drawer-links a').forEach((link) => {
+        const linkPath = normalizeCleanPath(link.getAttribute('href') || '');
+        if (linkPath in sectionRoutes) {
+          link.classList.toggle('is-active', linkPath === routePath);
+        }
+      });
+    }
+
+    function scrollToSectionRoute(routePath, pushUrl = false) {
+      const targetInfo = sectionRoutes[routePath];
+      if (!targetInfo) return false;
+      const prefersReduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      const behavior = prefersReduced ? 'auto' : 'smooth';
+      if (routePath === '/') {
+        window.scrollTo({ top: 0, behavior });
+      } else {
+        const el = document.querySelector(targetInfo.selector);
+        if (el) {
+          el.scrollIntoView({ behavior, block: 'start' });
+        }
+      }
+      if (pushUrl) {
+        try {
+          window.history.pushState({ routePath }, '', routePath);
+        } catch {}
+      }
+      updateSectionNavHighlight(routePath);
+      return true;
+    }
+
+    document.querySelectorAll('a[data-nav-route]').forEach((anchor) => {
       anchor.addEventListener('click', (e) => {
-        const hash = anchor.getAttribute('href');
-        if (!hash || hash === '#') return;
-        const target = document.querySelector(hash);
-        if (!target) return;
-        e.preventDefault();
-        const prefersReduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-        target.scrollIntoView({ behavior: prefersReduced ? 'auto' : 'smooth', block: 'start' });
+        const routePath = normalizeCleanPath(anchor.getAttribute('href') || '/');
+        if (routePath in sectionRoutes) {
+          e.preventDefault();
+          scrollToSectionRoute(routePath, true);
+        }
       });
     });
+
+    window.addEventListener('popstate', () => {
+      const popPath = normalizeCleanPath(window.location.pathname);
+      if (popPath in sectionRoutes) {
+        scrollToSectionRoute(popPath, false);
+      }
+    });
+
+    const initialCleanRoute = normalizeCleanPath(window.location.pathname);
+    if (initialCleanRoute === '/walkthrough' || initialCleanRoute === '/audio') {
+      updateSectionNavHighlight(initialCleanRoute);
+      window.setTimeout(() => {
+        scrollToSectionRoute(initialCleanRoute, false);
+      }, 120);
+    }
 
     // Deterministic viewport-center scroll spy (handles all 10 chapters including the final card cleanly)
     let scrollTickPending = false;
