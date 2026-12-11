@@ -192,9 +192,61 @@ const SCREEN_CHAPTERS = [
 ];
 
 const CONSENT_STORAGE_KEY = 'rexmusic_consent_v1';
+const THEME_STORAGE_KEY = 'rexmusic_theme_v1';
 
 document.addEventListener('DOMContentLoaded', async () => {
   const acousticStage = initAcousticStage(document.getElementById('acousticStageCanvas'));
+
+  // Theme Manager (Dark Obsidian Default + Smooth Light Studio Mode Sync Across All Pages)
+  const themeMeta = document.querySelector('meta[name="theme-color"]');
+  function applyTheme(theme, persist = false) {
+    const nextTheme = theme === 'light' ? 'light' : 'dark';
+    document.documentElement.setAttribute('data-theme', nextTheme);
+    if (themeMeta) {
+      themeMeta.setAttribute('content', nextTheme === 'light' ? '#f3f5f8' : '#09090b');
+    }
+    if (persist) {
+      try {
+        window.localStorage.setItem(THEME_STORAGE_KEY, nextTheme);
+      } catch {
+        // Ignore storage errors cleanly
+      }
+    }
+    document.querySelectorAll('[data-theme-toggle]').forEach((btn) => {
+      const label = nextTheme === 'light' ? 'Switch to Dark Mode' : 'Switch to Light Mode';
+      btn.setAttribute('aria-label', label);
+      btn.setAttribute('title', label);
+      btn.setAttribute('aria-pressed', String(nextTheme === 'light'));
+    });
+    document.querySelectorAll('[data-theme-label]').forEach((span) => {
+      span.textContent = nextTheme === 'light' ? 'Switch to Dark Mode' : 'Switch to Light Mode';
+    });
+    acousticStage?.setTheme(nextTheme);
+  }
+
+  let initialTheme = document.documentElement.getAttribute('data-theme');
+  if (initialTheme !== 'light' && initialTheme !== 'dark') {
+    try {
+      const storedTheme = window.localStorage.getItem(THEME_STORAGE_KEY);
+      if (storedTheme === 'light' || storedTheme === 'dark') {
+        initialTheme = storedTheme;
+      } else if (window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches) {
+        initialTheme = 'light';
+      } else {
+        initialTheme = 'dark';
+      }
+    } catch {
+      initialTheme = 'dark';
+    }
+  }
+  applyTheme(initialTheme, false);
+
+  document.querySelectorAll('[data-theme-toggle]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const current = document.documentElement.getAttribute('data-theme') === 'light' ? 'light' : 'dark';
+      applyTheme(current === 'light' ? 'dark' : 'light', true);
+    });
+  });
 
   // Mobile Menu Drawer
   const menuBtn = document.getElementById('mobileMenuBtn');
@@ -327,26 +379,29 @@ document.addEventListener('DOMContentLoaded', async () => {
     showToast(ok ? 'SHA-256 checksum copied to clipboard' : 'Select and copy the SHA-256 checksum manually');
   });
 
-  // Share APK Download Page button (Native OS Share Sheet + Non-blocking Copy Fallback)
+  // Share icon triggers direct link copy cleanly (with Share API fallback if clipboard unavailable)
   document.querySelectorAll('[data-share-download]').forEach((shareBtn) => {
     shareBtn.addEventListener('click', async () => {
       const shareUrl = release.downloadPageUrl || 'https://rexmusic.antideploy.app/download.html';
-      const shareData = {
-        title: `RexMusic v${release.versionName} for Android`,
-        text: 'Download RexMusic — lossless Android audio player tuned for IEMs, USB-C DACs, Auto DJ, and Karaoke lyrics.',
-        url: shareUrl,
-      };
+      const copied = await copyTextWithFallback(shareUrl);
+      if (copied) {
+        showToast('Download link copied to clipboard');
+        return;
+      }
       if (navigator.share) {
         try {
-          await navigator.share(shareData);
+          await navigator.share({
+            title: `RexMusic v${release.versionName} for Android`,
+            text: 'Download RexMusic — lossless Android audio player tuned for IEMs and USB-C DACs.',
+            url: shareUrl,
+          });
           showToast('Download link shared');
           return;
         } catch (err) {
           if (err && err.name === 'AbortError') return;
         }
       }
-      const copied = await copyTextWithFallback(shareUrl);
-      showToast(copied ? 'Download page URL copied to clipboard' : `Share link: ${shareUrl}`);
+      showToast(`Copy download link: ${shareUrl}`);
     });
   });
 

@@ -3,11 +3,15 @@ name: RexMusic Website
 description: Obsidian matte hardware-first showcase and APK release portal for RexMusic Android.
 colors:
   obsidian-chassis: "#09090b"
+  daylight-aluminum: "#f3f5f8"
   gunmetal-elevated: "#121318"
+  daylight-surface: "#ffffff"
   studio-panel: "rgba(18, 20, 27, 0.78)"
-  studio-panel-strong: "rgba(24, 27, 36, 0.9)"
+  studio-panel-strong: "rgba(24, 27, 36, 0.92)"
   pure-chalk: "#f5f7fa"
+  obsidian-ink: "#0b0e14"
   cool-pewter: "#b8c1d1"
+  slate-ink: "#394356"
   muted-steel: "#94a0b8"
   signal-emerald: "#10b981"
   deep-emerald: "#047857"
@@ -113,10 +117,10 @@ RexMusic's web presence pairs Apple Music hardware discipline with dark studio m
 Rather than repeating boxed marketing feature tiles or glowing gradients behind every paragraph, layout structure alternates between frosted studio instrument panels for live device inspection and open hairline-divided editorial specifications. Motion exists strictly where interaction demands feedback — hovering actions, stepping through mobile screenshots, and cross-fading WebGL frequency curves tied to scroll chapters.
 
 **Key Characteristics:**
-- Dark obsidian ground (`#09090b`) carrying continuous harmonic WebGL acoustic ribbons in restrained emerald and cobalt tones
+- Dual-theme system alternating cleanly between Obsidian Chassis (`#09090b`) and Daylight Aluminum (`#f3f5f8`) with continuous harmonic WebGL acoustic ribbons and orbiting sound-field nodes
 - Self-hosted Swiss sans-serif hierarchy paired cleanly with tabular monospace readouts (`JetBrains Mono`) for checksums, release tags, and build numbers
-- Feathered, borderless hardware photography blended directly into the background stage alongside frosted device bezels
-- Open hairline specification splits and unboxed numbered installation rows eliminating nested card boxes
+- Viewport-height-fitted hero rig and sticky screen walkthrough scaling dynamically to keep full device captures unclipped at `720p` through `1440p`
+- Compact Share SVG icon triggers copying official APK download links cleanly without redundant link-label clutter
 - Full-width in-flow consent notice below the navigation header ensuring zero collision with hero artwork, copy, or policy controls
 
 ## Colors
