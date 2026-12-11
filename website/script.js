@@ -1,22 +1,21 @@
-import { initAcousticStage } from '/js/acoustic-scene.js?v=1.0.21';
+import { initAcousticStage } from '/js/acoustic-scene.js?v=1.0.22';
 
 const DEFAULT_RELEASE = {
-  versionCode: 22,
-  versionName: '1.0.21',
-  publishedAt: '2026-12-11',
+  versionCode: 23,
+  versionName: '1.0.22',
+  publishedAt: '2026-12-12',
   downloadPageUrl: 'https://rexmusic.antideploy.app/download',
-  apkUrl: 'https://github.com/shuban2007/rexmusic/releases/download/v1.0.21/RexMusic-1.0.21.apk',
-  githubReleaseUrl: 'https://github.com/shuban2007/rexmusic/releases/tag/v1.0.21',
-  fileName: 'RexMusic-1.0.21.apk',
+  apkUrl: 'https://github.com/shuban2007/rexmusic/releases/download/v1.0.22/RexMusic-1.0.22.apk',
+  githubReleaseUrl: 'https://github.com/shuban2007/rexmusic/releases/tag/v1.0.22',
+  fileName: 'RexMusic-1.0.22.apk',
   fileSizeLabel: '134.0 MB',
   minAndroid: 'Android 8.0 – 15',
-  sha256: '85463e5ec7de0e38cb226bf7177f0fd6e9bb9b35288ad04a92686891d859805a',
+  sha256: '7ed03d20117ce65a0cacfdb7e643490b46ec56928dbfc8b5572379720d86d588',
   releaseNotes: [
-    'Lyrics-only cache cleanup in Settings keeps all album artwork and song metadata completely intact',
-    'Added dedicated Karaoke Mode and Karaoke & UI Animations toggles inside Settings',
-    'Unified library deduplication across Recently Played, Recently Added, Songs, Albums, Artists, and Playlists',
-    'Automatic local artwork self-healing restores missing track covers from your existing audio files',
-    'Updated link share previews with the official RexMusic emblem and added a quick scroll-to-top button',
+    'Fixed missing album artwork on Android notification, lock-screen, and Bluetooth media controllers across local and downloaded songs',
+    'Added multi-stage cover art recovery (embedded FLAC/OGG/MP3 tags, OS MediaStore thumbnails, and album fallback covers) when device providers fail',
+    'Capped notification artwork payloads so large queues and playlists stay responsive without artwork dropouts',
+    'Resuming playback from lock screen or notification now restores and heals missing song covers automatically',
   ],
 };
 

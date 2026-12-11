@@ -519,7 +519,16 @@ object LibraryMetadataEngine {
             val parsed = URI(uriStr)
             val f = File(parsed)
             f.exists() && f.length() > 0L
-        }.getOrDefault(false)
+        }.getOrElse {
+            val stripped = uriStr.removePrefix("file://").removePrefix("file:")
+            val candidates = listOfNotNull(
+                stripped,
+                runCatching { java.net.URLDecoder.decode(stripped, "UTF-8") }.getOrNull()
+            )
+            candidates.any { path ->
+                runCatching { File(path).let { it.exists() && it.length() > 0L } }.getOrDefault(false)
+            }
+        }
     }
 
     fun mergeTrackPair(a: Track, b: Track): Track {

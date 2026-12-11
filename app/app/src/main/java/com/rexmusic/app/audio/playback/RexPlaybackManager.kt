@@ -179,23 +179,58 @@ class RexPlaybackManager @Inject constructor(
         }
     }
 
-    private fun prefetchTrackContextOnChange(track: Track, forceLyricsRefresh: Boolean = false) {
+    private fun findQueueSiblingArtworkUri(track: Track): String? {
+        val albumKey = LibraryMetadataEngine.normalizeMatchKey(track.album)
+        if (albumKey.isBlank()) return null
+        val candidates = _queue.value.filter { cand ->
+            cand.id != track.id &&
+                LibraryMetadataEngine.normalizeMatchKey(cand.album) == albumKey &&
+                LibraryMetadataEngine.hasUsableArtworkUri(cand.artworkUri)
+        }
+        return candidates.firstOrNull {
+            !it.artworkUri.orEmpty().startsWith("content://media/external/audio/albumart", ignoreCase = true)
+        }?.artworkUri ?: candidates.firstOrNull()?.artworkUri
+    }
+
+    private fun ensureCurrentArtworkLoaded(track: Track) {
+        val loaded = _currentArtwork.value
+        val needsArt = loaded == null || loaded.first != track.id || loaded.second == null
+        if (needsArt && artworkJob?.isActive != true) {
+            loadArtworkForTrackAsync(track)
+        }
+    }
+
+    private fun loadArtworkForTrackAsync(track: Track) {
+        val queueSiblingArt = findQueueSiblingArtworkUri(track)
+        bitmapLoader.registerTrackArtworkFallback(track, queueSiblingArt)
         val cachedArt = artworkByteCache.get(track.id)
         if (cachedArt != null) {
             _currentArtwork.value = track.id to cachedArt
-        } else {
-            _currentArtwork.value = track.id to null
-            artworkJob?.cancel()
-            artworkJob = scope.launch(Dispatchers.IO) {
-                val bytes = bitmapLoader.loadArtworkBytesForTrack(track)
-                if (bytes != null && bytes.isNotEmpty()) {
-                    artworkByteCache.put(track.id, bytes)
-                    if (_queue.value.getOrNull(_currentIndex.value)?.id == track.id) {
-                        _currentArtwork.value = track.id to bytes
-                    }
+            return
+        }
+        _currentArtwork.value = track.id to null
+        artworkJob?.cancel()
+        artworkJob = scope.launch(Dispatchers.IO) {
+            val siblingArtUri = queueSiblingArt ?: libraryRepository.findAlbumFallbackArtworkUri(track)
+            val result = bitmapLoader.loadArtworkResultForTrack(track, siblingArtUri)
+            if (result != null && result.sessionBytes.isNotEmpty()) {
+                artworkByteCache.put(track.id, result.sessionBytes)
+                if (_queue.value.getOrNull(_currentIndex.value)?.id == track.id) {
+                    _currentArtwork.value = track.id to result.sessionBytes
+                }
+                if (result.shouldPersistHealedArtwork) {
+                    libraryRepository.cacheAndPersistHealedArtwork(
+                        track = track,
+                        rawBytes = result.rawBytesForCache,
+                        siblingArtUri = result.siblingArtUriUsed
+                    )
                 }
             }
         }
+    }
+
+    private fun prefetchTrackContextOnChange(track: Track, forceLyricsRefresh: Boolean = false) {
+        loadArtworkForTrackAsync(track)
 
         val cachedLyrics = if (!forceLyricsRefresh) lyricsMemoryCache.get(track.id) else null
         if (cachedLyrics != null) {
@@ -711,6 +746,7 @@ class RexPlaybackManager @Inject constructor(
                 val idx = _currentIndex.value.coerceIn(0, _queue.value.lastIndex)
                 loadTrackOffMain(_queue.value[idx], completedPrevious = null, autoPlay = true)
             } else if (cur != null) {
+                ensureCurrentArtworkLoaded(cur)
                 ensurePlaybackServiceAlive()
                 scope.launch(Dispatchers.IO) {
                     engine.play()
@@ -719,7 +755,10 @@ class RexPlaybackManager @Inject constructor(
         }
     }
 
-    fun play() = engine.play()
+    fun play() {
+        _uiState.value.currentTrack?.let { ensureCurrentArtworkLoaded(it) }
+        engine.play()
+    }
 
     fun pause() {
         engine.pause()
@@ -907,7 +946,9 @@ class RexPlaybackManager @Inject constructor(
             } else null
             engine.preloadNextTrack(refreshed, nextSilence)
             if (artworkByteCache.get(refreshed.id) == null) {
-                bitmapLoader.loadArtworkBytesForTrack(refreshed)?.let { bytes ->
+                val nextSiblingArt = findQueueSiblingArtworkUri(refreshed)
+                    ?: libraryRepository.findAlbumFallbackArtworkUri(refreshed)
+                bitmapLoader.loadArtworkBytesForTrack(refreshed, nextSiblingArt)?.let { bytes ->
                     artworkByteCache.put(refreshed.id, bytes)
                 }
             }

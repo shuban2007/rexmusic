@@ -87,6 +87,9 @@ interface TrackDao {
     @Query("UPDATE tracks SET isFavorite = :favorite WHERE id = :trackId")
     suspend fun setFavorite(trackId: Long, favorite: Boolean)
 
+    @Query("UPDATE tracks SET artworkUri = :artworkUri WHERE id = :trackId")
+    suspend fun updateTrackArtwork(trackId: Long, artworkUri: String)
+
     @Query("UPDATE tracks SET playCount = playCount + 1, lastPlayedAtMs = :playedAtMs WHERE id = :trackId")
     suspend fun recordPlay(trackId: Long, playedAtMs: Long)
 

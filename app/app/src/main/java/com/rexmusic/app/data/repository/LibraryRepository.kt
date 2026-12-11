@@ -265,6 +265,33 @@ class LibraryRepository @Inject constructor(
 
     suspend fun getTrackById(id: Long): Track? = trackDao.getTrackById(id)?.toDomain()
 
+    suspend fun findAlbumFallbackArtworkUri(track: Track): String? = withContext(Dispatchers.IO) {
+        val albumKey = LibraryMetadataEngine.normalizeMatchKey(track.album)
+        if (albumKey.isBlank()) return@withContext null
+        trackDao.getAllTracksSnapshot()
+            .firstOrNull { cand ->
+                cand.id != track.id &&
+                    LibraryMetadataEngine.normalizeMatchKey(cand.album) == albumKey &&
+                    LibraryMetadataEngine.hasUsableArtworkUri(cand.artworkUri) &&
+                    !cand.artworkUri.orEmpty().startsWith("content://media/external/audio/albumart", ignoreCase = true)
+            }?.artworkUri
+    }
+
+    suspend fun cacheAndPersistHealedArtwork(
+        track: Track,
+        rawBytes: ByteArray?,
+        siblingArtUri: String?
+    ): String? = withContext(Dispatchers.IO) {
+        val resolvedUri = rawBytes?.let { bytes ->
+            metadataExtractor.saveArtworkBytes(bytes, track.album, track.artist)
+        } ?: siblingArtUri?.takeIf { LibraryMetadataEngine.hasUsableArtworkUri(it) }
+            ?: return@withContext null
+        if (resolvedUri != track.artworkUri) {
+            runCatching { trackDao.updateTrackArtwork(track.id, resolvedUri) }
+        }
+        resolvedUri
+    }
+
     suspend fun addSafFolder(treeUri: Uri): MusicFolder = withContext(Dispatchers.IO) {
         val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
         runCatching {
@@ -661,7 +688,8 @@ class LibraryRepository @Inject constructor(
                     displayName = displayName,
                     album = entity.album,
                     artist = entity.artist,
-                    fileSizeBytes = entity.fileSizeBytes
+                    fileSizeBytes = entity.fileSizeBytes,
+                    mimeType = entity.mimeType
                 )
             }.getOrNull()
             val fallbackAlbumArt = validArtworkByAlbum[LibraryMetadataEngine.normalizeMatchKey(entity.album)]

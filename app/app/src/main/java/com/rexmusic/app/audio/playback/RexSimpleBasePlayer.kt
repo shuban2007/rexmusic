@@ -38,7 +38,7 @@ class RexSimpleBasePlayer(
             combine(
                 playbackManager.uiState,
                 playbackManager.currentArtwork
-            ) { ui, art -> ui to (art?.first to art?.second?.size) }
+            ) { ui, art -> ui to (art?.first to art?.second?.contentHashCode()) }
                 .collectLatest {
                     invalidateState()
                 }
@@ -52,10 +52,11 @@ class RexSimpleBasePlayer(
             ?.takeIf { it.first == activeTrackId }
             ?.second
         val mediaItems = ui.queue.map { track ->
+            // Attach embedded artwork bytes ONLY to the active item so large queues never hit Binder IPC limits
             val bytes = if (track.id == activeTrackId) {
                 loadedActiveArtwork ?: playbackManager.artworkBytesForTrack(track.id)
             } else {
-                playbackManager.artworkBytesForTrack(track.id)
+                null
             }
             track.toMediaItemData(bytes)
         }
@@ -109,6 +110,8 @@ class RexSimpleBasePlayer(
         }
         return builder.build()
     }
+
+    internal fun snapshotStateForTest(): State = getState()
 
     override fun handleSetPlayWhenReady(playWhenReady: Boolean): ListenableFuture<*> {
         if (playWhenReady) playbackManager.play() else playbackManager.pause()

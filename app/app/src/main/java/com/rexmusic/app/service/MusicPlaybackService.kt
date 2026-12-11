@@ -197,6 +197,7 @@ class MusicPlaybackService : MediaLibraryService() {
                 .build()
 
         private fun Track.toBrowsableMediaItem(): MediaItem {
+            rexBitmapLoader.registerTrackArtworkFallback(this)
             val cleanAlbum = album.trim()
                 .takeIf { it.isNotBlank() && !it.startsWith("SpotiDown", ignoreCase = true) }
                 ?: "RexMusic"

@@ -1,0 +1,306 @@
+package com.rexmusic.app
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Color
+import android.net.Uri
+import android.os.Looper
+import androidx.media3.common.util.UnstableApi
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
+import com.rexmusic.app.audio.playback.RexPlaybackManager
+import com.rexmusic.app.audio.playback.RexSimpleBasePlayer
+import com.rexmusic.app.core.preferences.UserPreferencesRepository
+import com.rexmusic.app.data.database.RexMusicDatabase
+import com.rexmusic.app.data.entity.TrackEntity
+import com.rexmusic.app.data.media.AudioMetadataExtractor
+import com.rexmusic.app.data.media.DeezerArtistArtworkService
+import com.rexmusic.app.data.repository.LibraryRepository
+import com.rexmusic.app.data.storage.MediaStoreScanner
+import com.rexmusic.app.data.storage.SafMusicScanner
+import com.rexmusic.app.domain.model.PlaybackUiState
+import com.rexmusic.app.domain.model.Track
+import com.rexmusic.app.service.RexBitmapLoader
+import io.mockk.every
+import io.mockk.mockk
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.Json
+import okhttp3.OkHttpClient
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import org.junit.After
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.FileOutputStream
+import java.util.concurrent.TimeUnit
+
+@OptIn(UnstableApi::class)
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [26, 35])
+class NotificationArtworkLoaderTest {
+
+    private lateinit var context: Context
+    private lateinit var db: RexMusicDatabase
+    private lateinit var metadataExtractor: AudioMetadataExtractor
+    private lateinit var bitmapLoader: RexBitmapLoader
+    private lateinit var tempDir: File
+
+    @Before
+    fun setUp() {
+        context = ApplicationProvider.getApplicationContext()
+        db = Room.inMemoryDatabaseBuilder(context, RexMusicDatabase::class.java)
+            .allowMainThreadQueries()
+            .setQueryExecutor { it.run() }
+            .setTransactionExecutor { it.run() }
+            .build()
+        metadataExtractor = AudioMetadataExtractor(context)
+        bitmapLoader = RexBitmapLoader(context, OkHttpClient(), metadataExtractor)
+        tempDir = File(context.cacheDir, "notif_art_test_${System.nanoTime()}").apply { mkdirs() }
+    }
+
+    @After
+    fun tearDown() {
+        runCatching { tempDir.deleteRecursively() }
+        runCatching { Thread.sleep(50L) }
+        runCatching { db.close() }
+    }
+
+    private fun createTestImageBytes(width: Int = 640, height: Int = 640, noisy: Boolean = false): ByteArray {
+        val bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        if (noisy) {
+            var seed = 1337
+            val pixels = IntArray(width * height)
+            for (i in pixels.indices) {
+                seed = seed * 1664525 + 1013904223
+                pixels[i] = Color.rgb((seed ushr 16) and 0xFF, (seed ushr 8) and 0xFF, seed and 0xFF)
+            }
+            bmp.setPixels(pixels, 0, width, 0, 0, width, height)
+        } else {
+            bmp.eraseColor(Color.rgb(28, 185, 118))
+        }
+        return ByteArrayOutputStream().use { out ->
+            bmp.compress(Bitmap.CompressFormat.PNG, 100, out)
+            bmp.recycle()
+            out.toByteArray()
+        }
+    }
+
+    private fun sampleTrack(
+        id: Long,
+        title: String = "Track $id",
+        album: String = "Test Album",
+        artworkUri: String? = null,
+        contentUri: String = "file:///missing/$id.flac"
+    ): Track = Track(
+        id = id,
+        contentUri = contentUri,
+        title = title,
+        artist = "Test Artist",
+        album = album,
+        albumArtist = "Test Artist",
+        durationMs = 180_000L,
+        trackNumber = id.toInt(),
+        discNumber = 1,
+        year = 2025,
+        genre = "Electronic",
+        artworkUri = artworkUri,
+        mimeType = "audio/x-flac",
+        fileSizeBytes = 10_000_000L,
+        folderUri = null,
+        folderName = "Music",
+        dateAddedSec = 1_700_000_000L,
+        playCount = 0,
+        lastPlayedAtMs = null,
+        isFavorite = false
+    )
+
+    @Test
+    fun resolveAudioExtensionHandlesMediaStoreMimeTypes() {
+        assertEquals("mp3", metadataExtractor.resolveAudioExtension(mimeType = "audio/mpeg"))
+        assertEquals("flac", metadataExtractor.resolveAudioExtension(mimeType = "audio/x-flac"))
+        assertEquals("m4a", metadataExtractor.resolveAudioExtension(mimeType = "audio/x-m4a"))
+        assertEquals("ogg", metadataExtractor.resolveAudioExtension(mimeType = "application/ogg"))
+        assertEquals("wav", metadataExtractor.resolveAudioExtension(mimeType = "audio/x-wav"))
+        assertEquals("flac", metadataExtractor.resolveAudioExtension(displayName = "Track.FLAC"))
+    }
+
+    @Test
+    fun compressForMediaSessionCapsLargeArtworkUnderBinderBudget() {
+        val rawPng = createTestImageBytes(width = 1024, height = 1024, noisy = true)
+        val compressed = bitmapLoader.compressForMediaSession(rawPng)
+        assertNotNull(compressed)
+        assertTrue(
+            "Expected compressed notification art <= ${RexBitmapLoader.MAX_SESSION_ART_BYTES}, got ${compressed!!.size}",
+            compressed.size <= RexBitmapLoader.MAX_SESSION_ART_BYTES
+        )
+        val decoded = BitmapFactory.decodeByteArray(compressed, 0, compressed.size)
+        assertNotNull(decoded)
+        assertTrue(decoded!!.width > 0 && decoded.height > 0)
+        decoded.recycle()
+    }
+
+    @Test
+    fun loaderFallsBackFromDeadAlbumArtOrBrokenFileToSiblingArtwork() = runTest {
+        val siblingFile = File(tempDir, "valid cover art.png")
+        FileOutputStream(siblingFile).use { it.write(createTestImageBytes()) }
+        val siblingUri = siblingFile.toURI().toString()
+
+        val corruptArtFile = File(tempDir, "corrupt_cover.jpg")
+        corruptArtFile.writeText("<html>404 not an image</html>")
+        val corruptUri = corruptArtFile.toURI().toString()
+
+        val server = MockWebServer()
+        server.enqueue(MockResponse().setResponseCode(404))
+        server.start()
+        try {
+            val deadMediaStoreTrack = sampleTrack(
+                id = 1L,
+                artworkUri = "content://media/external/audio/albumart/999999"
+            )
+            val deadResult = bitmapLoader.loadArtworkResultForTrack(deadMediaStoreTrack, siblingUri)
+            assertNotNull(deadResult)
+            assertTrue(deadResult!!.shouldPersistHealedArtwork)
+            assertEquals(siblingUri, deadResult.siblingArtUriUsed)
+            assertTrue(deadResult.sessionBytes.size <= RexBitmapLoader.MAX_SESSION_ART_BYTES)
+
+            // Direct Media3 BitmapLoader.loadBitmap(deadUri) must also succeed via registered fallback
+            val directLoaded = bitmapLoader.loadBitmap(Uri.parse(deadMediaStoreTrack.artworkUri))
+                .get(5, TimeUnit.SECONDS)
+            assertNotNull(directLoaded)
+            assertTrue(directLoaded.width > 0)
+            directLoaded.recycle()
+
+            // Corrupt header file:// art should be rejected and healed via sibling art
+            val corruptTrack = sampleTrack(id = 2L, artworkUri = corruptUri)
+            val corruptResult = bitmapLoader.loadArtworkResultForTrack(corruptTrack, siblingUri)
+            assertNotNull(corruptResult)
+            assertTrue(corruptResult!!.shouldPersistHealedArtwork)
+            assertEquals(siblingUri, corruptResult.siblingArtUriUsed)
+
+            // Offline / 404 https:// track should render sibling art without clobbering its https:// DB field
+            val httpTrack = sampleTrack(id = 3L, artworkUri = server.url("/missing.jpg").toString())
+            val httpResult = bitmapLoader.loadArtworkResultForTrack(httpTrack, siblingUri)
+            assertNotNull(httpResult)
+            assertTrue(!httpResult!!.shouldPersistHealedArtwork)
+            assertNotNull(httpResult.sessionBytes)
+        } finally {
+            server.shutdown()
+        }
+    }
+
+    @Test
+    fun repositoryFindsUsableSiblingArtworkAndPersistsHealedUri() = runTest {
+        val siblingFile = File(tempDir, "album_sibling.png")
+        val siblingBytes = createTestImageBytes()
+        FileOutputStream(siblingFile).use { it.write(siblingBytes) }
+        val siblingUri = siblingFile.toURI().toString()
+
+        val json = Json { ignoreUnknownKeys = true }
+        val okHttp = OkHttpClient()
+        val prefsRepo = mockk<UserPreferencesRepository>(relaxed = true)
+        val safScanner = SafMusicScanner(context, db.trackDao(), db.musicFolderDao(), metadataExtractor)
+        val mediaStoreScanner = MediaStoreScanner(context, db.trackDao())
+        val deezerService = DeezerArtistArtworkService(context, db.artistArtworkDao(), okHttp, json)
+        val libRepo = LibraryRepository(
+            context, db.trackDao(), db.musicFolderDao(), db.playlistDao(),
+            db.artistArtworkDao(), deezerService, safScanner, mediaStoreScanner, metadataExtractor, prefsRepo
+        )
+
+        val brokenId = db.trackDao().upsertTrack(
+            TrackEntity(
+                contentUri = "content://media/external/audio/media/10",
+                title = "Song Without Art",
+                artist = "Artist",
+                album = "Midnight Deluxe",
+                albumArtist = "Artist",
+                durationMs = 200_000L,
+                artworkUri = "content://media/external/audio/albumart/404",
+                mimeType = "audio/flac",
+                fileSizeBytes = 12_000_000L,
+                folderUri = null,
+                folderName = "Music",
+                dateAddedSec = 1_700_000_000L
+            )
+        )
+        db.trackDao().upsertTrack(
+            TrackEntity(
+                contentUri = "content://media/external/audio/media/11",
+                title = "Song With Art",
+                artist = "Artist",
+                album = "Midnight Deluxe",
+                albumArtist = "Artist",
+                durationMs = 210_000L,
+                artworkUri = siblingUri,
+                mimeType = "audio/flac",
+                fileSizeBytes = 12_500_000L,
+                folderUri = null,
+                folderName = "Music",
+                dateAddedSec = 1_700_000_001L
+            )
+        )
+
+        val brokenTrack = libRepo.getTrackById(brokenId)!!
+        val foundFallback = libRepo.findAlbumFallbackArtworkUri(brokenTrack)
+        assertEquals(siblingUri, foundFallback)
+
+        val persisted = libRepo.cacheAndPersistHealedArtwork(brokenTrack, siblingBytes, foundFallback)
+        assertNotNull(persisted)
+        assertTrue(persisted!!.startsWith("file://"))
+        assertEquals(persisted, db.trackDao().getTrackById(brokenId)?.artworkUri)
+    }
+
+    @Test
+    fun simpleBasePlayerAttachesArtworkDataOnlyToActiveQueueItem() {
+        val t1 = sampleTrack(1L, artworkUri = "file:///art1.jpg")
+        val t2 = sampleTrack(2L, artworkUri = "file:///art2.jpg")
+        val t3 = sampleTrack(3L, artworkUri = "file:///art3.jpg")
+
+        val b1 = byteArrayOf(1, 2, 3)
+        val b2 = byteArrayOf(4, 5, 6, 7)
+        val b3 = byteArrayOf(8, 9, 10)
+
+        val uiStateFlow = MutableStateFlow(
+            PlaybackUiState(
+                currentTrack = t2,
+                queue = listOf(t1, t2, t3),
+                currentIndex = 1,
+                isPlaying = true
+            )
+        )
+        val artworkFlow = MutableStateFlow<Pair<Long, ByteArray?>?>(2L to b2)
+        val posFlow = MutableStateFlow(15_000L)
+
+        val mockManager = mockk<RexPlaybackManager>(relaxed = true)
+        every { mockManager.uiState } returns uiStateFlow
+        every { mockManager.currentArtwork } returns artworkFlow
+        every { mockManager.positionMs } returns posFlow
+        every { mockManager.artworkBytesForTrack(1L) } returns b1
+        every { mockManager.artworkBytesForTrack(2L) } returns b2
+        every { mockManager.artworkBytesForTrack(3L) } returns b3
+
+        val player = RexSimpleBasePlayer(Looper.getMainLooper(), mockManager)
+        try {
+            val state = player.snapshotStateForTest()
+            assertEquals(3, state.playlist.size)
+            assertNull(state.playlist[0].mediaMetadata?.artworkData)
+            assertArrayEquals(b2, state.playlist[1].mediaMetadata?.artworkData)
+            assertNull(state.playlist[2].mediaMetadata?.artworkData)
+            assertNotNull(state.playlist[0].mediaMetadata?.artworkUri)
+            assertNotNull(state.playlist[2].mediaMetadata?.artworkUri)
+        } finally {
+            player.release()
+        }
+    }
+}
