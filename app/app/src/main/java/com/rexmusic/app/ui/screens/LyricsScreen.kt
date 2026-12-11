@@ -98,6 +98,7 @@ import kotlin.math.roundToInt
 fun LyricsScreen(
     playbackViewModel: PlaybackViewModel,
     largeFont: Boolean,
+    karaokeModeEnabled: Boolean = true,
     onBack: () -> Unit
 ) {
     val env = LocalRexGlassEnv.current
@@ -231,6 +232,7 @@ fun LyricsScreen(
                     isLoading = isFetching,
                     positionFlow = playbackViewModel.positionMs,
                     largeFont = largeFont,
+                    karaokeModeEnabled = karaokeModeEnabled,
                     reducedMotion = env.reducedMotion,
                     onSeekToMs = playbackViewModel::seekTo,
                     onRetryFetch = playbackViewModel::refreshLyrics,
@@ -298,6 +300,7 @@ fun LyricsScreen(
                     isLoading = isFetching,
                     positionFlow = playbackViewModel.positionMs,
                     largeFont = largeFont,
+                    karaokeModeEnabled = karaokeModeEnabled,
                     reducedMotion = env.reducedMotion,
                     onSeekToMs = playbackViewModel::seekTo,
                     onRetryFetch = playbackViewModel::refreshLyrics,
@@ -346,6 +349,7 @@ private fun KaraokeLyricsBody(
     isLoading: Boolean,
     positionFlow: StateFlow<Long>,
     largeFont: Boolean,
+    karaokeModeEnabled: Boolean,
     reducedMotion: Boolean,
     onSeekToMs: (Long) -> Unit,
     onRetryFetch: () -> Unit,
@@ -458,10 +462,11 @@ private fun KaraokeLyricsBody(
                             line = line,
                             isActiveLine = isActiveLine,
                             distanceFromActive = distance,
-                            focusBlurEnabled = !isUserBrowsing && !reducedMotion,
+                            focusBlurEnabled = karaokeModeEnabled && !isUserBrowsing && !reducedMotion,
                             clearForBrowsing = isUserBrowsing,
                             positionFlow = positionFlow,
                             largeFont = largeFont,
+                            karaokeModeEnabled = karaokeModeEnabled,
                             reducedMotion = reducedMotion,
                             onSeekToMs = onSeekToMs
                         )
@@ -522,6 +527,7 @@ private fun KaraokeLineItem(
     clearForBrowsing: Boolean,
     positionFlow: StateFlow<Long>,
     largeFont: Boolean,
+    karaokeModeEnabled: Boolean,
     reducedMotion: Boolean,
     onSeekToMs: (Long) -> Unit
 ) {
@@ -544,19 +550,19 @@ private fun KaraokeLineItem(
     )
 
     val lineFloatPx by animateFloatAsState(
-        targetValue = if (isActiveLine && !reducedMotion) with(density) { (-3).dp.toPx() } else 0f,
+        targetValue = if (karaokeModeEnabled && isActiveLine && !reducedMotion) with(density) { (-3).dp.toPx() } else 0f,
         animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessLow),
         label = "lineFloatPx"
     )
 
     val lineScale by animateFloatAsState(
-        targetValue = if (isActiveLine && !reducedMotion) 1.02f else 0.96f,
+        targetValue = if (karaokeModeEnabled && isActiveLine && !reducedMotion) 1.02f else if (karaokeModeEnabled && !reducedMotion) 0.96f else 1.0f,
         animationSpec = spring(dampingRatio = 0.76f, stiffness = Spring.StiffnessMediumLow),
         label = "lineScale"
     )
 
-    // Collect playback position strictly inside the single currently active line
-    val currentPosMs = if (isActiveLine) {
+    // Collect playback position strictly inside the single currently active line when karaoke mode is active
+    val currentPosMs = if (isActiveLine && karaokeModeEnabled) {
         positionFlow.collectAsStateWithLifecycle().value
     } else {
         0L
@@ -592,12 +598,12 @@ private fun KaraokeLineItem(
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         for (word in line.words) {
-            if (!isActiveLine) {
+            if (!isActiveLine || !karaokeModeEnabled) {
                 Text(
                     text = word.text,
                     fontSize = fontSize,
                     lineHeight = lineHeight,
-                    fontWeight = FontWeight.Bold,
+                    fontWeight = if (isActiveLine) FontWeight.ExtraBold else FontWeight.Bold,
                     color = Color.White
                 )
             } else {

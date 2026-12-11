@@ -74,6 +74,10 @@ class AppUpdateCheckerTest {
             )
         )
         assertEquals(
+            "https://rexmusic.antideploy.app/download",
+            AppUpdateVersionComparator.WEBSITE_DOWNLOAD_PAGE_URL
+        )
+        assertEquals(
             "https://rexmusic.antideploy.app/download.html",
             AppUpdateVersionComparator.resolveTargetDownloadUrl(
                 apkUrl = "",

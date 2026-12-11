@@ -96,9 +96,12 @@ fun HomeScreen(
 
     val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE &&
         LocalConfiguration.current.screenWidthDp >= 540
-    val spotifyPlaylists = remember(playlists) { playlists.filter { it.isSpotifySynced } }
-    val mixTracks = remember(allTracks, favorites) {
-        val base = favorites.ifEmpty { allTracks }
+    val spotifyPlaylists = remember(playlists) { playlists.filter { it.isSpotifySynced }.distinctBy { it.id } }
+    val uniqueRecentAdded = remember(recentlyAdded) { recentlyAdded.distinctBy { it.id }.take(15) }
+    val uniqueRecentPlayed = remember(recentlyPlayed) { recentlyPlayed.distinctBy { it.id }.take(12) }
+    val uniqueAllTracks = remember(allTracks) { allTracks.distinctBy { it.id } }
+    val mixTracks = remember(uniqueAllTracks, favorites) {
+        val base = favorites.ifEmpty { uniqueAllTracks }
         base.sortedByDescending { (it.playCount * 2) + (if (it.isFavorite) 5 else 0) }
     }
 
@@ -145,7 +148,7 @@ fun HomeScreen(
                             color = RexColors.TextPrimary
                         )
                         Text(
-                            text = "${allTracks.size} tracks • ${activeDevice.displayName}",
+                            text = "${uniqueAllTracks.size} tracks • ${activeDevice.displayName}",
                             style = MaterialTheme.typography.bodyMedium,
                             color = RexColors.TextSecondary,
                             maxLines = 1,
@@ -256,34 +259,34 @@ fun HomeScreen(
             }
         }
 
-        if (recentlyAdded.isNotEmpty()) {
+        if (uniqueRecentAdded.isNotEmpty()) {
             item {
                 SectionHeader(title = "Recently Added & Downloaded", actionText = "Play All") {
-                    playbackViewModel.playTracks(recentlyAdded, 0)
+                    playbackViewModel.playTracks(uniqueRecentAdded, 0)
                 }
                 Spacer(Modifier.height(10.dp))
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    itemsIndexed(recentlyAdded.take(15), key = { _, t -> "ra_${t.id}" }) { index, track ->
+                    itemsIndexed(uniqueRecentAdded, key = { _, t -> "ra_${t.id}" }) { index, track ->
                         TrackCarouselCard(
                             track = track,
-                            onClick = { playbackViewModel.playTracks(recentlyAdded, index) }
+                            onClick = { playbackViewModel.playTracks(uniqueRecentAdded, index) }
                         )
                     }
                 }
             }
         }
 
-        if (recentlyPlayed.isNotEmpty()) {
+        if (uniqueRecentPlayed.isNotEmpty()) {
             item {
                 SectionHeader(title = "Recently Played", actionText = "Play All") {
-                    playbackViewModel.playTracks(recentlyPlayed, 0)
+                    playbackViewModel.playTracks(uniqueRecentPlayed, 0)
                 }
                 Spacer(Modifier.height(10.dp))
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    itemsIndexed(recentlyPlayed.take(12), key = { _, t -> "rp_${t.id}" }) { index, track ->
+                    itemsIndexed(uniqueRecentPlayed, key = { _, t -> "rp_${t.id}" }) { index, track ->
                         TrackCarouselCard(
                             track = track,
-                            onClick = { playbackViewModel.playTracks(recentlyPlayed, index) }
+                            onClick = { playbackViewModel.playTracks(uniqueRecentPlayed, index) }
                         )
                     }
                 }
@@ -304,18 +307,18 @@ fun HomeScreen(
             }
         }
 
-        if (allTracks.isNotEmpty()) {
+        if (uniqueAllTracks.isNotEmpty()) {
             item {
-                SectionHeader(title = "All Songs (${allTracks.size})", actionText = "Play All") {
-                    playbackViewModel.playTracks(allTracks, 0)
+                SectionHeader(title = "All Songs (${uniqueAllTracks.size})", actionText = "Play All") {
+                    playbackViewModel.playTracks(uniqueAllTracks, 0)
                 }
             }
-            itemsIndexed(allTracks, key = { _, t -> "home_all_${t.id}" }) { index, track ->
+            itemsIndexed(uniqueAllTracks, key = { _, t -> "home_all_${t.id}" }) { index, track ->
                 TrackRowItem(
                     track = track,
                     isCurrent = playbackState.currentTrack?.id == track.id,
                     isPlaying = playbackState.isPlaying,
-                    onClick = { playbackViewModel.playTracks(allTracks, index) },
+                    onClick = { playbackViewModel.playTracks(uniqueAllTracks, index) },
                     onToggleFavorite = { libraryViewModel.toggleFavorite(track) },
                     onPlayNext = { playbackViewModel.playNext(track) },
                     onAddToQueue = { playbackViewModel.addToQueue(track) }

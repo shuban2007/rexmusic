@@ -3,8 +3,10 @@ package com.rexmusic.app.ui.viewmodel
 import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.rexmusic.app.audio.playback.RexPlaybackManager
 import com.rexmusic.app.core.preferences.UserPreferencesRepository
 import com.rexmusic.app.core.preferences.UserPreferencesSnapshot
+import com.rexmusic.app.data.lyrics.LyricsRepository
 import com.rexmusic.app.data.update.AppUpdateRepository
 import com.rexmusic.app.domain.model.AlbumVisualizerStyle
 import com.rexmusic.app.domain.model.AppUpdateState
@@ -15,22 +17,20 @@ import com.rexmusic.app.domain.model.RexAppThemeStyle
 import com.rexmusic.app.domain.model.RexThemeColorMode
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import java.io.File
 import javax.inject.Inject
 
 @HiltViewModel
 class SettingsViewModel @Inject constructor(
     @ApplicationContext private val context: Context,
     private val prefsRepo: UserPreferencesRepository,
+    private val lyricsRepository: LyricsRepository,
+    private val playbackManager: RexPlaybackManager,
     private val appUpdateRepository: AppUpdateRepository
 ) : ViewModel() {
 
@@ -39,26 +39,25 @@ class SettingsViewModel @Inject constructor(
 
     val updateState: StateFlow<AppUpdateState> = appUpdateRepository.state
 
-    private val _cacheSizeMb = MutableStateFlow(0f)
-    val cacheSizeMb: StateFlow<Float> = _cacheSizeMb.asStateFlow()
+    val cachedLyricsCount: StateFlow<Int> = lyricsRepository.observeCachedLyricsCount()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
 
-    fun refreshCacheSize() {
-        viewModelScope.launch(Dispatchers.IO) {
-            val artDir = File(context.filesDir, "artwork_cache")
-            val totalBytes = (artDir.listFiles()?.sumOf { it.length() } ?: 0L) +
-                (context.cacheDir.listFiles()?.sumOf { it.length() } ?: 0L)
-            _cacheSizeMb.value = totalBytes / (1024f * 1024f)
+    val cachedLyricsBytes: StateFlow<Long> = lyricsRepository.observeCachedLyricsBytes()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0L)
+
+    private val _lyricsClearedFeedback = MutableStateFlow(false)
+    val lyricsClearedFeedback: StateFlow<Boolean> = _lyricsClearedFeedback.asStateFlow()
+
+    fun clearLyricsOnly() {
+        viewModelScope.launch {
+            lyricsRepository.clearCachedLyricsOnly()
+            playbackManager.clearLyricsMemoryCache()
+            _lyricsClearedFeedback.value = true
         }
     }
 
-    fun clearCache() {
-        viewModelScope.launch {
-            withContext(Dispatchers.IO) {
-                File(context.filesDir, "artwork_cache").listFiles()?.forEach { it.delete() }
-                context.cacheDir.listFiles()?.forEach { it.deleteRecursively() }
-            }
-            refreshCacheSize()
-        }
+    fun consumeLyricsClearedFeedback() {
+        _lyricsClearedFeedback.value = false
     }
 
     fun setLiquidGlassQuality(quality: LiquidGlassQuality) {
@@ -87,6 +86,14 @@ class SettingsViewModel @Inject constructor(
 
     fun setReducedMotion(enabled: Boolean) {
         viewModelScope.launch { prefsRepo.setReducedMotion(enabled) }
+    }
+
+    fun setKaraokeModeEnabled(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.setKaraokeModeEnabled(enabled) }
+    }
+
+    fun setAnimationsEnabled(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.setReducedMotion(!enabled) }
     }
 
     fun setLyricsLargeFont(enabled: Boolean) {

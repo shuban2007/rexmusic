@@ -13,7 +13,9 @@ import com.rexmusic.app.data.entity.MusicFolderEntity
 import com.rexmusic.app.data.entity.PlayHistoryEntity
 import com.rexmusic.app.data.entity.PlaylistEntity
 import com.rexmusic.app.data.entity.PlaylistTrackEntity
+import com.rexmusic.app.data.entity.TrackEntity
 import com.rexmusic.app.data.entity.toDomain
+import com.rexmusic.app.data.entity.toEntity
 import com.rexmusic.app.data.media.AudioMetadataExtractor
 import com.rexmusic.app.data.media.DeezerArtistArtworkService
 import com.rexmusic.app.data.storage.MediaStoreScanner
@@ -70,17 +72,26 @@ class LibraryRepository @Inject constructor(
 
     private val repoScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val scanMutex = Mutex()
+    private val reconcileMutex = Mutex()
     private val _scanProgress = MutableStateFlow(LibraryScanProgress())
     val scanProgress: StateFlow<LibraryScanProgress> = _scanProgress.asStateFlow()
 
     private val _folderRemovedEvents = MutableSharedFlow<RemovedFolderEvent>(extraBufferCapacity = 8)
     val folderRemovedEvents: SharedFlow<RemovedFolderEvent> = _folderRemovedEvents.asSharedFlow()
 
-    val allTracks: Flow<List<Track>> = trackDao.observeAllTracks().map { list -> list.map { it.toDomain() } }
-    val favorites: Flow<List<Track>> = trackDao.observeFavorites().map { list -> list.map { it.toDomain() } }
-    val recentlyPlayed: Flow<List<Track>> = trackDao.observeRecentlyPlayed(25).map { list -> list.map { it.toDomain() } }
-    val mostPlayed: Flow<List<Track>> = trackDao.observeMostPlayed(25).map { list -> list.map { it.toDomain() } }
-    val recentlyAdded: Flow<List<Track>> = trackDao.observeRecentlyAdded(25).map { list -> list.map { it.toDomain() } }
+    private val rawTracks: Flow<List<Track>> = trackDao.observeAllTracks()
+        .map { list -> list.map { it.toDomain() } }
+
+    val allTracks: Flow<List<Track>> = rawTracks
+        .map { list -> LibraryMetadataEngine.deduplicateTracks(list) }
+    val favorites: Flow<List<Track>> = trackDao.observeFavorites()
+        .map { list -> LibraryMetadataEngine.deduplicateTracks(list.map { it.toDomain() }) }
+    val recentlyPlayed: Flow<List<Track>> = trackDao.observeRecentlyPlayed(100)
+        .map { list -> LibraryMetadataEngine.deduplicateTracks(list.map { it.toDomain() }).take(25) }
+    val mostPlayed: Flow<List<Track>> = trackDao.observeMostPlayed(100)
+        .map { list -> LibraryMetadataEngine.deduplicateTracks(list.map { it.toDomain() }).take(25) }
+    val recentlyAdded: Flow<List<Track>> = trackDao.observeRecentlyAdded(100)
+        .map { list -> LibraryMetadataEngine.deduplicateTracks(list.map { it.toDomain() }).take(25) }
     val folders: Flow<List<MusicFolder>> = folderDao.observeFolders().map { list ->
         list.map { folder ->
             val valid = safScanner.hasPersistedReadPermission(Uri.parse(folder.uri))
@@ -109,6 +120,9 @@ class LibraryRepository @Inject constructor(
     }
 
     init {
+        repoScope.launch {
+            runCatching { healMissingArtworkAndCleanupPlaylists() }
+        }
         repoScope.launch {
             allTracks.collect { tracks ->
                 if (tracks.isNotEmpty()) {
@@ -192,17 +206,20 @@ class LibraryRepository @Inject constructor(
     }
 
     val playlists: Flow<List<Playlist>> = playlistDao.observePlaylists().map { list ->
-        list.map { entity ->
+        val raw = list.map { entity ->
             val count = playlistDao.countTracksInPlaylist(entity.id)
             val duration = playlistDao.sumDurationInPlaylist(entity.id)
-            val resolvedArt = entity.artworkUri?.takeIf { it.isNotBlank() }
+            val resolvedArt = entity.artworkUri?.takeIf { LibraryMetadataEngine.hasUsableArtworkUri(it) }
+                ?: playlistDao.getFirstTrackArtworkInPlaylist(entity.id)?.takeIf { LibraryMetadataEngine.hasUsableArtworkUri(it) }
+                ?: entity.artworkUri?.takeIf { it.isNotBlank() }
                 ?: playlistDao.getFirstTrackArtworkInPlaylist(entity.id)
             entity.copy(artworkUri = resolvedArt)
                 .toDomain(trackCount = count, totalDurationMs = duration)
         }
+        LibraryMetadataEngine.deduplicatePlaylists(raw)
     }
 
-    val duplicates: Flow<List<DuplicateGroup>> = allTracks.map { tracks ->
+    val duplicates: Flow<List<DuplicateGroup>> = rawTracks.map { tracks ->
         tracks.filter { it.contentHash.isNotBlank() }
             .groupBy { it.contentHash }
             .filter { it.value.size > 1 }
@@ -222,14 +239,17 @@ class LibraryRepository @Inject constructor(
 
     fun searchTracks(query: String): Flow<List<Track>> {
         if (query.isBlank()) return allTracks
-        return trackDao.searchTracks(query.trim()).map { list -> list.map { it.toDomain() } }
+        return trackDao.searchTracks(query.trim())
+            .map { list -> LibraryMetadataEngine.deduplicateTracks(list.map { it.toDomain() }) }
     }
 
     fun observeTracksForPlaylist(playlistId: Long): Flow<List<Track>> =
-        playlistDao.observeTracksForPlaylist(playlistId).map { list -> list.map { it.toDomain() } }
+        playlistDao.observeTracksForPlaylist(playlistId)
+            .map { list -> LibraryMetadataEngine.deduplicateTracks(list.map { it.toDomain() }) }
 
     fun observeTracksInFolder(folderUri: String): Flow<List<Track>> =
-        trackDao.observeTracksInFolder(folderUri).map { list -> list.map { it.toDomain() } }
+        trackDao.observeTracksInFolder(folderUri)
+            .map { list -> LibraryMetadataEngine.deduplicateTracks(list.map { it.toDomain() }) }
 
     fun observeTracksForAlbum(albumName: String, albumArtist: String): Flow<List<Track>> =
         allTracks.map { tracks -> LibraryMetadataEngine.tracksForAlbum(tracks, albumName, albumArtist) }
@@ -313,6 +333,7 @@ class LibraryRepository @Inject constructor(
             val result = safScanner.scanFolder(folder) { progress ->
                 _scanProgress.value = progress
             }
+            reconcileUnifiedLibraryAndHealArtwork()
             _scanProgress.value = LibraryScanProgress(
                 isScanning = false,
                 currentFolderName = result.folderName,
@@ -353,6 +374,7 @@ class LibraryRepository @Inject constructor(
             } else {
                 trackDao.deleteMediaStoreOnlyTracks()
             }
+            reconcileUnifiedLibraryAndHealArtwork()
             _scanProgress.value = LibraryScanProgress(
                 isScanning = false,
                 indexedTracks = totalIndexed,
@@ -393,14 +415,45 @@ class LibraryRepository @Inject constructor(
         spotifyId: String? = null,
         artworkUri: String? = null
     ): Long {
+        val cleanName = name.trim().ifBlank { "Untitled Playlist" }
+        val cleanSpId = spotifyId?.trim()?.takeIf { it.isNotBlank() }
+        val cleanArt = artworkUri?.trim()?.takeIf { it.isNotBlank() }
+        val targetNormKey = LibraryMetadataEngine.normalizeMatchKey(cleanName)
+
+        val existing = cleanSpId?.let { playlistDao.getBySpotifyId(it) }
+            ?: playlistDao.getAllPlaylistsSnapshot().firstOrNull {
+                targetNormKey.isNotBlank() && LibraryMetadataEngine.normalizeMatchKey(it.name) == targetNormKey
+            }
+
         val now = System.currentTimeMillis()
+        if (existing != null) {
+            val cleanLowerOrUpper = cleanName == cleanName.lowercase() || cleanName == cleanName.uppercase()
+            val existingMixed = existing.name != existing.name.lowercase() && existing.name != existing.name.uppercase()
+            val preservedName = if (existing.name.isNotBlank() && existingMixed && cleanLowerOrUpper) {
+                existing.name
+            } else {
+                cleanName
+            }
+            playlistDao.updatePlaylist(
+                existing.copy(
+                    name = preservedName,
+                    description = description.ifBlank { existing.description },
+                    artworkUri = existing.artworkUri?.takeIf { it.isNotBlank() } ?: cleanArt,
+                    spotifyPlaylistId = existing.spotifyPlaylistId ?: cleanSpId,
+                    isSpotifySynced = existing.isSpotifySynced || cleanSpId != null,
+                    updatedAtMs = now
+                )
+            )
+            return existing.id
+        }
+
         return playlistDao.upsertPlaylist(
             PlaylistEntity(
-                name = name.trim().ifBlank { "Untitled Playlist" },
+                name = cleanName,
                 description = description,
-                artworkUri = artworkUri?.takeIf { it.isNotBlank() },
-                spotifyPlaylistId = spotifyId,
-                isSpotifySynced = spotifyId != null,
+                artworkUri = cleanArt,
+                spotifyPlaylistId = cleanSpId,
+                isSpotifySynced = cleanSpId != null,
                 createdAtMs = now,
                 updatedAtMs = now
             )
@@ -425,21 +478,43 @@ class LibraryRepository @Inject constructor(
 
     suspend fun addTracksToPlaylist(playlistId: Long, trackIds: List<Long>) {
         if (trackIds.isEmpty()) return
-        var pos = playlistDao.getMaxPosition(playlistId) + 1
-        val entries = trackIds.map { tid ->
-            PlaylistTrackEntity(
-                playlistId = playlistId,
-                trackId = tid,
-                position = pos++
+        val existingCrossRefs = playlistDao.getPlaylistCrossRefs(playlistId)
+        val existingTrackIds = existingCrossRefs.map { it.trackId }.toHashSet()
+        val existingTracks = existingTrackIds.mapNotNull { tid -> trackDao.getTrackById(tid)?.toDomain() }.toMutableList()
+        var pos = (existingCrossRefs.maxOfOrNull { it.position } ?: -1) + 1
+        val entries = mutableListOf<PlaylistTrackEntity>()
+        for (tid in trackIds.distinct()) {
+            if (!existingTrackIds.add(tid)) continue
+            val candidateTrack = trackDao.getTrackById(tid)?.toDomain() ?: continue
+            if (existingTracks.any { LibraryMetadataEngine.areSameCanonicalTrack(it, candidateTrack) }) {
+                continue
+            }
+            existingTracks.add(candidateTrack)
+            entries.add(
+                PlaylistTrackEntity(
+                    playlistId = playlistId,
+                    trackId = tid,
+                    position = pos++
+                )
             )
         }
-        playlistDao.insertPlaylistTracks(entries)
+        if (entries.isNotEmpty()) {
+            playlistDao.insertPlaylistTracks(entries)
+        }
     }
 
     suspend fun replacePlaylistTracks(playlistId: Long, trackIds: List<Long>) {
         playlistDao.clearPlaylistTracks(playlistId)
-        val entries = trackIds.mapIndexed { idx, tid ->
-            PlaylistTrackEntity(playlistId = playlistId, trackId = tid, position = idx)
+        val seenTracks = mutableListOf<Track>()
+        val entries = mutableListOf<PlaylistTrackEntity>()
+        var pos = 0
+        for (tid in trackIds.distinct()) {
+            val candidateTrack = trackDao.getTrackById(tid)?.toDomain() ?: continue
+            if (seenTracks.any { LibraryMetadataEngine.areSameCanonicalTrack(it, candidateTrack) }) {
+                continue
+            }
+            seenTracks.add(candidateTrack)
+            entries.add(PlaylistTrackEntity(playlistId = playlistId, trackId = tid, position = pos++))
         }
         if (entries.isNotEmpty()) {
             playlistDao.insertPlaylistTracks(entries)
@@ -448,6 +523,156 @@ class LibraryRepository @Inject constructor(
 
     suspend fun removeTrackFromPlaylist(playlistId: Long, trackId: Long) {
         playlistDao.removeTrackFromPlaylist(playlistId, trackId)
+    }
+
+    /**
+     * Non-destructive startup healing pass: restores deleted local cached artwork files
+     * from original audio tags read-only and deduplicates playlist cross-references & playlist rows.
+     */
+    suspend fun healMissingArtworkAndCleanupPlaylists() = reconcileMutex.withLock {
+        withContext(Dispatchers.IO) {
+            runCatching { reconcilePlaylistsAndHealArtworkInternal() }
+        }
+    }
+
+    /**
+     * Unified reconciliation & self-healing pass on scan:
+     * 1. Merges duplicate Track rows (preserving favorites, play history, playlists & richest metadata)
+     * 2. Eliminates duplicate entries within playlists and duplicate playlist rows
+     * 3. Non-destructively restores broken/missing local artwork from original audio tags read-only
+     */
+    suspend fun reconcileUnifiedLibraryAndHealArtwork() = reconcileMutex.withLock {
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val rawEntities = trackDao.getAllTracksSnapshot()
+                if (rawEntities.isEmpty()) return@runCatching
+
+                val rawTracks = rawEntities.map { it.toDomain() }
+                val survivors = ArrayList<Track>(rawTracks.size)
+                val titleBuckets = HashMap<String, MutableList<Int>>(rawTracks.size)
+                val duplicateToSurvivorId = LinkedHashMap<Long, Long>()
+
+                val orderedByQuality = rawTracks.sortedByDescending { LibraryMetadataEngine.scoreTrackQuality(it) }
+                for (candidate in orderedByQuality) {
+                    val titleKey = LibraryMetadataEngine.normalizeDeduplicationTitleKey(candidate.title)
+                    val matchIdx = titleBuckets[titleKey]?.firstOrNull { sIdx ->
+                        LibraryMetadataEngine.areSameCanonicalTrack(survivors[sIdx], candidate)
+                    }
+                    if (matchIdx != null) {
+                        val merged = LibraryMetadataEngine.mergeTrackPair(survivors[matchIdx], candidate)
+                        survivors[matchIdx] = merged
+                        if (candidate.id != merged.id) {
+                            duplicateToSurvivorId[candidate.id] = merged.id
+                        }
+                    } else {
+                        val sIdx = survivors.size
+                        survivors.add(candidate)
+                        if (titleKey.isNotBlank()) {
+                            titleBuckets.getOrPut(titleKey) { mutableListOf() }.add(sIdx)
+                        }
+                    }
+                }
+
+                val byRawId = rawTracks.associateBy { it.id }
+                val updatedWinners = survivors.filter { s ->
+                    val orig = byRawId[s.id]
+                    orig != null && orig != s
+                }.map { it.toEntity() }
+                if (updatedWinners.isNotEmpty()) {
+                    updatedWinners.chunked(100).forEach { trackDao.updateTracks(it) }
+                }
+
+                if (duplicateToSurvivorId.isNotEmpty()) {
+                    for ((dupId, targetId) in duplicateToSurvivorId) {
+                        runCatching { playlistDao.reassignPlaylistTrackId(dupId, targetId) }
+                    }
+                    duplicateToSurvivorId.keys.toList().chunked(250).forEach { ids ->
+                        runCatching { trackDao.deleteTracksByIds(ids) }
+                    }
+                }
+
+                reconcilePlaylistsAndHealArtworkInternal()
+            }
+        }
+    }
+
+    private suspend fun reconcilePlaylistsAndHealArtworkInternal() {
+        val allPlaylists = playlistDao.getAllPlaylistsSnapshot()
+        val plGroups = LinkedHashMap<String, MutableList<PlaylistEntity>>()
+        for (pl in allPlaylists) {
+            val spKey = pl.spotifyPlaylistId?.trim()?.takeIf { it.isNotBlank() }?.let { "sp:$it" }
+            val nameKey = LibraryMetadataEngine.normalizeMatchKey(pl.name)
+            val key = spKey ?: "nm:$nameKey"
+            plGroups.getOrPut(key) { mutableListOf() }.add(pl)
+        }
+
+        for (group in plGroups.values) {
+            if (group.size > 1) {
+                val winner = group.maxByOrNull {
+                    (if (it.isPinned) 100 else 0) +
+                        (if (it.isSpotifySynced) 50 else 0) +
+                        (if (!it.artworkUri.isNullOrBlank()) 20 else 0)
+                } ?: group.first()
+                val mergedIds = mutableListOf<Long>()
+                playlistDao.getPlaylistCrossRefs(winner.id).forEach { mergedIds.add(it.trackId) }
+                for (other in group) {
+                    if (other.id == winner.id) continue
+                    playlistDao.getPlaylistCrossRefs(other.id).forEach { mergedIds.add(it.trackId) }
+                    runCatching { playlistDao.deletePlaylist(other.id) }
+                }
+                if (mergedIds.isNotEmpty()) {
+                    replacePlaylistTracks(winner.id, mergedIds)
+                }
+            } else {
+                val pl = group.first()
+                val refs = playlistDao.getPlaylistCrossRefs(pl.id)
+                val seenTrackIds = HashSet<Long>()
+                val duplicateEntryIds = mutableListOf<Long>()
+                for (ref in refs) {
+                    if (!seenTrackIds.add(ref.trackId)) {
+                        duplicateEntryIds.add(ref.id)
+                    }
+                }
+                if (duplicateEntryIds.isNotEmpty()) {
+                    duplicateEntryIds.chunked(250).forEach { ids ->
+                        runCatching { playlistDao.deletePlaylistTrackEntriesByIds(ids) }
+                    }
+                }
+            }
+        }
+
+        val latestSnapshot = trackDao.getAllTracksSnapshot()
+        val validArtworkByAlbum = HashMap<String, String>()
+        for (t in latestSnapshot) {
+            val albumKey = LibraryMetadataEngine.normalizeMatchKey(t.album)
+            val art = t.artworkUri
+            if (albumKey.isNotBlank() && LibraryMetadataEngine.hasUsableArtworkUri(art)) {
+                validArtworkByAlbum.putIfAbsent(albumKey, art!!)
+            }
+        }
+
+        val healed = mutableListOf<TrackEntity>()
+        for (entity in latestSnapshot) {
+            if (LibraryMetadataEngine.hasUsableArtworkUri(entity.artworkUri)) continue
+            val extractedUri = runCatching {
+                val displayName = "${entity.title}.${entity.mimeType.substringAfter('/', "mp3")}"
+                metadataExtractor.extractAndCacheArtworkOnly(
+                    uri = Uri.parse(entity.contentUri),
+                    displayName = displayName,
+                    album = entity.album,
+                    artist = entity.artist,
+                    fileSizeBytes = entity.fileSizeBytes
+                )
+            }.getOrNull()
+            val fallbackAlbumArt = validArtworkByAlbum[LibraryMetadataEngine.normalizeMatchKey(entity.album)]
+            val nextArt = extractedUri ?: fallbackAlbumArt
+            if (!nextArt.isNullOrBlank() && nextArt != entity.artworkUri) {
+                healed.add(entity.copy(artworkUri = nextArt))
+            }
+        }
+        if (healed.isNotEmpty()) {
+            healed.chunked(100).forEach { trackDao.updateTracks(it) }
+        }
     }
 
     suspend fun importLocalAudioFile(

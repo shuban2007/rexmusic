@@ -102,10 +102,10 @@ fun PlaylistsScreen(
         val all = buildList {
             add(PlEntry.Liked(likedPinned, likedPinnedAt))
             playlists.forEach { add(PlEntry.User(it)) }
-        }
+        }.distinctBy { it.key }
         val pinnedFirst = all.filter { it.pinned }.sortedBy { it.pinnedAtMs }
         val rest = all.filterNot { it.pinned }.sortedByDescending { it.updatedAtMs }
-        pinnedFirst + rest
+        (pinnedFirst + rest).distinctBy { it.key }
     }
 
     val selectedTracks by remember(selectedPlaylist?.id) {

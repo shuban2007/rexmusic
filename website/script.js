@@ -1,17 +1,23 @@
-import { initAcousticStage } from '/js/acoustic-scene.js?v=1.0.20d';
+import { initAcousticStage } from '/js/acoustic-scene.js?v=1.0.21';
 
 const DEFAULT_RELEASE = {
-  versionCode: 21,
-  versionName: '1.0.20',
+  versionCode: 22,
+  versionName: '1.0.21',
   publishedAt: '2026-12-11',
   downloadPageUrl: 'https://rexmusic.antideploy.app/download',
-  apkUrl: 'https://github.com/shuban2007/rexmusic/releases/download/v1.0.20/RexMusic-1.0.20.apk',
-  githubReleaseUrl: 'https://github.com/shuban2007/rexmusic/releases/tag/v1.0.20',
-  fileName: 'RexMusic-1.0.20.apk',
-  fileSizeLabel: '133.9 MB',
+  apkUrl: 'https://github.com/shuban2007/rexmusic/releases/download/v1.0.21/RexMusic-1.0.21.apk',
+  githubReleaseUrl: 'https://github.com/shuban2007/rexmusic/releases/tag/v1.0.21',
+  fileName: 'RexMusic-1.0.21.apk',
+  fileSizeLabel: '134.0 MB',
   minAndroid: 'Android 8.0 – 15',
-  sha256: '74103cbdb651b289717a63fb3ee39cdfa75a7166234c7a6031c526aa075cbaee',
-  releaseNotes: [],
+  sha256: '85463e5ec7de0e38cb226bf7177f0fd6e9bb9b35288ad04a92686891d859805a',
+  releaseNotes: [
+    'Lyrics-only cache cleanup in Settings keeps all album artwork and song metadata completely intact',
+    'Added dedicated Karaoke Mode and Karaoke & UI Animations toggles inside Settings',
+    'Unified library deduplication across Recently Played, Recently Added, Songs, Albums, Artists, and Playlists',
+    'Automatic local artwork self-healing restores missing track covers from your existing audio files',
+    'Updated link share previews with the official RexMusic emblem and added a quick scroll-to-top button',
+  ],
 };
 
 const SCREEN_CHAPTERS = [
@@ -373,15 +379,16 @@ document.addEventListener('DOMContentLoaded', async () => {
       shaEl.textContent = data.sha256;
     }
 
-    const notesEl = document.querySelector('[data-release-notes]');
-    if (notesEl && Array.isArray(data.releaseNotes) && data.releaseNotes.length > 0) {
-      notesEl.innerHTML = '';
-      data.releaseNotes.forEach((line) => {
-        const li = document.createElement('li');
-        li.textContent = String(line);
-        notesEl.appendChild(li);
-      });
-    }
+    document.querySelectorAll('[data-release-notes]').forEach((notesEl) => {
+      if (Array.isArray(data.releaseNotes) && data.releaseNotes.length > 0) {
+        notesEl.innerHTML = '';
+        data.releaseNotes.forEach((line) => {
+          const li = document.createElement('li');
+          li.textContent = String(line);
+          notesEl.appendChild(li);
+        });
+      }
+    });
 
     if (apkUrl) {
       document.querySelectorAll('[data-apk-download], [data-apk-link]').forEach((btn) => {
@@ -871,4 +878,27 @@ document.addEventListener('DOMContentLoaded', async () => {
       if (e.key === 'ArrowRight') stepLightbox(1);
     }
   });
+
+  // Persistent bottom-right Scroll-to-Top Floating Button
+  let scrollTopBtn = document.getElementById('scrollTopBtn');
+  if (!scrollTopBtn) {
+    scrollTopBtn = document.createElement('button');
+    scrollTopBtn.type = 'button';
+    scrollTopBtn.id = 'scrollTopBtn';
+    scrollTopBtn.className = 'scroll-top-btn';
+    scrollTopBtn.setAttribute('aria-label', 'Scroll to top');
+    scrollTopBtn.setAttribute('title', 'Back to top');
+    scrollTopBtn.innerHTML = '<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="18 15 12 9 6 15"/></svg>';
+    document.body.appendChild(scrollTopBtn);
+  }
+  const syncScrollTopVisibility = () => {
+    const visible = (window.scrollY || window.pageYOffset || 0) > 320;
+    scrollTopBtn.classList.toggle('is-visible', visible);
+  };
+  scrollTopBtn.addEventListener('click', () => {
+    const prefersReduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    window.scrollTo({ top: 0, behavior: prefersReduced ? 'auto' : 'smooth' });
+  });
+  window.addEventListener('scroll', syncScrollTopVisibility, { passive: true });
+  syncScrollTopVisibility();
 });

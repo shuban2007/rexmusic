@@ -107,6 +107,14 @@ class LyricsRepository @Inject constructor(
         )
     }
 
+    fun observeCachedLyricsCount() = lyricsDao.observeCachedCount()
+
+    fun observeCachedLyricsBytes() = lyricsDao.observeCachedBytes()
+
+    suspend fun clearCachedLyricsOnly() = withContext(Dispatchers.IO) {
+        lyricsDao.clearAll()
+    }
+
     suspend fun saveCustomLrc(track: Track, rawLrc: String): LyricsDocument = withContext(Dispatchers.IO) {
         val trackKey = MetadataNormalizer.buildTrackCacheKey(track.title, track.artist, track.durationMs)
         val doc = LrcParser.parse(rawLrc, trackKey, LyricsSource.LOCAL_CACHE, track.durationMs)

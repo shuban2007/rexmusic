@@ -141,19 +141,23 @@ fun SettingsScreen(
     val env = LocalRexGlassEnv.current
     val context = LocalContext.current
     val prefs by viewModel.preferences.collectAsStateWithLifecycle()
-    val cacheSizeMb by viewModel.cacheSizeMb.collectAsStateWithLifecycle()
+    val cachedLyricsCount by viewModel.cachedLyricsCount.collectAsStateWithLifecycle()
+    val cachedLyricsBytes by viewModel.cachedLyricsBytes.collectAsStateWithLifecycle()
+    val lyricsClearedFeedback by viewModel.lyricsClearedFeedback.collectAsStateWithLifecycle()
     val updateState by viewModel.updateState.collectAsStateWithLifecycle()
     var activePearl by remember { mutableStateOf<SettingsPearlCategory?>(null) }
-
-    LaunchedEffect(Unit) {
-        viewModel.refreshCacheSize()
-    }
 
     BackHandler(enabled = activePearl != null) {
         activePearl = null
     }
 
-    val pearlSpecs = remember(prefs, cacheSizeMb, updateState, env.accentColor) {
+    LaunchedEffect(activePearl) {
+        if (activePearl != SettingsPearlCategory.LYRICS_STORAGE && lyricsClearedFeedback) {
+            viewModel.consumeLyricsClearedFeedback()
+        }
+    }
+
+    val pearlSpecs = remember(prefs, cachedLyricsCount, updateState, env.accentColor) {
         listOf(
             SettingsPearlSpec(
                 category = SettingsPearlCategory.LIQUID_GLASS,
@@ -208,9 +212,14 @@ fun SettingsScreen(
             ),
             SettingsPearlSpec(
                 category = SettingsPearlCategory.LYRICS_STORAGE,
-                title = "Lyrics & Storage Cache",
-                summary = "${if (prefs.lyricsLargeFont) "Large type" else "Standard type"} • ${"%.2f".format(cacheSizeMb)} MB cache",
-                badge = "${"%.1f".format(cacheSizeMb)} MB",
+                title = "Karaoke & Lyrics",
+                summary = buildString {
+                    append(if (prefs.karaokeModeEnabled) "Karaoke ON" else "Static lyrics")
+                    append(" • ")
+                    append(if (!prefs.reducedMotion) "Animations ON" else "Animations OFF")
+                    append(" • $cachedLyricsCount cached")
+                },
+                badge = if (cachedLyricsCount > 0) "$cachedLyricsCount cached" else if (prefs.karaokeModeEnabled) "Karaoke" else "Static",
                 icon = Icons.Rounded.Lyrics,
                 tint = RexColors.IceCyan
             ),
@@ -815,6 +824,18 @@ fun SettingsScreen(
 
                                         SettingsPearlCategory.LYRICS_STORAGE -> {
                                             ToggleRow(
+                                                title = "Karaoke Mode",
+                                                subtitle = "Word-by-word glow highlight, horizontal sweep & focus blur",
+                                                checked = prefs.karaokeModeEnabled,
+                                                onCheckedChange = viewModel::setKaraokeModeEnabled
+                                            )
+                                            ToggleRow(
+                                                title = "Karaoke & UI Animations",
+                                                subtitle = "Smooth 60fps floating lyrics, spring feedback & screen transitions",
+                                                checked = !prefs.reducedMotion,
+                                                onCheckedChange = viewModel::setAnimationsEnabled
+                                            )
+                                            ToggleRow(
                                                 title = "Large Karaoke Typography",
                                                 subtitle = "Increases word-by-word lyric size",
                                                 checked = prefs.lyricsLargeFont,
@@ -822,7 +843,7 @@ fun SettingsScreen(
                                             )
                                             ToggleRow(
                                                 title = "Auto-Fetch Missing Lyrics (LRCLIB)",
-                                                subtitle = "Caches results locally for offline playback",
+                                                subtitle = "Saves synced lyrics offline without altering audio files",
                                                 checked = prefs.lyricsAutoFetch,
                                                 onCheckedChange = viewModel::setLyricsAutoFetch
                                             )
@@ -832,17 +853,30 @@ fun SettingsScreen(
                                                 verticalAlignment = Alignment.CenterVertically
                                             ) {
                                                 Column(Modifier.weight(1f)) {
-                                                    Text("Artwork & Temp Cache", style = MaterialTheme.typography.titleMedium, color = RexColors.TextPrimary)
-                                                    Text("${"%.2f".format(cacheSizeMb)} MB used locally", style = MaterialTheme.typography.bodyMedium, color = RexColors.TextSecondary)
+                                                    Text("Clear Cached Lyrics", style = MaterialTheme.typography.titleMedium, color = RexColors.TextPrimary)
+                                                    val sizeKb = (cachedLyricsBytes / 1024f)
+                                                    Text(
+                                                        text = if (lyricsClearedFeedback) {
+                                                            "Cached lyrics deleted • Artwork & song metadata kept safe"
+                                                        } else {
+                                                            "$cachedLyricsCount cached (${"%.1f".format(sizeKb)} KB) • Artwork & metadata stay untouched"
+                                                        },
+                                                        style = MaterialTheme.typography.bodyMedium,
+                                                        color = if (lyricsClearedFeedback) RexColors.EmeraldGlow else RexColors.TextSecondary
+                                                    )
                                                 }
-                                                OutlinedButton(onClick = { viewModel.clearCache() }) {
+                                                Spacer(Modifier.width(8.dp))
+                                                OutlinedButton(
+                                                    onClick = { viewModel.clearLyricsOnly() },
+                                                    enabled = cachedLyricsCount > 0 || !lyricsClearedFeedback
+                                                ) {
                                                     Icon(
                                                         Icons.Rounded.DeleteSweep,
                                                         null,
                                                         tint = if (env.isLightTheme) Color.Black else Color.White
                                                     )
                                                     Spacer(Modifier.width(4.dp))
-                                                    Text("Clear")
+                                                    Text("Clear Lyrics")
                                                 }
                                             }
                                         }

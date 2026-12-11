@@ -1,20 +1,20 @@
 {
-  "versionCode": 21,
-  "versionName": "1.0.20",
+  "versionCode": 22,
+  "versionName": "1.0.21",
   "publishedAt": "2026-12-11",
   "downloadPageUrl": "https://rexmusic.antideploy.app/download",
-  "apkUrl": "https://github.com/shuban2007/rexmusic/releases/download/v1.0.20/RexMusic-1.0.20.apk",
-  "githubReleaseUrl": "https://github.com/shuban2007/rexmusic/releases/tag/v1.0.20",
-  "fileName": "RexMusic-1.0.20.apk",
-  "fileSizeLabel": "133.9 MB",
+  "apkUrl": "https://github.com/shuban2007/rexmusic/releases/download/v1.0.21/RexMusic-1.0.21.apk",
+  "githubReleaseUrl": "https://github.com/shuban2007/rexmusic/releases/tag/v1.0.21",
+  "fileName": "RexMusic-1.0.21.apk",
+  "fileSizeLabel": "134.0 MB",
   "minAndroid": "Android 8.0 – 15",
   "targetSdk": 35,
-  "sha256": "74103cbdb651b289717a63fb3ee39cdfa75a7166234c7a6031c526aa075cbaee",
+  "sha256": "85463e5ec7de0e38cb226bf7177f0fd6e9bb9b35288ad04a92686891d859805a",
   "releaseNotes": [
-    "Turntable mode now features the Auto Mix quick button beside Like, synced directly with Audio Lab",
-    "Unified search across Artists, Albums, Playlists, and Tracks",
-    "Tap any Artist name on the Now Playing screen to open their full library profile",
-    "Floating mini player now includes a direct Favorites heart toggle",
-    "Built-in automatic update checks on app launch and inside Settings"
+    "Lyrics-only cache cleanup in Settings keeps all album artwork and song metadata completely intact",
+    "Added dedicated Karaoke Mode and Karaoke & UI Animations toggles inside Settings",
+    "Unified library deduplication across Recently Played, Recently Added, Songs, Albums, Artists, and Playlists",
+    "Automatic local artwork self-healing restores missing track covers from your existing audio files",
+    "Updated link share previews with the official RexMusic emblem and added a quick scroll-to-top button"
   ]
 }

@@ -3,8 +3,12 @@ package com.rexmusic.app.domain.library
 import com.rexmusic.app.domain.model.AlbumSummary
 import com.rexmusic.app.domain.model.ArtistSummary
 import com.rexmusic.app.domain.model.GenreTrackSortMode
+import com.rexmusic.app.domain.model.Playlist
 import com.rexmusic.app.domain.model.Track
+import java.io.File
+import java.net.URI
 import java.text.Normalizer
+import kotlin.math.abs
 
 /**
  * Unified library metadata normalization, deduplication, primary-artist resolution,
@@ -53,6 +57,18 @@ object LibraryMetadataEngine {
         RegexOption.IGNORE_CASE
     )
 
+    private val DEDUP_NOISE_BRACKETS_REGEX = Regex(
+        """\s*[\(\[]\s*(?:official\s*(?:music\s*)?(?:video|audio|visualizer|lyric\s*video)|lyrics?|explicit|clean|remastered?(?:\s+\d{4})?)\s*[\)\]]""",
+        RegexOption.IGNORE_CASE
+    )
+
+    private val DEDUP_NOISE_DASH_REGEX = Regex(
+        """\s*[-–—]\s*(?:\d{4}\s*remaster(?:ed)?|remastered\s*\d{0,4}|official\s*(?:audio|video)|explicit)\s*$""",
+        RegexOption.IGNORE_CASE
+    )
+
+    private val ACRONYM_DOTS_REGEX = Regex("""\b([a-zA-Z])\.(?=[a-zA-Z])""")
+
     private val WHITESPACE_REGEX = Regex("""\s+""")
 
     private val NOISE_ARTISTS = setOf(
@@ -84,10 +100,20 @@ object LibraryMetadataEngine {
         val decomposed = Normalizer.normalize(cleanDisplayText(raw), Normalizer.Form.NFD)
         return decomposed
             .replace(Regex("""\p{InCombiningDiacriticalMarks}+"""), "")
+            .replace(ACRONYM_DOTS_REGEX, "$1")
             .lowercase()
             .replace(Regex("""[^a-z0-9\s]"""), " ")
             .replace(WHITESPACE_REGEX, " ")
             .trim()
+    }
+
+    fun normalizeDeduplicationTitleKey(title: String?): String {
+        val cleaned = cleanDisplayText(title)
+            .replace(TRAILING_PAREN_FEATURE_REGEX, "")
+            .replace(DEDUP_NOISE_BRACKETS_REGEX, "")
+            .replace(DEDUP_NOISE_DASH_REGEX, "")
+        val normalized = normalizeMatchKey(cleaned)
+        return normalized.ifBlank { normalizeMatchKey(title) }
     }
 
     /**
@@ -199,12 +225,13 @@ object LibraryMetadataEngine {
      * Each artist's trackCount includes both lead tracks and all features/collaborations across the library.
      */
     fun buildArtists(tracks: List<Track>): List<ArtistSummary> {
-        if (tracks.isEmpty()) return emptyList()
+        val uniqueTracks = deduplicateTracks(tracks)
+        if (uniqueTracks.isEmpty()) return emptyList()
 
         val primaryBuckets = linkedMapOf<String, MutableList<Track>>()
         val displayNamesByKey = mutableMapOf<String, String>()
 
-        for (track in tracks) {
+        for (track in uniqueTracks) {
             val primary = extractPrimaryArtist(track.artist, track.albumArtist)
             val key = normalizeMatchKey(primary).ifBlank { "unknownartist" }
             displayNamesByKey.putIfAbsent(key, primary)
@@ -218,7 +245,7 @@ object LibraryMetadataEngine {
 
         // Index all tracks per artist credit key once so track/album counts include collaborations in O(N)
         val allAppearanceBuckets = mutableMapOf<String, MutableList<Track>>()
-        for (track in tracks) {
+        for (track in uniqueTracks) {
             val creditedKeys = extractAllArtists(track).map { normalizeMatchKey(it) }.distinct()
             for (cKey in creditedKeys) {
                 if (cKey.isNotBlank()) {
@@ -251,7 +278,7 @@ object LibraryMetadataEngine {
         val targetKey = normalizeMatchKey(artistName)
         if (targetKey.isBlank()) return emptyList()
 
-        return tracks
+        return deduplicateTracks(tracks)
             .filter { matchesArtist(it, artistName) }
             .sortedWith(
                 compareBy<Track>(
@@ -267,42 +294,62 @@ object LibraryMetadataEngine {
     }
 
     /**
-     * Consolidates albums using normalized album name + resolved main album artist (or compilation detection)
+     * Consolidates albums using normalized album name + dominant album artist (or compilation detection)
      * so featured artists on different songs of the same album never fragment one album into multiple entries.
      */
     fun buildAlbums(tracks: List<Track>): List<AlbumSummary> {
-        if (tracks.isEmpty()) return emptyList()
+        val uniqueTracks = deduplicateTracks(tracks)
+        if (uniqueTracks.isEmpty()) return emptyList()
 
-        // First count distinct primary artists per normalized album name to detect multi-artist compilations/soundtracks
+        // First collect distinct primary artists and explicit albumArtists per normalized album name
         val artistsPerAlbumTitle = mutableMapOf<String, MutableSet<String>>()
-        for (track in tracks) {
+        val explicitAlbumArtists = mutableMapOf<String, MutableMap<String, String>>()
+        for (track in uniqueTracks) {
             val albumKey = normalizeMatchKey(track.album)
             if (albumKey.isBlank()) continue
             val primaryKey = normalizeMatchKey(extractPrimaryArtist(track.artist, track.albumArtist))
             artistsPerAlbumTitle.getOrPut(albumKey) { mutableSetOf() }.add(primaryKey)
+
+            val rawAlbArtist = cleanDisplayText(track.albumArtist)
+            if (rawAlbArtist.lowercase() !in NOISE_ARTISTS) {
+                val canonicalAlbArtist = parseFirstCreditedArtist(rawAlbArtist)
+                val aaKey = normalizeMatchKey(canonicalAlbArtist)
+                if (aaKey.isNotBlank()) {
+                    explicitAlbumArtists.getOrPut(albumKey) { linkedMapOf() }[aaKey] = canonicalAlbArtist
+                }
+            }
         }
 
         val grouped = linkedMapOf<Pair<String, String>, MutableList<Track>>()
         val albumDisplayTitle = mutableMapOf<Pair<String, String>, String>()
         val albumDisplayArtist = mutableMapOf<Pair<String, String>, String>()
 
-        for (track in tracks) {
+        for (track in uniqueTracks) {
             val cleanAlbum = cleanDisplayText(track.album).ifBlank { "Unknown Album" }
             val albumKey = normalizeMatchKey(cleanAlbum).ifBlank { "unknownalbum" }
             val isExplicitVarious = track.albumArtist.equals("Various Artists", ignoreCase = true)
             val distinctPrimaryArtists = artistsPerAlbumTitle[albumKey]?.size ?: 1
-            val isCompilation = isExplicitVarious || (distinctPrimaryArtists >= 3 && albumKey !in NOISE_ALBUMS && track.albumArtist.isBlank())
+            val dominantAlbumArtists = explicitAlbumArtists[albumKey]
+            val hasSingleDominantAlbumArtist = dominantAlbumArtists?.size == 1 && albumKey !in NOISE_ALBUMS
+            val isCompilation = isExplicitVarious ||
+                (distinctPrimaryArtists >= 3 && albumKey !in NOISE_ALBUMS && dominantAlbumArtists.isNullOrEmpty())
 
-            val resolvedArtist = if (isCompilation) {
-                "Various Artists"
-            } else {
-                extractPrimaryArtist(track.artist, track.albumArtist)
+            val resolvedArtist = when {
+                isCompilation -> "Various Artists"
+                hasSingleDominantAlbumArtist -> dominantAlbumArtists.values.first()
+                else -> extractPrimaryArtist(track.artist, track.albumArtist)
             }
             val artistKey = normalizeMatchKey(resolvedArtist)
             val groupKey = albumKey to artistKey
 
-            albumDisplayTitle.putIfAbsent(groupKey, cleanAlbum)
-            albumDisplayArtist.putIfAbsent(groupKey, resolvedArtist)
+            val existingTitle = albumDisplayTitle[groupKey]
+            if (existingTitle == null || isBetterDisplayCasing(cleanAlbum, existingTitle)) {
+                albumDisplayTitle[groupKey] = cleanAlbum
+            }
+            val existingArtist = albumDisplayArtist[groupKey]
+            if (existingArtist == null || isBetterDisplayCasing(resolvedArtist, existingArtist)) {
+                albumDisplayArtist[groupKey] = resolvedArtist
+            }
             grouped.getOrPut(groupKey) { mutableListOf() }.add(track)
         }
 
@@ -312,7 +359,8 @@ object LibraryMetadataEngine {
                 album = albumDisplayTitle[groupKey] ?: items.first().album,
                 artist = albumDisplayArtist[groupKey] ?: "Unknown Artist",
                 year = items.maxOfOrNull { it.year } ?: 0,
-                artworkUri = items.firstOrNull { !it.artworkUri.isNullOrBlank() }?.artworkUri,
+                artworkUri = items.firstOrNull { hasUsableArtworkUri(it.artworkUri) }?.artworkUri
+                    ?: items.firstOrNull { !it.artworkUri.isNullOrBlank() }?.artworkUri,
                 trackCount = items.size,
                 totalDurationMs = items.sumOf { it.durationMs }
             )
@@ -333,7 +381,7 @@ object LibraryMetadataEngine {
         val targetArtistKey = normalizeMatchKey(albumArtist)
         if (targetAlbumKey.isBlank()) return emptyList()
 
-        val albumTitleMatches = tracks.filter { normalizeMatchKey(it.album) == targetAlbumKey }
+        val albumTitleMatches = deduplicateTracks(tracks).filter { normalizeMatchKey(it.album) == targetAlbumKey }
         if (targetArtistKey == normalizeMatchKey("Various Artists")) {
             return sortAlbumTracks(albumTitleMatches)
         }
@@ -348,27 +396,207 @@ object LibraryMetadataEngine {
      * Canonical normalized identity key for detecting duplicate tracks across SAF, MediaStore, and Downloads.
      */
     fun buildCanonicalTrackIdentity(title: String, artist: String, durationMs: Long): String {
-        val cleanTitle = cleanDisplayText(title)
-            .replace(TRAILING_PAREN_FEATURE_REGEX, "")
-            .let { normalizeMatchKey(it) }
+        val cleanTitle = normalizeDeduplicationTitleKey(title)
         val primaryArtistKey = normalizeMatchKey(extractPrimaryArtist(artist))
         val durationBucket = if (durationMs > 0L) (durationMs / 3000L).toString() else "0"
         return "$cleanTitle|$primaryArtistKey|$durationBucket"
     }
 
     fun isSameTrackMetadata(aTitle: String, aArtist: String, aDurationMs: Long, b: Track): Boolean {
-        val cleanA = normalizeMatchKey(cleanDisplayText(aTitle).replace(TRAILING_PAREN_FEATURE_REGEX, ""))
-        val cleanB = normalizeMatchKey(cleanDisplayText(b.title).replace(TRAILING_PAREN_FEATURE_REGEX, ""))
+        val cleanA = normalizeDeduplicationTitleKey(aTitle)
+        val cleanB = normalizeDeduplicationTitleKey(b.title)
         if (cleanA.isBlank() || cleanA != cleanB) return false
 
         val artistA = normalizeMatchKey(extractPrimaryArtist(aArtist))
         val artistB = normalizeMatchKey(extractPrimaryArtist(b.artist, b.albumArtist))
-        if (artistA.isNotBlank() && artistB.isNotBlank() && artistA != artistB) return false
+        val unknownKey = normalizeMatchKey("Unknown Artist")
+        if (artistA.isNotBlank() && artistB.isNotBlank() &&
+            artistA != unknownKey && artistB != unknownKey &&
+            artistA != artistB
+        ) {
+            return false
+        }
 
-        if (aDurationMs > 0L && b.durationMs > 0L && kotlin.math.abs(aDurationMs - b.durationMs) > 4000L) {
+        if (aDurationMs > 0L && b.durationMs > 0L && abs(aDurationMs - b.durationMs) > 6000L) {
             return false
         }
         return true
+    }
+
+    fun areSameCanonicalTrack(a: Track, b: Track): Boolean {
+        if (a.id > 0L && a.id == b.id) return true
+        if (a.contentUri == b.contentUri && a.contentUri.isNotBlank()) return true
+        if (a.contentHash.isNotBlank() && a.contentHash == b.contentHash) return true
+        return isSameTrackMetadata(a.title, a.artist.ifBlank { a.albumArtist }, a.durationMs, b)
+    }
+
+    /**
+     * Unified deduplication engine for Songs, Recently Played, Recently Added, Favorites, and Playlists:
+     * preserves original list order while merging telemetry & choosing the richest playable track copy.
+     */
+    fun deduplicateTracks(tracks: List<Track>): List<Track> {
+        if (tracks.size <= 1) return tracks
+
+        val representatives = ArrayList<Track>(tracks.size)
+        val indexByTitleKey = HashMap<String, MutableList<Int>>(tracks.size)
+        val indexByHash = HashMap<String, Int>(tracks.size)
+        val indexByUri = HashMap<String, Int>(tracks.size)
+
+        for (candidate in tracks) {
+            val uriIdx = candidate.contentUri.takeIf { it.isNotBlank() }?.let { indexByUri[it] }
+            val hashIdx = candidate.contentHash.takeIf { it.isNotBlank() }?.let { indexByHash[it] }
+            val titleKey = normalizeDeduplicationTitleKey(candidate.title)
+            val titleMatchIdx = if (uriIdx == null && hashIdx == null && titleKey.isNotBlank()) {
+                indexByTitleKey[titleKey]?.firstOrNull { existingIdx ->
+                    areSameCanonicalTrack(representatives[existingIdx], candidate)
+                }
+            } else null
+
+            val existingIdx = uriIdx ?: hashIdx ?: titleMatchIdx
+            if (existingIdx != null) {
+                val merged = mergeTrackPair(representatives[existingIdx], candidate)
+                representatives[existingIdx] = merged
+                if (merged.contentHash.isNotBlank()) indexByHash[merged.contentHash] = existingIdx
+                if (merged.contentUri.isNotBlank()) indexByUri[merged.contentUri] = existingIdx
+            } else {
+                val newIdx = representatives.size
+                representatives.add(candidate)
+                if (candidate.contentUri.isNotBlank()) indexByUri[candidate.contentUri] = newIdx
+                if (candidate.contentHash.isNotBlank()) indexByHash[candidate.contentHash] = newIdx
+                if (titleKey.isNotBlank()) {
+                    indexByTitleKey.getOrPut(titleKey) { mutableListOf() }.add(newIdx)
+                }
+            }
+        }
+        return representatives
+    }
+
+    fun deduplicatePlaylists(playlists: List<Playlist>): List<Playlist> {
+        if (playlists.size <= 1) return playlists
+        val kept = ArrayList<Playlist>(playlists.size)
+        val bySpotifyId = HashMap<String, Int>()
+        val byNameKey = HashMap<String, Int>()
+
+        for (pl in playlists) {
+            val spId = pl.spotifyPlaylistId?.trim()?.takeIf { it.isNotBlank() }
+            val nameKey = normalizeMatchKey(pl.name)
+            val existingIdx = spId?.let { bySpotifyId[it] }
+                ?: nameKey.takeIf { it.isNotBlank() }?.let { byNameKey[it] }
+
+            if (existingIdx != null) {
+                val cur = kept[existingIdx]
+                val winner = if (scorePlaylistRichness(pl) > scorePlaylistRichness(cur)) pl else cur
+                val other = if (winner === pl) cur else pl
+                val pinned = cur.isPinned || pl.isPinned
+                val minPinnedAt = listOf(cur.pinnedAtMs, pl.pinnedAtMs)
+                    .filter { it > 0L }
+                    .minOrNull() ?: 0L
+                kept[existingIdx] = winner.copy(
+                    artworkUri = winner.artworkUri?.takeIf { it.isNotBlank() } ?: other.artworkUri,
+                    description = winner.description.ifBlank { other.description },
+                    spotifyPlaylistId = winner.spotifyPlaylistId ?: other.spotifyPlaylistId,
+                    isSpotifySynced = winner.isSpotifySynced || other.isSpotifySynced,
+                    isPinned = pinned,
+                    pinnedAtMs = if (pinned) minPinnedAt else 0L,
+                    trackCount = maxOf(winner.trackCount, other.trackCount),
+                    totalDurationMs = maxOf(winner.totalDurationMs, other.totalDurationMs),
+                    updatedAtMs = maxOf(cur.updatedAtMs, pl.updatedAtMs)
+                )
+            } else {
+                val idx = kept.size
+                kept.add(pl)
+                if (spId != null) bySpotifyId[spId] = idx
+                if (nameKey.isNotBlank()) byNameKey[nameKey] = idx
+            }
+        }
+        return kept
+    }
+
+    fun hasUsableArtworkUri(uriStr: String?): Boolean {
+        if (uriStr.isNullOrBlank()) return false
+        if (!uriStr.startsWith("file:", ignoreCase = true)) return true
+        return runCatching {
+            val parsed = URI(uriStr)
+            val f = File(parsed)
+            f.exists() && f.length() > 0L
+        }.getOrDefault(false)
+    }
+
+    fun mergeTrackPair(a: Track, b: Track): Track {
+        val preferred = if (scoreTrackQuality(b) > scoreTrackQuality(a)) b else a
+        val fallback = if (preferred === b) a else b
+
+        val mergedLastPlayed = when {
+            a.lastPlayedAtMs != null && b.lastPlayedAtMs != null -> maxOf(a.lastPlayedAtMs, b.lastPlayedAtMs)
+            else -> a.lastPlayedAtMs ?: b.lastPlayedAtMs
+        }
+        val bestArt = preferred.artworkUri?.takeIf { hasUsableArtworkUri(it) }
+            ?: fallback.artworkUri?.takeIf { hasUsableArtworkUri(it) }
+            ?: preferred.artworkUri
+            ?: fallback.artworkUri
+
+        val preferredArtist = cleanDisplayText(preferred.artist)
+        val fallbackArtist = cleanDisplayText(fallback.artist)
+        val bestArtist = if (preferredArtist.lowercase() !in NOISE_ARTISTS) {
+            preferred.artist
+        } else {
+            fallback.artist
+        }
+
+        val preferredAlbum = cleanDisplayText(preferred.album)
+        val bestAlbum = if (preferredAlbum.lowercase() !in NOISE_ALBUMS) {
+            preferred.album
+        } else {
+            fallback.album
+        }
+
+        return preferred.copy(
+            artist = bestArtist,
+            album = bestAlbum,
+            albumArtist = preferred.albumArtist.ifBlank { fallback.albumArtist },
+            durationMs = if (preferred.durationMs > 0L) preferred.durationMs else fallback.durationMs,
+            trackNumber = if (preferred.trackNumber > 0) preferred.trackNumber else fallback.trackNumber,
+            discNumber = if (preferred.discNumber > 1) preferred.discNumber else fallback.discNumber,
+            year = if (preferred.year > 0) preferred.year else fallback.year,
+            genre = preferred.genre.ifBlank { fallback.genre },
+            artworkUri = bestArt,
+            dateAddedSec = maxOf(preferred.dateAddedSec, fallback.dateAddedSec),
+            playCount = maxOf(a.playCount, b.playCount),
+            lastPlayedAtMs = mergedLastPlayed,
+            isFavorite = a.isFavorite || b.isFavorite,
+            bpm = preferred.bpm ?: fallback.bpm,
+            energy = preferred.energy ?: fallback.energy,
+            musicalKey = preferred.musicalKey ?: fallback.musicalKey,
+            introEndMs = preferred.introEndMs ?: fallback.introEndMs,
+            outroStartMs = preferred.outroStartMs ?: fallback.outroStartMs,
+            contentHash = preferred.contentHash.ifBlank { fallback.contentHash }
+        )
+    }
+
+    fun scoreTrackQuality(track: Track): Int {
+        var score = 0
+        if (hasUsableArtworkUri(track.artworkUri)) score += 30
+        if (!track.folderUri.isNullOrBlank()) score += 20
+        if (track.folderUri == "rexmusic://downloads") score += 10
+        if (track.mimeType.contains("flac", ignoreCase = true) || track.mimeType.contains("wav", ignoreCase = true)) score += 12
+        if (cleanDisplayText(track.album).lowercase() !in NOISE_ALBUMS) score += 8
+        if (cleanDisplayText(track.artist).lowercase() !in NOISE_ARTISTS) score += 8
+        if (track.albumArtist.isNotBlank()) score += 4
+        if (track.genre.isNotBlank()) score += 4
+        if (track.year > 0) score += 3
+        if (track.trackNumber > 0) score += 2
+        if (track.isFavorite) score += 2
+        score += (track.playCount.coerceAtMost(50))
+        return score
+    }
+
+    private fun scorePlaylistRichness(pl: Playlist): Int {
+        var score = 0
+        if (pl.isPinned) score += 20
+        if (pl.isSpotifySynced) score += 12
+        if (!pl.artworkUri.isNullOrBlank()) score += 10
+        score += pl.trackCount * 3
+        return score
     }
 
     /**

@@ -108,13 +108,28 @@ class LibraryLyricsAndDeviceProfileIntegrationTest {
             fileSizeBytes = 25_000_000L,
             folderUri = folderUri,
             folderName = "My Music",
-            contentHash = "hash_abc_1"
+            contentHash = "hash_abc_1",
+            lastPlayedAtMs = 9_000L
         )
         val t2 = t1.copy(
             contentUri = "$folderUri/document/1_copy.flac",
-            folderName = "Backup Music"
+            folderName = "Backup Music",
+            lastPlayedAtMs = 8_000L
         )
-        db.trackDao().insertTracks(listOf(t1, t2))
+        val t3 = TrackEntity(
+            contentUri = "$folderUri/document/2.flac",
+            title = "Velvet Echo",
+            artist = "Rex Artist",
+            album = "Prism",
+            durationMs = 195_000L,
+            mimeType = "audio/flac",
+            fileSizeBytes = 22_000_000L,
+            folderUri = folderUri,
+            folderName = "My Music",
+            contentHash = "hash_abc_2",
+            lastPlayedAtMs = 7_000L
+        )
+        val insertedIds = db.trackDao().insertTracks(listOf(t1, t2, t3))
 
         val metadataExtractor = AudioMetadataExtractor(context)
         val safScanner = SafMusicScanner(context, db.trackDao(), db.musicFolderDao(), metadataExtractor)
@@ -126,17 +141,21 @@ class LibraryLyricsAndDeviceProfileIntegrationTest {
             safScanner, mediaStoreScanner, metadataExtractor, prefsRepo
         )
 
+        // Raw file duplicate detector sees both copies across folders, while UI/Recent views show zero duplicates
         val duplicates = repo.duplicates.first()
         assertEquals(1, duplicates.size)
         assertEquals(2, duplicates[0].tracks.size)
+        assertEquals(2, repo.allTracks.first().size)
+        assertEquals(2, repo.recentlyPlayed.first().size)
 
         val plId = repo.createPlaylist("Audiophile Mix")
-        val all = repo.allTracks.first()
-        repo.addTracksToPlaylist(plId, listOf(all[0].id, all[1].id))
+        val dupPlId = repo.createPlaylist("audiophile mix ")
+        assertEquals(plId, dupPlId)
+        repo.addTracksToPlaylist(plId, insertedIds)
         val plTracks = repo.observeTracksForPlaylist(plId).first()
         assertEquals(2, plTracks.size)
 
-        repo.toggleFavorite(all[0].id, true)
+        repo.toggleFavorite(insertedIds[0], true)
         assertEquals(1, repo.favorites.first().size)
 
         val secondPl = repo.createPlaylist("Late Night Drive")
@@ -191,6 +210,37 @@ class LibraryLyricsAndDeviceProfileIntegrationTest {
         val cachedDoc = lyricsRepo.getLyricsForTrack(track, allowNetworkFetch = false)
         assertTrue(cachedDoc.synced)
         assertEquals("Offline karaoke works", cachedDoc.lines[0].text)
+        assertEquals(1, lyricsRepo.observeCachedLyricsCount().first())
+
+        // Clearing lyrics deletes ONLY cached lyrics rows while tracks and artwork stay intact
+        val preservedTrackId = db.trackDao().upsertTrack(
+            TrackEntity(
+                contentUri = Uri.fromFile(fakeAudio).toString(),
+                title = "Demo Song",
+                artist = "Test Artist",
+                album = "Test Album",
+                artworkUri = "file:///tmp/demo_cover.jpg",
+                durationMs = 18_000L
+            )
+        )
+        lyricsRepo.clearCachedLyricsOnly()
+        assertEquals(0, lyricsRepo.observeCachedLyricsCount().first())
+        val preserved = db.trackDao().getTrackById(preservedTrackId)
+        assertNotNull(preserved)
+        assertEquals("file:///tmp/demo_cover.jpg", preserved?.artworkUri)
+        assertEquals("Demo Song", preserved?.title)
+
+        // Karaoke Mode & Animations toggles persist cleanly
+        prefsRepo.setKaraokeModeEnabled(false)
+        prefsRepo.setReducedMotion(true)
+        val updatedPrefs = prefsRepo.preferences.first()
+        assertFalse(updatedPrefs.karaokeModeEnabled)
+        assertTrue(updatedPrefs.reducedMotion)
+        prefsRepo.setKaraokeModeEnabled(true)
+        prefsRepo.setReducedMotion(false)
+        val restoredPrefs = prefsRepo.preferences.first()
+        assertTrue(restoredPrefs.karaokeModeEnabled)
+        assertFalse(restoredPrefs.reducedMotion)
 
         tempDir.deleteRecursively()
     }

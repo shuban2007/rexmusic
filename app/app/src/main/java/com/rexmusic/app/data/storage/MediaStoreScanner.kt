@@ -10,6 +10,7 @@ import android.provider.MediaStore
 import androidx.core.content.ContextCompat
 import com.rexmusic.app.data.dao.TrackDao
 import com.rexmusic.app.data.entity.TrackEntity
+import com.rexmusic.app.data.entity.toDomain
 import com.rexmusic.app.data.media.AudioMetadataExtractor
 import com.rexmusic.app.domain.library.LibraryMetadataEngine
 import com.rexmusic.app.domain.model.LibraryScanProgress
@@ -43,10 +44,10 @@ class MediaStoreScanner @Inject constructor(
             .filter { it.folderUri != null && it.contentHash.isNotBlank() }
             .map { it.contentHash }
             .toHashSet()
-        val safCanonicalKeys = allExisting
+        val safTracksByTitleKey = allExisting
             .filter { it.folderUri != null }
-            .map { LibraryMetadataEngine.buildCanonicalTrackIdentity(it.title, it.artist, it.durationMs) }
-            .toHashSet()
+            .map { it.toDomain() }
+            .groupBy { LibraryMetadataEngine.normalizeDeduplicationTitleKey(it.title) }
         val existingMediaStoreByUri = allExisting
             .filter { it.folderUri == null }
             .associateBy { it.contentUri }
@@ -137,8 +138,11 @@ class MediaStoreScanner @Inject constructor(
                 val lastModMs = cursor.getLong(modCol) * 1000L
 
                 val hash = AudioMetadataExtractor.computeContentHash(title, artist, durationMs, sizeBytes)
-                val canonicalKey = LibraryMetadataEngine.buildCanonicalTrackIdentity(title, artist, durationMs)
-                if (hash in safContentHashes || canonicalKey in safCanonicalKeys) {
+                val titleKey = LibraryMetadataEngine.normalizeDeduplicationTitleKey(title)
+                val isDuplicateOfSaf = safTracksByTitleKey[titleKey]?.any { other ->
+                    LibraryMetadataEngine.isSameTrackMetadata(title, artist, durationMs, other)
+                } == true
+                if (hash in safContentHashes || isDuplicateOfSaf) {
                     // Deduplicate against SAF-indexed or downloaded tracks
                     continue
                 }

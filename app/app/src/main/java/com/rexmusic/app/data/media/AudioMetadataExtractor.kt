@@ -188,6 +188,36 @@ class AudioMetadataExtractor @Inject constructor(
         }
     }
 
+    fun extractAndCacheArtworkOnly(
+        uri: Uri,
+        displayName: String,
+        album: String,
+        artist: String,
+        fileSizeBytes: Long
+    ): String? {
+        val retriever = MediaMetadataRetriever()
+        var embedded: ByteArray? = null
+        try {
+            retriever.setDataSource(context, uri)
+            embedded = retriever.embeddedPicture
+        } catch (_: Exception) {
+            embedded = null
+        } finally {
+            runCatching { retriever.release() }
+        }
+        if (embedded != null && embedded.isNotEmpty()) {
+            return saveArtworkBytes(embedded, album, artist)
+        }
+        val ext = displayName.substringAfterLast('.', "").lowercase()
+        if (ext in JAUDIOTAGGER_EXTENSIONS && fileSizeBytes in 1L..(120L * 1024L * 1024L)) {
+            val tagArt = runCatching { extractWithJAudioTagger(uri, ext)?.artworkBytes }.getOrNull()
+            if (tagArt != null && tagArt.isNotEmpty()) {
+                return saveArtworkBytes(tagArt, album, artist)
+            }
+        }
+        return null
+    }
+
     fun saveArtworkBytes(bytes: ByteArray, album: String, artist: String): String? {
         if (bytes.isEmpty()) return null
         return runCatching {

@@ -57,6 +57,7 @@ data class UserPreferencesSnapshot(
     val amoledPureBlack: Boolean = true,
     val autoApplyDeviceProfile: Boolean = true,
     val reducedMotion: Boolean = false,
+    val karaokeModeEnabled: Boolean = true,
     val lyricsLargeFont: Boolean = false,
     val lyricsAutoFetch: Boolean = true,
     val shuffleEnabled: Boolean = false,
@@ -106,6 +107,7 @@ class UserPreferencesRepository @Inject constructor(
         val AMOLED_PURE_BLACK = booleanPreferencesKey("amoled_pure_black")
         val AUTO_APPLY_DEVICE_PROFILE = booleanPreferencesKey("auto_apply_device_profile")
         val REDUCED_MOTION = booleanPreferencesKey("reduced_motion")
+        val KARAOKE_MODE_ENABLED = booleanPreferencesKey("karaoke_mode_enabled")
         val LYRICS_LARGE_FONT = booleanPreferencesKey("lyrics_large_font")
         val LYRICS_AUTO_FETCH = booleanPreferencesKey("lyrics_auto_fetch")
 
@@ -185,6 +187,7 @@ class UserPreferencesRepository @Inject constructor(
             amoledPureBlack = prefs[Keys.AMOLED_PURE_BLACK] ?: true,
             autoApplyDeviceProfile = prefs[Keys.AUTO_APPLY_DEVICE_PROFILE] ?: true,
             reducedMotion = prefs[Keys.REDUCED_MOTION] ?: false,
+            karaokeModeEnabled = prefs[Keys.KARAOKE_MODE_ENABLED] ?: true,
             lyricsLargeFont = prefs[Keys.LYRICS_LARGE_FONT] ?: false,
             lyricsAutoFetch = prefs[Keys.LYRICS_AUTO_FETCH] ?: true,
             shuffleEnabled = prefs[Keys.SHUFFLE] ?: false,
@@ -288,6 +291,10 @@ class UserPreferencesRepository @Inject constructor(
 
     suspend fun setReducedMotion(enabled: Boolean) {
         context.rexDataStore.edit { it[Keys.REDUCED_MOTION] = enabled }
+    }
+
+    suspend fun setKaraokeModeEnabled(enabled: Boolean) {
+        context.rexDataStore.edit { it[Keys.KARAOKE_MODE_ENABLED] = enabled }
     }
 
     suspend fun setLyricsLargeFont(enabled: Boolean) {

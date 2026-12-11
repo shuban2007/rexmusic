@@ -39,7 +39,7 @@ data class AppUpdateState(
 object AppUpdateVersionComparator {
     const val WEBSITE_BASE_URL = "https://rexmusic.antideploy.app"
     const val WEBSITE_VERSION_URL = "$WEBSITE_BASE_URL/version.json"
-    const val WEBSITE_DOWNLOAD_PAGE_URL = "$WEBSITE_BASE_URL/download.html"
+    const val WEBSITE_DOWNLOAD_PAGE_URL = "$WEBSITE_BASE_URL/download"
 
     private val numberRegex = Regex("""\d+""")
 

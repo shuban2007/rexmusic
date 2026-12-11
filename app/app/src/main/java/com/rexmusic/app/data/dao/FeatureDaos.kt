@@ -17,6 +17,12 @@ interface LyricsDao {
     @Query("SELECT * FROM lyrics_cache WHERE trackKey = :trackKey LIMIT 1")
     suspend fun getByTrackKey(trackKey: String): LyricsCacheEntity?
 
+    @Query("SELECT COUNT(*) FROM lyrics_cache")
+    fun observeCachedCount(): Flow<Int>
+
+    @Query("SELECT COALESCE(SUM(COALESCE(LENGTH(rawLrc), 0) + COALESCE(LENGTH(plainLyrics), 0)), 0) FROM lyrics_cache")
+    fun observeCachedBytes(): Flow<Long>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(entry: LyricsCacheEntity)
 

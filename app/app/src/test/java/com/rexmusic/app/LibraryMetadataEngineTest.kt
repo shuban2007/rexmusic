@@ -239,7 +239,72 @@ class LibraryMetadataEngineTest {
         )
         assertEquals("Tyler, The Creator", resolvedCommaArtist?.artist)
 
-        val blankResolved = LibrarySearchEngine.resolveArtistSummary("", artists = artists, tracks = tracks)
-        assertEquals(null, blankResolved)
+        val blanks = LibrarySearchEngine.resolveArtistSummary("", artists = artists, tracks = tracks)
+        assertEquals(null, blanks)
+    }
+
+    @Test
+    fun unifiedEngineDeduplicatesRecentAndLibraryTracksAlbumsArtistsAndPlaylists() {
+        val mediaStoreDup = Track(
+            id = 10L,
+            contentUri = "content://media/external/audio/media/99",
+            title = "Kun Faya Kun (Official Audio)",
+            artist = "A.R. Rahman, Javed Ali",
+            album = "Rockstar",
+            durationMs = 179_800L,
+            artworkUri = null,
+            folderUri = null,
+            lastPlayedAtMs = 5_000L,
+            playCount = 4
+        )
+        val safFlacWinner = Track(
+            id = 20L,
+            contentUri = "content://com.android.externalstorage.documents/tree/music/kun.flac",
+            title = "Kun Faya Kun",
+            artist = "AR Rahman",
+            album = "Rockstar",
+            albumArtist = "A.R. Rahman",
+            durationMs = 180_200L,
+            mimeType = "audio/flac",
+            artworkUri = "content://art/rockstar",
+            folderUri = "rexmusic://downloads",
+            lastPlayedAtMs = 3_000L,
+            playCount = 2,
+            isFavorite = true
+        )
+        val distinctTrack = Track(
+            id = 30L,
+            contentUri = "content://music/starboy.mp3",
+            title = "Starboy",
+            artist = "The Weeknd",
+            album = "Starboy",
+            durationMs = 230_000L,
+            artworkUri = "content://art/starboy",
+            lastPlayedAtMs = 4_000L
+        )
+
+        // Recently Played order puts Kun Faya Kun (#1, 5000ms) -> Starboy (#2, 4000ms), collapsing dup #3 safely
+        val dedupedRecent = LibraryMetadataEngine.deduplicateTracks(listOf(mediaStoreDup, distinctTrack, safFlacWinner))
+        assertEquals(2, dedupedRecent.size)
+        assertEquals(safFlacWinner.id, dedupedRecent[0].id)
+        assertEquals("content://art/rockstar", dedupedRecent[0].artworkUri)
+        assertEquals(true, dedupedRecent[0].isFavorite)
+        assertEquals(4, dedupedRecent[0].playCount)
+        assertEquals(5_000L, dedupedRecent[0].lastPlayedAtMs)
+        assertEquals(distinctTrack.id, dedupedRecent[1].id)
+
+        // Playlists deduplication merges duplicate Spotify/local names while keeping pinned earliest timestamp
+        val dedupedPlaylists = LibraryMetadataEngine.deduplicatePlaylists(
+            listOf(
+                Playlist(id = 1L, name = "Late Night", isPinned = true, pinnedAtMs = 100L, trackCount = 2),
+                Playlist(id = 2L, name = "late night ", spotifyPlaylistId = "sp_ln", isSpotifySynced = true, artworkUri = "https://art", trackCount = 5),
+                Playlist(id = 3L, name = "Focus Mix", trackCount = 8)
+            )
+        )
+        assertEquals(2, dedupedPlaylists.size)
+        val mergedLn = dedupedPlaylists.first { it.name.equals("Late Night", ignoreCase = true) || it.name.trim().equals("late night", ignoreCase = true) }
+        assertTrue(mergedLn.isPinned)
+        assertTrue(mergedLn.isSpotifySynced)
+        assertEquals(5, mergedLn.trackCount)
     }
 }

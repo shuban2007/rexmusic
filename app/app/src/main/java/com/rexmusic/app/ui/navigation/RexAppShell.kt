@@ -520,6 +520,7 @@ fun RexAppShell(
                             LyricsScreen(
                                 playbackViewModel = playbackViewModel,
                                 largeFont = prefs.lyricsLargeFont,
+                                karaokeModeEnabled = prefs.karaokeModeEnabled,
                                 onBack = { navController.popBackStack() }
                             )
                         }

@@ -72,6 +72,9 @@ interface TrackDao {
     @Update
     suspend fun updateTracks(tracks: List<TrackEntity>)
 
+    @Query("DELETE FROM tracks WHERE id IN (:ids)")
+    suspend fun deleteTracksByIds(ids: List<Long>)
+
     @Query("DELETE FROM tracks WHERE contentUri IN (:uris)")
     suspend fun deleteTracksByUris(uris: List<String>)
 
@@ -211,6 +214,18 @@ interface PlaylistDao {
         """
     )
     suspend fun getFirstTrackArtworkInPlaylist(playlistId: Long): String?
+
+    @Query("SELECT * FROM playlists")
+    suspend fun getAllPlaylistsSnapshot(): List<PlaylistEntity>
+
+    @Update
+    suspend fun updatePlaylist(playlist: PlaylistEntity)
+
+    @Query("DELETE FROM playlist_tracks WHERE id IN (:entryIds)")
+    suspend fun deletePlaylistTrackEntriesByIds(entryIds: List<Long>)
+
+    @Query("UPDATE playlist_tracks SET trackId = :targetTrackId WHERE trackId = :sourceTrackId")
+    suspend fun reassignPlaylistTrackId(sourceTrackId: Long, targetTrackId: Long)
 
     @Query("UPDATE playlists SET artworkUri = :artworkUri, updatedAtMs = :updatedAtMs WHERE id = :id")
     suspend fun updatePlaylistArtwork(id: Long, artworkUri: String, updatedAtMs: Long = System.currentTimeMillis())

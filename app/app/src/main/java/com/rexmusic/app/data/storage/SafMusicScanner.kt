@@ -99,10 +99,10 @@ class SafMusicScanner @Inject constructor(
         val allExistingHashes = allTracksSnapshot
             .mapNotNull { t -> t.contentHash.takeIf { it.isNotBlank() }?.let { it to t.contentUri } }
             .toMap()
-        val existingCanonicalElsewhere = allTracksSnapshot
+        val existingElsewhereByTitleKey = allTracksSnapshot
             .filter { it.folderUri != folderEntity.uri }
-            .map { LibraryMetadataEngine.buildCanonicalTrackIdentity(it.title, it.artist, it.durationMs) }
-            .toHashSet()
+            .map { it.toDomain() }
+            .groupBy { LibraryMetadataEngine.normalizeDeduplicationTitleKey(it.title) }
 
         val discoveredFiles = mutableListOf<DiscoveredSafAudio>()
         val rootDocId = runCatching { DocumentsContract.getTreeDocumentId(treeUri) }.getOrNull()
@@ -213,11 +213,13 @@ class SafMusicScanner @Inject constructor(
             val existing = existingInFolder[uriStr]
             if (existing != null &&
                 existing.lastModifiedMs == file.lastModifiedMs &&
-                existing.fileSizeBytes == file.sizeBytes
+                existing.fileSizeBytes == file.sizeBytes &&
+                LibraryMetadataEngine.hasUsableArtworkUri(existing.artworkUri)
             ) {
                 continue
             }
 
+            val usableExistingArt = existing?.artworkUri?.takeIf { LibraryMetadataEngine.hasUsableArtworkUri(it) }
             val extracted = metadataExtractor.extractTrackMetadata(
                 uri = file.uri,
                 displayName = file.displayName,
@@ -226,18 +228,17 @@ class SafMusicScanner @Inject constructor(
                 lastModifiedMs = file.lastModifiedMs,
                 folderUri = folderEntity.uri,
                 folderName = folderEntity.displayName,
-                existingArtworkUri = existing?.artworkUri
+                existingArtworkUri = usableExistingArt
             )
 
             // Skip indexing duplicate file across folders/downloads if already indexed elsewhere
             val existingByHashUri = allExistingHashes[extracted.contentHash]
-            val canonicalKey = LibraryMetadataEngine.buildCanonicalTrackIdentity(
-                extracted.title,
-                extracted.artist,
-                extracted.durationMs
-            )
+            val titleKey = LibraryMetadataEngine.normalizeDeduplicationTitleKey(extracted.title)
+            val isDuplicateElsewhere = existingElsewhereByTitleKey[titleKey]?.any { other ->
+                LibraryMetadataEngine.isSameTrackMetadata(extracted.title, extracted.artist, extracted.durationMs, other)
+            } == true
             if (existing == null &&
-                ((existingByHashUri != null && existingByHashUri != uriStr) || canonicalKey in existingCanonicalElsewhere)
+                ((existingByHashUri != null && existingByHashUri != uriStr) || isDuplicateElsewhere)
             ) {
                 continue
             }

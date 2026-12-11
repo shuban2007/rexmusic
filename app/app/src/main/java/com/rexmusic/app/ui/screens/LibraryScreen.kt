@@ -194,7 +194,7 @@ private sealed interface UnifiedLibraryEntry {
         override val isPinned: Boolean = false,
         override val pinnedAtMs: Long = 0L
     ) : UnifiedLibraryEntry {
-        override val stableKey = "entry_alb_${album.album}_${album.artist}"
+        override val stableKey = "entry_alb_${com.rexmusic.app.domain.library.LibraryMetadataEngine.normalizeMatchKey(album.album)}_${com.rexmusic.app.domain.library.LibraryMetadataEngine.normalizeMatchKey(album.artist)}"
         override val sortTitle = album.album
         override val sortCreator = album.artist
         override val sortUpdatedMs = activityMs
@@ -206,7 +206,7 @@ private sealed interface UnifiedLibraryEntry {
         override val isPinned: Boolean = false,
         override val pinnedAtMs: Long = 0L
     ) : UnifiedLibraryEntry {
-        override val stableKey = "entry_art_${artist.artist}"
+        override val stableKey = "entry_art_${com.rexmusic.app.domain.library.LibraryMetadataEngine.normalizeMatchKey(artist.artist)}"
         override val sortTitle = artist.artist
         override val sortCreator = artist.artist
         override val sortUpdatedMs = activityMs
@@ -494,7 +494,7 @@ fun LibraryScreen(
                     val pinAt = pinnedArtists[libraryViewModel.artistPinKey(art.artist)]
                     add(UnifiedLibraryEntry.ArtistEntry(art, stamp, isPinned = pinAt != null, pinnedAtMs = pinAt ?: 0L))
                 }
-            }
+            }.distinctBy { it.stableKey }
             // First pinned playlist stays #1 at the top (Spotify-style pinnedAtMs ASC)
             val pinnedFirst = allEntries.filter { it.isPinned }.sortedBy { it.pinnedAtMs }
             val unpinned = allEntries.filterNot { it.isPinned }
@@ -504,7 +504,7 @@ fun LibraryScreen(
                 LibrarySortOption.ALPHABETICAL -> unpinned.sortedBy { it.sortTitle.lowercase() }
                 LibrarySortOption.CREATOR -> unpinned.sortedBy { it.sortCreator.lowercase() }
             }
-            pinnedFirst + orderedUnpinned
+            (pinnedFirst + orderedUnpinned).distinctBy { it.stableKey }
         }
 
         Box(modifier = Modifier.fillMaxSize()) {
@@ -853,7 +853,10 @@ fun LibraryScreen(
                                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                                     verticalArrangement = Arrangement.spacedBy(14.dp)
                                 ) {
-                                    items(sortedAlbums, key = { "alb_grid_${it.album}_${it.artist}" }) { alb ->
+                                    items(
+                                        sortedAlbums.distinctBy { libraryViewModel.albumPinKey(it) },
+                                        key = { "alb_grid_${libraryViewModel.albumPinKey(it)}" }
+                                    ) { alb ->
                                         val pinAt = pinnedAlbums[libraryViewModel.albumPinKey(alb)]
                                         UnifiedGridTile(
                                             entry = UnifiedLibraryEntry.AlbumEntry(alb, 0L, isPinned = pinAt != null, pinnedAtMs = pinAt ?: 0L),
@@ -871,7 +874,10 @@ fun LibraryScreen(
                                     contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = listBottomPad),
                                     verticalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    items(sortedAlbums, key = { "alb_list_${it.album}_${it.artist}" }) { alb ->
+                                    items(
+                                        sortedAlbums.distinctBy { libraryViewModel.albumPinKey(it) },
+                                        key = { "alb_list_${libraryViewModel.albumPinKey(it)}" }
+                                    ) { alb ->
                                         val pinAt = pinnedAlbums[libraryViewModel.albumPinKey(alb)]
                                         UnifiedListRow(
                                             entry = UnifiedLibraryEntry.AlbumEntry(alb, 0L, isPinned = pinAt != null, pinnedAtMs = pinAt ?: 0L),
@@ -895,7 +901,10 @@ fun LibraryScreen(
                                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                                     verticalArrangement = Arrangement.spacedBy(16.dp)
                                 ) {
-                                    items(sortedArtists, key = { "art_grid_${it.artist}" }) { art ->
+                                    items(
+                                        sortedArtists.distinctBy { libraryViewModel.artistPinKey(it.artist) },
+                                        key = { "art_grid_${libraryViewModel.artistPinKey(it.artist)}" }
+                                    ) { art ->
                                         val pinAt = pinnedArtists[libraryViewModel.artistPinKey(art.artist)]
                                         UnifiedGridTile(
                                             entry = UnifiedLibraryEntry.ArtistEntry(art, 0L, isPinned = pinAt != null, pinnedAtMs = pinAt ?: 0L),
@@ -913,7 +922,10 @@ fun LibraryScreen(
                                     contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = listBottomPad),
                                     verticalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    items(sortedArtists, key = { "art_list_${it.artist}" }) { art ->
+                                    items(
+                                        sortedArtists.distinctBy { libraryViewModel.artistPinKey(it.artist) },
+                                        key = { "art_list_${libraryViewModel.artistPinKey(it.artist)}" }
+                                    ) { art ->
                                         val pinAt = pinnedArtists[libraryViewModel.artistPinKey(art.artist)]
                                         UnifiedListRow(
                                             entry = UnifiedLibraryEntry.ArtistEntry(art, 0L, isPinned = pinAt != null, pinnedAtMs = pinAt ?: 0L),

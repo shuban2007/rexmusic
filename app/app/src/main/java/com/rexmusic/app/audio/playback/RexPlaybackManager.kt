@@ -109,6 +109,11 @@ class RexPlaybackManager @Inject constructor(
 
     fun artworkBytesForTrack(trackId: Long): ByteArray? = artworkByteCache.get(trackId)
 
+    fun clearLyricsMemoryCache() {
+        lyricsMemoryCache.evictAll()
+        _currentLyrics.value = _currentLyrics.value?.first?.let { it to null }
+    }
+
     private fun ensurePlaybackServiceAlive() {
         runCatching {
             val intent = Intent(appContext, MusicPlaybackService::class.java)
