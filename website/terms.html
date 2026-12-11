@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Terms &amp; Conditions — RexMusic</title>
+  <meta name="description" content="Terms and Conditions governing use of the RexMusic Android music player application and official website." />
+  <meta name="theme-color" content="#09090b" />
+  <link rel="icon" type="image/jpeg" href="assets/logo.jpeg" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <canvas id="acousticStageCanvas" class="stage-canvas" aria-hidden="true"></canvas>
+
+  <header class="site-header">
+    <div class="container nav-inner">
+      <a href="index.html" class="brand">
+        <img src="assets/logo.jpeg" alt="RexMusic logo" class="brand-logo" />
+        <span class="brand-text">
+          <span class="brand-name">RexMusic</span>
+          <span class="brand-tag">for Android</span>
+        </span>
+      </a>
+
+      <nav class="nav-links" aria-label="Primary navigation">
+        <a href="index.html">Overview</a>
+        <a href="index.html#features">App Walkthrough</a>
+        <a href="download.html">Download</a>
+        <a href="https://github.com/shuban2007/rexmusic" target="_blank" rel="noopener noreferrer">GitHub</a>
+      </nav>
+
+      <div class="nav-actions">
+        <a href="download.html" class="btn btn-primary btn-sm">Download APK</a>
+      </div>
+
+      <button type="button" class="mobile-menu-btn" id="mobileMenuBtn" aria-label="Toggle menu" aria-expanded="false">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="4" y1="7" x2="20" y2="7"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="17" x2="20" y2="17"/></svg>
+      </button>
+    </div>
+
+    <div class="mobile-drawer" id="mobileDrawer">
+      <nav class="mobile-drawer-links" aria-label="Mobile navigation">
+        <a href="index.html">Overview</a>
+        <a href="download.html">Download Portal</a>
+        <a href="privacy.html">User &amp; Privacy Policy</a>
+        <a href="cookies.html">Cookie Policy</a>
+      </nav>
+    </div>
+  </header>
+
+  <div class="consent-bar" id="consentBar" hidden role="region" aria-label="Cookie and user consent notice">
+    <div class="consent-bar-inner">
+      <div class="consent-copy">
+        <strong>Your Privacy &amp; Cookie Consent:</strong> RexMusic uses zero advertising trackers.
+        Read our <a href="privacy.html">User Policy</a> and <a href="cookies.html">Cookie Policy</a>.
+      </div>
+      <div class="consent-actions">
+        <button type="button" class="btn btn-secondary btn-sm" data-open-consent>Manage</button>
+        <button type="button" class="btn btn-ghost btn-sm" id="consentEssentialOnly">Essential Only</button>
+        <button type="button" class="btn btn-emerald btn-sm" id="consentAcceptAll">Accept All</button>
+      </div>
+    </div>
+  </div>
+
+  <main class="legal-shell">
+    <div class="container">
+      <article class="surface-panel legal-card">
+        <h1>Terms &amp; Conditions</h1>
+        <p class="legal-meta">Effective Date: December 11, 2026 • Applies to RexMusic Android Application &amp; Website</p>
+
+        <div class="legal-section">
+          <h2>1. Acceptance of Terms</h2>
+          <p>
+            By downloading, installing, or using the RexMusic Android application or accessing this website, you agree to be bound by these Terms &amp; Conditions. If you do not agree with any provision stated here, please discontinue use and uninstall the application.
+          </p>
+        </div>
+
+        <div class="legal-section">
+          <h2>2. Independent Software &amp; Non-Affiliation</h2>
+          <p>
+            RexMusic is an independent audio player application developed for personal offline media playback and headphone equalization. RexMusic is not affiliated with, endorsed by, sponsored by, or connected with Spotify AB, Apple Inc., Google LLC, Deezer, LRCLIB, or YouTube.
+          </p>
+        </div>
+
+        <div class="legal-section">
+          <h2>3. Authorized Audio Content Responsibility</h2>
+          <ul>
+            <li>You are solely responsible for ensuring that any audio files, playlists, or recordings accessed, synced, or saved through RexMusic comply with applicable copyright laws and content licenses in your jurisdiction.</li>
+            <li>Optional playlist linking and metadata features exist solely for organizing music you lawfully have permission to store and listen to offline.</li>
+            <li>RexMusic does not host copyrighted audio streams on its web servers and does not promote unauthorized redistribution of copyrighted material.</li>
+          </ul>
+        </div>
+
+        <div class="legal-section">
+          <h2>4. Local Audio Hardware &amp; Hearing Safety</h2>
+          <p>
+            RexMusic includes high-headroom equalization and loudness normalization tools tailored for wired In-Ear Monitors, USB-C DACs, and headphones. High sound-pressure listening levels can permanently impair hearing; always verify volume levels before pressing Play on sensitive IEMs.
+          </p>
+        </div>
+
+        <div class="legal-section">
+          <h2>5. Open-Source Components &amp; Disclaimer of Warranty</h2>
+          <p>
+            RexMusic source code and build releases are provided "AS IS" without warranties of any kind, whether express or implied. Notices for included third-party open-source packages remain available in the repository documentation and in-app About section.
+          </p>
+        </div>
+
+        <div class="legal-section">
+          <h2>6. Updates to These Terms</h2>
+          <p>
+            We may revise these Terms periodically alongside software releases published on GitHub and this portal. Continued use of RexMusic after updated releases are published constitutes acceptance of the updated Terms.
+          </p>
+        </div>
+      </article>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container">
+      <div class="footer-grid">
+        <div class="footer-brand">
+          <img src="assets/logo.jpeg" alt="RexMusic mark" class="footer-logo" />
+          <div>
+            <strong>RexMusic</strong>
+            <p>Native Android audiophile music player for wired IEMs, USB-C DACs, and offline music libraries.</p>
+          </div>
+        </div>
+        <div>
+          <div class="footer-col-title">Project &amp; Downloads</div>
+          <ul class="footer-links">
+            <li><a href="index.html">Home &amp; Walkthrough</a></li>
+            <li><a href="download.html">Download Portal</a></li>
+            <li><a href="https://github.com/shuban2007/rexmusic" target="_blank" rel="noopener noreferrer">GitHub Source Repository</a></li>
+            <li><button type="button" class="footer-link-btn" data-share-download>Share APK Download Page</button></li>
+          </ul>
+        </div>
+        <div>
+          <div class="footer-col-title">Legal &amp; Consent</div>
+          <ul class="footer-links">
+            <li><a href="terms.html">Terms &amp; Conditions</a></li>
+            <li><a href="privacy.html">User &amp; Privacy Policy</a></li>
+            <li><a href="cookies.html">Cookie Policy</a></li>
+            <li><button type="button" class="footer-link-btn" data-open-consent>Manage User Consent</button></li>
+          </ul>
+        </div>
+      </div>
+
+      <div class="footer-bottom">
+        <span>RexMusic • Open Source Android Audio Player</span>
+        <span>Verified package: com.rexmusic.app</span>
+      </div>
+    </div>
+  </footer>
+
+  <div class="modal-backdrop" id="consentModal" hidden aria-hidden="true">
+    <div class="modal-dialog" role="dialog" aria-modal="true" aria-labelledby="consentModalTitle">
+      <div class="modal-header">
+        <h3 id="consentModalTitle">Cookie &amp; User Consent Settings</h3>
+        <button type="button" class="icon-close" id="consentCloseModal" aria-label="Close dialog">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
+      </div>
+      <div class="consent-option-row">
+        <div>
+          <strong>Essential Consent &amp; Security State</strong>
+          <span>Required to remember your consent confirmation across pages.</span>
+        </div>
+        <input type="checkbox" checked disabled aria-label="Essential storage always enabled" />
+      </div>
+      <label class="consent-option-row" for="consentReleaseSync">
+        <div>
+          <strong>Live Release Metadata Sync</strong>
+          <span>Allows loading current APK version details and checksums.</span>
+        </div>
+        <input type="checkbox" id="consentReleaseSync" checked />
+      </label>
+      <label class="consent-option-row" for="consentUiPrefs">
+        <div>
+          <strong>Interactive Walkthrough Preferences</strong>
+          <span>Remembers visual preferences while browsing.</span>
+        </div>
+        <input type="checkbox" id="consentUiPrefs" checked />
+      </label>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-emerald btn-sm" id="consentSavePrefs">Save Preferences</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast-banner" id="siteToast" hidden role="status" aria-live="polite"></div>
+  <script type="module" src="script.js"></script>
+</body>
+</html>
