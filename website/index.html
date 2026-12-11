@@ -24,7 +24,7 @@
   <meta name="twitter:image" content="https://rexmusic.antideploy.app/assets/logo.jpeg?v=1.0.21" />
   <link rel="icon" type="image/jpeg" href="/assets/logo.jpeg" />
   <script>try{var t=localStorage.getItem('rexmusic_theme_v1');if(!t&&window.matchMedia&&window.matchMedia('(prefers-color-scheme:light)').matches)t='light';if(t==='light'||t==='dark'){document.documentElement.setAttribute('data-theme',t);}var p=location.pathname.replace(/\/+$/,'')||'/';if(p==='/download.html'){location.replace('/download');}else if(p==='/terms.html'){location.replace('/terms');}else if(p==='/privacy.html'){location.replace('/privacy');}else if(p==='/cookies.html'){location.replace('/cookies');}else if(p==='/index.html'){history.replaceState(null,'','/');}else if(p==='/download'||p==='/terms'||p==='/privacy'||p==='/cookies'){document.documentElement.setAttribute('data-hydrating','1');}}catch(e){}</script>
-  <link rel="stylesheet" href="/styles.css?v=1.0.21" />
+  <link rel="stylesheet" href="/styles.css?v=1.0.21b" />
 </head>
 <body data-page="home">
   <canvas id="acousticStageCanvas" class="stage-canvas" aria-hidden="true"></canvas>
@@ -396,6 +396,147 @@
       </div>
     </section>
 
+    <!-- Open-Source Acknowledgments & Credits -->
+    <section id="open-source" class="section">
+      <div class="container">
+        <div class="section-header">
+          <h2>Built with gratitude for Open Source.</h2>
+          <p>
+            RexMusic stands on the work of generous open-source maintainers, audiophile DSP researchers, and Android tooling communities. Thank you to every project and contributor powering our app and web showcase.
+          </p>
+        </div>
+
+        <div class="oss-groups">
+          <div class="oss-group">
+            <h3 class="oss-group-title">Interface, Motion &amp; Visuals</h3>
+            <ul class="oss-list">
+              <li class="oss-item">
+                <div class="oss-item-head">
+                  <a href="https://github.com/Kyant0/AndroidLiquidGlass" target="_blank" rel="noopener noreferrer" class="oss-link">Kyant0 / AndroidLiquidGlass &amp; Shapes ↗</a>
+                  <span class="oss-license">Apache-2.0</span>
+                </div>
+                <p class="oss-desc">Real-time optical liquid glass shaders, light refraction, and smooth capsule surface shapes.</p>
+              </li>
+              <li class="oss-item">
+                <div class="oss-item-head">
+                  <a href="https://github.com/chrisbanes/haze" target="_blank" rel="noopener noreferrer" class="oss-link">chrisbanes / Haze ↗</a>
+                  <span class="oss-license">Apache-2.0</span>
+                </div>
+                <p class="oss-desc">Cross-version frosted glass blur compatibility across Android 8 through Android 15 devices.</p>
+              </li>
+              <li class="oss-item">
+                <div class="oss-item-head">
+                  <a href="https://github.com/Calvin-LL/Reorderable" target="_blank" rel="noopener noreferrer" class="oss-link">Calvin-LL / Reorderable ↗</a>
+                  <span class="oss-license">Apache-2.0</span>
+                </div>
+                <p class="oss-desc">Smooth tactile long-press drag-and-drop sorting inside the playback queue.</p>
+              </li>
+              <li class="oss-item">
+                <div class="oss-item-head">
+                  <a href="https://github.com/coil-kt/coil" target="_blank" rel="noopener noreferrer" class="oss-link">coil-kt / Coil 3 ↗</a>
+                  <span class="oss-license">Apache-2.0</span>
+                </div>
+                <p class="oss-desc">Fast asynchronous album cover and artist portrait image loading paired with AndroidX Palette color extraction.</p>
+              </li>
+              <li class="oss-item">
+                <div class="oss-item-head">
+                  <a href="https://github.com/mrdoob/three.js" target="_blank" rel="noopener noreferrer" class="oss-link">mrdoob / Three.js ↗</a>
+                  <span class="oss-license">MIT</span>
+                </div>
+                <p class="oss-desc">Interactive GPU-rendered acoustic wave backdrop powering the web showcase.</p>
+              </li>
+            </ul>
+          </div>
+
+          <div class="oss-group">
+            <h3 class="oss-group-title">Audio Engine, DSP &amp; Acquisition</h3>
+            <ul class="oss-list">
+              <li class="oss-item">
+                <div class="oss-item-head">
+                  <a href="https://github.com/androidx/media" target="_blank" rel="noopener noreferrer" class="oss-link">AndroidX Media3 ↗</a>
+                  <span class="oss-license">Apache-2.0</span>
+                </div>
+                <p class="oss-desc">Core media session integration, lock-screen &amp; Bluetooth transport controls, and Android Auto browse support.</p>
+              </li>
+              <li class="oss-item">
+                <div class="oss-item-head">
+                  <a href="https://github.com/MuwMx/YumaPlayer" target="_blank" rel="noopener noreferrer" class="oss-link">MuwMx / YumaPlayer ↗</a>
+                  <span class="oss-license">GPL-3.0 Ref.</span>
+                </div>
+                <p class="oss-desc">Architectural inspiration for dual-deck Auto DJ transition scoring, BPM affinity, and equal-power crossfades.</p>
+              </li>
+              <li class="oss-item">
+                <div class="oss-item-head">
+                  <a href="https://github.com/james34602/JamesDSPManager" target="_blank" rel="noopener noreferrer" class="oss-link">james34602 / JamesDSPManager ↗</a>
+                  <span class="oss-license">GPL-2.0 Ref.</span>
+                </div>
+                <p class="oss-desc">Conceptual reference for audiophile multiband EQ stages, BS2B crossfeed, stereo width, and loudness shaping.</p>
+              </li>
+              <li class="oss-item">
+                <div class="oss-item-head">
+                  <a href="https://github.com/junkfood02/youtubedl-android" target="_blank" rel="noopener noreferrer" class="oss-link">junkfood02 / youtubedl-android &amp; FFmpeg ↗</a>
+                  <span class="oss-license">GPL-3.0 / LGPL</span>
+                </div>
+                <p class="oss-desc">On-device audio retrieval and lossless FLAC / 320 kbps MP3 processing natively on mobile hardware.</p>
+              </li>
+              <li class="oss-item">
+                <div class="oss-item-head">
+                  <a href="https://github.com/spotDL/spotify-downloader" target="_blank" rel="noopener noreferrer" class="oss-link">spotDL / spotify-downloader ↗</a>
+                  <span class="oss-license">MIT</span>
+                </div>
+                <p class="oss-desc">Inspiration for playlist link resolution, metadata enrichment, and our optional companion Python backend.</p>
+              </li>
+            </ul>
+          </div>
+
+          <div class="oss-group">
+            <h3 class="oss-group-title">Lyrics, Metadata &amp; Core Foundation</h3>
+            <ul class="oss-list">
+              <li class="oss-item">
+                <div class="oss-item-head">
+                  <a href="https://lrclib.net" target="_blank" rel="noopener noreferrer" class="oss-link">LRCLIB Community ↗</a>
+                  <span class="oss-license">Open API</span>
+                </div>
+                <p class="oss-desc">Open synced LRC &amp; word-level lyrics catalog powering offline-cached karaoke playback.</p>
+              </li>
+              <li class="oss-item">
+                <div class="oss-item-head">
+                  <a href="https://bitbucket.org/ijabz/jaudiotagger" target="_blank" rel="noopener noreferrer" class="oss-link">jthink / JAudioTagger ↗</a>
+                  <span class="oss-license">LGPL-2.1</span>
+                </div>
+                <p class="oss-desc">Deep audio file tag inspection for embedded covers, track numbers, genres, and embedded lyrics.</p>
+              </li>
+              <li class="oss-item">
+                <div class="oss-item-head">
+                  <a href="https://github.com/square/okhttp" target="_blank" rel="noopener noreferrer" class="oss-link">Square OkHttp &amp; Retrofit ↗</a>
+                  <span class="oss-license">Apache-2.0</span>
+                </div>
+                <p class="oss-desc">Reliable HTTP, OAuth, streaming, and release update networking clients.</p>
+              </li>
+              <li class="oss-item">
+                <div class="oss-item-head">
+                  <a href="https://developer.android.com/jetpack" target="_blank" rel="noopener noreferrer" class="oss-link">Jetpack Compose, Room, Hilt &amp; WorkManager ↗</a>
+                  <span class="oss-license">Apache-2.0</span>
+                </div>
+                <p class="oss-desc">Reactive Android UI toolkit, offline SQLite persistence, dependency injection, and background tasks.</p>
+              </li>
+              <li class="oss-item">
+                <div class="oss-item-head">
+                  <a href="https://fonts.google.com" target="_blank" rel="noopener noreferrer" class="oss-link">Figtree, JetBrains Mono &amp; Material Symbols ↗</a>
+                  <span class="oss-license">OFL / Apache-2.0</span>
+                </div>
+                <p class="oss-desc">Self-hosted web typography alongside the open-source Material heart glyph powering Liked Songs artwork.</p>
+              </li>
+            </ul>
+          </div>
+        </div>
+
+        <p class="oss-footnote">
+          Full license audit notes, clean-room DSP attribution details, and dependency notices are preserved openly inside the app under <strong>Settings → About RexMusic &amp; Licenses</strong> and in our <a href="https://github.com/shuban2007/rexmusic/blob/main/app/docs/LICENSES_AND_ATTRIBUTION.md" target="_blank" rel="noopener noreferrer" style="color: var(--link-accent);">GitHub License Documentation</a>.
+        </p>
+      </div>
+    </section>
+
     <!-- Final Direct Download + Share + Install Overview -->
     <section class="section">
       <div class="container">
@@ -458,6 +599,7 @@
           <div class="footer-col-title">Project &amp; Downloads</div>
           <ul class="footer-links">
             <li><a href="/download">Download Portal &amp; Install Guide</a></li>
+            <li><a href="/credits" data-nav-route>Open-Source Credits</a></li>
             <li><a href="https://github.com/shuban2007/rexmusic/releases/tag/v1.0.21" target="_blank" rel="noopener noreferrer" data-github-release>Latest GitHub Release (v1.0.21)</a></li>
             <li><a href="https://github.com/shuban2007/rexmusic" target="_blank" rel="noopener noreferrer">GitHub Source Repository</a></li>
             <li><button type="button" class="footer-link-btn" data-share-download>Copy Download Link</button></li>
@@ -549,6 +691,6 @@
 
   <div class="toast-banner" id="siteToast" hidden role="status" aria-live="polite"></div>
 
-  <script type="module" src="/script.js?v=1.0.21"></script>
+  <script type="module" src="/script.js?v=1.0.21b"></script>
 </body>
 </html>

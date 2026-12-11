@@ -618,11 +618,12 @@ document.addEventListener('DOMContentLoaded', async () => {
       });
     });
 
-    // Clean hash-free Home section routing (Overview -> /, App Walkthrough -> /walkthrough, Audio -> /audio)
+    // Clean hash-free Home section routing (Overview -> /, App Walkthrough -> /walkthrough, Audio -> /audio, Credits -> /credits)
     const sectionRoutes = {
       '/': { selector: '#top', label: 'Overview' },
       '/walkthrough': { selector: '#features', label: 'App Walkthrough' },
       '/audio': { selector: '#audiophile', label: 'IEM & DAC Audio' },
+      '/credits': { selector: '#open-source', label: 'Open-Source Credits' },
     };
 
     function updateSectionNavHighlight(routePath) {
@@ -674,7 +675,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     });
 
     const initialCleanRoute = normalizeCleanPath(window.location.pathname);
-    if (initialCleanRoute === '/walkthrough' || initialCleanRoute === '/audio') {
+    if (initialCleanRoute === '/walkthrough' || initialCleanRoute === '/audio' || initialCleanRoute === '/credits') {
       updateSectionNavHighlight(initialCleanRoute);
       window.setTimeout(() => {
         scrollToSectionRoute(initialCleanRoute, false);
