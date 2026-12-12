@@ -466,7 +466,8 @@ document.addEventListener('DOMContentLoaded', async () => {
     });
   });
 
-  // Scrollable Screen-by-Screen Feature Walkthrough (present on index.html)
+  // Scrollable Screen-by-Screen Feature Walkthrough (Desktop sticky scroll; Mobile swipeable card deck)
+  const chaptersTrackEl = document.querySelector('.walkthrough-chapters');
   const chapterEls = Array.from(document.querySelectorAll('[data-chapter-id]'));
   const jumpPills = Array.from(document.querySelectorAll('[data-jump-chapter]'));
   const bezelEl = document.getElementById('walkthroughBezel');
@@ -477,11 +478,61 @@ document.addEventListener('DOMContentLoaded', async () => {
   const stageVariantsEl = document.getElementById('walkthroughVariants');
   const stageScreenBtn = document.getElementById('walkthroughScreenBtn');
   const stageZoomBtn = document.getElementById('walkthroughZoomBtn');
+  const mobilePrevBtn = document.getElementById('walkthroughMobilePrev');
+  const mobileNextBtn = document.getElementById('walkthroughMobileNext');
+  const mobileDotsEl = document.getElementById('walkthroughMobileDots');
+  const mobileCounterEl = document.getElementById('walkthroughMobileCounter');
+
+  const isMobileDeckMode = () => window.matchMedia('(max-width: 980px)').matches;
 
   let activeChapterIndex = 0;
   let stageRenderToken = 0;
   let scrollLockUntil = 0;
+  let mobileDeckLockUntil = 0;
   const activeVariantByChapter = new Map();
+  let mobileDotButtons = [];
+
+  if (mobileDotsEl && chapterEls.length > 0) {
+    mobileDotsEl.innerHTML = '';
+    mobileDotButtons = chapterEls.map((el, idx) => {
+      const title = el.querySelector('h3')?.textContent?.trim() || `Slide ${idx + 1}`;
+      const dot = document.createElement('button');
+      dot.type = 'button';
+      dot.className = `mobile-deck-dot${idx === 0 ? ' is-active' : ''}`;
+      dot.setAttribute('aria-label', `Show ${title}`);
+      dot.setAttribute('aria-selected', String(idx === 0));
+      dot.addEventListener('click', () => scrollMobileDeckTo(idx));
+      mobileDotsEl.appendChild(dot);
+      return dot;
+    });
+  }
+
+  function syncMobileControlsUI(chapterIdx) {
+    const total = SCREEN_CHAPTERS.length;
+    if (mobileCounterEl) {
+      mobileCounterEl.textContent = `${String(chapterIdx + 1).padStart(2, '0')} / ${String(total).padStart(2, '0')} • Swipe left or right`;
+    }
+    if (mobilePrevBtn) mobilePrevBtn.disabled = chapterIdx <= 0;
+    if (mobileNextBtn) mobileNextBtn.disabled = chapterIdx >= total - 1;
+    mobileDotButtons.forEach((dot, idx) => {
+      const active = idx === chapterIdx;
+      dot.classList.toggle('is-active', active);
+      dot.setAttribute('aria-selected', String(active));
+    });
+  }
+
+  function scrollMobileDeckTo(chapterIdx) {
+    const targetCard = chapterEls[chapterIdx];
+    if (!chaptersTrackEl || !targetCard) return;
+    mobileDeckLockUntil = Date.now() + 650;
+    renderChapterStage(chapterIdx);
+    const targetLeft = targetCard.offsetLeft - (chaptersTrackEl.clientWidth - targetCard.offsetWidth) / 2;
+    const prefersReduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    chaptersTrackEl.scrollTo({
+      left: Math.max(0, targetLeft),
+      behavior: prefersReduced ? 'auto' : 'smooth',
+    });
+  }
 
   function renderChapterStage(chapterIdx, variantIdxOverride = null) {
     const chapter = SCREEN_CHAPTERS[chapterIdx];
@@ -513,6 +564,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (stageCounterEl) {
       stageCounterEl.textContent = `${String(chapterIdx + 1).padStart(2, '0')} / ${String(SCREEN_CHAPTERS.length).padStart(2, '0')}`;
     }
+    syncMobileControlsUI(chapterIdx);
     if (stageCaptionEl) stageCaptionEl.textContent = variant.caption;
 
     if (bezelEl) {
@@ -603,11 +655,15 @@ document.addEventListener('DOMContentLoaded', async () => {
       window.setTimeout(preloadScreens, 800);
     }
 
-    // Clicking a chapter card or jump pill activates & smoothly scrolls without fight
+    // Clicking a chapter card or jump pill activates & moves cleanly (desktop scrolls vertically, mobile swipes horizontally)
     chapterEls.forEach((el, idx) => {
       el.addEventListener('click', (e) => {
         if (e.target.closest('button, a')) return;
-        renderChapterStage(idx);
+        if (isMobileDeckMode()) {
+          scrollMobileDeckTo(idx);
+        } else {
+          renderChapterStage(idx);
+        }
       });
     });
 
@@ -615,13 +671,60 @@ document.addEventListener('DOMContentLoaded', async () => {
       pill.addEventListener('click', () => {
         const targetId = pill.getAttribute('data-jump-chapter');
         const idx = SCREEN_CHAPTERS.findIndex((c) => c.id === targetId);
+        if (idx < 0) return;
+        if (isMobileDeckMode()) {
+          scrollMobileDeckTo(idx);
+          return;
+        }
         const targetEl = chapterEls.find((el) => el.getAttribute('data-chapter-id') === targetId);
         scrollLockUntil = Date.now() + 900;
-        if (idx >= 0) renderChapterStage(idx);
+        renderChapterStage(idx);
         const prefersReduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
         targetEl?.scrollIntoView({ behavior: prefersReduced ? 'auto' : 'smooth', block: 'center' });
       });
     });
+
+    mobilePrevBtn?.addEventListener('click', () => {
+      if (activeChapterIndex > 0) scrollMobileDeckTo(activeChapterIndex - 1);
+    });
+    mobileNextBtn?.addEventListener('click', () => {
+      if (activeChapterIndex < chapterEls.length - 1) scrollMobileDeckTo(activeChapterIndex + 1);
+    });
+
+    if (chaptersTrackEl) {
+      let deckScrollPending = false;
+      const syncCardFromHorizontalScroll = () => {
+        deckScrollPending = false;
+        if (!isMobileDeckMode() || Date.now() < mobileDeckLockUntil) return;
+        const trackRect = chaptersTrackEl.getBoundingClientRect();
+        const trackCenterX = trackRect.left + trackRect.width * 0.5;
+        let closestIdx = activeChapterIndex;
+        let closestDist = Infinity;
+        chapterEls.forEach((card, idx) => {
+          const r = card.getBoundingClientRect();
+          const cardCenterX = r.left + r.width * 0.5;
+          const dist = Math.abs(cardCenterX - trackCenterX);
+          if (dist < closestDist) {
+            closestDist = dist;
+            closestIdx = idx;
+          }
+        });
+        if (closestIdx !== activeChapterIndex) {
+          renderChapterStage(closestIdx);
+        }
+      };
+
+      chaptersTrackEl.addEventListener(
+        'scroll',
+        () => {
+          if (!deckScrollPending) {
+            deckScrollPending = true;
+            window.requestAnimationFrame(syncCardFromHorizontalScroll);
+          }
+        },
+        { passive: true }
+      );
+    }
 
     // Clean hash-free Home section routing (Overview -> /, App Walkthrough -> /walkthrough, Audio -> /audio, Credits -> /credits)
     const sectionRoutes = {
@@ -687,11 +790,11 @@ document.addEventListener('DOMContentLoaded', async () => {
       }, 120);
     }
 
-    // Deterministic viewport-center scroll spy (handles all 10 chapters including the final card cleanly)
+    // Deterministic viewport-center scroll spy on Desktop (disabled when mobile uses horizontal swipeable cards)
     let scrollTickPending = false;
     const syncChapterToViewport = () => {
       scrollTickPending = false;
-      if (Date.now() < scrollLockUntil) return;
+      if (isMobileDeckMode() || Date.now() < scrollLockUntil) return;
       const focusY = window.innerHeight * 0.45;
       const firstRect = chapterEls[0].getBoundingClientRect();
       const lastRect = chapterEls[chapterEls.length - 1].getBoundingClientRect();

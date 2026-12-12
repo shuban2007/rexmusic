@@ -24,7 +24,7 @@
   <meta name="twitter:image" content="https://rexmusic.antideploy.app/assets/logo.jpeg?v=1.0.22" />
   <link rel="icon" type="image/jpeg" href="/assets/logo.jpeg" />
   <script>try{var qt=new URLSearchParams(location.search).get('theme');var t=(qt==='light'||qt==='dark')?qt:localStorage.getItem('rexmusic_theme_v1');if(!t&&window.matchMedia&&window.matchMedia('(prefers-color-scheme:light)').matches)t='light';if(t==='light'||t==='dark'){document.documentElement.setAttribute('data-theme',t);}var p=location.pathname.replace(/\/+$/,'')||'/';if(p==='/download.html'){location.replace('/download');}else if(p==='/terms.html'){location.replace('/terms');}else if(p==='/privacy.html'){location.replace('/privacy');}else if(p==='/cookies.html'){location.replace('/cookies');}else if(p==='/index.html'){history.replaceState(null,'','/');}else if(p==='/download'||p==='/terms'||p==='/privacy'||p==='/cookies'){document.documentElement.setAttribute('data-hydrating','1');}}catch(e){}</script>
-  <link rel="stylesheet" href="/styles.css?v=1.0.22b" />
+  <link rel="stylesheet" href="/styles.css?v=1.0.22c" />
 </head>
 <body data-page="home">
   <canvas id="acousticStageCanvas" class="stage-canvas" aria-hidden="true"></canvas>
@@ -375,6 +375,21 @@
             </article>
           </div>
         </div>
+
+        <div class="walkthrough-mobile-controls" id="walkthroughMobileControls" aria-label="Swipeable feature card controls">
+          <button type="button" class="btn btn-secondary btn-sm btn-icon" id="walkthroughMobilePrev" aria-label="Previous feature card">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg>
+          </button>
+
+          <div class="mobile-deck-status">
+            <div class="mobile-deck-dots" id="walkthroughMobileDots" role="tablist" aria-label="Feature slides"></div>
+            <span class="mobile-deck-hint tabular-nums" id="walkthroughMobileCounter">01 / 10 • Swipe left or right</span>
+          </div>
+
+          <button type="button" class="btn btn-secondary btn-sm btn-icon" id="walkthroughMobileNext" aria-label="Next feature card">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 18 15 12 9 6"/></svg>
+          </button>
+        </div>
       </div>
     </section>
 
@@ -708,6 +723,6 @@
 
   <div class="toast-banner" id="siteToast" hidden role="status" aria-live="polite"></div>
 
-  <script type="module" src="/script.js?v=1.0.22"></script>
+  <script type="module" src="/script.js?v=1.0.22c"></script>
 </body>
 </html>
