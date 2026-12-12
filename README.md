@@ -15,7 +15,7 @@
 
 <br />
 
-<img src="website/assets/screenshots/iem-hero-mockup-studio-gray.png" alt="RexMusic audiophile IEM and USB-C DAC studio rig" width="640" />
+<img src="app/assets/readme_hero.png" alt="RexMusic Vinyl Turntable and Liquid Glass dual player showcase beside wired IEMs and USB-C DAC" width="660" />
 
 </div>
 
