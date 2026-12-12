@@ -23,8 +23,8 @@
   <meta name="twitter:description" content="Download RexMusic v1.0.22 for Android. Lossless FLAC acquisition, per-headphone EQ profiles, Dual-Deck Auto DJ, and synchronized Karaoke lyrics." />
   <meta name="twitter:image" content="https://rexmusic.antideploy.app/assets/logo.jpeg?v=1.0.22" />
   <link rel="icon" type="image/jpeg" href="/assets/logo.jpeg" />
-  <script>try{var t=localStorage.getItem('rexmusic_theme_v1');if(!t&&window.matchMedia&&window.matchMedia('(prefers-color-scheme:light)').matches)t='light';if(t==='light'||t==='dark'){document.documentElement.setAttribute('data-theme',t);}var p=location.pathname.replace(/\/+$/,'')||'/';if(p==='/download.html'){location.replace('/download');}else if(p==='/terms.html'){location.replace('/terms');}else if(p==='/privacy.html'){location.replace('/privacy');}else if(p==='/cookies.html'){location.replace('/cookies');}else if(p==='/index.html'){history.replaceState(null,'','/');}else if(p==='/download'||p==='/terms'||p==='/privacy'||p==='/cookies'){document.documentElement.setAttribute('data-hydrating','1');}}catch(e){}</script>
-  <link rel="stylesheet" href="/styles.css?v=1.0.22" />
+  <script>try{var qt=new URLSearchParams(location.search).get('theme');var t=(qt==='light'||qt==='dark')?qt:localStorage.getItem('rexmusic_theme_v1');if(!t&&window.matchMedia&&window.matchMedia('(prefers-color-scheme:light)').matches)t='light';if(t==='light'||t==='dark'){document.documentElement.setAttribute('data-theme',t);}var p=location.pathname.replace(/\/+$/,'')||'/';if(p==='/download.html'){location.replace('/download');}else if(p==='/terms.html'){location.replace('/terms');}else if(p==='/privacy.html'){location.replace('/privacy');}else if(p==='/cookies.html'){location.replace('/cookies');}else if(p==='/index.html'){history.replaceState(null,'','/');}else if(p==='/download'||p==='/terms'||p==='/privacy'||p==='/cookies'){document.documentElement.setAttribute('data-hydrating','1');}}catch(e){}</script>
+  <link rel="stylesheet" href="/styles.css?v=1.0.22b" />
 </head>
 <body data-page="home">
   <canvas id="acousticStageCanvas" class="stage-canvas" aria-hidden="true"></canvas>
@@ -141,18 +141,36 @@
           </div>
         </div>
 
-        <div class="hero-stage">
-          <div class="hardware-frame">
-            <img src="/assets/iem-dac-hero.jpg" alt="Precision machined multi-driver In-Ear Monitors connected via braided cable to a brushed aluminum USB-C DAC amplifier" loading="eager" />
-            <div class="hardware-caption">
-              <strong>Reference Portable Rig</strong>
-              <span>Machined IEMs + USB-C DAC auto-detected on plug-in</span>
-            </div>
-          </div>
+        <div class="hero-stage" aria-label="RexMusic Vinyl Turntable and Liquid Glass phones beside wired In-Ear Monitors and USB-C DAC">
+          <div class="hero-rig-stage">
+            <img
+              src="/assets/screenshots/iem-hero-mockup-studio-gray.png"
+              alt="Translucent multi-driver In-Ear Monitors on braided silver cable connected to an aluminum USB-C DAC beside two RexMusic phones"
+              class="hero-iem-art"
+              loading="eager"
+              decoding="async"
+            />
 
-          <button type="button" class="hero-phone-inset" data-lightbox-src="/assets/screenshots/LiquidGlassPlayer.jpeg" data-lightbox-title="RexMusic Liquid Glass Player with live route badge, BPM telemetry, and artwork-tinted acoustics" aria-label="Inspect Liquid Glass Player capture">
-            <img src="/assets/screenshots/LiquidGlassPlayer.jpeg" alt="RexMusic Now Playing screen on Android" loading="eager" />
-          </button>
+            <button
+              type="button"
+              class="hero-phone hero-phone-back"
+              data-lightbox-src="/assets/screenshots/LiquidGlassPlayer.jpeg"
+              data-lightbox-title="RexMusic Liquid Glass Player — Optical frosted deck, live output route badge, and adaptive artwork backdrop"
+              aria-label="Inspect Liquid Glass Player capture"
+            >
+              <img src="/assets/screenshots/LiquidGlassPlayer.jpeg" alt="RexMusic Liquid Glass Player theme" loading="eager" />
+            </button>
+
+            <button
+              type="button"
+              class="hero-phone hero-phone-front"
+              data-lightbox-src="/assets/screenshots/TurnTablePlayer.jpeg"
+              data-lightbox-title="RexMusic Vinyl Turntable Player — Tactile tonearm control and charcoal vinyl platter"
+              aria-label="Inspect Vinyl Turntable Player capture"
+            >
+              <img src="/assets/screenshots/TurnTablePlayer.jpeg" alt="RexMusic Vinyl Turntable Player theme" loading="eager" />
+            </button>
+          </div>
         </div>
       </div>
     </section>

@@ -279,6 +279,12 @@ document.addEventListener('DOMContentLoaded', async () => {
   }
 
   let initialTheme = document.documentElement.getAttribute('data-theme');
+  try {
+    const queryTheme = new URLSearchParams(window.location.search).get('theme');
+    if (queryTheme === 'light' || queryTheme === 'dark') {
+      initialTheme = queryTheme;
+    }
+  } catch {}
   if (initialTheme !== 'light' && initialTheme !== 'dark') {
     try {
       const storedTheme = window.localStorage.getItem(THEME_STORAGE_KEY);

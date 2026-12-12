@@ -552,9 +552,9 @@ p {
 
 .hero-grid {
   display: grid;
-  grid-template-columns: 1.03fr 0.97fr;
-  gap: clamp(24px, 3.4vw, 44px);
-  align-items: start;
+  grid-template-columns: 1.07fr 0.93fr;
+  gap: clamp(24px, 3.2vw, 42px);
+  align-items: center;
 }
 
 .hero-copy-col {
@@ -595,6 +595,11 @@ p {
   margin-top: 22px;
 }
 
+.hero-actions .btn-lg:not(.btn-icon) {
+  padding: 12px 18px;
+  font-size: 0.94rem;
+}
+
 .hero-facts {
   margin-top: 18px;
   padding-top: 16px;
@@ -611,92 +616,112 @@ p {
   font-weight: 600;
 }
 
-/* Hero Right Visual: Positioned Close to Navbar, Viewport-Scaled */
+/* Hero Right Visual: Dual Overlapping Phones Beside Transparent IEMs + USB-C DAC */
 .hero-stage {
   position: relative;
-  display: grid;
-  grid-template-columns: 1fr;
-  align-items: start;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   margin-top: 0;
 }
 
-.hardware-frame {
+.hero-rig-stage {
   position: relative;
-}
-
-.hardware-frame img {
   width: 100%;
-  aspect-ratio: 16 / 10.5;
-  max-height: clamp(240px, 43vh, 380px);
-  object-fit: cover;
-  border-radius: 24px;
-  -webkit-mask-image: radial-gradient(ellipse 96% 94% at 50% 45%, #000 66%, transparent 100%);
-  mask-image: radial-gradient(ellipse 96% 94% at 50% 45%, #000 66%, transparent 100%);
-  transition: box-shadow 0.26s ease, border-radius 0.26s ease;
+  max-width: 600px;
+  aspect-ratio: 1.32 / 1;
+  margin-inline: auto;
 }
 
-:root[data-theme="light"] .hardware-frame img {
-  -webkit-mask-image: none;
-  mask-image: none;
-  box-shadow: 0 24px 52px rgba(15, 23, 42, 0.2);
+.hero-iem-art {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  width: 100%;
+  height: auto;
+  z-index: 1;
+  pointer-events: none;
+  user-select: none;
+  filter: drop-shadow(0 18px 28px rgba(0, 0, 0, 0.54));
+  transition: filter 0.25s ease;
 }
 
-.hardware-caption {
-  position: relative;
-  z-index: 2;
-  margin-top: 10px;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 2px;
-  padding: 0 clamp(144px, 14vw, 184px) 0 4px;
-  font-size: 0.83rem;
-  color: var(--text-secondary);
+:root[data-theme="light"] .hero-iem-art {
+  filter: drop-shadow(0 12px 18px rgba(15, 23, 42, 0.24)) drop-shadow(0 2px 4px rgba(15, 23, 42, 0.14)) contrast(1.06) brightness(0.94);
 }
 
-.hardware-caption strong {
-  color: var(--text-primary);
-}
-
-@keyframes heroPhoneFloat {
+@keyframes heroPhoneBackFloat {
   0%, 100% {
-    transform: translate3d(0, 0px, 0);
+    transform: translate3d(0, 0px, 0) rotate(-8.5deg);
   }
   50% {
-    transform: translate3d(0, -8px, 0);
+    transform: translate3d(0, -6px, 0) rotate(-8.5deg);
   }
 }
 
-.hero-phone-inset {
+@keyframes heroPhoneFrontFloat {
+  0%, 100% {
+    transform: translate3d(0, 0px, 0) rotate(2deg);
+  }
+  50% {
+    transform: translate3d(0, -8px, 0) rotate(2deg);
+  }
+}
+
+.hero-phone {
   position: absolute;
-  right: -8px;
-  bottom: -10px;
-  width: clamp(114px, min(11.5vw, 18.5vh), 156px);
-  padding: 5px;
-  border-radius: 25px;
+  padding: clamp(3px, 0.5vw, 5px);
+  border-radius: clamp(16px, 2.3vw, 25px);
   background: var(--bg-phone-inset);
   border: 1px solid var(--border-strong);
   box-shadow: var(--shadow-inset-phone);
   overflow: hidden;
   cursor: zoom-in;
-  animation: heroPhoneFloat 5.6s ease-in-out infinite;
   will-change: transform;
-  transition: box-shadow 0.24s ease;
+  transition: transform 0.34s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.28s ease;
 }
 
-.hero-phone-inset:hover {
-  animation-play-state: paused;
-  transform: translate3d(0, -6px, 0) scale(1.02);
-  box-shadow: 0 30px 64px rgba(0, 0, 0, 0.45);
-}
-
-.hero-phone-inset img {
+.hero-phone img {
   display: block;
   width: 100%;
   height: auto;
   aspect-ratio: 9 / 20;
-  border-radius: 20px;
+  border-radius: clamp(13px, 1.85vw, 20px);
   object-fit: cover;
+}
+
+.hero-phone-back {
+  left: 41.2%;
+  top: 5.5%;
+  width: 26.8%;
+  z-index: 2;
+  transform-origin: 66% 78%;
+  transform: rotate(-8.5deg);
+  animation: heroPhoneBackFloat 6.2s ease-in-out infinite;
+}
+
+.hero-phone-front {
+  left: 52.5%;
+  top: 1.5%;
+  width: 28.2%;
+  z-index: 3;
+  transform-origin: 50% 60%;
+  transform: rotate(2deg);
+  animation: heroPhoneFrontFloat 5.6s ease-in-out infinite;
+}
+
+.hero-phone-back:hover,
+.hero-phone-back:focus-visible {
+  animation-play-state: paused;
+  transform: translate3d(-4px, -7px, 0) rotate(-7.5deg) scale(1.02);
+  box-shadow: 0 30px 64px rgba(0, 0, 0, 0.52);
+}
+
+.hero-phone-front:hover,
+.hero-phone-front:focus-visible {
+  animation-play-state: paused;
+  transform: translate3d(0, -8px, 0) rotate(1deg) scale(1.02);
+  box-shadow: 0 34px 72px rgba(0, 0, 0, 0.58);
 }
 
 /* Sections Spacing */
@@ -1689,8 +1714,12 @@ p {
   }
 
   .hero-actions {
-    margin-top: 14px;
+    margin-top: 12px;
     gap: 8px;
+  }
+
+  .hero-actions .btn-lg:not(.btn-icon) {
+    padding: 10px 16px;
   }
 
   .hero-actions .btn-emerald {
@@ -1716,21 +1745,18 @@ p {
     font-size: 0.78rem;
   }
 
-  .hardware-frame img {
-    aspect-ratio: 16 / 10;
-    max-height: none;
+  .hero-rig-stage {
+    max-width: 440px;
+    aspect-ratio: 1.32 / 1;
   }
 
-  .hardware-caption {
-    margin-top: 8px;
-    padding: 0;
+  .hero-phone {
+    padding: 3px;
+    border-radius: 17px;
   }
 
-  .hero-phone-inset {
-    position: static;
-    width: 146px;
-    max-height: none;
-    margin: 12px auto 0;
+  .hero-phone img {
+    border-radius: 14px;
   }
 
   .specs-grid,
@@ -1790,7 +1816,7 @@ p {
   .btn,
   .device-bezel,
   .chapter-block,
-  .hero-phone-inset,
+  .hero-phone,
   .scroll-top-btn {
     transition: none;
     animation: none;
