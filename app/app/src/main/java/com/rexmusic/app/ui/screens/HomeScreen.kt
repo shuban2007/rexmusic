@@ -92,7 +92,8 @@ fun HomeScreen(
     onOpenDownloads: () -> Unit,
     onOpenPlaylists: () -> Unit,
     onOpenSettings: () -> Unit = {},
-    onOpenDeviceFolderPlaylist: () -> Unit = {}
+    onOpenDeviceFolderPlaylist: () -> Unit = {},
+    onNavigateLibraryPending: () -> Unit = {}
 ) {
     val env = LocalRexGlassEnv.current
     val allTracks by libraryViewModel.sortedTracks.collectAsStateWithLifecycle()
@@ -351,8 +352,11 @@ fun HomeScreen(
                         onPlayNext = { onlineMusicViewModel.enqueueNext(tr) },
                         onAddToQueue = { onlineMusicViewModel.addToQueue(tr) },
                         onDownload = { onlineMusicViewModel.downloadCatalogTrack(tr) },
-                        onOpenArtist = tr.artistBrowseId?.let { art -> { onlineMusicViewModel.openArtistDetail(art) } }
-                            ?: { onlineMusicViewModel.openArtistByName(tr.artist) },
+                        onOpenArtist = tr.artistBrowseId?.let { art ->
+                            { onlineMusicViewModel.openArtistDetail(art, fallbackArtworkUrl = tr.artworkUrl, artistNameHint = tr.artist) }
+                        } ?: {
+                            onlineMusicViewModel.openArtistByName(tr.artist, fallbackArtworkUrl = tr.artworkUrl)
+                        },
                         onOpenAlbum = tr.albumBrowseId?.let { alb -> { onlineMusicViewModel.openAlbumDetail(alb) } },
                         isLiked = tr.videoId in likedVideoIds,
                         onToggleLike = { onlineMusicViewModel.toggleOnlineTrackFavorite(tr) }
@@ -496,12 +500,19 @@ fun HomeScreen(
         if (spotifyPlaylists.isNotEmpty()) {
             item {
                 SectionHeader(title = "Spotify-Imported Playlists", actionText = "View") {
-                    onOpenPlaylists()
+                    libraryViewModel.openSpotifyFolder()
+                    onNavigateLibraryPending()
                 }
                 Spacer(Modifier.height(10.dp))
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     items(spotifyPlaylists, key = { "sp_${it.id}" }) { playlist ->
-                        SpotifyPlaylistTile(playlist = playlist, onClick = onOpenPlaylists)
+                        SpotifyPlaylistTile(
+                            playlist = playlist,
+                            onClick = {
+                                libraryViewModel.openPlaylist(playlist)
+                                onNavigateLibraryPending()
+                            }
+                        )
                     }
                 }
             }

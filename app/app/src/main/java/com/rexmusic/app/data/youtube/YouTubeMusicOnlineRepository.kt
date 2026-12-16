@@ -39,6 +39,7 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
+import okhttp3.ConnectionPool
 import okhttp3.Dns
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
@@ -46,6 +47,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.net.Inet4Address
+import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlin.random.Random
@@ -260,8 +262,11 @@ class YouTubeMusicOnlineRepository @Inject constructor(
             ?: return@withContext Result.failure(IllegalStateException("Album details unavailable."))
         val localTracks = libraryRepository.allTracks.first()
         val matchedMap = candidateVideoMatchMap()
+        val dedupedTracks = detail.tracks
+            .distinctBy { it.videoId.ifBlank { "${it.title.lowercase()}|${it.artist.lowercase()}" } }
+            .map { enrichTrackWithLocalMatch(it, localTracks, matchedMap) }
         Result.success(
-            detail.copy(tracks = detail.tracks.map { enrichTrackWithLocalMatch(it, localTracks, matchedMap) })
+            detail.copy(tracks = dedupedTracks)
         )
     }
 
@@ -277,8 +282,11 @@ class YouTubeMusicOnlineRepository @Inject constructor(
             ?: return@withContext Result.failure(IllegalStateException("Artist page unavailable."))
         val localTracks = libraryRepository.allTracks.first()
         val matchedMap = candidateVideoMatchMap()
+        val dedupedTopSongs = detail.topSongs
+            .distinctBy { it.videoId.ifBlank { "${it.title.lowercase()}|${it.artist.lowercase()}" } }
+            .map { enrichTrackWithLocalMatch(it, localTracks, matchedMap) }
         Result.success(
-            detail.copy(topSongs = detail.topSongs.map { enrichTrackWithLocalMatch(it, localTracks, matchedMap) })
+            detail.copy(topSongs = dedupedTopSongs)
         )
     }
 
@@ -370,8 +378,11 @@ class YouTubeMusicOnlineRepository @Inject constructor(
             ?: return@withContext Result.failure(IllegalStateException("Playlist could not be loaded."))
         val localTracks = libraryRepository.allTracks.first()
         val matchedMap = candidateVideoMatchMap()
+        val dedupedTracks = detail.tracks
+            .distinctBy { it.videoId.ifBlank { "${it.title.lowercase()}|${it.artist.lowercase()}" } }
+            .map { enrichTrackWithLocalMatch(it, localTracks, matchedMap) }
         Result.success(
-            detail.copy(tracks = detail.tracks.map { enrichTrackWithLocalMatch(it, localTracks, matchedMap) })
+            detail.copy(tracks = dedupedTracks)
         )
     }
 
@@ -560,9 +571,28 @@ class YouTubeMusicOnlineRepository @Inject constructor(
         return youtubeRepo.ratePlaylistOrAlbum(playlistOrAlbumId, liked)
     }
 
+    private val fastInnerTubePlayerClient: OkHttpClient by lazy {
+        val ipv4FirstDns = Dns { host ->
+            val all = Dns.SYSTEM.lookup(host)
+            val v4 = all.filterIsInstance<Inet4Address>()
+            if (v4.isEmpty()) all else v4 + all.filterNot { it is Inet4Address }
+        }
+        okHttpClient.newBuilder()
+            .apply { interceptors().clear() }
+            .dns(ipv4FirstDns)
+            .connectionPool(ConnectionPool(10, 2, TimeUnit.MINUTES))
+            .retryOnConnectionFailure(true)
+            .connectTimeout(4, TimeUnit.SECONDS)
+            .readTimeout(6, TimeUnit.SECONDS)
+            .writeTimeout(4, TimeUnit.SECONDS)
+            .build()
+    }
+
+    private val fastInnerTubeJsonParser = Json { ignoreUnknownKeys = true; isLenient = true }
+
     /**
-     * Direct InnerTube `player` fallback client resolver (`ANDROID_VR` -> `TVHTML5_SIMPLY_EMBEDDED_PLAYER` ->
-     * authenticated `WEB_REMIX`) over IPv4 DNS to bypass Wi-Fi anonymous watch blocks and carrier 403s.
+     * Direct parallel InnerTube `player` resolver (`ANDROID_VR`, `IOS`, and authenticated `ANDROID_MUSIC` /
+     * `TVHTML5_SIMPLY_EMBEDDED_PLAYER`) over a fast pooled IPv4-first client to eliminate serial multi-second delays.
      */
     suspend fun resolveDirectInnerTubePlayerDescriptors(videoId: String): List<AudioCandidateDescriptor> =
         withContext(Dispatchers.IO) {
@@ -570,15 +600,6 @@ class YouTubeMusicOnlineRepository @Inject constructor(
             if (cleanId.isBlank()) return@withContext emptyList()
             val creds = youtubeRepo.currentCredentialsOrDefault()
             val isAuth = hasUsableCredentials(creds)
-            val jsonParser = Json { ignoreUnknownKeys = true; isLenient = true }
-            val ipv4Client = okHttpClient.newBuilder()
-                .dns(
-                    Dns { host ->
-                        val all = Dns.SYSTEM.lookup(host)
-                        all.filterIsInstance<Inet4Address>().ifEmpty { all }
-                    }
-                )
-                .build()
 
             data class ClientProfile(
                 val clientName: String,
@@ -598,7 +619,25 @@ class YouTubeMusicOnlineRepository @Inject constructor(
                         includeAuthCookies = false
                     )
                 )
+                add(
+                    ClientProfile(
+                        clientName = "IOS",
+                        clientVersion = "19.29.1",
+                        userAgent = "com.google.ios.youtube/19.29.1 (iPhone16,2; U; CPU iOS 17_5_1 like Mac OS X;)",
+                        extraContextFields = mapOf("deviceMake" to "Apple", "deviceModel" to "iPhone16,2", "osName" to "iPhone", "osVersion" to "17.5.1"),
+                        includeAuthCookies = false
+                    )
+                )
                 if (isAuth) {
+                    add(
+                        ClientProfile(
+                            clientName = "ANDROID_MUSIC",
+                            clientVersion = "7.16.53",
+                            userAgent = "com.google.android.apps.youtube.music/7.16.53 (Linux; U; Android 14) gzip",
+                            extraContextFields = mapOf("osName" to "Android", "osVersion" to "14"),
+                            includeAuthCookies = true
+                        )
+                    )
                     add(
                         ClientProfile(
                             clientName = "TVHTML5_SIMPLY_EMBEDDED_PLAYER",
@@ -610,93 +649,100 @@ class YouTubeMusicOnlineRepository @Inject constructor(
                 }
             }
 
-            val out = mutableListOf<AudioCandidateDescriptor>()
-            for (profile in profiles) {
-                val payload = buildJsonObject {
-                    put(
-                        "context",
-                        buildJsonObject {
+            val authHeader = if (isAuth) {
+                val cookieMap = YouTubeMusicInnerTubeParser.parseCookieInput(creds.cookieHeader)
+                YouTubeMusicInnerTubeParser.buildAuthorizationHeader(cookieMap)
+            } else null
+
+            val results = coroutineScope {
+                profiles.map { profile ->
+                    async(Dispatchers.IO) {
+                        val payload = buildJsonObject {
                             put(
-                                "client",
+                                "context",
                                 buildJsonObject {
-                                    put("clientName", profile.clientName)
-                                    put("clientVersion", profile.clientVersion)
-                                    put("hl", "en")
-                                    put("gl", "US")
-                                    profile.extraContextFields.forEach { (k, v) -> put(k, v) }
-                                    if (creds.visitorData.isNotBlank()) put("visitorData", creds.visitorData)
+                                    put(
+                                        "client",
+                                        buildJsonObject {
+                                            put("clientName", profile.clientName)
+                                            put("clientVersion", profile.clientVersion)
+                                            put("hl", "en")
+                                            put("gl", "US")
+                                            profile.extraContextFields.forEach { (k, v) -> put(k, v) }
+                                            if (creds.visitorData.isNotBlank()) put("visitorData", creds.visitorData)
+                                        }
+                                    )
+                                    if (profile.clientName.startsWith("TVHTML5")) {
+                                        put(
+                                            "thirdParty",
+                                            buildJsonObject {
+                                                put("embedUrl", "https://music.youtube.com/")
+                                            }
+                                        )
+                                    }
                                 }
                             )
-                            if (profile.clientName.startsWith("TVHTML5")) {
-                                put(
-                                    "thirdParty",
-                                    buildJsonObject {
-                                        put("embedUrl", "https://music.youtube.com/")
-                                    }
-                                )
+                            put("videoId", cleanId)
+                            put("contentCheckOk", true)
+                            put("racyCheckOk", true)
+                        }
+
+                        val reqBuilder = Request.Builder()
+                            .url("${YouTubeMusicInnerTubeParser.YTM_ORIGIN}/youtubei/v1/player?prettyPrint=false")
+                            .post(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
+                            .header("User-Agent", profile.userAgent)
+                            .header("Origin", YouTubeMusicInnerTubeParser.YTM_ORIGIN)
+                            .header("Accept", "application/json")
+                        if (creds.visitorData.isNotBlank()) {
+                            reqBuilder.header("X-Goog-Visitor-Id", creds.visitorData)
+                        }
+                        if (profile.includeAuthCookies && isAuth && authHeader != null) {
+                            reqBuilder.header("Authorization", authHeader)
+                            reqBuilder.header("Cookie", creds.cookieHeader)
+                            reqBuilder.header("X-Goog-AuthUser", creds.authUserIndex.ifBlank { "0" })
+                        }
+
+                        val clientOut = mutableListOf<AudioCandidateDescriptor>()
+                        runCatching {
+                            fastInnerTubePlayerClient.newCall(reqBuilder.build()).execute().use { resp ->
+                                if (!resp.isSuccessful) return@use
+                                val root = fastInnerTubeJsonParser.parseToJsonElement(resp.body.string()).jsonObject
+                                val status = root["playabilityStatus"]?.asObjectOrNull()?.get("status")?.asStringOrNull().orEmpty()
+                                if (status != "OK") return@use
+                                val adaptive = (root["streamingData"]?.asObjectOrNull()
+                                    ?.get("adaptiveFormats") as? kotlinx.serialization.json.JsonArray).orEmpty()
+                                for (fmtEl in adaptive) {
+                                    val obj = fmtEl.asObjectOrNull() ?: continue
+                                    val directUrl = obj["url"]?.asStringOrNull()?.trim().orEmpty()
+                                    if (!directUrl.startsWith("http")) continue
+                                    val rawMime = obj["mimeType"]?.asStringOrNull().orEmpty()
+                                    if (!rawMime.startsWith("audio/", ignoreCase = true)) continue
+                                    val cleanMime = rawMime.substringBefore(';').trim().ifBlank { "audio/mp4" }
+                                    val kbps = ((obj["bitrate"]?.jsonPrimitive?.content?.toLongOrNull() ?: 128_000L) / 1000L).toInt()
+                                    val itagVal = obj["itag"]?.jsonPrimitive?.content?.toIntOrNull()
+                                    val isOpus = "webm" in cleanMime.lowercase() || "opus" in rawMime.lowercase()
+                                    val isM4a = "mp4" in cleanMime.lowercase() || "mp4a" in rawMime.lowercase()
+                                    val fmtName = if (isM4a) "M4A AAC" else if (isOpus) "WebM Opus" else "Audio"
+                                    clientOut.add(
+                                        AudioCandidateDescriptor(
+                                            url = directUrl,
+                                            formatName = fmtName,
+                                            mimeType = cleanMime,
+                                            bitrateKbps = kbps.coerceAtLeast(48),
+                                            isProgressiveHttp = true,
+                                            isOpusContainer = isOpus,
+                                            isM4aContainer = isM4a,
+                                            itag = itagVal
+                                        )
+                                    )
+                                }
                             }
                         }
-                    )
-                    put("videoId", cleanId)
-                    put("contentCheckOk", true)
-                    put("racyCheckOk", true)
-                }
-
-                val reqBuilder = Request.Builder()
-                    .url("${YouTubeMusicInnerTubeParser.YTM_ORIGIN}/youtubei/v1/player?prettyPrint=false")
-                    .post(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
-                    .header("User-Agent", profile.userAgent)
-                    .header("Origin", YouTubeMusicInnerTubeParser.YTM_ORIGIN)
-                    .header("Accept", "application/json")
-                if (creds.visitorData.isNotBlank()) {
-                    reqBuilder.header("X-Goog-Visitor-Id", creds.visitorData)
-                }
-                if (profile.includeAuthCookies && isAuth) {
-                    val cookieMap = YouTubeMusicInnerTubeParser.parseCookieInput(creds.cookieHeader)
-                    val auth = YouTubeMusicInnerTubeParser.buildAuthorizationHeader(cookieMap)
-                    if (auth != null) {
-                        reqBuilder.header("Authorization", auth)
-                        reqBuilder.header("Cookie", creds.cookieHeader)
-                        reqBuilder.header("X-Goog-AuthUser", creds.authUserIndex.ifBlank { "0" })
+                        clientOut
                     }
-                }
-
-                runCatching {
-                    ipv4Client.newCall(reqBuilder.build()).execute().use { resp ->
-                        if (!resp.isSuccessful) return@use
-                        val root = jsonParser.parseToJsonElement(resp.body.string()).jsonObject
-                        val status = root["playabilityStatus"]?.asObjectOrNull()?.get("status")?.asStringOrNull().orEmpty()
-                        if (status != "OK") return@use
-                        val adaptive = (root["streamingData"]?.asObjectOrNull()
-                            ?.get("adaptiveFormats") as? kotlinx.serialization.json.JsonArray).orEmpty()
-                        for (fmtEl in adaptive) {
-                            val obj = fmtEl.asObjectOrNull() ?: continue
-                            val directUrl = obj["url"]?.asStringOrNull()?.trim().orEmpty()
-                            if (!directUrl.startsWith("http")) continue
-                            val rawMime = obj["mimeType"]?.asStringOrNull().orEmpty()
-                            if (!rawMime.startsWith("audio/", ignoreCase = true)) continue
-                            val cleanMime = rawMime.substringBefore(';').trim().ifBlank { "audio/mp4" }
-                            val kbps = ((obj["bitrate"]?.jsonPrimitive?.content?.toLongOrNull() ?: 128_000L) / 1000L).toInt()
-                            val isOpus = "webm" in cleanMime.lowercase() || "opus" in rawMime.lowercase()
-                            val isM4a = "mp4" in cleanMime.lowercase() || "mp4a" in rawMime.lowercase()
-                            val fmtName = if (isM4a) "M4A AAC" else if (isOpus) "WebM Opus" else "Audio"
-                            out.add(
-                                AudioCandidateDescriptor(
-                                    url = directUrl,
-                                    formatName = fmtName,
-                                    mimeType = cleanMime,
-                                    bitrateKbps = kbps.coerceAtLeast(48),
-                                    isProgressiveHttp = true,
-                                    isOpusContainer = isOpus,
-                                    isM4aContainer = isM4a
-                                )
-                            )
-                        }
-                    }
-                }
-                if (out.isNotEmpty()) break
+                }.flatMap { it.await() }
             }
-            out.distinctBy { it.url }
+            results.distinctBy { it.url }
         }
 
     /**

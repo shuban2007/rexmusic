@@ -89,6 +89,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
+import com.rexmusic.app.data.lyrics.LrcParser
 import com.rexmusic.app.domain.model.LyricLine
 import com.rexmusic.app.domain.model.LyricsProviderPreference
 import com.rexmusic.app.domain.model.LyricsSource
@@ -115,6 +116,8 @@ fun LyricsScreen(
     val isFetching by playbackViewModel.isFetchingLyrics.collectAsStateWithLifecycle()
     val lyricsProvider by playbackViewModel.lyricsProvider.collectAsStateWithLifecycle()
     val isYouTubeConnected by playbackViewModel.isYouTubeConnected.collectAsStateWithLifecycle()
+    val liveKaraokeMode by playbackViewModel.karaokeModeEnabled.collectAsStateWithLifecycle()
+    val effectiveKaraokeEnabled = liveKaraokeMode && karaokeModeEnabled
 
     val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     var showEditLrcDialog by remember { mutableStateOf(false) }
@@ -123,19 +126,32 @@ fun LyricsScreen(
     val track = uiState.currentTrack
     val context = LocalContext.current
 
+    val effectiveLines = remember(lyricsDoc, uiState.durationMs) {
+        val doc = lyricsDoc
+        when {
+            doc == null -> emptyList()
+            doc.lines.isNotEmpty() -> doc.lines
+            !doc.plainLyrics.isNullOrBlank() -> LrcParser.buildAutoFlowKaraokeLines(
+                plainLyrics = doc.plainLyrics,
+                durationMs = uiState.durationMs
+            )
+            else -> emptyList()
+        }
+    }
+
     val sourceBadge = when {
         lyricsDoc == null -> ""
         lyricsDoc!!.source == LyricsSource.YOUTUBE_MUSIC && lyricsDoc!!.synced ->
-            "YouTube Music • Synced Lyrics"
+            "YouTube Music • Word Karaoke"
         lyricsDoc!!.source == LyricsSource.YOUTUBE_MUSIC && !lyricsDoc!!.plainLyrics.isNullOrBlank() ->
-            "YouTube Music • Lyrics"
+            "YouTube Music • Auto-Flow Karaoke"
         lyricsDoc!!.synced && !lyricsDoc!!.isWordTimingEstimated -> "Enhanced LRC • Word-Synced"
         lyricsDoc!!.synced && lyricsDoc!!.source == LyricsSource.SIDECAR_LRC -> "Local .LRC • Estimated Word Timing"
-        lyricsDoc!!.synced && lyricsDoc!!.source == LyricsSource.LRCLIB -> "LRCLIB • Estimated Word Timing"
-        lyricsDoc!!.synced -> "${lyricsDoc!!.source.name} • Estimated Word Timing"
+        lyricsDoc!!.synced && lyricsDoc!!.source == LyricsSource.LRCLIB -> "LRCLIB • Word Karaoke"
+        lyricsDoc!!.synced -> "${lyricsDoc!!.source.name} • Word Karaoke"
         !lyricsDoc!!.plainLyrics.isNullOrBlank() && lyricsDoc!!.source == LyricsSource.LRCLIB ->
-            "LRCLIB • Plain Lyrics"
-        !lyricsDoc!!.plainLyrics.isNullOrBlank() -> "Lyrics (${lyricsDoc!!.source.name})"
+            "LRCLIB • Auto-Flow Karaoke"
+        !lyricsDoc!!.plainLyrics.isNullOrBlank() -> "Auto-Flow Karaoke (${lyricsDoc!!.source.name})"
         else -> "No Lyrics Found"
     }
 
@@ -244,12 +260,12 @@ fun LyricsScreen(
 
             Box(modifier = Modifier.weight(0.62f).fillMaxHeight()) {
                 KaraokeLyricsBody(
-                    lines = lyricsDoc?.lines.orEmpty(),
+                    lines = effectiveLines,
                     plainLyrics = lyricsDoc?.plainLyrics,
                     isLoading = isFetching,
                     positionFlow = playbackViewModel.positionMs,
                     largeFont = largeFont,
-                    karaokeModeEnabled = karaokeModeEnabled,
+                    karaokeModeEnabled = effectiveKaraokeEnabled,
                     reducedMotion = env.reducedMotion,
                     onSeekToMs = playbackViewModel::seekTo,
                     onRetryFetch = playbackViewModel::refreshLyrics,
@@ -261,6 +277,8 @@ fun LyricsScreen(
                 LyricsProviderMenuButton(
                     selectedProvider = lyricsProvider,
                     isYouTubeConnected = isYouTubeConnected,
+                    karaokeEnabled = liveKaraokeMode,
+                    onToggleKaraoke = playbackViewModel::setKaraokeModeEnabled,
                     onSelectProvider = playbackViewModel::setLyricsProvider,
                     onRefreshLyrics = playbackViewModel::refreshLyrics,
                     onOpenPasteLrc = {
@@ -322,6 +340,8 @@ fun LyricsScreen(
                 LyricsProviderMenuButton(
                     selectedProvider = lyricsProvider,
                     isYouTubeConnected = isYouTubeConnected,
+                    karaokeEnabled = liveKaraokeMode,
+                    onToggleKaraoke = playbackViewModel::setKaraokeModeEnabled,
                     onSelectProvider = playbackViewModel::setLyricsProvider,
                     onRefreshLyrics = playbackViewModel::refreshLyrics,
                     onOpenPasteLrc = {
@@ -335,12 +355,12 @@ fun LyricsScreen(
 
             Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                 KaraokeLyricsBody(
-                    lines = lyricsDoc?.lines.orEmpty(),
+                    lines = effectiveLines,
                     plainLyrics = lyricsDoc?.plainLyrics,
                     isLoading = isFetching,
                     positionFlow = playbackViewModel.positionMs,
                     largeFont = largeFont,
-                    karaokeModeEnabled = karaokeModeEnabled,
+                    karaokeModeEnabled = effectiveKaraokeEnabled,
                     reducedMotion = env.reducedMotion,
                     onSeekToMs = playbackViewModel::seekTo,
                     onRetryFetch = playbackViewModel::refreshLyrics,
@@ -386,6 +406,8 @@ fun LyricsScreen(
 private fun LyricsProviderMenuButton(
     selectedProvider: LyricsProviderPreference,
     isYouTubeConnected: Boolean,
+    karaokeEnabled: Boolean,
+    onToggleKaraoke: (Boolean) -> Unit,
     onSelectProvider: (LyricsProviderPreference) -> Unit,
     onRefreshLyrics: () -> Unit,
     onOpenPasteLrc: () -> Unit,
@@ -462,6 +484,28 @@ private fun LyricsProviderMenuButton(
                 )
             }
             HorizontalDivider(color = Color.White.copy(alpha = 0.10f))
+            DropdownMenuItem(
+                text = {
+                    Column {
+                        Text("Karaoke Word-by-Word", color = if (karaokeEnabled) RexColors.EmeraldGlow else Color.White, fontWeight = FontWeight.Medium)
+                        Text("Glowing word sweep & blurred line focus", style = MaterialTheme.typography.labelSmall, color = RexColors.TextSecondary)
+                    }
+                },
+                trailingIcon = if (karaokeEnabled) {
+                    {
+                        Icon(
+                            imageVector = Icons.Rounded.Check,
+                            contentDescription = "Enabled",
+                            tint = RexColors.EmeraldGlow,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                } else null,
+                onClick = {
+                    expanded = false
+                    onToggleKaraoke(!karaokeEnabled)
+                }
+            )
             DropdownMenuItem(
                 text = { Text("Refresh Lyrics", color = Color.White) },
                 leadingIcon = { Icon(Icons.Rounded.Refresh, null, tint = RexColors.IceCyan) },
@@ -541,7 +585,7 @@ private fun KaraokeLyricsBody(
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     CircularProgressIndicator()
                     Spacer(Modifier.height(10.dp))
-                    Text("Searching LRCLIB & offline cache...", color = RexColors.TextSecondary)
+                    Text("Fetching YouTube Music & LRCLIB lyrics...", color = RexColors.TextSecondary)
                 }
             }
         }
@@ -602,7 +646,7 @@ private fun KaraokeLyricsBody(
                             line = line,
                             isActiveLine = isActiveLine,
                             distanceFromActive = distance,
-                            focusBlurEnabled = karaokeModeEnabled && !isUserBrowsing && !reducedMotion,
+                            focusBlurEnabled = !isUserBrowsing && !reducedMotion,
                             clearForBrowsing = isUserBrowsing,
                             positionFlow = positionFlow,
                             largeFont = largeFont,
@@ -640,14 +684,14 @@ private fun KaraokeLyricsBody(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Text("Lyrics Not Available Offline", style = MaterialTheme.typography.titleLarge, color = Color.White)
+                        Text("Lyrics Not Available", style = MaterialTheme.typography.titleLarge, color = Color.White)
                         Text(
-                            "RexMusic checks local cache, sidecar .lrc files, embedded tags, and LRCLIB.",
+                            "RexMusic checks YouTube Music, open-source LRCLIB fallback, local .lrc files, and embedded tags.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = RexColors.TextSecondary
                         )
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Button(onClick = onRetryFetch) { Text("Search LRCLIB") }
+                            Button(onClick = onRetryFetch) { Text("Retry Fetch") }
                             OutlinedButton(onClick = onOpenPasteLrc) { Text("Paste LRC") }
                         }
                     }
@@ -678,9 +722,9 @@ private fun KaraokeLineItem(
     val targetAlpha = when {
         isActiveLine -> 1.0f
         clearForBrowsing -> 0.88f
-        distanceFromActive == 1 -> 0.56f
-        distanceFromActive == 2 -> 0.40f
-        else -> 0.30f
+        distanceFromActive == 1 -> if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) 0.44f else 0.56f
+        distanceFromActive == 2 -> if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) 0.30f else 0.40f
+        else -> if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) 0.20f else 0.28f
     }
 
     val lineAlpha by animateFloatAsState(
@@ -708,12 +752,12 @@ private fun KaraokeLineItem(
         0L
     }
 
-    // Discrete cached blur buckets restore surrounding focus blur cleanly without per-frame shader recompilation
+    // Discrete cached blur buckets maintain blurred karaoke focus cleanly without per-frame shader recompilation
     val discreteBlurDp = when {
         isActiveLine || !focusBlurEnabled || Build.VERSION.SDK_INT < Build.VERSION_CODES.S -> 0.dp
-        distanceFromActive == 1 -> 1.6.dp
-        distanceFromActive == 2 -> 2.8.dp
-        else -> 4.0.dp
+        distanceFromActive == 1 -> 2.0.dp
+        distanceFromActive == 2 -> 3.4.dp
+        else -> 5.0.dp
     }
     val blurModifier = if (discreteBlurDp > 0.dp) {
         Modifier.blur(discreteBlurDp, BlurredEdgeTreatment.Unbounded)

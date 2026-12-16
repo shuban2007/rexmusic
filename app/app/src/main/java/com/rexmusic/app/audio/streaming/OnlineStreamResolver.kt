@@ -5,9 +5,12 @@ import android.util.LruCache
 import com.rexmusic.app.domain.model.OnlineStreamQuality
 import com.rexmusic.app.domain.model.ResolvedAudioStream
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.schabi.newpipe.extractor.MediaFormat
 import org.schabi.newpipe.extractor.NewPipe
 import org.schabi.newpipe.extractor.ServiceList
@@ -26,7 +29,8 @@ data class AudioCandidateDescriptor(
     val bitrateKbps: Int,
     val isProgressiveHttp: Boolean,
     val isOpusContainer: Boolean,
-    val isM4aContainer: Boolean
+    val isM4aContainer: Boolean,
+    val itag: Int? = null
 )
 
 /**
@@ -72,7 +76,7 @@ class OnlineStreamResolver @Inject constructor(
 
     suspend fun resolveAudioStream(
         videoId: String,
-        quality: OnlineStreamQuality = OnlineStreamQuality.LOW_DATA,
+        quality: OnlineStreamQuality = OnlineStreamQuality.HIGH_AAC,
         forceRefresh: Boolean = false,
         preferFallbackClients: Boolean = false
     ): Result<ResolvedAudioStream> = withContext(Dispatchers.IO) {
@@ -144,61 +148,88 @@ class OnlineStreamResolver @Inject constructor(
         videoId: String,
         quality: OnlineStreamQuality,
         preferFallbackClients: Boolean
-    ): ResolvedAudioStream {
+    ): ResolvedAudioStream = coroutineScope {
         var lastErr: Throwable? = null
         var firstSuccessMeta: ResolvedAudioStream? = null
         val collectedDescriptors = mutableListOf<AudioCandidateDescriptor>()
 
-        // Tier 1: Fast NewPipeExtractor (dual-stack, then IPv4 retry on Wi-Fi verification/network error)
-        if (!preferFallbackClients) {
-            runCatching {
+        fun extractNewPipeWithOptionalIpv4(): Pair<ResolvedAudioStream, List<AudioCandidateDescriptor>>? {
+            return runCatching {
                 downloader.preferIpv4ForExtractor = false
                 extractViaNewPipeDescriptors(videoId)
-            }.onSuccess { (meta, descs) ->
-                firstSuccessMeta = meta
-                collectedDescriptors.addAll(descs)
             }.onFailure { err ->
                 lastErr = err
                 if (isVerificationOrTransportError(err)) {
                     runCatching {
                         downloader.preferIpv4ForExtractor = true
                         extractViaNewPipeDescriptors(videoId)
-                    }.onSuccess { (meta, descs) ->
-                        firstSuccessMeta = meta
-                        collectedDescriptors.addAll(descs)
+                    }.onSuccess { pair ->
+                        return@extractNewPipeWithOptionalIpv4 pair
                     }.onFailure { ipv4Err ->
                         lastErr = ipv4Err
                     }.also {
                         downloader.preferIpv4ForExtractor = false
                     }
                 }
+            }.getOrNull()
+        }
+
+        // Tier 1 (Fastest path, ~200-450ms): Direct parallel InnerTube player clients (ANDROID_VR / IOS / authenticated ANDROID_MUSIC & TVHTML5).
+        // When requesting YT Premium 256k while InnerTube runs, race NewPipe for up to 1.1s so Premium cookies can contribute itag 141/774 without stalling.
+        val innerDeferred = innerTubeFallbackProvider?.let { provider ->
+            async(Dispatchers.IO) {
+                runCatching { provider.invoke(videoId) }
+                    .onFailure { if (lastErr == null) lastErr = it }
+                    .getOrDefault(emptyList())
+            }
+        }
+        val newPipeDeferred = if (!preferFallbackClients || innerTubeFallbackProvider == null) {
+            async(Dispatchers.IO) { extractNewPipeWithOptionalIpv4() }
+        } else {
+            null
+        }
+
+        val innerDescs = innerDeferred?.await().orEmpty()
+        if (innerDescs.isNotEmpty()) {
+            collectedDescriptors.addAll(innerDescs)
+        }
+
+        if (newPipeDeferred != null) {
+            val npPair = if (collectedDescriptors.isEmpty()) {
+                newPipeDeferred.await()
+            } else if (quality.isHighTier && !preferFallbackClients) {
+                // Coalesce up to 1.1s for authenticated 256kbps codecs only if not already present in InnerTube
+                val alreadyHas256 = collectedDescriptors.any { it.bitrateKbps >= 200 || it.itag == 141 || it.itag == 774 }
+                if (alreadyHas256) {
+                    newPipeDeferred.cancel()
+                    null
+                } else {
+                    withTimeoutOrNull(HIGH_TIER_NEWPIPE_COALESCE_MS) { newPipeDeferred.await() }
+                        .also { if (it == null) newPipeDeferred.cancel() }
+                }
+            } else {
+                newPipeDeferred.cancel()
+                null
+            }
+            if (npPair != null) {
+                firstSuccessMeta = npPair.first
+                collectedDescriptors.addAll(npPair.second)
             }
         }
 
-        // Tier 2: Direct Multi-Client InnerTube Player (ANDROID_VR / TVHTML5 / authenticated WEB_REMIX over IPv4)
-        if (collectedDescriptors.isEmpty() || preferFallbackClients) {
-            val innerDescs = runCatching { innerTubeFallbackProvider?.invoke(videoId).orEmpty() }
-                .onFailure { if (lastErr == null) lastErr = it }
-                .getOrDefault(emptyList())
-            if (innerDescs.isNotEmpty()) {
-                // Put resilient fallback descriptors first when recovering from a Tier 1 Source error
-                if (preferFallbackClients) {
-                    collectedDescriptors.addAll(0, innerDescs)
-                } else {
-                    collectedDescriptors.addAll(innerDescs)
+        // Final emergency recovery if both InnerTube & NewPipe returned empty (or when recovering from a 403 block)
+        if (collectedDescriptors.isEmpty()) {
+            if (preferFallbackClients && newPipeDeferred == null) {
+                extractNewPipeWithOptionalIpv4()?.let { (meta, descs) ->
+                    firstSuccessMeta = meta
+                    collectedDescriptors.addAll(descs)
                 }
             }
-        }
-
-        // Tier 3: In-App yt-dlp (--dump-single-json --force-ipv4 + cookies) when network blocks anonymous watch
-        if (collectedDescriptors.isEmpty() || preferFallbackClients) {
-            val ytDlpDescs = runCatching { ytDlpFallbackProvider?.invoke(videoId).orEmpty() }
-                .onFailure { if (lastErr == null) lastErr = it }
-                .getOrDefault(emptyList())
-            if (ytDlpDescs.isNotEmpty()) {
-                if (preferFallbackClients && innerTubeFallbackProvider == null) {
-                    collectedDescriptors.addAll(0, ytDlpDescs)
-                } else {
+            if (collectedDescriptors.isEmpty()) {
+                val ytDlpDescs = runCatching { ytDlpFallbackProvider?.invoke(videoId).orEmpty() }
+                    .onFailure { if (lastErr == null) lastErr = it }
+                    .getOrDefault(emptyList())
+                if (ytDlpDescs.isNotEmpty()) {
                     collectedDescriptors.addAll(ytDlpDescs)
                 }
             }
@@ -209,9 +240,8 @@ class OnlineStreamResolver @Inject constructor(
             throw (lastErr ?: IllegalStateException("No playable audio streams available for this track."))
         }
 
-        val ranked = if (preferFallbackClients) {
-            // Preserve fallback order (InnerTube ANDROID_VR / yt-dlp) cleanly while still preferring progressive streams
-            uniqueDescriptors.sortedByDescending { it.isProgressiveHttp }
+        val ranked = if (preferFallbackClients && collectedDescriptors.none { it.url == uniqueDescriptors.first().url && it.itag != null }) {
+            rankAudioCandidates(uniqueDescriptors, quality)
         } else {
             rankAudioCandidates(uniqueDescriptors, quality)
         }
@@ -225,13 +255,15 @@ class OnlineStreamResolver @Inject constructor(
             resolvedAt + MAX_CACHE_TTL_MS
         }
 
-        val qualityLabel = if (quality == OnlineStreamQuality.LOW_DATA) {
-            "Low Data • ${primary.formatName} ${primary.bitrateKbps.coerceAtLeast(48)}k"
-        } else {
-            "${primary.formatName} ${primary.bitrateKbps.coerceAtLeast(64)} kbps"
+        val kbpsOut = primary.bitrateKbps.coerceAtLeast(48)
+        val qualityLabel = when (quality) {
+            OnlineStreamQuality.LOW -> "Low • ${primary.formatName} $kbpsOut kbps"
+            OnlineStreamQuality.MEDIUM -> "Medium • ${primary.formatName} $kbpsOut kbps"
+            OnlineStreamQuality.HIGH_OPUS -> "High Opus • ${primary.formatName} $kbpsOut kbps"
+            OnlineStreamQuality.HIGH_AAC -> "High AAC • ${primary.formatName} $kbpsOut kbps"
         }
 
-        return ResolvedAudioStream(
+        ResolvedAudioStream(
             videoId = videoId,
             url = primary.url,
             mimeType = primary.mimeType,
@@ -316,50 +348,75 @@ class OnlineStreamResolver @Inject constructor(
             bitrateKbps = kbps,
             isProgressiveHttp = isProgressive,
             isOpusContainer = isOpus,
-            isM4aContainer = isM4a
+            isM4aContainer = isM4a,
+            itag = itag.takeIf { it > 0 } ?: runCatching { Uri.parse(streamUrl).getQueryParameter("itag")?.toIntOrNull() }.getOrNull()
         )
     }
 
     companion object {
-        private const val MAX_CACHE_TTL_MS = 5L * 60L * 60L * 1000L // ~5h < 6h YouTube expiry window
+        private const val MAX_CACHE_TTL_MS = 35L * 60L * 1000L // 35 min keeps mobile/Wi-Fi CG-NAT URLs fresh
+        private const val HIGH_TIER_NEWPIPE_COALESCE_MS = 1_100L
 
         fun rankAudioCandidates(
             candidates: List<AudioCandidateDescriptor>,
             quality: OnlineStreamQuality
         ): List<AudioCandidateDescriptor> {
             return when (quality) {
+                OnlineStreamQuality.HIGH_AAC -> {
+                    val primaryOrdered = candidates.sortedWith(
+                        compareByDescending<AudioCandidateDescriptor> { it.isProgressiveHttp }
+                            .thenByDescending { it.isM4aContainer && (it.itag == 141 || it.bitrateKbps >= 200) }
+                            .thenByDescending { it.bitrateKbps >= 200 }
+                            .thenByDescending { it.isM4aContainer }
+                            .thenByDescending { it.bitrateKbps }
+                    )
+                    interleaveImmediateFallback(primaryOrdered)
+                }
                 OnlineStreamQuality.HIGH_OPUS -> {
                     val primaryOrdered = candidates.sortedWith(
                         compareByDescending<AudioCandidateDescriptor> { it.isProgressiveHttp }
+                            .thenByDescending { it.isOpusContainer && (it.itag == 774 || it.bitrateKbps >= 200) }
+                            .thenByDescending { it.bitrateKbps >= 200 }
                             .thenByDescending { it.isOpusContainer }
-                            .thenByDescending { it.bitrateKbps in 96..192 }
                             .thenByDescending { it.bitrateKbps }
                             .thenByDescending { it.isM4aContainer }
                     )
-                    if (primaryOrdered.size <= 2) {
-                        primaryOrdered
-                    } else {
-                        val bestHq = primaryOrdered.first()
-                        val remaining = primaryOrdered.drop(1)
-                        val fastFallback = remaining.sortedWith(
-                            compareByDescending<AudioCandidateDescriptor> { it.isProgressiveHttp }
-                                .thenByDescending { it.isM4aContainer }
-                                .thenBy { it.bitrateKbps.coerceAtLeast(1) }
-                        ).firstOrNull { it.url != bestHq.url }
-                        if (fastFallback != null) {
-                            listOf(bestHq, fastFallback) + remaining.filterNot { it.url == fastFallback.url }
-                        } else {
-                            primaryOrdered
-                        }
-                    }
+                    interleaveImmediateFallback(primaryOrdered)
                 }
-                OnlineStreamQuality.LOW_DATA -> {
+                OnlineStreamQuality.MEDIUM -> {
+                    val primaryOrdered = candidates.sortedWith(
+                        compareByDescending<AudioCandidateDescriptor> { it.isProgressiveHttp }
+                            .thenByDescending { it.bitrateKbps in 96..170 }
+                            .thenByDescending { it.isM4aContainer && it.bitrateKbps in 96..160 }
+                            .thenBy { kotlin.math.abs(it.bitrateKbps - 129) }
+                            .thenByDescending { it.isOpusContainer }
+                    )
+                    interleaveImmediateFallback(primaryOrdered)
+                }
+                OnlineStreamQuality.LOW -> {
                     candidates.sortedWith(
                         compareByDescending<AudioCandidateDescriptor> { it.isProgressiveHttp }
-                            .thenByDescending { it.isOpusContainer }
+                            .thenByDescending { it.bitrateKbps in 36..85 }
+                            .thenBy { kotlin.math.abs(it.bitrateKbps.coerceAtLeast(1) - 66) }
                             .thenBy { it.bitrateKbps.coerceAtLeast(1) }
                     )
                 }
+            }
+        }
+
+        private fun interleaveImmediateFallback(primaryOrdered: List<AudioCandidateDescriptor>): List<AudioCandidateDescriptor> {
+            if (primaryOrdered.size <= 2) return primaryOrdered
+            val best = primaryOrdered.first()
+            val remaining = primaryOrdered.drop(1)
+            val fallback = remaining.sortedWith(
+                compareByDescending<AudioCandidateDescriptor> { it.isProgressiveHttp }
+                    .thenByDescending { it.bitrateKbps in 96..160 }
+                    .thenBy { it.bitrateKbps.coerceAtLeast(1) }
+            ).firstOrNull { it.url != best.url }
+            return if (fallback != null) {
+                listOf(best, fallback) + remaining.filterNot { it.url == fallback.url }
+            } else {
+                primaryOrdered
             }
         }
 

@@ -748,6 +748,7 @@ object YouTubeMusicOnlineParser {
             for (el in timedArrays) {
                 val obj = el.asObjectOrNull() ?: continue
                 val lineText = obj["lyricLine"]?.asStringOrNull()?.trim()
+                    ?.ifBlank { extractRunsText(obj["text"]).trim() }
                     ?: extractRunsText(obj["text"]).trim()
                 val cue = obj["cueRange"]?.asObjectOrNull()
                 val startMs = cue?.get("startTimeMilliseconds")?.asStringOrNull()?.toLongOrNull()
@@ -759,16 +760,15 @@ object YouTubeMusicOnlineParser {
                 timedEntries.add(Triple(startMs.coerceAtLeast(0L), endMs.coerceAtLeast(startMs + 200L), lineText))
             }
         } else {
-            // Fallback search for loose `timedLyricsData` arrays inside nested renderers
-            for (node in collectObjectsByKey(root, "cueRange")) {
-                // Handled only when parent object has lyricLine; scan timedLyricsRenderer / lyricLine objects cleanly
-                node.size
-            }
-            for (obj in collectObjectsByKey(root, "lyricLine").ifEmpty { emptyList() }) {
+            for (obj in collectObjectsByKey(root, "lyricLine")) {
                 val lineText = obj["lyricLine"]?.asStringOrNull()?.trim().orEmpty()
                 val cue = obj["cueRange"]?.asObjectOrNull()
-                val startMs = cue?.get("startTimeMilliseconds")?.asStringOrNull()?.toLongOrNull() ?: continue
-                val endMs = cue["endTimeMilliseconds"]?.asStringOrNull()?.toLongOrNull() ?: (startMs + 3000L)
+                val startMs = cue?.get("startTimeMilliseconds")?.asStringOrNull()?.toLongOrNull()
+                    ?: obj["startTimeMilliseconds"]?.asStringOrNull()?.toLongOrNull()
+                    ?: continue
+                val endMs = cue?.get("endTimeMilliseconds")?.asStringOrNull()?.toLongOrNull()
+                    ?: obj["endTimeMilliseconds"]?.asStringOrNull()?.toLongOrNull()
+                    ?: (startMs + 3000L)
                 timedEntries.add(Triple(startMs.coerceAtLeast(0L), endMs.coerceAtLeast(startMs + 200L), lineText))
             }
         }

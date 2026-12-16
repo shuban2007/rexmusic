@@ -441,20 +441,19 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   // Hydrate optional Beta Testing Channel card strictly from /version-beta.json cleanly without touching Stable card metadata
   const DEFAULT_BETA_RELEASE = {
-    versionCode: 31,
-    versionName: '1.0.23-beta.8',
+    versionCode: 32,
+    versionName: '1.0.23-beta.9',
     publishedAt: '2026-12-16',
-    apkUrl: 'https://github.com/shuban2007/rexmusic/releases/download/v1.0.23-beta.8/RexMusic-1.0.23-beta.8.apk',
-    githubReleaseUrl: 'https://github.com/shuban2007/rexmusic/releases/tag/v1.0.23-beta.8',
-    fileSizeLabel: '136.4 MB',
+    apkUrl: 'https://github.com/shuban2007/rexmusic/releases/download/v1.0.23-beta.9/RexMusic-1.0.23-beta.9.apk',
+    githubReleaseUrl: 'https://github.com/shuban2007/rexmusic/releases/tag/v1.0.23-beta.9',
+    fileSizeLabel: '136.5 MB',
     channelLabel: 'Side-by-Side Prerelease',
-    sha256: '150bca459034048a6f2c1c843e1123d7795240678df75dfaf36619719adc63c5',
+    sha256: '90076c6da3cc87649aefba902fd807df2d67b1fbb47191a3b4189ee752617f59',
     releaseNotes: [
-      'Fixed Wi-Fi bot verification (LOGIN_REQUIRED) and mobile-data Source error with IPv4 fallback DNS, signed-in SAPISIDHASH headers, client-matched googlevideo User-Agents, and multi-client InnerTube + in-app yt-dlp recovery.',
-      'Fixed playlist menu Add to Queue crash caused by duplicate Media3 queue UIDs and hardened lazy grid/row keys.',
-      'Replaced lock-screen notification Dislike action with a Play Mode cycle button (Shuffle -> Repeat All -> Repeat One -> Off) beside the Heart button.',
-      'Added a dedicated full-screen Online Artist page (hero photo, expandable bio, Top 5 Songs, Albums, Singles, Featured On, Videos, Related Artists) plus YouTube Music track liking and Pin / Favorite controls for Playlists, Albums, and Artists.',
-      'Added interactive circular finger scrubbing on the Turntable vinyl platter and strict Stable vs Beta update channel gating.',
+      'Unified Artist and Playlist engines across Library, Search, Album detail, Home, and Player so every artist tap opens the full artist page merging offline tracks and YouTube Music discography cleanly without duplicates.',
+      'Added 4 streaming quality presets in Settings (Low - 66 kbps, Medium - 129 kbps, High Opus - 256 kbps YT Premium, High AAC - 256 kbps YT Premium default) with automatic fast fallback.',
+      'Accelerated online stream resolution with parallel IPv4-first InnerTube extraction, shared connection pooling, 256 KB startup buffering, background queue pre-fetch, and 35-minute URL refresh with WakeLock/WifiLock endurance.',
+      'Enabled in-lyrics Karaoke Word-by-Word toggle with automatic blurred karaoke movement for unsynced YouTube Music lyrics and LRCLIB open-source fallback.',
     ],
   };
 

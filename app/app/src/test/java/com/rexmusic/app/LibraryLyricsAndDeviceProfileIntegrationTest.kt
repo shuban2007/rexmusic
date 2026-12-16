@@ -1,7 +1,10 @@
 package com.rexmusic.app
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.net.Uri
+import androidx.arch.core.executor.ArchTaskExecutor
+import androidx.arch.core.executor.TaskExecutor
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.rexmusic.app.audio.devices.AudioDeviceManager
@@ -60,7 +63,15 @@ class LibraryLyricsAndDeviceProfileIntegrationTest {
     private lateinit var prefsRepo: UserPreferencesRepository
 
     @Before
+    @SuppressLint("RestrictedApi")
     fun setUp() {
+        ArchTaskExecutor.getInstance().setDelegate(
+            object : TaskExecutor() {
+                override fun executeOnDiskIO(runnable: Runnable) = runnable.run()
+                override fun postToMainThread(runnable: Runnable) = runnable.run()
+                override fun isMainThread(): Boolean = true
+            }
+        )
         context = ApplicationProvider.getApplicationContext()
         db = Room.inMemoryDatabaseBuilder(context, RexMusicDatabase::class.java)
             .allowMainThreadQueries()
@@ -71,9 +82,11 @@ class LibraryLyricsAndDeviceProfileIntegrationTest {
     }
 
     @After
+    @SuppressLint("RestrictedApi")
     fun tearDown() {
         runCatching { Thread.sleep(100L) }
         runCatching { db.close() }
+        ArchTaskExecutor.getInstance().setDelegate(null)
     }
 
     @Test

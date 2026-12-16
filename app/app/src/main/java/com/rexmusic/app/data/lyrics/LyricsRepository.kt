@@ -57,7 +57,7 @@ class LyricsRepository @Inject constructor(
     ): LyricsDocument = withContext(Dispatchers.IO) {
         val trackKey = MetadataNormalizer.buildTrackCacheKey(track.title, track.artist, track.durationMs)
         val preferYouTubeMusic = providerPreference == LyricsProviderPreference.YOUTUBE_MUSIC ||
-            (providerPreference == LyricsProviderPreference.AUTO && isYouTubeSignedIn && youtubeLyricsFetcher != null)
+            (providerPreference == LyricsProviderPreference.AUTO && youtubeLyricsFetcher != null && (isYouTubeSignedIn || track.isOnlineStream))
 
         // 1. Offline Room cache (respecting explicit provider preference when network refresh is allowed)
         if (!forceRefresh) {

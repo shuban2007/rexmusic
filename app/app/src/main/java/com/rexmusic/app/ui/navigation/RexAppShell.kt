@@ -529,6 +529,12 @@ fun RexAppShell(
                                             popUpTo(RexRoutes.HOME) { saveState = false }
                                             launchSingleTop = true
                                         }
+                                    },
+                                    onNavigateLibraryPending = {
+                                        navController.navigate(RexRoutes.LIBRARY) {
+                                            popUpTo(RexRoutes.HOME) { saveState = false }
+                                            launchSingleTop = true
+                                        }
                                     }
                                 )
                             }
@@ -569,19 +575,12 @@ fun RexAppShell(
                                 onOpenAudioLab = { navController.navigate(RexRoutes.AUDIOLAB) },
                                 onOpenDeviceProfiles = { navController.navigate(RexRoutes.DEVICES) },
                                 onOpenArtist = { rawArtist, rawAlbumArtist ->
-                                    val curTrack = playbackState.currentTrack
-                                    if (prefs.onlineModeEnabled || curTrack?.isOnlineStream == true) {
-                                        onlineMusicViewModel.openArtistByName(rawArtist, rawAlbumArtist)
-                                    } else {
-                                        libraryViewModel.openArtistByName(rawArtist, rawAlbumArtist)
-                                        val poppedExisting = navController.popBackStack(RexRoutes.LIBRARY, inclusive = false)
-                                        if (!poppedExisting) {
-                                            navController.navigate(RexRoutes.LIBRARY) {
-                                                popUpTo(RexRoutes.HOME) { saveState = false }
-                                                launchSingleTop = true
-                                            }
-                                        }
-                                    }
+                                    val fallbackArt = playbackState.currentTrack?.artworkUri
+                                    onlineMusicViewModel.openArtistByName(
+                                        rawArtist = rawArtist,
+                                        rawAlbumArtist = rawAlbumArtist,
+                                        fallbackArtworkUrl = fallbackArt
+                                    )
                                 }
                             )
                         }
@@ -685,6 +684,7 @@ fun RexAppShell(
                                 PlaylistsScreen(
                                     libraryViewModel = libraryViewModel,
                                     playbackViewModel = playbackViewModel,
+                                    onlineMusicViewModel = onlineMusicViewModel,
                                     onBack = { navController.popBackStack() }
                                 )
                             }
@@ -710,6 +710,16 @@ fun RexAppShell(
                                 OnlineArtistScreen(
                                     onlineMusicViewModel = onlineMusicViewModel,
                                     playbackViewModel = playbackViewModel,
+                                    onOpenLocalAlbum = { alb ->
+                                        libraryViewModel.openAlbum(alb)
+                                        val poppedExisting = navController.popBackStack(RexRoutes.LIBRARY, inclusive = false)
+                                        if (!poppedExisting) {
+                                            navController.navigate(RexRoutes.LIBRARY) {
+                                                popUpTo(RexRoutes.HOME) { saveState = false }
+                                                launchSingleTop = true
+                                            }
+                                        }
+                                    },
                                     onBack = { navController.popBackStack() }
                                 )
                             }

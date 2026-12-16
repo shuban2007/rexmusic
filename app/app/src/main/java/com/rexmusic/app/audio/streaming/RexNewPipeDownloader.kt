@@ -55,15 +55,24 @@ class RexNewPipeDownloader @Inject constructor(
         youtubeAuthUserIndex = authUserIndex.trim().ifBlank { "0" }
     }
 
+    private val ipv4FirstDns = Dns { hostname ->
+        val all = Dns.SYSTEM.lookup(hostname)
+        val v4 = all.filterIsInstance<Inet4Address>()
+        if (v4.isEmpty()) all else v4 + all.filterNot { it is Inet4Address }
+    }
+
     private val ipv4Dns = Dns { hostname ->
         val all = Dns.SYSTEM.lookup(hostname)
         all.filterIsInstance<Inet4Address>().ifEmpty { all }
     }
 
     private val dualStackClient: OkHttpClient = okHttpClient.newBuilder()
-        .connectTimeout(9, TimeUnit.SECONDS)
-        .readTimeout(15, TimeUnit.SECONDS)
-        .writeTimeout(12, TimeUnit.SECONDS)
+        .apply { interceptors().clear() }
+        .dns(ipv4FirstDns)
+        .connectTimeout(5, TimeUnit.SECONDS)
+        .readTimeout(8, TimeUnit.SECONDS)
+        .writeTimeout(6, TimeUnit.SECONDS)
+        .retryOnConnectionFailure(true)
         .followRedirects(true)
         .followSslRedirects(true)
         .build()

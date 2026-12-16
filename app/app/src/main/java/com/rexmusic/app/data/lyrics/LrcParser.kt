@@ -14,6 +14,62 @@ import kotlin.math.max
  */
 object LrcParser {
 
+    fun buildAutoFlowKaraokeLines(
+        plainLyrics: String,
+        durationMs: Long = 0L
+    ): List<LyricLine> {
+        val rawLines = plainLyrics
+            .replace("\r\n", "\n")
+            .replace('\r', '\n')
+            .lines()
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+        if (rawLines.isEmpty()) return emptyList()
+
+        val estimatedTotalMs = if (durationMs > 12_000L) {
+            durationMs
+        } else {
+            (rawLines.size * 3_400L).coerceAtLeast(15_000L)
+        }
+        val introOffsetMs = if (estimatedTotalMs >= 45_000L) {
+            minOf(5_000L, (estimatedTotalMs * 0.03f).toLong())
+        } else 800L
+        val outroEndMs = (estimatedTotalMs * 0.94f).toLong().coerceAtLeast(introOffsetMs + rawLines.size * 900L)
+        val spanMs = (outroEndMs - introOffsetMs).coerceAtLeast(rawLines.size * 900L)
+
+        val weights = rawLines.map { max(1, it.count { ch -> !ch.isWhitespace() }) }
+        val totalWeight = weights.sum().coerceAtLeast(1)
+
+        var cursorMs = introOffsetMs
+        return rawLines.mapIndexed { idx, lineText ->
+            val shareMs = if (idx == rawLines.lastIndex) {
+                (outroEndMs - cursorMs).coerceAtLeast(1_000L)
+            } else {
+                ((spanMs.toDouble() * weights[idx].toDouble()) / totalWeight.toDouble())
+                    .toLong()
+                    .coerceAtLeast(900L)
+            }
+            val lineStart = cursorMs
+            val lineEnd = (lineStart + shareMs).coerceAtLeast(lineStart + 400L)
+            cursorMs = lineEnd
+            val tokens = tokenizeWords(lineText)
+            val words = distributeWordTimings(
+                tokens = tokens,
+                startMs = lineStart,
+                endMs = lineEnd,
+                isEstimated = true
+            )
+            LyricLine(
+                index = idx,
+                startMs = lineStart,
+                endMs = lineEnd,
+                text = lineText,
+                words = words,
+                isWordTimingEstimated = true
+            )
+        }
+    }
+
     private val LINE_TIMESTAMP_REGEX = Regex("""\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?]""")
     private val WORD_TIMESTAMP_REGEX = Regex("""<(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?>""")
     private val OFFSET_TAG_REGEX = Regex("""\[offset:\s*([+-]?\d+)\s*]""", RegexOption.IGNORE_CASE)

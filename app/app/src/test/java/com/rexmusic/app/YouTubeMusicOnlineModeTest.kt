@@ -1,8 +1,11 @@
 package com.rexmusic.app
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.database.sqlite.SQLiteConstraintException
 import android.net.Uri
+import androidx.arch.core.executor.ArchTaskExecutor
+import androidx.arch.core.executor.TaskExecutor
 import androidx.media3.common.C
 import androidx.media3.common.audio.AudioProcessor
 import androidx.media3.datasource.DataSpec
@@ -26,6 +29,7 @@ import com.rexmusic.app.data.entity.PlaylistEntity
 import com.rexmusic.app.data.entity.TrackEntity
 import com.rexmusic.app.data.entity.YouTubePlaylistEntity
 import com.rexmusic.app.data.entity.YouTubeTrackCandidateEntity
+import com.rexmusic.app.data.lyrics.LrcParser
 import com.rexmusic.app.data.lyrics.LyricsRepository
 import com.rexmusic.app.data.media.AudioMetadataExtractor
 import com.rexmusic.app.data.repository.LibraryRepository
@@ -51,6 +55,7 @@ import com.rexmusic.app.domain.model.TrackSource
 import com.rexmusic.app.domain.model.YouTubeTrackCandidate
 import com.rexmusic.app.service.MusicPlaybackService
 import com.rexmusic.app.ui.screens.computeVinylScrubPositionMs
+import com.rexmusic.app.ui.screens.mergeUnifiedArtistTracks
 import com.rexmusic.app.ui.screens.normalizeAngleDeltaDeg
 import io.mockk.coEvery
 import io.mockk.every
@@ -95,23 +100,33 @@ class YouTubeMusicOnlineModeTest {
     private val tempFiles = mutableListOf<File>()
 
     @Before
+    @SuppressLint("RestrictedApi")
     fun setup() {
+        ArchTaskExecutor.getInstance().setDelegate(
+            object : TaskExecutor() {
+                override fun executeOnDiskIO(runnable: Runnable) = runnable.run()
+                override fun postToMainThread(runnable: Runnable) = runnable.run()
+                override fun isMainThread(): Boolean = true
+            }
+        )
         context = ApplicationProvider.getApplicationContext()
         prefsRepo = UserPreferencesRepository(context)
     }
 
     @After
+    @SuppressLint("RestrictedApi")
     fun tearDown() {
         runCatching {
             runBlocking {
                 prefsRepo.setOnlineModeEnabled(false)
-                prefsRepo.setOnlineStreamQuality(OnlineStreamQuality.LOW_DATA)
+                prefsRepo.setOnlineStreamQuality(OnlineStreamQuality.HIGH_AAC)
                 prefsRepo.setLyricsProvider(LyricsProviderPreference.AUTO)
                 prefsRepo.setDeviceFolderPinned(false, 0L)
                 prefsRepo.setShareListeningActivity(true)
             }
         }
         tempFiles.forEach { runCatching { it.delete() } }
+        ArchTaskExecutor.getInstance().setDelegate(null)
     }
 
     @Test
@@ -697,16 +712,23 @@ class YouTubeMusicOnlineModeTest {
     fun streamResolverRanksQualitiesParsesExpiryCachesAndInvalidates() = runTest {
         val candidates = listOf(
             AudioCandidateDescriptor("https://nonprog/opus", "WebM Opus", "audio/webm", 160, isProgressiveHttp = false, isOpusContainer = true, isM4aContainer = false),
-            AudioCandidateDescriptor("https://prog/m4a128", "M4A AAC", "audio/mp4", 128, isProgressiveHttp = true, isOpusContainer = false, isM4aContainer = true),
-            AudioCandidateDescriptor("https://prog/opus48", "WebM Opus", "audio/webm", 48, isProgressiveHttp = true, isOpusContainer = true, isM4aContainer = false),
-            AudioCandidateDescriptor("https://prog/opus160", "WebM Opus", "audio/webm", 160, isProgressiveHttp = true, isOpusContainer = true, isM4aContainer = false),
-            AudioCandidateDescriptor("https://prog/opus256", "WebM Opus", "audio/webm", 256, isProgressiveHttp = true, isOpusContainer = true, isM4aContainer = false)
+            AudioCandidateDescriptor("https://prog/m4a128", "M4A AAC", "audio/mp4", 128, isProgressiveHttp = true, isOpusContainer = false, isM4aContainer = true, itag = 140),
+            AudioCandidateDescriptor("https://prog/m4a256", "M4A AAC", "audio/mp4", 256, isProgressiveHttp = true, isOpusContainer = false, isM4aContainer = true, itag = 141),
+            AudioCandidateDescriptor("https://prog/opus48", "WebM Opus", "audio/webm", 64, isProgressiveHttp = true, isOpusContainer = true, isM4aContainer = false, itag = 250),
+            AudioCandidateDescriptor("https://prog/opus160", "WebM Opus", "audio/webm", 160, isProgressiveHttp = true, isOpusContainer = true, isM4aContainer = false, itag = 251),
+            AudioCandidateDescriptor("https://prog/opus256", "WebM Opus", "audio/webm", 256, isProgressiveHttp = true, isOpusContainer = true, isM4aContainer = false, itag = 774)
         )
 
-        val highRanked = OnlineStreamResolver.rankAudioCandidates(candidates, OnlineStreamQuality.HIGH_OPUS)
-        assertEquals("https://prog/opus160", highRanked.first().url)
+        val highAacRanked = OnlineStreamResolver.rankAudioCandidates(candidates, OnlineStreamQuality.HIGH_AAC)
+        assertEquals("https://prog/m4a256", highAacRanked.first().url)
 
-        val lowRanked = OnlineStreamResolver.rankAudioCandidates(candidates, OnlineStreamQuality.LOW_DATA)
+        val highOpusRanked = OnlineStreamResolver.rankAudioCandidates(candidates, OnlineStreamQuality.HIGH_OPUS)
+        assertEquals("https://prog/opus256", highOpusRanked.first().url)
+
+        val mediumRanked = OnlineStreamResolver.rankAudioCandidates(candidates, OnlineStreamQuality.MEDIUM)
+        assertEquals("https://prog/m4a128", mediumRanked.first().url)
+
+        val lowRanked = OnlineStreamResolver.rankAudioCandidates(candidates, OnlineStreamQuality.LOW)
         assertEquals("https://prog/opus48", lowRanked.first().url)
 
         assertEquals(
@@ -853,12 +875,12 @@ class YouTubeMusicOnlineModeTest {
         }
 
         prefsRepo.setOnlineModeEnabled(true)
-        prefsRepo.setOnlineStreamQuality(OnlineStreamQuality.LOW_DATA)
+        prefsRepo.setOnlineStreamQuality(OnlineStreamQuality.MEDIUM)
         prefsRepo.setDeviceFolderPinned(true, 987654321L)
 
         val snap = prefsRepo.preferences.first()
         assertTrue(snap.onlineModeEnabled)
-        assertEquals(OnlineStreamQuality.LOW_DATA, snap.onlineStreamQuality)
+        assertEquals(OnlineStreamQuality.MEDIUM, snap.onlineStreamQuality)
         assertTrue(snap.deviceFolderPinned)
         assertEquals(987654321L, snap.deviceFolderPinnedAtMs)
     }
@@ -1493,15 +1515,31 @@ class YouTubeMusicOnlineModeTest {
     }
 
     @Test
-    fun defaultOnlineQualityIsLowDataWithPremiumLabelAndSubTwoSecondFallback() = runTest {
+    fun fourQualityOptionsDefaultToHighAacWithMediumAndLowFallbacks() = runTest {
         val defaultSnap = UserPreferencesSnapshot()
-        assertEquals(OnlineStreamQuality.LOW_DATA, defaultSnap.onlineStreamQuality)
+        assertEquals(OnlineStreamQuality.HIGH_AAC, defaultSnap.onlineStreamQuality)
         assertEquals(LyricsProviderPreference.AUTO, defaultSnap.lyricsProvider)
 
-        val hqBadge = OnlineStreamQuality.HIGH_OPUS.badgeNote.orEmpty()
-        assertTrue(hqBadge.contains("Premium", ignoreCase = true))
+        assertEquals(4, OnlineStreamQuality.entries.size)
+        assertEquals(OnlineStreamQuality.LOW, OnlineStreamQuality.fromPreferenceName("LOW_DATA"))
+        assertEquals(OnlineStreamQuality.MEDIUM, OnlineStreamQuality.HIGH_AAC.nextFallbackQuality())
+        assertEquals(OnlineStreamQuality.MEDIUM, OnlineStreamQuality.HIGH_OPUS.nextFallbackQuality())
+        assertEquals(OnlineStreamQuality.LOW, OnlineStreamQuality.MEDIUM.nextFallbackQuality())
+        assertNull(OnlineStreamQuality.LOW.nextFallbackQuality())
+
+        assertTrue(OnlineStreamQuality.HIGH_AAC.badgeNote.orEmpty().contains("Premium", ignoreCase = true))
+        assertTrue(OnlineStreamQuality.HIGH_OPUS.badgeNote.orEmpty().contains("Premium", ignoreCase = true))
 
         assertTrue(OnlineExoPlayerController.HIGH_QUALITY_FAST_FALLBACK_MS < 2_000L)
+        assertEquals(
+            1_800L,
+            OnlineExoPlayerController.bufferingTimeoutMsForAttempt(
+                quality = OnlineStreamQuality.HIGH_AAC,
+                hasReachedReady = false,
+                fallbackCursor = 0,
+                didFreshReextract = false
+            )
+        )
         assertEquals(
             1_800L,
             OnlineExoPlayerController.bufferingTimeoutMsForAttempt(
@@ -1514,21 +1552,82 @@ class YouTubeMusicOnlineModeTest {
         assertEquals(
             OnlineExoPlayerController.INITIAL_BUFFER_TIMEOUT_MS,
             OnlineExoPlayerController.bufferingTimeoutMsForAttempt(
-                quality = OnlineStreamQuality.LOW_DATA,
+                quality = OnlineStreamQuality.MEDIUM,
                 hasReachedReady = false,
                 fallbackCursor = 0,
                 didFreshReextract = false
             )
         )
 
-        val candidates = listOf(
+        val freeOnlyCandidates = listOf(
             AudioCandidateDescriptor("https://prog/opus160", "WebM Opus", "audio/webm", 160, isProgressiveHttp = true, isOpusContainer = true, isM4aContainer = false),
-            AudioCandidateDescriptor("https://prog/opus128", "WebM Opus", "audio/webm", 128, isProgressiveHttp = true, isOpusContainer = true, isM4aContainer = false),
-            AudioCandidateDescriptor("https://prog/m4a64", "M4A AAC", "audio/mp4", 64, isProgressiveHttp = true, isOpusContainer = false, isM4aContainer = true)
+            AudioCandidateDescriptor("https://prog/m4a129", "M4A AAC", "audio/mp4", 129, isProgressiveHttp = true, isOpusContainer = false, isM4aContainer = true, itag = 140),
+            AudioCandidateDescriptor("https://prog/m4a66", "M4A AAC", "audio/mp4", 66, isProgressiveHttp = true, isOpusContainer = false, isM4aContainer = true)
         )
-        val rankedHq = OnlineStreamResolver.rankAudioCandidates(candidates, OnlineStreamQuality.HIGH_OPUS)
-        assertEquals("https://prog/opus160", rankedHq[0].url)
-        assertEquals("https://prog/m4a64", rankedHq[1].url)
+        val rankedDefaultFree = OnlineStreamResolver.rankAudioCandidates(freeOnlyCandidates, OnlineStreamQuality.HIGH_AAC)
+        assertEquals("https://prog/m4a129", rankedDefaultFree[0].url)
+        assertEquals("https://prog/opus160", rankedDefaultFree[1].url)
+        assertEquals("https://prog/m4a66", rankedDefaultFree[2].url)
+
+        val rankedLow = OnlineStreamResolver.rankAudioCandidates(freeOnlyCandidates, OnlineStreamQuality.LOW)
+        assertEquals("https://prog/m4a66", rankedLow[0].url)
+    }
+
+    @Test
+    fun plainYouTubeLyricsConvertIntoAutoFlowWordKaraokeAndArtistTracksMergeWithoutDuplicates() {
+        val autoFlow = LrcParser.buildAutoFlowKaraokeLines(
+            plainLyrics = "Neon lights on midnight drive\nEvery beat keeps us alive\nRolling thunder in the bass",
+            durationMs = 150_000L
+        )
+        assertEquals(3, autoFlow.size)
+        assertTrue(autoFlow.all { it.words.isNotEmpty() && it.isWordTimingEstimated })
+        assertTrue(autoFlow[0].startMs < autoFlow[1].startMs && autoFlow[1].startMs < autoFlow[2].startMs)
+
+        val localTracks = listOf(
+            Track(
+                id = 101L,
+                contentUri = "content://media/external/audio/101",
+                title = "Blinding Lights",
+                artist = "The Weeknd",
+                album = "After Hours",
+                durationMs = 200_000L,
+                folderName = "Downloads",
+                sourceType = TrackSource.DOWNLOADED,
+                youtubeVideoId = "vid_bl"
+            ),
+            Track(
+                id = 102L,
+                contentUri = "content://media/external/audio/102",
+                title = "Local Vault Demo",
+                artist = "The Weeknd",
+                album = "Unreleased",
+                durationMs = 180_000L,
+                folderName = "MyMusic",
+                sourceType = TrackSource.LOCAL_SAF
+            )
+        )
+        val onlineTracks = listOf(
+            OnlineCatalogTrack(
+                videoId = "vid_bl",
+                title = "Blinding Lights",
+                artist = "The Weeknd",
+                album = "After Hours",
+                durationMs = 200_000L
+            ),
+            OnlineCatalogTrack(
+                videoId = "vid_starboy",
+                title = "Starboy",
+                artist = "The Weeknd",
+                album = "Starboy",
+                durationMs = 230_000L
+            )
+        )
+        val merged = mergeUnifiedArtistTracks(localTracks, onlineTracks)
+        assertEquals(3, merged.size)
+        val blinding = merged.first { it.videoId == "vid_bl" }
+        assertTrue(blinding.isLocalDownloaded)
+        assertEquals(101L, blinding.matchedLocalTrackId)
+        assertTrue(merged.any { it.videoId == "local_102" && it.matchedLocalTrackId == 102L })
     }
 
     @Test
@@ -1980,7 +2079,7 @@ class YouTubeMusicOnlineModeTest {
 
         val recovered = resolver.resolveAudioStream(
             videoId = "dQw4w9WgXcQ",
-            quality = OnlineStreamQuality.LOW_DATA,
+            quality = OnlineStreamQuality.LOW,
             forceRefresh = true,
             preferFallbackClients = true
         ).getOrThrow()

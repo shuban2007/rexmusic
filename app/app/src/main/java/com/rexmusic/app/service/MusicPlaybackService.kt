@@ -5,6 +5,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import android.os.Looper
+import android.os.PowerManager
 import androidx.annotation.OptIn
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
@@ -56,6 +57,23 @@ class MusicPlaybackService : MediaLibraryService() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var player: RexSimpleBasePlayer? = null
     private var mediaLibrarySession: MediaLibrarySession? = null
+    private var playbackWakeLock: PowerManager.WakeLock? = null
+
+    private fun updateWakeLock(keepAlive: Boolean) {
+        val pm = getSystemService(POWER_SERVICE) as? PowerManager ?: return
+        val lock = playbackWakeLock ?: pm.newWakeLock(
+            PowerManager.PARTIAL_WAKE_LOCK,
+            "rexmusic:playback_service"
+        ).apply { setReferenceCounted(false) }.also { playbackWakeLock = it }
+
+        if (keepAlive) {
+            if (!lock.isHeld) {
+                runCatching { lock.acquire(2L * 60L * 60L * 1000L) }
+            }
+        } else if (lock.isHeld) {
+            runCatching { lock.release() }
+        }
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -121,6 +139,15 @@ class MusicPlaybackService : MediaLibraryService() {
                     )
                 }
         }
+
+        serviceScope.launch(Dispatchers.Main.immediate) {
+            playbackManager.uiState
+                .map { state -> state.isPlaying || state.isBuffering }
+                .distinctUntilChanged()
+                .collect { active ->
+                    updateWakeLock(active)
+                }
+        }
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaLibrarySession? {
@@ -142,6 +169,8 @@ class MusicPlaybackService : MediaLibraryService() {
     }
 
     override fun onDestroy() {
+        updateWakeLock(false)
+        playbackWakeLock = null
         mediaLibrarySession?.release()
         mediaLibrarySession = null
         player?.release()

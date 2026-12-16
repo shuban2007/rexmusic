@@ -89,7 +89,7 @@ data class UserPreferencesSnapshot(
     val killMusicOnExit: Boolean = false,
     val autoCheckUpdates: Boolean = true,
     val onlineModeEnabled: Boolean = false,
-    val onlineStreamQuality: OnlineStreamQuality = OnlineStreamQuality.LOW_DATA,
+    val onlineStreamQuality: OnlineStreamQuality = OnlineStreamQuality.HIGH_AAC,
     val lyricsProvider: LyricsProviderPreference = LyricsProviderPreference.AUTO,
     val deviceFolderPinned: Boolean = true,
     val deviceFolderPinnedAtMs: Long = 3L,
@@ -312,9 +312,7 @@ class UserPreferencesRepository @Inject constructor(
             killMusicOnExit = prefs[Keys.KILL_MUSIC_ON_EXIT] ?: false,
             autoCheckUpdates = prefs[Keys.AUTO_CHECK_UPDATES] ?: true,
             onlineModeEnabled = prefs[Keys.ONLINE_MODE_ENABLED] ?: false,
-            onlineStreamQuality = prefs[Keys.ONLINE_STREAM_QUALITY]?.let { q ->
-                runCatching { OnlineStreamQuality.valueOf(q) }.getOrNull()
-            } ?: OnlineStreamQuality.LOW_DATA,
+            onlineStreamQuality = OnlineStreamQuality.fromPreferenceName(prefs[Keys.ONLINE_STREAM_QUALITY]),
             lyricsProvider = prefs[Keys.LYRICS_PROVIDER]?.let { p ->
                 runCatching { LyricsProviderPreference.valueOf(p) }.getOrNull()
             } ?: LyricsProviderPreference.AUTO,

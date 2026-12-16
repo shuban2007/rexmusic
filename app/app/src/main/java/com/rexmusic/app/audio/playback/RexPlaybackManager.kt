@@ -111,7 +111,7 @@ class RexPlaybackManager @Inject constructor(
     @Volatile private var isYouTubeSignedIn: Boolean = false
     @Volatile private var latestYtCookieHeader: String = ""
     @Volatile private var currentOnlineModeEnabled: Boolean? = null
-    @Volatile private var currentOnlineQuality: OnlineStreamQuality = OnlineStreamQuality.LOW_DATA
+    @Volatile private var currentOnlineQuality: OnlineStreamQuality = OnlineStreamQuality.HIGH_AAC
 
     @Volatile
     var killMusicOnExitEnabled: Boolean = false
@@ -1254,6 +1254,18 @@ class RexPlaybackManager @Inject constructor(
             val resolvedNext = unifiedResolver.resolveForPlayback(nextTrack)
             if (resolvedNext.useOnlineExoEngine || _activeEngineOnline.value) {
                 engine.preloadNextTrack(null)
+                // Warm up the next 2 upcoming online queue tracks in the background so track switches play near-instantly
+                val prefetchTargets = buildList {
+                    if (resolvedNext.useOnlineExoEngine) add(resolvedNext.track)
+                    val secondIdx = nextIdx + 1
+                    val secondTrack = queue.getOrNull(secondIdx)
+                    if (secondTrack != null && secondTrack.id != resolvedNext.track.id && secondTrack.isOnlineStream) {
+                        add(secondTrack)
+                    }
+                }
+                prefetchTargets.forEach { upcoming ->
+                    onlineExoPlayer.prefetchTrackStream(upcoming, currentOnlineQuality)
+                }
             } else {
                 analyzeTrackIfNeeded(resolvedNext.track)
                 val refreshed = libraryRepository.getTrackById(resolvedNext.track.id) ?: resolvedNext.track

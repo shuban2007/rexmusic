@@ -8,6 +8,7 @@ import androidx.media3.datasource.BaseDataSource
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.HttpDataSource
+import okhttp3.ConnectionPool
 import okhttp3.Dns
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -21,44 +22,45 @@ import java.util.concurrent.TimeUnit
 /**
  * High-throughput chunked OkHttp [DataSource] tailored for YouTube `googlevideo.com` progressive
  * audio streams alongside standard HTTP sources:
- * - Splits unbounded `videoplayback` reads into bounded 512 KB HTTP `Range` chunks so YouTube CDN
- *   serves at full edge bandwidth instead of throttling un-ranged file downloads (~30 KB/s stalls).
- * - Uses OkHttp HTTP/2 connection pooling and IPv4/IPv6 happy-eyeballs on mobile LTE/5G networks.
+ * - Splits unbounded `videoplayback` reads into bounded HTTP `Range` chunks (256 KB first chunk for
+ *   snappy start, 512 KB steady-state) so YouTube CDN serves at full edge bandwidth without stalling.
+ * - Shares pooled IPv4-preferred OkHttp clients across ExoPlayer opens so sockets never leak over long sessions.
  * - Retries transient chunk disconnects seamlessly at the exact byte cursor.
  */
 @UnstableApi
 class YoutubeChunkedOkHttpDataSource(
-    okHttpClient: OkHttpClient,
+    private val streamingClient: OkHttpClient,
+    private val ipv4StreamingClient: OkHttpClient,
     private val userAgent: String,
     private val chunkSizeBytes: Long = DEFAULT_CHUNK_BYTES
 ) : BaseDataSource(/* isNetwork = */ true) {
 
+    constructor(
+        okHttpClient: OkHttpClient,
+        userAgent: String,
+        chunkSizeBytes: Long = DEFAULT_CHUNK_BYTES
+    ) : this(
+        streamingClient = buildPreferredStreamingClient(okHttpClient),
+        ipv4StreamingClient = buildStrictIpv4StreamingClient(okHttpClient),
+        userAgent = userAgent,
+        chunkSizeBytes = chunkSizeBytes
+    )
+
     class Factory(
-        private val okHttpClient: OkHttpClient,
+        okHttpClient: OkHttpClient,
         private val userAgent: String,
         private val chunkSizeBytes: Long = DEFAULT_CHUNK_BYTES
     ) : DataSource.Factory {
-        override fun createDataSource(): DataSource =
-            YoutubeChunkedOkHttpDataSource(okHttpClient, userAgent, chunkSizeBytes)
+        private val sharedStreamingClient: OkHttpClient = buildPreferredStreamingClient(okHttpClient)
+        private val sharedIpv4StreamingClient: OkHttpClient = buildStrictIpv4StreamingClient(sharedStreamingClient)
+
+        override fun createDataSource(): DataSource = YoutubeChunkedOkHttpDataSource(
+            streamingClient = sharedStreamingClient,
+            ipv4StreamingClient = sharedIpv4StreamingClient,
+            userAgent = userAgent,
+            chunkSizeBytes = chunkSizeBytes
+        )
     }
-
-    private val ipv4Dns = Dns { hostname ->
-        val all = Dns.SYSTEM.lookup(hostname)
-        all.filterIsInstance<Inet4Address>().ifEmpty { all }
-    }
-
-    private val streamingClient: OkHttpClient = okHttpClient.newBuilder()
-        .apply { interceptors().clear() }
-        .connectTimeout(6, TimeUnit.SECONDS)
-        .readTimeout(8, TimeUnit.SECONDS)
-        .callTimeout(18, TimeUnit.SECONDS)
-        .followRedirects(true)
-        .followSslRedirects(true)
-        .build()
-
-    private val ipv4StreamingClient: OkHttpClient = streamingClient.newBuilder()
-        .dns(ipv4Dns)
-        .build()
 
     private var dataSpec: DataSpec? = null
     private var currentResponse: Response? = null
@@ -90,11 +92,14 @@ class YoutubeChunkedOkHttpDataSource(
         val initial = try {
             openNextChunk(dataSpec, isInitialOpen = true)
         } catch (initialErr: IOException) {
-            // If strict IPv6/Range CDN edge rejects initial ranged open (e.g. 403/timeout on Wi-Fi or 5G),
-            // cleanly retry over IPv4 single-stream mode before reporting Source error to ExoPlayer.
+            if (initialErr is HttpDataSource.InvalidResponseCodeException &&
+                initialErr.responseCode in NON_RETRYABLE_HTTP_CODES
+            ) {
+                throw initialErr
+            }
+            // Retry over strict IPv4 while preserving chunked Range mode so YouTube CDN never throttles bandwidth
             closeActiveChunkOnly()
             preferIpv4Client = true
-            chunkedRangeMode = false
             openNextChunk(dataSpec, isInitialOpen = true)
         }
         opened = true
@@ -242,10 +247,15 @@ class YoutubeChunkedOkHttpDataSource(
 
         var expectedChunkCap = C.LENGTH_UNSET.toLong()
         if (chunkedRangeMode) {
-            val endExclusiveFromRemaining = if (totalRemainingRequested != C.LENGTH_UNSET.toLong()) {
-                pos + minOf(totalRemainingRequested, chunkSizeBytes) - 1L
+            val activeChunkCap = if (isInitialOpen) {
+                minOf(chunkSizeBytes, INITIAL_CHUNK_BYTES)
             } else {
-                pos + chunkSizeBytes - 1L
+                chunkSizeBytes
+            }
+            val endExclusiveFromRemaining = if (totalRemainingRequested != C.LENGTH_UNSET.toLong()) {
+                pos + minOf(totalRemainingRequested, activeChunkCap) - 1L
+            } else {
+                pos + activeChunkCap - 1L
             }
             val boundedEnd = if (knownTotalResourceLength != C.LENGTH_UNSET.toLong()) {
                 minOf(endExclusiveFromRemaining, knownTotalResourceLength - 1L)
@@ -408,10 +418,43 @@ class YoutubeChunkedOkHttpDataSource(
     }
 
     companion object {
-        const val DEFAULT_CHUNK_BYTES = 512L * 1024L // 512 KB avoids YouTube CDN progressive throttling
+        const val INITIAL_CHUNK_BYTES = 256L * 1024L // 256 KB first read starts audio playback immediately
+        const val DEFAULT_CHUNK_BYTES = 512L * 1024L // 512 KB steady-state sustains full CDN throughput
         private const val MAX_CHUNK_RETRIES = 2
+        private val NON_RETRYABLE_HTTP_CODES = setOf(401, 403, 404, 410)
 
         private val CONTENT_RANGE_REGEX = Regex("""bytes\s+(\d+)-(\d+)/(\d+|\*)""", RegexOption.IGNORE_CASE)
+
+        private fun buildPreferredStreamingClient(base: OkHttpClient): OkHttpClient {
+            val ipv4FirstDns = Dns { hostname ->
+                val all = Dns.SYSTEM.lookup(hostname)
+                val v4 = all.filterIsInstance<Inet4Address>()
+                if (v4.isEmpty()) all else v4 + all.filterNot { it is Inet4Address }
+            }
+            return base.newBuilder()
+                .apply { interceptors().clear() }
+                .dns(ipv4FirstDns)
+                .connectionPool(ConnectionPool(12, 2, TimeUnit.MINUTES))
+                .retryOnConnectionFailure(true)
+                .connectTimeout(5, TimeUnit.SECONDS)
+                .readTimeout(8, TimeUnit.SECONDS)
+                .callTimeout(16, TimeUnit.SECONDS)
+                .followRedirects(true)
+                .followSslRedirects(true)
+                .build()
+        }
+
+        private fun buildStrictIpv4StreamingClient(base: OkHttpClient): OkHttpClient {
+            val strictV4Dns = Dns { hostname ->
+                val all = Dns.SYSTEM.lookup(hostname)
+                all.filterIsInstance<Inet4Address>().ifEmpty { all }
+            }
+            return base.newBuilder()
+                .apply { interceptors().clear() }
+                .dns(strictV4Dns)
+                .retryOnConnectionFailure(true)
+                .build()
+        }
 
         internal fun shouldUseChunkedRange(uri: Uri): Boolean {
             val host = uri.host.orEmpty().lowercase()

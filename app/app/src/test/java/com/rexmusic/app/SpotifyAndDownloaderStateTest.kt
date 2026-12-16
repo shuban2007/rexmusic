@@ -1,8 +1,11 @@
 package com.rexmusic.app
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import androidx.arch.core.executor.ArchTaskExecutor
+import androidx.arch.core.executor.TaskExecutor
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.rexmusic.app.core.preferences.UserPreferencesRepository
@@ -71,7 +74,15 @@ class SpotifyAndDownloaderStateTest {
     private val trackedDownloadRepos = mutableListOf<DownloadRepository>()
 
     @Before
+    @SuppressLint("RestrictedApi")
     fun setUp() {
+        ArchTaskExecutor.getInstance().setDelegate(
+            object : TaskExecutor() {
+                override fun executeOnDiskIO(runnable: Runnable) = runnable.run()
+                override fun postToMainThread(runnable: Runnable) = runnable.run()
+                override fun isMainThread(): Boolean = true
+            }
+        )
         trackedDownloadRepos.clear()
         context = ApplicationProvider.getApplicationContext()
         db = Room.inMemoryDatabaseBuilder(context, RexMusicDatabase::class.java)
@@ -85,11 +96,13 @@ class SpotifyAndDownloaderStateTest {
     }
 
     @After
+    @SuppressLint("RestrictedApi")
     fun tearDown() {
         trackedDownloadRepos.forEach { runCatching { it.closeForTest() } }
         trackedDownloadRepos.clear()
         runCatching { Thread.sleep(300L) }
         runCatching { db.close() }
+        ArchTaskExecutor.getInstance().setDelegate(null)
     }
 
     private fun setMockOnline(online: Boolean) {

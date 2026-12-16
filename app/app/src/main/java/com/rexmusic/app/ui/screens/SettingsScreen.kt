@@ -65,6 +65,7 @@ import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CardDefaults
@@ -79,6 +80,7 @@ import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -546,6 +548,7 @@ fun SettingsScreen(
                                 ) {
                                     when (selectedCategory) {
                                         SettingsPearlCategory.ONLINE_MODE -> {
+                                            var showQualityPickerDialog by remember { mutableStateOf(false) }
                                             ToggleRow(
                                                 title = "Go Online (Streaming Mode)",
                                                 subtitle = "Stream via YouTube Music with local folders & Spotify playlists organized cleanly",
@@ -558,52 +561,12 @@ fun SettingsScreen(
                                                 checked = prefs.shareListeningActivity,
                                                 onCheckedChange = viewModel::setShareListeningActivity
                                             )
-                                            Text(
-                                                "Streaming Audio Quality",
-                                                style = MaterialTheme.typography.titleMedium,
-                                                color = RexColors.TextPrimary
+                                            SettingsLinkRow(
+                                                title = "Quality",
+                                                subtitle = "${prefs.onlineStreamQuality.label} • Auto-fallback to Medium / Low",
+                                                icon = Icons.Rounded.GraphicEq,
+                                                onClick = { showQualityPickerDialog = true }
                                             )
-                                            OnlineStreamQuality.entries.forEach { qual ->
-                                                val chosen = prefs.onlineStreamQuality == qual
-                                                Row(
-                                                    modifier = Modifier
-                                                        .fillMaxWidth()
-                                                        .clip(RoundedCornerShape(14.dp))
-                                                        .clickable { viewModel.setOnlineStreamQuality(qual) }
-                                                        .padding(vertical = 6.dp, horizontal = 2.dp),
-                                                    verticalAlignment = Alignment.CenterVertically
-                                                ) {
-                                                    RadioButton(
-                                                        selected = chosen,
-                                                        onClick = { viewModel.setOnlineStreamQuality(qual) }
-                                                    )
-                                                    Spacer(Modifier.width(6.dp))
-                                                    Column(Modifier.weight(1f)) {
-                                                        Row(
-                                                            verticalAlignment = Alignment.CenterVertically,
-                                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                                        ) {
-                                                            Text(
-                                                                qual.label,
-                                                                style = MaterialTheme.typography.titleSmall,
-                                                                color = RexColors.TextPrimary
-                                                            )
-                                                            qual.badgeNote?.let { badge ->
-                                                                Text(
-                                                                    text = badge,
-                                                                    style = MaterialTheme.typography.labelSmall,
-                                                                    color = Color(0xFFFBBF24),
-                                                                    modifier = Modifier
-                                                                        .clip(RoundedCornerShape(6.dp))
-                                                                        .background(Color(0xFFFBBF24).copy(alpha = 0.14f))
-                                                                        .padding(horizontal = 6.dp, vertical = 2.dp)
-                                                                )
-                                                            }
-                                                        }
-                                                        Text(qual.subtitle, style = MaterialTheme.typography.labelSmall, color = RexColors.TextSecondary)
-                                                    }
-                                                }
-                                            }
                                             SettingsLinkRow(
                                                 title = if (ytSession.isConnected) "Google Account: ${ytSession.displayName}" else "Sign In to Google / YouTube",
                                                 subtitle = if (ytSession.isConnected) {
@@ -614,6 +577,67 @@ fun SettingsScreen(
                                                 icon = Icons.Rounded.AccountCircle,
                                                 onClick = { activePearlName = SettingsPearlCategory.YOUTUBE_LOGIN.name }
                                             )
+                                            if (showQualityPickerDialog) {
+                                                var draftQuality by remember(prefs.onlineStreamQuality) {
+                                                    mutableStateOf(prefs.onlineStreamQuality)
+                                                }
+                                                AlertDialog(
+                                                    onDismissRequest = { showQualityPickerDialog = false },
+                                                    title = {
+                                                        Text(
+                                                            text = "Quality",
+                                                            style = MaterialTheme.typography.titleLarge,
+                                                            fontWeight = FontWeight.Bold
+                                                        )
+                                                    },
+                                                    text = {
+                                                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                            OnlineStreamQuality.entries.forEach { qual ->
+                                                                val selected = draftQuality == qual
+                                                                Row(
+                                                                    modifier = Modifier
+                                                                        .fillMaxWidth()
+                                                                        .clip(RoundedCornerShape(12.dp))
+                                                                        .clickable { draftQuality = qual }
+                                                                        .padding(vertical = 8.dp, horizontal = 4.dp),
+                                                                    verticalAlignment = Alignment.CenterVertically
+                                                                ) {
+                                                                    RadioButton(
+                                                                        selected = selected,
+                                                                        onClick = { draftQuality = qual }
+                                                                    )
+                                                                    Spacer(Modifier.width(10.dp))
+                                                                    Text(
+                                                                        text = qual.label,
+                                                                        style = MaterialTheme.typography.bodyLarge,
+                                                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                                                        color = RexColors.TextPrimary
+                                                                    )
+                                                                }
+                                                            }
+                                                            Text(
+                                                                text = "Defaults to High AAC with instant fallback to Medium (129 kbps) and Low (66 kbps) when a track doesn't serve YT Premium bitrates.",
+                                                                style = MaterialTheme.typography.bodySmall,
+                                                                color = RexColors.TextSecondary,
+                                                                modifier = Modifier.padding(top = 6.dp)
+                                                            )
+                                                        }
+                                                    },
+                                                    confirmButton = {
+                                                        TextButton(onClick = {
+                                                            viewModel.setOnlineStreamQuality(draftQuality)
+                                                            showQualityPickerDialog = false
+                                                        }) {
+                                                            Text("Change", fontWeight = FontWeight.SemiBold)
+                                                        }
+                                                    },
+                                                    dismissButton = {
+                                                        TextButton(onClick = { showQualityPickerDialog = false }) {
+                                                            Text("Cancel")
+                                                        }
+                                                    }
+                                                )
+                                            }
                                         }
 
                                         SettingsPearlCategory.APPEARANCE -> {

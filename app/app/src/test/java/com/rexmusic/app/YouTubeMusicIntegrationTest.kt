@@ -1,6 +1,9 @@
 package com.rexmusic.app
 
+import android.annotation.SuppressLint
 import android.content.Context
+import androidx.arch.core.executor.ArchTaskExecutor
+import androidx.arch.core.executor.TaskExecutor
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.rexmusic.app.core.preferences.UserPreferencesRepository
@@ -45,7 +48,15 @@ class YouTubeMusicIntegrationTest {
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true; isLenient = true }
 
     @Before
+    @SuppressLint("RestrictedApi")
     fun setup() {
+        ArchTaskExecutor.getInstance().setDelegate(
+            object : TaskExecutor() {
+                override fun executeOnDiskIO(runnable: Runnable) = runnable.run()
+                override fun postToMainThread(runnable: Runnable) = runnable.run()
+                override fun isMainThread(): Boolean = true
+            }
+        )
         context = ApplicationProvider.getApplicationContext()
         database = Room.inMemoryDatabaseBuilder(context, RexMusicDatabase::class.java)
             .allowMainThreadQueries()
@@ -72,11 +83,13 @@ class YouTubeMusicIntegrationTest {
     }
 
     @After
+    @SuppressLint("RestrictedApi")
     fun tearDown() {
         runCatching { runBlocking { prefsRepo.clearYouTubeMusicSession() } }
         runCatching { Thread.sleep(300L) }
         runCatching { database.close() }
         runCatching { server.shutdown() }
+        ArchTaskExecutor.getInstance().setDelegate(null)
     }
 
     @Test

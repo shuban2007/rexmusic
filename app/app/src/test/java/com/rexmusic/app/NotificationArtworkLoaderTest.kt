@@ -1,11 +1,14 @@
 package com.rexmusic.app
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.net.Uri
 import android.os.Looper
+import androidx.arch.core.executor.ArchTaskExecutor
+import androidx.arch.core.executor.TaskExecutor
 import androidx.media3.common.util.UnstableApi
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
@@ -61,7 +64,15 @@ class NotificationArtworkLoaderTest {
     private lateinit var tempDir: File
 
     @Before
+    @SuppressLint("RestrictedApi")
     fun setUp() {
+        ArchTaskExecutor.getInstance().setDelegate(
+            object : TaskExecutor() {
+                override fun executeOnDiskIO(runnable: Runnable) = runnable.run()
+                override fun postToMainThread(runnable: Runnable) = runnable.run()
+                override fun isMainThread(): Boolean = true
+            }
+        )
         context = ApplicationProvider.getApplicationContext()
         metadataExtractor = AudioMetadataExtractor(context)
         bitmapLoader = RexBitmapLoader(context, OkHttpClient(), metadataExtractor)
@@ -69,6 +80,7 @@ class NotificationArtworkLoaderTest {
     }
 
     @After
+    @SuppressLint("RestrictedApi")
     fun tearDown() {
         runCatching { tempDir.deleteRecursively() }
         if (db != null) {
@@ -76,6 +88,7 @@ class NotificationArtworkLoaderTest {
             runCatching { db?.close() }
             db = null
         }
+        ArchTaskExecutor.getInstance().setDelegate(null)
     }
 
     private fun createTestImageBytes(width: Int = 640, height: Int = 640, noisy: Boolean = false): ByteArray {

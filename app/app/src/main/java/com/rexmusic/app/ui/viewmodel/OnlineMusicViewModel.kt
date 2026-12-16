@@ -12,6 +12,8 @@ import com.rexmusic.app.data.entity.toDomain
 import com.rexmusic.app.data.repository.LibraryRepository
 import com.rexmusic.app.data.youtube.YouTubeMusicOnlineRepository
 import com.rexmusic.app.domain.library.LibraryMetadataEngine
+import com.rexmusic.app.domain.model.AlbumSummary
+import com.rexmusic.app.domain.model.ArtistSummary
 import com.rexmusic.app.domain.model.MatchStatus
 import com.rexmusic.app.domain.model.OnlineAlbumDetail
 import com.rexmusic.app.domain.model.OnlineArtistDetail
@@ -70,7 +72,7 @@ class OnlineMusicViewModel @Inject constructor(
 
     val streamQuality: StateFlow<OnlineStreamQuality> = prefsRepo.preferences
         .map { it.onlineStreamQuality }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), OnlineStreamQuality.LOW_DATA)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), OnlineStreamQuality.HIGH_AAC)
 
     val youtubeSession: StateFlow<YouTubeMusicAccountSession> = prefsRepo.preferences
         .map { it.youtubeMusicSession }
@@ -92,6 +94,9 @@ class OnlineMusicViewModel @Inject constructor(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val deviceFolderTracks: StateFlow<List<Track>> = libraryRepository.allTracks
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    private val localArtistsSnapshotFlow: StateFlow<List<ArtistSummary>> = libraryRepository.artists
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     private val _searchQuery = MutableStateFlow("")
@@ -183,6 +188,19 @@ class OnlineMusicViewModel @Inject constructor(
 
     private val _artistNavigationNonce = MutableStateFlow(0L)
     val artistNavigationNonce: StateFlow<Long> = _artistNavigationNonce.asStateFlow()
+
+    val artistLocalTracks: StateFlow<List<Track>> = combine(
+        _artistScreenState,
+        deviceFolderTracks
+    ) { artistDetail, localAll ->
+        val artistName = artistDetail?.name?.trim().orEmpty()
+        if (artistName.isBlank()) emptyList()
+        else LibraryMetadataEngine.tracksForArtist(localAll, artistName)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val artistLocalAlbums: StateFlow<List<AlbumSummary>> = artistLocalTracks
+        .map { tracks -> LibraryMetadataEngine.buildAlbums(tracks) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     init {
         viewModelScope.launch {
@@ -297,8 +315,30 @@ class OnlineMusicViewModel @Inject constructor(
 
     fun playCatalogTracks(tracks: List<OnlineCatalogTrack>, startIndex: Int = 0) {
         if (tracks.isEmpty()) return
-        val playable = tracks.map { it.toPlayableStreamTrack() }
+        val localById = deviceFolderTracks.value.associateBy { it.id }
+        val playable = tracks.map { catalog ->
+            val directLocal = catalog.matchedLocalTrackId?.let { localById[it] }
+            if (directLocal != null && catalog.videoId.startsWith("local_")) {
+                directLocal
+            } else {
+                catalog.toPlayableStreamTrack()
+            }
+        }
         playbackManager.playTracks(playable, startIndex)
+    }
+
+    fun playNextUnifiedTrack(track: OnlineCatalogTrack) {
+        val local = track.matchedLocalTrackId?.let { id -> deviceFolderTracks.value.firstOrNull { it.id == id } }
+        val playable = if (local != null && track.videoId.startsWith("local_")) local else track.toPlayableStreamTrack()
+        playbackManager.playNext(playable)
+        _statusMessage.value = "\"${track.title}\" queued next"
+    }
+
+    fun addToQueueUnifiedTrack(track: OnlineCatalogTrack) {
+        val local = track.matchedLocalTrackId?.let { id -> deviceFolderTracks.value.firstOrNull { it.id == id } }
+        val playable = if (local != null && track.videoId.startsWith("local_")) local else track.toPlayableStreamTrack()
+        playbackManager.addToQueue(playable)
+        _statusMessage.value = "Added \"${track.title}\" to queue"
     }
 
     fun playSingleTrackWithRadio(track: OnlineCatalogTrack) {
@@ -377,10 +417,16 @@ class OnlineMusicViewModel @Inject constructor(
     fun openArtistDetail(
         channelId: String,
         fallbackArtworkUrl: String? = null,
-        pushHistory: Boolean = false
+        pushHistory: Boolean = false,
+        artistNameHint: String = ""
     ) {
         val cleanChannel = channelId.trim()
-        if (cleanChannel.isBlank()) return
+        if (cleanChannel.isBlank()) {
+            if (artistNameHint.isNotBlank()) {
+                openArtistByName(artistNameHint, fallbackArtworkUrl = fallbackArtworkUrl, pushHistory = pushHistory)
+            }
+            return
+        }
         _detailModal.value = null
         if (!pushHistory) {
             artistBackStack.clear()
@@ -392,21 +438,49 @@ class OnlineMusicViewModel @Inject constructor(
         }
         _canPopArtistHistory.value = artistBackStack.isNotEmpty()
         lastArtistRequestChannelId = cleanChannel
-        lastArtistRequestName = null
+        lastArtistRequestName = artistNameHint.takeIf { it.isNotBlank() }
         lastArtistRequestAlbumArtist = ""
         lastArtistRequestFallbackArt = fallbackArtworkUrl
         _artistAllSongsExpanded.value = false
         _artistAllSongsList.value = emptyList()
         _artistError.value = null
+
+        val cachedArtists = localArtistsSnapshotFlow.value
+        val normalizedHint = LibraryMetadataEngine.normalizeMatchKey(artistNameHint)
+        val matchedLocalArtist = if (normalizedHint.isNotBlank()) {
+            cachedArtists.firstOrNull { LibraryMetadataEngine.normalizeMatchKey(it.artist) == normalizedHint }
+        } else null
+        val seedTracks = if (artistNameHint.isNotBlank()) {
+            LibraryMetadataEngine.tracksForArtist(deviceFolderTracks.value, artistNameHint)
+        } else emptyList()
+        val seedArt = fallbackArtworkUrl ?: matchedLocalArtist?.artworkUri
+            ?: seedTracks.firstOrNull { !it.artworkUri.isNullOrBlank() }?.artworkUri
+
+        // Seed unified Artist screen immediately when switching from Library/Player so there is no blank flicker
+        if (artistNameHint.isNotBlank()) {
+            val seedAlbums = LibraryMetadataEngine.buildAlbums(seedTracks)
+            _artistScreenState.value = OnlineArtistDetail(
+                channelId = cleanChannel,
+                name = artistNameHint.trim(),
+                subscribersText = if (seedTracks.isNotEmpty()) "${seedTracks.size} library songs • ${seedAlbums.size} albums" else "",
+                artworkUrl = seedArt
+            )
+            viewModelScope.launch { libraryRepository.ensureArtistPortrait(artistNameHint.trim()) }
+        } else {
+            _artistScreenState.value = null
+        }
+
         _isLoadingArtist.value = true
         _artistNavigationNonce.value = _artistNavigationNonce.value + 1L
 
         viewModelScope.launch {
             onlineRepo.fetchArtistDetail(cleanChannel).onSuccess { detail ->
-                val resolvedArt = detail.artworkUrl ?: fallbackArtworkUrl
+                val resolvedArt = detail.artworkUrl ?: fallbackArtworkUrl ?: matchedLocalArtist?.artworkUri
                 _artistScreenState.value = detail.copy(artworkUrl = resolvedArt)
             }.onFailure { err ->
-                _artistError.value = err.message ?: "Failed to load artist page"
+                if (_artistScreenState.value == null) {
+                    _artistError.value = err.message ?: "Failed to load artist page"
+                }
                 _statusMessage.value = err.message ?: "Failed to load artist"
             }
             _isLoadingArtist.value = false
@@ -416,48 +490,109 @@ class OnlineMusicViewModel @Inject constructor(
     fun openArtistByName(
         rawArtist: String,
         rawAlbumArtist: String = "",
-        pushHistory: Boolean = false
+        fallbackArtworkUrl: String? = null,
+        pushHistory: Boolean = false,
+        forceFetchOnline: Boolean = false
     ) {
+        val cleanName = LibraryMetadataEngine.extractPrimaryArtist(rawArtist, rawAlbumArtist)
+            .ifBlank { LibraryMetadataEngine.cleanDisplayText(rawArtist) }
+            .ifBlank { rawArtist.trim() }
+        if (cleanName.isBlank()) return
+
         _detailModal.value = null
         if (!pushHistory) {
             artistBackStack.clear()
         } else {
             val existing = _artistScreenState.value
-            if (existing != null) {
+            if (existing != null && !existing.name.equals(cleanName, ignoreCase = true)) {
                 artistBackStack.addLast(existing)
             }
         }
         _canPopArtistHistory.value = artistBackStack.isNotEmpty()
         lastArtistRequestChannelId = null
-        lastArtistRequestName = rawArtist
+        lastArtistRequestName = cleanName
         lastArtistRequestAlbumArtist = rawAlbumArtist
-        lastArtistRequestFallbackArt = null
+        lastArtistRequestFallbackArt = fallbackArtworkUrl
         _artistAllSongsExpanded.value = false
         _artistAllSongsList.value = emptyList()
         _artistError.value = null
+
+        val localTracksForArtist = LibraryMetadataEngine.tracksForArtist(deviceFolderTracks.value, cleanName)
+        val localAlbumsForArtist = LibraryMetadataEngine.buildAlbums(localTracksForArtist)
+        val cachedOnlineArtists = savedArtists.value
+        val normKey = LibraryMetadataEngine.normalizeMatchKey(cleanName)
+        val knownOnlineArtist = cachedOnlineArtists.firstOrNull {
+            LibraryMetadataEngine.normalizeMatchKey(it.title) == normKey && !it.browseId.isNullOrBlank()
+        }
+        val knownLocalArtistArt = localArtistsSnapshotFlow.value.firstOrNull {
+            LibraryMetadataEngine.normalizeMatchKey(it.artist) == normKey
+        }?.artworkUri
+        val knownPortrait = fallbackArtworkUrl
+            ?: knownOnlineArtist?.artworkUrl
+            ?: knownLocalArtistArt
+            ?: localTracksForArtist.firstOrNull { !it.artworkUri.isNullOrBlank() }?.artworkUri
+
+        // Always seed unified Artist view immediately so offline & online library artists share ONE screen cleanly
+        _artistScreenState.value = OnlineArtistDetail(
+            channelId = knownOnlineArtist?.browseId.orEmpty(),
+            name = cleanName,
+            subscribersText = if (localTracksForArtist.isNotEmpty()) {
+                "${localTracksForArtist.size} library songs • ${localAlbumsForArtist.size} albums"
+            } else "",
+            artworkUrl = knownPortrait
+        )
+        viewModelScope.launch { libraryRepository.ensureArtistPortrait(cleanName) }
+
+        val shouldFetchOnline = forceFetchOnline || onlineModeEnabled.value || !knownOnlineArtist?.browseId.isNullOrBlank()
+        if (!shouldFetchOnline) {
+            _isLoadingArtist.value = false
+            _artistNavigationNonce.value = _artistNavigationNonce.value + 1L
+            return
+        }
+
         _isLoadingArtist.value = true
         _artistNavigationNonce.value = _artistNavigationNonce.value + 1L
 
         viewModelScope.launch {
-            onlineRepo.resolveAndFetchArtistByName(rawArtist, rawAlbumArtist)
-                .onSuccess { detail ->
-                    _artistScreenState.value = detail
-                }
-                .onFailure { err ->
+            val knownBrowseId = knownOnlineArtist?.browseId?.takeIf { it.isNotBlank() }
+            val result = if (knownBrowseId != null) {
+                onlineRepo.fetchArtistDetail(knownBrowseId)
+            } else {
+                onlineRepo.resolveAndFetchArtistByName(cleanName, rawAlbumArtist)
+            }
+            result.onSuccess { detail ->
+                val resolvedArt = detail.artworkUrl ?: knownPortrait
+                lastArtistRequestChannelId = detail.channelId.takeIf { it.isNotBlank() }
+                _artistScreenState.value = detail.copy(artworkUrl = resolvedArt)
+            }.onFailure { err ->
+                if (localTracksForArtist.isEmpty()) {
+                    _artistScreenState.value = null
                     _artistError.value = err.message ?: "Could not open artist page"
-                    _statusMessage.value = err.message ?: "Could not open artist page"
+                } else {
+                    _statusMessage.value = "Showing local songs & albums for $cleanName"
                 }
+            }
             _isLoadingArtist.value = false
+        }
+    }
+
+    fun exploreCurrentArtistOnline() {
+        val current = _artistScreenState.value ?: return
+        val ch = current.channelId.takeIf { it.isNotBlank() }
+        if (ch != null) {
+            openArtistDetail(ch, current.artworkUrl, pushHistory = false, artistNameHint = current.name)
+        } else {
+            openArtistByName(current.name, fallbackArtworkUrl = current.artworkUrl, pushHistory = false, forceFetchOnline = true)
         }
     }
 
     fun retryLastArtistLoad() {
         val ch = lastArtistRequestChannelId
         if (!ch.isNullOrBlank()) {
-            openArtistDetail(ch, lastArtistRequestFallbackArt, pushHistory = false)
+            openArtistDetail(ch, lastArtistRequestFallbackArt, pushHistory = false, artistNameHint = lastArtistRequestName.orEmpty())
         } else {
             val name = lastArtistRequestName ?: _artistScreenState.value?.name ?: return
-            openArtistByName(name, lastArtistRequestAlbumArtist, pushHistory = false)
+            openArtistByName(name, lastArtistRequestAlbumArtist, lastArtistRequestFallbackArt, pushHistory = false, forceFetchOnline = true)
         }
     }
 
@@ -510,14 +645,63 @@ class OnlineMusicViewModel @Inject constructor(
         }
     }
 
-    fun openPlaylistDetail(browseId: String, fallbackArtworkUrl: String? = null) {
+    fun openPlaylistDetail(
+        browseId: String,
+        fallbackArtworkUrl: String? = null,
+        titleHint: String = "",
+        cachedTracksHint: List<OnlineCatalogTrack> = emptyList()
+    ) {
+        val cleanKey = browseId.trim().removePrefix("VL")
+        val localMap = deviceFolderTracks.value.associateBy { it.id }
+        val syncedSeed = cachedTracksHint.ifEmpty {
+            syncedYouTubeCandidates.value
+                .filter { it.playlistId.trim().removePrefix("VL") == cleanKey }
+                .sortedBy { it.positionInPlaylist }
+                .distinctBy { it.videoId.ifBlank { "${it.title.lowercase()}|${it.artist.lowercase()}" } }
+                .map { cand ->
+                    val matchedLocal = cand.matchedLocalTrackId?.let { localMap[it] }
+                    OnlineCatalogTrack(
+                        videoId = cand.videoId,
+                        title = cand.title,
+                        artist = cand.artist,
+                        album = cand.album,
+                        durationMs = cand.durationMs,
+                        artworkUrl = cand.artworkUrl ?: fallbackArtworkUrl,
+                        matchedLocalTrackId = matchedLocal?.id,
+                        isLocalDownloaded = matchedLocal?.isDownloadedFile == true,
+                        localFolderName = matchedLocal?.folderName
+                    )
+                }
+        }
+        val syncedSummary = syncedYouTubePlaylists.value.firstOrNull {
+            it.youtubePlaylistId.trim().removePrefix("VL") == cleanKey
+        }
+        val seedArt = fallbackArtworkUrl ?: syncedSummary?.artworkUrl ?: syncedSeed.firstOrNull { !it.artworkUrl.isNullOrBlank() }?.artworkUrl
+        val seedTitle = titleHint.ifBlank { syncedSummary?.title ?: "Playlist" }
+
+        if (syncedSeed.isNotEmpty()) {
+            _detailModal.value = OnlineDetailModalState.Playlist(
+                OnlinePlaylistDetail(
+                    browseId = browseId,
+                    title = seedTitle,
+                    subtitle = "${syncedSeed.size} tracks • Synced Playlist",
+                    artworkUrl = seedArt,
+                    tracks = syncedSeed
+                )
+            )
+        }
+
         viewModelScope.launch {
             _isLoadingDetail.value = true
             onlineRepo.fetchPlaylistDetail(browseId).onSuccess { detail ->
-                val resolvedArt = detail.artworkUrl ?: fallbackArtworkUrl
+                val resolvedArt = detail.artworkUrl ?: seedArt
+                val mergedLiveAndSeed = detail.tracks
+                    .ifEmpty { syncedSeed }
+                    .distinctBy { it.videoId.ifBlank { "${it.title.lowercase()}|${it.artist.lowercase()}" } }
                 val repaired = detail.copy(
+                    title = if (detail.title == "Playlist" && seedTitle != "Playlist") seedTitle else detail.title,
                     artworkUrl = resolvedArt,
-                    tracks = detail.tracks.map { tr ->
+                    tracks = mergedLiveAndSeed.map { tr ->
                         if (tr.artworkUrl.isNullOrBlank() && !resolvedArt.isNullOrBlank()) {
                             tr.copy(artworkUrl = resolvedArt)
                         } else tr
@@ -525,7 +709,9 @@ class OnlineMusicViewModel @Inject constructor(
                 )
                 _detailModal.value = OnlineDetailModalState.Playlist(repaired)
             }.onFailure { err ->
-                _statusMessage.value = err.message ?: "Failed to load playlist"
+                if (_detailModal.value == null) {
+                    _statusMessage.value = err.message ?: "Failed to load playlist"
+                }
             }
             _isLoadingDetail.value = false
         }

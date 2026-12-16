@@ -124,15 +124,44 @@ enum class OnlineStreamQuality(
     val subtitle: String,
     val badgeNote: String? = null
 ) {
-    LOW_DATA(
-        label = "Low Data / Compatibility",
-        subtitle = "Reliable ~48–96 kbps M4A / Opus stream (Recommended default for instant playback)"
+    LOW(
+        label = "Low - 66 kbps",
+        subtitle = "Minimal data ~48–66 kbps Opus / AAC stream"
+    ),
+    MEDIUM(
+        label = "Medium - 129 kbps",
+        subtitle = "Balanced ~129–160 kbps AAC / Opus with fast Low fallback"
     ),
     HIGH_OPUS(
-        label = "High Quality",
-        subtitle = "Audio-only WebM Opus / HQ M4A up to 160+ kbps • Auto-switches to fast fallback in under 2s if unavailable",
-        badgeNote = "YT Music Premium only"
-    )
+        label = "High Opus - 256 kbps (YT Premium)",
+        subtitle = "256 kbps Opus (YT Premium) • Auto-falls back to Medium / Low if unavailable",
+        badgeNote = "YT Premium"
+    ),
+    HIGH_AAC(
+        label = "High AAC - 256 kbps (YT Premium)",
+        subtitle = "256 kbps AAC (YT Premium) • Auto-falls back to Medium / Low if unavailable",
+        badgeNote = "YT Premium"
+    );
+
+    fun nextFallbackQuality(): OnlineStreamQuality? = when (this) {
+        HIGH_AAC -> MEDIUM
+        HIGH_OPUS -> MEDIUM
+        MEDIUM -> LOW
+        LOW -> null
+    }
+
+    val isHighTier: Boolean
+        get() = this == HIGH_OPUS || this == HIGH_AAC
+
+    companion object {
+        fun fromPreferenceName(raw: String?): OnlineStreamQuality = when (raw?.trim()?.uppercase()) {
+            "LOW", "LOW_DATA" -> LOW
+            "MEDIUM" -> MEDIUM
+            "HIGH_OPUS" -> HIGH_OPUS
+            "HIGH_AAC", null, "" -> HIGH_AAC
+            else -> entries.firstOrNull { it.name == raw.trim().uppercase() } ?: HIGH_AAC
+        }
+    }
 }
 
 enum class PlaybackOriginType(val shortLabel: String, val playerBannerLabel: String) {

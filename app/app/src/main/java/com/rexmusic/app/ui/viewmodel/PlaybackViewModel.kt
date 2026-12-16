@@ -42,7 +42,7 @@ class PlaybackViewModel @Inject constructor(
     private val playbackManager: RexPlaybackManager,
     private val libraryRepository: LibraryRepository,
     private val downloadRepository: DownloadRepository,
-    prefsRepo: UserPreferencesRepository
+    private val prefsRepo: UserPreferencesRepository
 ) : ViewModel() {
 
     val uiState: StateFlow<PlaybackUiState> = playbackManager.uiState
@@ -65,6 +65,10 @@ class PlaybackViewModel @Inject constructor(
     val isYouTubeConnected: StateFlow<Boolean> = prefsRepo.preferences
         .map { it.youtubeMusicSession.isConnected }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
+
+    val karaokeModeEnabled: StateFlow<Boolean> = prefsRepo.preferences
+        .map { it.karaokeModeEnabled }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), true)
 
     val isFetchingLyrics: StateFlow<Boolean> = playbackManager.isFetchingLyrics
     val selectedGenres: StateFlow<List<String>> = libraryRepository.selectedGenres
@@ -143,10 +147,20 @@ class PlaybackViewModel @Inject constructor(
         emitPlayerNotice(syncNote)
     }
 
+    fun toggleTrackFavorite(track: Track) {
+        playbackManager.setTrackFavorite(track.id, !track.isFavorite)
+    }
+
     fun cycleNotificationPlaybackMode() = playbackManager.cycleNotificationPlaybackMode()
 
     fun setLyricsProvider(provider: LyricsProviderPreference) =
         playbackManager.setLyricsProviderPreference(provider)
+
+    fun setKaraokeModeEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            prefsRepo.setKaraokeModeEnabled(enabled)
+        }
+    }
 
     fun refreshLyrics() {
         playbackManager.refreshLyricsForCurrent()

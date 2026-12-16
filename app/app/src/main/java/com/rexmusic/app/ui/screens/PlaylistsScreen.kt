@@ -45,6 +45,7 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.rexmusic.app.domain.model.Playlist
+import com.rexmusic.app.domain.model.YouTubePlaylist
 import com.rexmusic.app.ui.components.LikedSongsCoverArt
 import com.rexmusic.app.ui.components.RexArtwork
 import com.rexmusic.app.ui.components.RexGlassCard
@@ -54,6 +55,7 @@ import com.rexmusic.app.ui.components.rexChromeBottomPadding
 import com.rexmusic.app.ui.theme.LocalRexGlassEnv
 import com.rexmusic.app.ui.theme.RexColors
 import com.rexmusic.app.ui.viewmodel.LibraryViewModel
+import com.rexmusic.app.ui.viewmodel.OnlineMusicViewModel
 import com.rexmusic.app.ui.viewmodel.PlaybackViewModel
 
 private sealed interface PlEntry {
@@ -73,6 +75,11 @@ private sealed interface PlEntry {
         override val pinnedAtMs = pl.pinnedAtMs
         override val updatedAtMs = pl.updatedAtMs
     }
+
+    data class YouTube(val yt: YouTubePlaylist, override val pinned: Boolean, override val pinnedAtMs: Long) : PlEntry {
+        override val key = "yt_${yt.youtubePlaylistId.trim().removePrefix("VL")}"
+        override val updatedAtMs = yt.lastSyncedAtMs
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -80,11 +87,15 @@ private sealed interface PlEntry {
 fun PlaylistsScreen(
     libraryViewModel: LibraryViewModel,
     playbackViewModel: PlaybackViewModel,
+    onlineMusicViewModel: OnlineMusicViewModel,
     onBack: () -> Unit
 ) {
     val env = LocalRexGlassEnv.current
     val haptics = LocalHapticFeedback.current
     val playlists by libraryViewModel.playlists.collectAsStateWithLifecycle()
+    val ytPlaylists by onlineMusicViewModel.syncedYouTubePlaylists.collectAsStateWithLifecycle()
+    val onlineModeEnabled by onlineMusicViewModel.onlineModeEnabled.collectAsStateWithLifecycle()
+    val pinnedYtPlaylists by libraryViewModel.pinnedYtPlaylists.collectAsStateWithLifecycle()
     val favorites by libraryViewModel.favorites.collectAsStateWithLifecycle()
     val likedPinned by libraryViewModel.likedSongsPinned.collectAsStateWithLifecycle()
     val likedPinnedAt by libraryViewModel.likedSongsPinnedAtMs.collectAsStateWithLifecycle()
@@ -98,9 +109,17 @@ fun PlaylistsScreen(
     var sheetPlaylist by remember { mutableStateOf<Playlist?>(null) }
     var sheetLikedSongs by remember { mutableStateOf(false) }
 
-    val orderedEntries = remember(playlists, favorites, likedPinned, likedPinnedAt) {
+    val orderedEntries = remember(playlists, ytPlaylists, onlineModeEnabled, pinnedYtPlaylists, favorites, likedPinned, likedPinnedAt) {
         val all = buildList {
             add(PlEntry.Liked(likedPinned, likedPinnedAt))
+            if (onlineModeEnabled) {
+                ytPlaylists.filterNot { it.isLikedSongs || it.youtubePlaylistId == "ytm_liked_songs" }
+                    .forEach { ytPl ->
+                        val cleanId = ytPl.youtubePlaylistId.trim().removePrefix("VL")
+                        val pinAt = pinnedYtPlaylists[cleanId]
+                        add(PlEntry.YouTube(ytPl, pinned = pinAt != null, pinnedAtMs = pinAt ?: 0L))
+                    }
+            }
             playlists.forEach { add(PlEntry.User(it)) }
         }.distinctBy { it.key }
         val pinnedFirst = all.filter { it.pinned }.sortedBy { it.pinnedAtMs }
@@ -206,6 +225,59 @@ fun PlaylistsScreen(
                                     IconButton(onClick = { playbackViewModel.playTracks(favorites, 0) }) {
                                         Icon(Icons.Rounded.PlayArrow, "Play Liked Songs", tint = RexColors.TextPrimary)
                                     }
+                                }
+                            }
+                        }
+                    }
+                } else if (entry is PlEntry.YouTube) {
+                    val ytPl = entry.yt
+                    val cleanId = ytPl.youtubePlaylistId.trim().removePrefix("VL")
+                    item(key = "yt_pl_row_$cleanId") {
+                        RexGlassCard(
+                            onClick = {
+                                onlineMusicViewModel.openPlaylistDetail(
+                                    browseId = ytPl.youtubePlaylistId,
+                                    fallbackArtworkUrl = ytPl.artworkUrl,
+                                    titleHint = ytPl.title
+                                )
+                            }
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                RexArtwork(
+                                    artworkUri = ytPl.artworkUrl,
+                                    title = ytPl.title,
+                                    size = 54.dp,
+                                    cornerRadius = 12.dp
+                                )
+                                Spacer(Modifier.width(12.dp))
+                                Column(Modifier.weight(1f)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text(
+                                            ytPl.title,
+                                            style = MaterialTheme.typography.titleMedium,
+                                            color = RexColors.TextPrimary,
+                                            modifier = Modifier.weight(1f, fill = false)
+                                        )
+                                        if (entry.pinned) {
+                                            Spacer(Modifier.width(6.dp))
+                                            Icon(Icons.Rounded.PushPin, "Pinned", tint = RexColors.EmeraldGlow, modifier = Modifier.size(14.dp))
+                                        }
+                                    }
+                                    Text(
+                                        text = if (ytPl.totalTracks > 0) "YouTube Music • ${ytPl.totalTracks} tracks" else "YouTube Music Playlist",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = RexColors.IceCyan
+                                    )
+                                }
+                                IconButton(onClick = { libraryViewModel.setYtPlaylistPinned(cleanId, !entry.pinned) }) {
+                                    Icon(
+                                        Icons.Rounded.PushPin,
+                                        if (entry.pinned) "Unpin" else "Pin",
+                                        tint = if (entry.pinned) RexColors.EmeraldGlow else RexColors.TextSecondary
+                                    )
                                 }
                             }
                         }

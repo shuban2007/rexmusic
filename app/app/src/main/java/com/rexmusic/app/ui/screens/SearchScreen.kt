@@ -214,8 +214,10 @@ fun SearchScreen(
                                     accentColor = env.accentColor,
                                     onEnsurePortrait = { libraryViewModel.ensureArtistPortrait(artist.artist) },
                                     onClick = {
-                                        libraryViewModel.openArtist(artist)
-                                        onOpenLibraryDestination()
+                                        onlineMusicViewModel.openArtistByName(
+                                            rawArtist = artist.artist,
+                                            fallbackArtworkUrl = artist.artworkUri
+                                        )
                                     }
                                 )
                             }
@@ -228,8 +230,10 @@ fun SearchScreen(
                             accentColor = env.accentColor,
                             onEnsurePortrait = { libraryViewModel.ensureArtistPortrait(artist.artist) },
                             onClick = {
-                                libraryViewModel.openArtist(artist)
-                                onOpenLibraryDestination()
+                                onlineMusicViewModel.openArtistByName(
+                                    rawArtist = artist.artist,
+                                    fallbackArtworkUrl = artist.artworkUri
+                                )
                             }
                         )
                     }
@@ -700,8 +704,11 @@ private fun OnlineSearchContent(
                             onPlayNext = { onlineMusicViewModel.enqueueNext(tr) },
                             onAddToQueue = { onlineMusicViewModel.addToQueue(tr) },
                             onDownload = { onlineMusicViewModel.downloadCatalogTrack(tr) },
-                            onOpenArtist = tr.artistBrowseId?.let { art -> { onlineMusicViewModel.openArtistDetail(art) } }
-                                ?: { onlineMusicViewModel.openArtistByName(tr.artist) },
+                            onOpenArtist = tr.artistBrowseId?.let { art ->
+                                { onlineMusicViewModel.openArtistDetail(art, fallbackArtworkUrl = tr.artworkUrl, artistNameHint = tr.artist) }
+                            } ?: {
+                                onlineMusicViewModel.openArtistByName(tr.artist, fallbackArtworkUrl = tr.artworkUrl)
+                            },
                             onOpenAlbum = tr.albumBrowseId?.let { alb -> { onlineMusicViewModel.openAlbumDetail(alb) } },
                             isLiked = tr.videoId in likedVideoIds,
                             onToggleLike = { onlineMusicViewModel.toggleOnlineTrackFavorite(tr) }

@@ -63,11 +63,15 @@ import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import coil3.request.crossfade
 import com.kyant.shapes.Capsule
+import com.rexmusic.app.domain.library.LibraryMetadataEngine
+import com.rexmusic.app.domain.model.AlbumSummary
 import com.rexmusic.app.domain.model.OnlineArtistDetail
 import com.rexmusic.app.domain.model.OnlineCatalogCard
 import com.rexmusic.app.domain.model.OnlineCatalogTrack
+import com.rexmusic.app.domain.model.Track
 import com.rexmusic.app.ui.components.OnlineCatalogCardTile
 import com.rexmusic.app.ui.components.OnlineCatalogTrackRow
+import com.rexmusic.app.ui.components.RexArtwork
 import com.rexmusic.app.ui.components.RexGlassCard
 import com.rexmusic.app.ui.components.rexChromeBottomPadding
 import com.rexmusic.app.ui.theme.LocalRexGlassEnv
@@ -79,9 +83,13 @@ import com.rexmusic.app.ui.viewmodel.PlaybackViewModel
 fun OnlineArtistScreen(
     onlineMusicViewModel: OnlineMusicViewModel,
     playbackViewModel: PlaybackViewModel,
+    onOpenLocalAlbum: (AlbumSummary) -> Unit = {},
     onBack: () -> Unit
 ) {
     val artist by onlineMusicViewModel.artistScreenState.collectAsStateWithLifecycle()
+    val localArtistTracks by onlineMusicViewModel.artistLocalTracks.collectAsStateWithLifecycle()
+    val localArtistAlbums by onlineMusicViewModel.artistLocalAlbums.collectAsStateWithLifecycle()
+    val onlineModeEnabled by onlineMusicViewModel.onlineModeEnabled.collectAsStateWithLifecycle()
     val isLoading by onlineMusicViewModel.isLoadingArtist.collectAsStateWithLifecycle()
     val errorMsg by onlineMusicViewModel.artistError.collectAsStateWithLifecycle()
     val allSongsExpanded by onlineMusicViewModel.artistAllSongsExpanded.collectAsStateWithLifecycle()
@@ -173,11 +181,14 @@ fun OnlineArtistScreen(
             else -> {
                 ArtistLoadedContent(
                     artist = currentArtist,
+                    localTracks = localArtistTracks,
+                    localAlbums = localArtistAlbums,
+                    onlineModeEnabled = onlineModeEnabled,
                     isLoadingRefresh = isLoading,
                     allSongsExpanded = allSongsExpanded,
                     allSongsList = allSongsList,
                     isLoadingAllSongs = isLoadingAllSongs,
-                    currentVideoId = playbackState.currentTrack?.resolvedYoutubeVideoId,
+                    currentTrack = playbackState.currentTrack,
                     likedVideoIds = likedVideoIds,
                     isPinned = pinnedArtists.containsKey(
                         onlineMusicViewModel.onlineArtistPinKey(currentArtist.channelId, currentArtist.name)
@@ -192,13 +203,23 @@ fun OnlineArtistScreen(
                         }
                     },
                     onStartRadio = { onlineMusicViewModel.startArtistRadio(currentArtist) },
+                    onExploreOnline = { onlineMusicViewModel.exploreCurrentArtistOnline() },
                     onTogglePin = { onlineMusicViewModel.toggleOnlineArtistPinned(currentArtist) },
                     onToggleExpandAllSongs = { onlineMusicViewModel.toggleExpandArtistTopSongs(currentArtist) },
-                    onPlayNext = { onlineMusicViewModel.enqueueNext(it) },
-                    onAddToQueue = { onlineMusicViewModel.addToQueue(it) },
+                    onPlayNext = { onlineMusicViewModel.playNextUnifiedTrack(it) },
+                    onAddToQueue = { onlineMusicViewModel.addToQueueUnifiedTrack(it) },
                     onDownloadTrack = { onlineMusicViewModel.downloadCatalogTrack(it) },
-                    onToggleLikeTrack = { onlineMusicViewModel.toggleOnlineTrackFavorite(it) },
+                    onToggleLikeTrack = { tr ->
+                        val localId = tr.matchedLocalTrackId
+                        if (localId != null && tr.videoId.startsWith("local_")) {
+                            val match = localArtistTracks.firstOrNull { it.id == localId }
+                            if (match != null) playbackViewModel.toggleTrackFavorite(match)
+                        } else {
+                            onlineMusicViewModel.toggleOnlineTrackFavorite(tr)
+                        }
+                    },
                     onOpenAlbum = { browseId -> onlineMusicViewModel.openAlbumDetail(browseId) },
+                    onOpenLocalAlbum = onOpenLocalAlbum,
                     onOpenCard = { card -> onlineMusicViewModel.openCatalogCard(card) },
                     onOpenRelatedArtist = { card ->
                         val ch = card.browseId
@@ -206,11 +227,13 @@ fun OnlineArtistScreen(
                             onlineMusicViewModel.openArtistDetail(
                                 channelId = ch,
                                 fallbackArtworkUrl = card.artworkUrl,
-                                pushHistory = true
+                                pushHistory = true,
+                                artistNameHint = card.title
                             )
                         } else {
                             onlineMusicViewModel.openArtistByName(
                                 rawArtist = card.title,
+                                fallbackArtworkUrl = card.artworkUrl,
                                 pushHistory = true
                             )
                         }
@@ -272,17 +295,21 @@ fun OnlineArtistScreen(
 @Composable
 private fun ArtistLoadedContent(
     artist: OnlineArtistDetail,
+    localTracks: List<Track>,
+    localAlbums: List<AlbumSummary>,
+    onlineModeEnabled: Boolean,
     isLoadingRefresh: Boolean,
     allSongsExpanded: Boolean,
     allSongsList: List<OnlineCatalogTrack>,
     isLoadingAllSongs: Boolean,
-    currentVideoId: String?,
+    currentTrack: Track?,
     likedVideoIds: Set<String>,
     isPinned: Boolean,
     isLandscape: Boolean,
     onPlayTopSongs: (List<OnlineCatalogTrack>, Int) -> Unit,
     onShuffleArtist: (List<OnlineCatalogTrack>) -> Unit,
     onStartRadio: () -> Unit,
+    onExploreOnline: () -> Unit,
     onTogglePin: () -> Unit,
     onToggleExpandAllSongs: () -> Unit,
     onPlayNext: (OnlineCatalogTrack) -> Unit,
@@ -290,6 +317,7 @@ private fun ArtistLoadedContent(
     onDownloadTrack: (OnlineCatalogTrack) -> Unit,
     onToggleLikeTrack: (OnlineCatalogTrack) -> Unit,
     onOpenAlbum: (String) -> Unit,
+    onOpenLocalAlbum: (AlbumSummary) -> Unit,
     onOpenCard: (OnlineCatalogCard) -> Unit,
     onOpenRelatedArtist: (OnlineCatalogCard) -> Unit,
     context: android.content.Context
@@ -300,15 +328,30 @@ private fun ArtistLoadedContent(
     val heroArtwork = artist.artworkUrl
         ?: artist.topSongs.firstOrNull { !it.artworkUrl.isNullOrBlank() }?.artworkUrl
         ?: artist.albums.firstOrNull { !it.artworkUrl.isNullOrBlank() }?.artworkUrl
+        ?: localTracks.firstOrNull { !it.artworkUri.isNullOrBlank() }?.artworkUri
 
-    val fullSongsPool = remember(allSongsExpanded, allSongsList, artist.topSongs, heroArtwork) {
-        val source = if (allSongsExpanded && allSongsList.isNotEmpty()) allSongsList else artist.topSongs
-        if (heroArtwork.isNullOrBlank()) source
-        else source.map { tr -> if (tr.artworkUrl.isNullOrBlank()) tr.copy(artworkUrl = heroArtwork) else tr }
+    val mergedSongsPool = remember(allSongsExpanded, allSongsList, artist.topSongs, localTracks, heroArtwork) {
+        val onlineSource = if (allSongsExpanded && allSongsList.isNotEmpty()) allSongsList else artist.topSongs
+        mergeUnifiedArtistTracks(
+            localTracks = localTracks,
+            onlineTracks = onlineSource,
+            fallbackArtworkUrl = heroArtwork
+        )
     }
-    val visibleTopSongs = remember(allSongsExpanded, fullSongsPool) {
-        if (allSongsExpanded) fullSongsPool else fullSongsPool.take(5)
+    val visibleTopSongs = remember(allSongsExpanded, mergedSongsPool, onlineModeEnabled) {
+        if (allSongsExpanded || artist.topSongs.isEmpty()) mergedSongsPool else mergedSongsPool.take(5)
     }
+    val unmergedLocalAlbums = remember(localAlbums, artist.albums, artist.singles) {
+        val onlineAlbumKeys = (artist.albums + artist.singles)
+            .map { LibraryMetadataEngine.normalizeMatchKey(it.title) }
+            .filter { it.isNotBlank() }
+            .toSet()
+        localAlbums.filter { alb ->
+            LibraryMetadataEngine.normalizeMatchKey(alb.album) !in onlineAlbumKeys
+        }
+    }
+    val currentVideoId = currentTrack?.resolvedYoutubeVideoId
+    val currentLocalTrackId = currentTrack?.id
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -407,8 +450,8 @@ private fun ArtistLoadedContent(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Button(
-                        onClick = { onPlayTopSongs(fullSongsPool, 0) },
-                        enabled = fullSongsPool.isNotEmpty(),
+                        onClick = { onPlayTopSongs(mergedSongsPool, 0) },
+                        enabled = mergedSongsPool.isNotEmpty(),
                         colors = ButtonDefaults.buttonColors(containerColor = RexColors.EmeraldGlow),
                         shape = Capsule(),
                         modifier = Modifier.weight(1f)
@@ -419,8 +462,8 @@ private fun ArtistLoadedContent(
                     }
 
                     OutlinedButton(
-                        onClick = { onShuffleArtist(fullSongsPool) },
-                        enabled = fullSongsPool.isNotEmpty(),
+                        onClick = { onShuffleArtist(mergedSongsPool) },
+                        enabled = mergedSongsPool.isNotEmpty(),
                         shape = Capsule(),
                         modifier = Modifier.weight(1f)
                     ) {
@@ -431,7 +474,7 @@ private fun ArtistLoadedContent(
 
                     OutlinedButton(
                         onClick = onStartRadio,
-                        enabled = fullSongsPool.isNotEmpty() || !artist.songsPlaylistId.isNullOrBlank(),
+                        enabled = mergedSongsPool.isNotEmpty() || !artist.songsPlaylistId.isNullOrBlank(),
                         shape = Capsule()
                     ) {
                         Icon(Icons.Rounded.Radio, null, tint = RexColors.IceCyan, modifier = Modifier.size(18.dp))
@@ -460,6 +503,16 @@ private fun ArtistLoadedContent(
                             text = if (isPinned) "Pinned in Library" else "Pin Artist",
                             color = if (isPinned) RexColors.EmeraldGlow else RexColors.TextPrimary
                         )
+                    }
+                    if (!onlineModeEnabled && artist.channelId.isBlank() && !isLoadingRefresh) {
+                        OutlinedButton(
+                            onClick = onExploreOnline,
+                            shape = Capsule()
+                        ) {
+                            Icon(Icons.Rounded.Refresh, null, tint = RexColors.IceCyan, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Load YT Discography", color = RexColors.IceCyan, maxLines = 1)
+                        }
                     }
                 }
 
@@ -505,12 +558,16 @@ private fun ArtistLoadedContent(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = if (allSongsExpanded) "All Songs (${fullSongsPool.size})" else "Top Songs",
+                        text = when {
+                            allSongsExpanded -> "All Songs (${mergedSongsPool.size})"
+                            artist.topSongs.isEmpty() -> "Songs in Your Library (${mergedSongsPool.size})"
+                            else -> "Top Songs"
+                        },
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold,
                         color = RexColors.TextPrimary
                     )
-                    if (artist.topSongs.size > 5 || !artist.songsPlaylistId.isNullOrBlank()) {
+                    if (mergedSongsPool.size > 5 && artist.topSongs.isNotEmpty() || !artist.songsPlaylistId.isNullOrBlank()) {
                         TextButton(onClick = onToggleExpandAllSongs) {
                             Text(
                                 text = if (allSongsExpanded) "Top 5" else "Show all",
@@ -542,6 +599,8 @@ private fun ArtistLoadedContent(
                 items = visibleTopSongs,
                 key = { idx, tr -> "artist_song_${tr.videoId}_$idx" }
             ) { idx, track ->
+                val isPlayingThis = (currentVideoId != null && currentVideoId == track.videoId) ||
+                    (track.matchedLocalTrackId != null && track.matchedLocalTrackId == currentLocalTrackId)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -552,15 +611,16 @@ private fun ArtistLoadedContent(
                         text = "${idx + 1}",
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.Bold,
-                        color = if (currentVideoId == track.videoId) RexColors.EmeraldGlow else RexColors.TextSecondary,
+                        color = if (isPlayingThis) RexColors.EmeraldGlow else RexColors.TextSecondary,
                         textAlign = TextAlign.Center,
                         modifier = Modifier.width(26.dp)
                     )
-                    val isLiked = track.videoId in likedVideoIds
+                    val isLiked = track.videoId in likedVideoIds ||
+                        (track.matchedLocalTrackId != null && localTracks.any { it.id == track.matchedLocalTrackId && it.isFavorite })
                     OnlineCatalogTrackRow(
                         track = track,
-                        isCurrent = currentVideoId == track.videoId,
-                        onClick = { onPlayTopSongs(fullSongsPool, idx) },
+                        isCurrent = isPlayingThis,
+                        onClick = { onPlayTopSongs(mergedSongsPool, idx) },
                         onPlayNext = { onPlayNext(track) },
                         onAddToQueue = { onAddToQueue(track) },
                         onDownload = { onDownloadTrack(track) },
@@ -574,6 +634,45 @@ private fun ArtistLoadedContent(
                             tint = if (isLiked) RexColors.CrimsonRose else RexColors.TextSecondary,
                             modifier = Modifier.size(20.dp)
                         )
+                    }
+                }
+            }
+        }
+
+        if (unmergedLocalAlbums.isNotEmpty()) {
+            item(key = "artist_local_albums") {
+                Column(
+                    modifier = Modifier.padding(top = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "Albums in Your Library",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = RexColors.TextPrimary,
+                        modifier = Modifier.padding(horizontal = 16.dp)
+                    )
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        itemsIndexed(
+                            items = unmergedLocalAlbums,
+                            key = { idx, alb -> "art_loc_alb_${idx}_${alb.album}_${alb.artist}" }
+                        ) { _, alb ->
+                            RexGlassCard(
+                                modifier = Modifier.width(148.dp),
+                                shape = RoundedCornerShape(20.dp),
+                                contentPadding = PaddingValues(10.dp),
+                                onClick = { onOpenLocalAlbum(alb) }
+                            ) {
+                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    RexArtwork(alb.artworkUri, alb.album, size = 128.dp, cornerRadius = 14.dp)
+                                    Text(alb.album, style = MaterialTheme.typography.titleMedium, color = RexColors.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text("${alb.trackCount} local tracks", style = MaterialTheme.typography.labelSmall, color = RexColors.TextSecondary, maxLines = 1)
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -693,4 +792,60 @@ private fun ArtistCardCarousel(
             }
         }
     }
+}
+
+/**
+ * Unifies on-device/downloaded artist tracks with YouTube Music catalog songs without duplication:
+ * local tracks that match an online song elevate that row with Offline / Downloaded status while any
+ * local-only tracks appear appended cleanly at the bottom.
+ */
+fun mergeUnifiedArtistTracks(
+    localTracks: List<Track>,
+    onlineTracks: List<OnlineCatalogTrack>,
+    fallbackArtworkUrl: String? = null
+): List<OnlineCatalogTrack> {
+    val dedupedOnline = onlineTracks.distinctBy {
+        it.videoId.ifBlank { "${LibraryMetadataEngine.normalizeMatchKey(it.title)}|${it.durationMs / 1000L}" }
+    }
+    val matchedLocalIds = HashSet<Long>()
+    val enrichedOnline = dedupedOnline.map { online ->
+        val matchedLocal = online.matchedLocalTrackId?.let { id -> localTracks.firstOrNull { it.id == id } }
+            ?: localTracks.firstOrNull { cand ->
+                val vid = online.videoId
+                (vid.isNotBlank() && cand.resolvedYoutubeVideoId == vid) ||
+                    LibraryMetadataEngine.normalizeMatchKey(cand.title) == LibraryMetadataEngine.normalizeMatchKey(online.title)
+            }
+        if (matchedLocal != null) {
+            matchedLocalIds.add(matchedLocal.id)
+            online.copy(
+                artworkUrl = online.artworkUrl ?: matchedLocal.artworkUri ?: fallbackArtworkUrl,
+                matchedLocalTrackId = matchedLocal.id,
+                isLocalDownloaded = matchedLocal.isDownloadedFile,
+                localFolderName = matchedLocal.folderName
+            )
+        } else if (online.artworkUrl.isNullOrBlank() && !fallbackArtworkUrl.isNullOrBlank()) {
+            online.copy(artworkUrl = fallbackArtworkUrl)
+        } else {
+            online
+        }
+    }
+
+    val remainingLocal = localTracks
+        .filter { it.id !in matchedLocalIds }
+        .distinctBy { "${LibraryMetadataEngine.normalizeMatchKey(it.title)}|${it.durationMs / 1000L}" }
+        .map { local ->
+            OnlineCatalogTrack(
+                videoId = local.resolvedYoutubeVideoId ?: "local_${local.id}",
+                title = local.title,
+                artist = local.artist,
+                album = local.album,
+                durationMs = local.durationMs,
+                artworkUrl = local.artworkUri ?: fallbackArtworkUrl,
+                matchedLocalTrackId = local.id,
+                isLocalDownloaded = local.isDownloadedFile,
+                localFolderName = local.folderName
+            )
+        }
+
+    return (enrichedOnline + remainingLocal).distinctBy { it.videoId }
 }

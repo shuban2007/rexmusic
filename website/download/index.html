@@ -27,7 +27,7 @@
   <meta name="twitter:image" content="https://rexmusic.antideploy.app/assets/logo.jpeg?v=1.0.22" />
   <link rel="icon" type="image/jpeg" href="/assets/logo.jpeg" />
   <script>try{var t=localStorage.getItem('rexmusic_theme_v1');if(!t&&window.matchMedia&&window.matchMedia('(prefers-color-scheme:light)').matches)t='light';if(t==='light'||t==='dark'){document.documentElement.setAttribute('data-theme',t);}if(location.pathname!== '/'&&location.pathname.endsWith('/')){history.replaceState(null,'',location.pathname.replace(/\/+$/,''));}}catch(e){}</script>
-  <link rel="stylesheet" href="/styles.css?v=1.0.23b8" />
+  <link rel="stylesheet" href="/styles.css?v=1.0.23b9" />
 </head>
 <body data-page="download">
   <canvas id="acousticStageCanvas" class="stage-canvas" aria-hidden="true"></canvas>
@@ -206,26 +206,26 @@
                 </p>
                 <div class="release-line release-line--beta">
                   <span class="status-dot status-dot--beta" aria-hidden="true"></span>
-                  <span>Beta Channel Live • <span data-beta-version-badge>v1.0.23-beta.8 • Pre-release</span></span>
+                  <span>Beta Channel Live • <span data-beta-version-badge>v1.0.23-beta.9 • Pre-release</span></span>
                 </div>
               </div>
             </div>
 
             <div class="portal-cta-group">
-              <a href="https://github.com/shuban2007/rexmusic/releases/download/v1.0.23-beta.8/RexMusic-1.0.23-beta.8.apk" class="btn btn-amber btn-lg" data-beta-apk-download>
+              <a href="https://github.com/shuban2007/rexmusic/releases/download/v1.0.23-beta.9/RexMusic-1.0.23-beta.9.apk" class="btn btn-amber btn-lg" data-beta-apk-download>
                 <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                   <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
                   <polyline points="7 10 12 15 17 10" />
                   <line x1="12" y1="15" x2="12" y2="3" />
                 </svg>
-                <span data-beta-apk-cta-label>Download Beta APK v1.0.23-beta.8 (136.4 MB)</span>
+                <span data-beta-apk-cta-label>Download Beta APK v1.0.23-beta.9 (136.5 MB)</span>
               </a>
 
               <button type="button" class="btn btn-secondary btn-lg btn-icon" data-share-beta aria-label="Copy Beta download link" title="Copy Beta download link">
                 <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>
               </button>
 
-              <a href="https://github.com/shuban2007/rexmusic/releases/tag/v1.0.23-beta.8" target="_blank" rel="noopener noreferrer" class="btn btn-ghost btn-lg" data-beta-github-release>
+              <a href="https://github.com/shuban2007/rexmusic/releases/tag/v1.0.23-beta.9" target="_blank" rel="noopener noreferrer" class="btn btn-ghost btn-lg" data-beta-github-release>
                 View Beta on GitHub
               </a>
             </div>
@@ -236,7 +236,7 @@
           <div class="specs-grid">
             <div class="spec-tile">
               <span class="spec-label">Beta Version</span>
-              <strong class="tabular-nums" data-beta-spec-version>v1.0.23-beta.8</strong>
+              <strong class="tabular-nums" data-beta-spec-version>v1.0.23-beta.9</strong>
             </div>
             <div class="spec-tile">
               <span class="spec-label">Published On</span>
@@ -244,7 +244,7 @@
             </div>
             <div class="spec-tile">
               <span class="spec-label">Installer Size</span>
-              <strong class="tabular-nums" data-beta-file-size>136.4 MB</strong>
+              <strong class="tabular-nums" data-beta-file-size>136.5 MB</strong>
             </div>
             <div class="spec-tile">
               <span class="spec-label">Build Channel</span>
@@ -255,7 +255,7 @@
           <div class="checksum-bar">
             <div>
               <strong>Beta APK SHA-256:</strong>
-              <code class="checksum-value" data-beta-sha256>150bca459034048a6f2c1c843e1123d7795240678df75dfaf36619719adc63c5</code>
+              <code class="checksum-value" data-beta-sha256>90076c6da3cc87649aefba902fd807df2d67b1fbb47191a3b4189ee752617f59</code>
             </div>
             <button type="button" class="btn btn-secondary btn-sm" id="copyBetaShaBtn">Copy Hash</button>
           </div>
@@ -263,13 +263,12 @@
           <hr class="divider" />
 
           <div>
-            <h3>What Is Being Tested in <span data-beta-spec-version>v1.0.23-beta.8</span></h3>
+            <h3>What Is Being Tested in <span data-beta-spec-version>v1.0.23-beta.9</span></h3>
             <ul class="notes-list" data-beta-release-notes>
-              <li>Fixed Wi-Fi bot verification (LOGIN_REQUIRED) and mobile-data Source error with IPv4 fallback DNS, signed-in SAPISIDHASH headers, client-matched googlevideo User-Agents, and multi-client InnerTube + in-app yt-dlp recovery.</li>
-              <li>Fixed playlist menu Add to Queue crash caused by duplicate Media3 queue UIDs and hardened lazy grid/row keys.</li>
-              <li>Replaced lock-screen notification Dislike action with a Play Mode cycle button (Shuffle -> Repeat All -> Repeat One -> Off) beside the Heart button.</li>
-              <li>Added a dedicated full-screen Online Artist page (hero photo, expandable bio, Top 5 Songs, Albums, Singles, Featured On, Videos, Related Artists) plus YouTube Music track liking and Pin / Favorite controls for Playlists, Albums, and Artists.</li>
-              <li>Added interactive circular finger scrubbing on the Turntable vinyl platter and strict Stable vs Beta update channel gating.</li>
+              <li>Unified Artist and Playlist engines across Library, Search, Album detail, Home, and Player so every artist tap opens the full artist page merging offline tracks and YouTube Music discography cleanly without duplicates.</li>
+              <li>Added 4 streaming quality presets in Settings (Low - 66 kbps, Medium - 129 kbps, High Opus - 256 kbps YT Premium, High AAC - 256 kbps YT Premium default) with automatic fast fallback.</li>
+              <li>Accelerated online stream resolution with parallel IPv4-first InnerTube extraction, shared connection pooling, 256 KB startup buffering, background queue pre-fetch, and 35-minute URL refresh with WakeLock/WifiLock endurance.</li>
+              <li>Enabled in-lyrics Karaoke Word-by-Word toggle with automatic blurred karaoke movement for unsynced YouTube Music lyrics and LRCLIB open-source fallback.</li>
             </ul>
           </div>
         </div>
@@ -449,6 +448,6 @@
 
   <div class="toast-banner" id="siteToast" hidden role="status" aria-live="polite"></div>
 
-  <script type="module" src="/script.js?v=1.0.23b8"></script>
+  <script type="module" src="/script.js?v=1.0.23b9"></script>
 </body>
 </html>
