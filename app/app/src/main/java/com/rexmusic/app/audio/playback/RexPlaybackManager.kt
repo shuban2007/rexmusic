@@ -12,10 +12,13 @@ import com.rexmusic.app.core.preferences.UserPreferencesRepository
 import com.rexmusic.app.data.dao.TrackDao
 import com.rexmusic.app.data.lyrics.LyricsRepository
 import com.rexmusic.app.data.repository.LibraryRepository
+import com.rexmusic.app.data.youtube.YouTubeMusicOnlineRepository
 import com.rexmusic.app.domain.library.LibraryMetadataEngine
 import com.rexmusic.app.domain.model.AutoDjSettings
 import com.rexmusic.app.domain.model.GenreTrackSortMode
 import com.rexmusic.app.domain.model.LyricsDocument
+import com.rexmusic.app.domain.model.OnlineStreamQuality
+import com.rexmusic.app.domain.model.PlaybackOriginType
 import com.rexmusic.app.domain.model.PlaybackUiState
 import com.rexmusic.app.domain.model.RepeatMode
 import com.rexmusic.app.domain.model.Track
@@ -50,6 +53,9 @@ import javax.inject.Singleton
 class RexPlaybackManager @Inject constructor(
     @ApplicationContext private val appContext: Context,
     private val engine: DualDeckPcmEngine,
+    private val onlineExoPlayer: OnlineExoPlayerController,
+    private val unifiedResolver: UnifiedTrackResolver,
+    private val youtubeOnlineRepo: YouTubeMusicOnlineRepository,
     private val libraryRepository: LibraryRepository,
     private val trackDao: TrackDao,
     private val analyzer: AudioTrackAnalyzer,
@@ -68,6 +74,13 @@ class RexPlaybackManager @Inject constructor(
     private val _repeatMode = MutableStateFlow(RepeatMode.OFF)
     private val _errorMessage = MutableStateFlow<String?>(null)
 
+    private val _activeEngineOnline = MutableStateFlow(false)
+    private val _playbackOrigin = MutableStateFlow(PlaybackOriginType.DEVICE_FOLDER)
+    private val _streamSourceLabel = MutableStateFlow("")
+    private val _unifiedPositionMs = MutableStateFlow(0L)
+    private val _unifiedIsPlaying = MutableStateFlow(false)
+    private val _unifiedDurationMs = MutableStateFlow(0L)
+
     private val _uiState = MutableStateFlow(PlaybackUiState())
     val uiState: StateFlow<PlaybackUiState> = _uiState.asStateFlow()
 
@@ -81,7 +94,7 @@ class RexPlaybackManager @Inject constructor(
     private val _isFetchingLyrics = MutableStateFlow(false)
     val isFetchingLyrics: StateFlow<Boolean> = _isFetchingLyrics.asStateFlow()
 
-    val positionMs: StateFlow<Long> = engine.positionMs
+    val positionMs: StateFlow<Long> = _unifiedPositionMs.asStateFlow()
     val autoDjState = engine.autoDjState
     val visualizerFrame: StateFlow<VisualizerFrame> = engine.visualizerFrame
 
@@ -91,6 +104,8 @@ class RexPlaybackManager @Inject constructor(
 
     private var currentAutoDjSettings = AutoDjSettings()
     private var lyricsAutoFetchEnabled = true
+    @Volatile private var currentOnlineModeEnabled: Boolean? = null
+    @Volatile private var currentOnlineQuality: OnlineStreamQuality = OnlineStreamQuality.HIGH_OPUS
 
     @Volatile
     var killMusicOnExitEnabled: Boolean = false
@@ -129,17 +144,41 @@ class RexPlaybackManager @Inject constructor(
         loadJob = scope.launch(Dispatchers.IO) {
             runCatching {
                 if (autoPlay) ensurePlaybackServiceAlive()
-                val cachedSilence = analyzer.getCachedSilence(track.id, track.fileSizeBytes)
-                engine.loadTrack(
-                    track = track,
-                    startPositionMs = 0L,
-                    autoPlay = autoPlay,
-                    initialSilence = cachedSilence
-                )
-                if (cachedSilence == null && currentAutoDjSettings.autoSkipSilenceEnabled) {
-                    launchSilenceAnalysisFor(track)
+                val resolved = unifiedResolver.resolveForPlayback(track)
+                val targetTrack = resolved.track
+
+                _queue.update { list ->
+                    val idx = _currentIndex.value
+                    if (idx in list.indices) {
+                        list.toMutableList().apply { set(idx, targetTrack) }
+                    } else list
                 }
-                onTrackStarted(track, completedPrevious = completedPrevious)
+                _activeEngineOnline.value = resolved.useOnlineExoEngine
+                _playbackOrigin.value = resolved.originType
+                _streamSourceLabel.value = resolved.sourceLabel
+
+                if (resolved.useOnlineExoEngine) {
+                    engine.stop()
+                    onlineExoPlayer.loadTrack(
+                        track = targetTrack,
+                        quality = currentOnlineQuality,
+                        startPositionMs = 0L,
+                        autoPlay = autoPlay
+                    )
+                } else {
+                    onlineExoPlayer.stop()
+                    val cachedSilence = analyzer.getCachedSilence(targetTrack.id, targetTrack.fileSizeBytes)
+                    engine.loadTrack(
+                        track = targetTrack,
+                        startPositionMs = 0L,
+                        autoPlay = autoPlay,
+                        initialSilence = cachedSilence
+                    )
+                    if (cachedSilence == null && currentAutoDjSettings.autoSkipSilenceEnabled) {
+                        launchSilenceAnalysisFor(targetTrack)
+                    }
+                }
+                onTrackStarted(targetTrack, completedPrevious = completedPrevious)
             }.onFailure { err ->
                 _errorMessage.value = friendlyPlaybackError(err.message, track)
             }
@@ -175,7 +214,11 @@ class RexPlaybackManager @Inject constructor(
                 "Stopped $label because the file or its music folder was removed."
             "no audio track" in lower ->
                 "Cannot play $label: file has no readable audio stream."
-            else -> "Playback error on $label: ${rawMessage?.takeIf { it.isNotBlank() } ?: "Audio file unreadable."}"
+            "429" in lower || "verification" in lower || "recaptcha" in lower ->
+                "Online stream rate-limited on this network while loading $label. Try mobile data or Low Data quality in Settings."
+            "unknownhost" in lower || "unable to resolve host" in lower || "timeout" in lower || "connect" in lower ->
+                "No internet connection while streaming $label. Play downloaded or Saved Folder tracks offline, or reconnect."
+            else -> "Playback error on $label: ${rawMessage?.takeIf { it.isNotBlank() } ?: "Audio unavailable."}"
         }
     }
 
@@ -279,22 +322,55 @@ class RexPlaybackManager @Inject constructor(
     init {
         scope.launch {
             combine(
+                _activeEngineOnline,
+                engine.positionMs,
+                onlineExoPlayer.positionMs
+            ) { online, localPos, exoPos -> if (online) exoPos else localPos }
+                .collect { _unifiedPositionMs.value = it }
+        }
+        scope.launch {
+            combine(
+                _activeEngineOnline,
+                engine.isPlaying,
+                onlineExoPlayer.isPlaying
+            ) { online, localPlay, exoPlay -> if (online) exoPlay else localPlay }
+                .collect { _unifiedIsPlaying.value = it }
+        }
+        scope.launch {
+            combine(
+                _activeEngineOnline,
+                engine.durationMs,
+                onlineExoPlayer.durationMs
+            ) { online, localDur, exoDur -> if (online) exoDur else localDur }
+                .collect { _unifiedDurationMs.value = it }
+        }
+
+        scope.launch {
+            combine(
                 _queue,
                 _currentIndex,
-                engine.isPlaying,
-                engine.durationMs,
+                _unifiedIsPlaying,
+                onlineExoPlayer.isBuffering,
+                _unifiedDurationMs,
                 _shuffleEnabled,
                 _repeatMode,
-                _errorMessage
+                _errorMessage,
+                _activeEngineOnline,
+                _playbackOrigin,
+                _streamSourceLabel
             ) { values ->
                 @Suppress("UNCHECKED_CAST")
                 val queue = values[0] as List<Track>
                 val idx = values[1] as Int
                 val playing = values[2] as Boolean
-                val dur = values[3] as Long
-                val shuffle = values[4] as Boolean
-                val repeat = values[5] as RepeatMode
-                val error = values[6] as String?
+                val buffering = values[3] as Boolean
+                val dur = values[4] as Long
+                val shuffle = values[5] as Boolean
+                val repeat = values[6] as RepeatMode
+                val error = values[7] as String?
+                val online = values[8] as Boolean
+                val origin = values[9] as PlaybackOriginType
+                val sourceLabel = values[10] as String
 
                 val current = queue.getOrNull(idx)
                 PlaybackUiState(
@@ -302,15 +378,19 @@ class RexPlaybackManager @Inject constructor(
                     queue = queue,
                     currentIndex = idx,
                     isPlaying = playing,
-                    positionMs = engine.positionMs.value,
+                    isBuffering = online && buffering,
+                    positionMs = _unifiedPositionMs.value,
                     durationMs = dur.takeIf { it > 0L } ?: (current?.durationMs ?: 0L),
                     shuffleEnabled = shuffle,
                     repeatMode = repeat,
                     activeEngineLabel = when {
+                        online -> "NewPipe + Media3 ExoPlayer"
                         !currentAutoDjSettings.automixEnabled -> "Direct PCM"
                         currentAutoDjSettings.autoDjEnabled -> "Auto DJ Dual-Deck"
                         else -> "Dual-Deck Automix"
                     },
+                    playbackOrigin = origin,
+                    streamSourceLabel = sourceLabel.ifBlank { origin.playerBannerLabel },
                     errorMessage = error
                 )
             }.collect { state ->
@@ -324,10 +404,40 @@ class RexPlaybackManager @Inject constructor(
                 currentAutoDjSettings = prefs.autoDjSettings
                 lyricsAutoFetchEnabled = prefs.lyricsAutoFetch
                 killMusicOnExitEnabled = prefs.killMusicOnExit
+                currentOnlineQuality = prefs.onlineStreamQuality
+
+                val prevOnlineMode = currentOnlineModeEnabled
+                currentOnlineModeEnabled = prefs.onlineModeEnabled
+                if (prevOnlineMode != null && prevOnlineMode != prefs.onlineModeEnabled) {
+                    stopPlaybackForOnlineModeSwitch(goingOnline = prefs.onlineModeEnabled)
+                }
+
                 engine.updateAutoDjSettings(prefs.autoDjSettings)
                 if (!wasSkipSilence && prefs.autoDjSettings.autoSkipSilenceEnabled) {
-                    _queue.value.getOrNull(_currentIndex.value)?.let { active ->
+                    val active = _queue.value.getOrNull(_currentIndex.value)
+                    if (active != null && !active.isOnlineStream) {
                         launchSilenceAnalysisFor(active)
+                    }
+                }
+            }
+        }
+
+        scope.launch {
+            onlineExoPlayer.events.collect { event ->
+                when (event) {
+                    is OnlineExoPlayerController.Event.StreamInfoReady -> {
+                        val cur = _queue.value.getOrNull(_currentIndex.value)
+                        if (cur != null && cur.resolvedYoutubeVideoId == event.stream.videoId) {
+                            _playbackOrigin.value = PlaybackOriginType.ONLINE_STREAM
+                            _streamSourceLabel.value = "Streaming Online • ${event.stream.qualityLabel}"
+                        }
+                    }
+                    is OnlineExoPlayerController.Event.TrackEnded -> {
+                        consecutivePlaybackErrors = 0
+                        onCurrentTrackEnded(event.track)
+                    }
+                    is OnlineExoPlayerController.Event.PlaybackError -> {
+                        handlePlaybackError(event.message, event.failedTrack)
                     }
                 }
             }
@@ -420,7 +530,7 @@ class RexPlaybackManager @Inject constructor(
                     lastSelectedGenresSnapshot = genres
                     lastFilteredGenreTracks = sortedGenrePool
                     hadActiveGenreFilter = true
-                    if (_queue.value.isNotEmpty() && sortedGenrePool.isNotEmpty()) {
+                    if (currentOnlineModeEnabled != true && _queue.value.isNotEmpty() && sortedGenrePool.isNotEmpty()) {
                         synchronizeQueueWithSortedPool(sortedGenrePool)
                     }
                 } else {
@@ -428,7 +538,7 @@ class RexPlaybackManager @Inject constructor(
                     lastFilteredGenreTracks = emptyList()
                     if (hadActiveGenreFilter) {
                         hadActiveGenreFilter = false
-                        if (_queue.value.isNotEmpty() && allTracks.isNotEmpty()) {
+                        if (currentOnlineModeEnabled != true && _queue.value.isNotEmpty() && allTracks.isNotEmpty()) {
                             synchronizeQueueWithSortedPool(allTracks.sortedBy { it.title.lowercase() })
                         }
                     }
@@ -500,17 +610,7 @@ class RexPlaybackManager @Inject constructor(
                 _currentIndex.value = nextIdx
                 _errorMessage.value = "$friendly Skipped to ${remaining[nextIdx].title}."
                 val nextTarget = remaining[nextIdx]
-                prefetchTrackContextOnChange(nextTarget)
-                loadJob?.cancel()
-                loadJob = scope.launch(Dispatchers.IO) {
-                    runCatching {
-                        ensurePlaybackServiceAlive()
-                        engine.loadTrack(nextTarget, startPositionMs = 0L, autoPlay = true)
-                        onTrackStarted(nextTarget, completedPrevious = null)
-                    }.onFailure {
-                        _errorMessage.value = friendlyPlaybackError(it.message, nextTarget)
-                    }
-                }
+                loadTrackOffMain(nextTarget, completedPrevious = null, autoPlay = true)
                 persistStateAsync()
                 return
             }
@@ -583,8 +683,10 @@ class RexPlaybackManager @Inject constructor(
                 if (item.id == trackId) item.copy(isFavorite = isFavorite) else item
             }
         }
-        scope.launch(Dispatchers.IO) {
-            libraryRepository.toggleFavorite(trackId, isFavorite)
+        if (trackId > 0L) {
+            scope.launch(Dispatchers.IO) {
+                libraryRepository.toggleFavorite(trackId, isFavorite)
+            }
         }
     }
 
@@ -632,7 +734,10 @@ class RexPlaybackManager @Inject constructor(
         val chosen = tracks[safeIdx]
 
         // If multi-genre sorting is active across pages, keep upcoming songs aligned with the sorted genre list
-        val genrePool = if (lastSelectedGenresSnapshot.isNotEmpty() && lastFilteredGenreTracks.isNotEmpty()) {
+        val genrePool = if (currentOnlineModeEnabled != true &&
+            lastSelectedGenresSnapshot.isNotEmpty() &&
+            lastFilteredGenreTracks.isNotEmpty()
+        ) {
             lastFilteredGenreTracks
         } else null
 
@@ -729,8 +834,7 @@ class RexPlaybackManager @Inject constructor(
             val nextIdx = curIdx.coerceAtMost(list.lastIndex)
             _currentIndex.value = nextIdx
             val nextTarget = list[nextIdx]
-            prefetchTrackContextOnChange(nextTarget)
-            engine.loadTrack(nextTarget, 0L, autoPlay = _uiState.value.isPlaying)
+            loadTrackOffMain(nextTarget, completedPrevious = null, autoPlay = _uiState.value.isPlaying)
         }
         prepareNextForPreload()
         persistStateAsync()
@@ -738,8 +842,7 @@ class RexPlaybackManager @Inject constructor(
 
     fun togglePlayPause() {
         if (_uiState.value.isPlaying) {
-            engine.pause()
-            persistStateAsync()
+            pause()
         } else {
             val cur = _uiState.value.currentTrack
             if (cur == null && _queue.value.isNotEmpty()) {
@@ -749,7 +852,7 @@ class RexPlaybackManager @Inject constructor(
                 ensureCurrentArtworkLoaded(cur)
                 ensurePlaybackServiceAlive()
                 scope.launch(Dispatchers.IO) {
-                    engine.play()
+                    if (_activeEngineOnline.value) onlineExoPlayer.play() else engine.play()
                 }
             }
         }
@@ -757,22 +860,46 @@ class RexPlaybackManager @Inject constructor(
 
     fun play() {
         _uiState.value.currentTrack?.let { ensureCurrentArtworkLoaded(it) }
-        engine.play()
+        if (_activeEngineOnline.value) onlineExoPlayer.play() else engine.play()
     }
 
     fun pause() {
         engine.pause()
+        onlineExoPlayer.pause()
         persistStateAsync()
     }
 
     fun stopPlaybackOnAppExit() {
         loadJob?.cancel()
         engine.stop()
+        onlineExoPlayer.stop()
         persistStateAsync()
     }
 
+    private fun stopPlaybackForOnlineModeSwitch(goingOnline: Boolean) {
+        loadJob?.cancel()
+        silenceAnalysisJob?.cancel()
+        val cur = _queue.value.getOrNull(_currentIndex.value) ?: return
+        val shouldStop = if (goingOnline) !cur.isOnlineStream else cur.isOnlineStream
+        if (shouldStop || goingOnline) {
+            engine.stop()
+            onlineExoPlayer.stop()
+            _queue.value = emptyList()
+            _currentIndex.value = -1
+            _currentArtwork.value = null
+            _currentLyrics.value = null
+            _activeEngineOnline.value = goingOnline
+            _playbackOrigin.value = if (goingOnline) PlaybackOriginType.ONLINE_STREAM else PlaybackOriginType.DEVICE_FOLDER
+            _streamSourceLabel.value = ""
+        }
+    }
+
     fun seekTo(positionMs: Long) {
-        engine.seekTo(positionMs)
+        if (_activeEngineOnline.value) {
+            onlineExoPlayer.seekTo(positionMs)
+        } else {
+            engine.seekTo(positionMs)
+        }
         persistStateAsync()
     }
 
@@ -792,8 +919,8 @@ class RexPlaybackManager @Inject constructor(
     fun skipPrevious() {
         val queue = _queue.value
         if (queue.isEmpty()) return
-        if (engine.positionMs.value > 3500L) {
-            engine.seekTo(0L)
+        if (_unifiedPositionMs.value > 3500L) {
+            seekTo(0L)
             return
         }
         val prevIdx = if (_currentIndex.value > 0) {
@@ -861,16 +988,20 @@ class RexPlaybackManager @Inject constructor(
     }
 
     private fun onTrackStarted(track: Track, completedPrevious: Track?) {
-        recentlyPlayedIds.addLast(track.id)
-        while (recentlyPlayedIds.size > 20) recentlyPlayedIds.removeFirst()
+        if (track.id > 0L) {
+            recentlyPlayedIds.addLast(track.id)
+            while (recentlyPlayedIds.size > 20) recentlyPlayedIds.removeFirst()
+        }
 
         scope.launch(Dispatchers.IO) {
-            if (completedPrevious != null) {
+            if (completedPrevious != null && completedPrevious.id > 0L && !completedPrevious.isOnlineStream) {
                 libraryRepository.recordPlayback(completedPrevious.id, completedPrevious.durationMs, completed = true)
             }
-            libraryRepository.recordPlayback(track.id, 0L, completed = false)
-            delay(450L)
-            analyzeTrackIfNeeded(track)
+            if (track.id > 0L && !track.isOnlineStream) {
+                libraryRepository.recordPlayback(track.id, 0L, completed = false)
+                delay(450L)
+                analyzeTrackIfNeeded(track)
+            }
             prepareNextForPreload()
         }
         persistStateAsync()
@@ -882,9 +1013,24 @@ class RexPlaybackManager @Inject constructor(
             val target = _queue.value[nextIdx]
             _currentIndex.value = nextIdx
             loadTrackOffMain(target, completedPrevious = endedTrack, autoPlay = true)
-        } else {
+        } else if (endedTrack.isOnlineStream && currentOnlineModeEnabled == true && currentAutoDjSettings.autoDjEnabled) {
+            val vid = endedTrack.resolvedYoutubeVideoId ?: return
             scope.launch(Dispatchers.IO) {
-                libraryRepository.recordPlayback(endedTrack.id, endedTrack.durationMs, completed = true)
+                val radioTracks = youtubeOnlineRepo.fetchWatchRadioTracks(vid).getOrDefault(emptyList())
+                    .map { it.toPlayableStreamTrack() }
+                if (radioTracks.isNotEmpty() && _queue.value.getOrNull(_currentIndex.value)?.resolvedYoutubeVideoId == vid) {
+                    val base = _queue.value
+                    _queue.value = base + radioTracks
+                    val nextTargetIdx = base.size
+                    _currentIndex.value = nextTargetIdx
+                    loadTrackOffMain(radioTracks.first(), completedPrevious = null, autoPlay = true)
+                }
+            }
+        } else {
+            if (endedTrack.id > 0L && !endedTrack.isOnlineStream) {
+                scope.launch(Dispatchers.IO) {
+                    libraryRepository.recordPlayback(endedTrack.id, endedTrack.durationMs, completed = true)
+                }
             }
             persistStateAsync()
         }
@@ -932,41 +1078,48 @@ class RexPlaybackManager @Inject constructor(
         }
 
         scope.launch(Dispatchers.IO) {
-            analyzeTrackIfNeeded(nextTrack)
-            val refreshed = libraryRepository.getTrackById(nextTrack.id) ?: nextTrack
-            val nextSilence = if (currentAutoDjSettings.autoSkipSilenceEnabled) {
-                runCatching {
-                    analyzer.analyzeSilenceUri(
-                        uri = Uri.parse(refreshed.contentUri),
-                        trackId = refreshed.id,
-                        fileSizeBytes = refreshed.fileSizeBytes,
-                        durationHintMs = refreshed.durationMs
-                    )
-                }.getOrNull()
-            } else null
-            engine.preloadNextTrack(refreshed, nextSilence)
-            if (artworkByteCache.get(refreshed.id) == null) {
-                val nextSiblingArt = findQueueSiblingArtworkUri(refreshed)
-                    ?: libraryRepository.findAlbumFallbackArtworkUri(refreshed)
-                bitmapLoader.loadArtworkBytesForTrack(refreshed, nextSiblingArt)?.let { bytes ->
-                    artworkByteCache.put(refreshed.id, bytes)
+            val resolvedNext = unifiedResolver.resolveForPlayback(nextTrack)
+            if (resolvedNext.useOnlineExoEngine || _activeEngineOnline.value) {
+                engine.preloadNextTrack(null)
+            } else {
+                analyzeTrackIfNeeded(resolvedNext.track)
+                val refreshed = libraryRepository.getTrackById(resolvedNext.track.id) ?: resolvedNext.track
+                val nextSilence = if (currentAutoDjSettings.autoSkipSilenceEnabled) {
+                    runCatching {
+                        analyzer.analyzeSilenceUri(
+                            uri = Uri.parse(refreshed.contentUri),
+                            trackId = refreshed.id,
+                            fileSizeBytes = refreshed.fileSizeBytes,
+                            durationHintMs = refreshed.durationMs
+                        )
+                    }.getOrNull()
+                } else null
+                engine.preloadNextTrack(refreshed, nextSilence)
+            }
+            val artTarget = resolvedNext.track
+            if (artworkByteCache.get(artTarget.id) == null) {
+                val nextSiblingArt = findQueueSiblingArtworkUri(artTarget)
+                    ?: libraryRepository.findAlbumFallbackArtworkUri(artTarget)
+                bitmapLoader.loadArtworkBytesForTrack(artTarget, nextSiblingArt)?.let { bytes ->
+                    artworkByteCache.put(artTarget.id, bytes)
                 }
             }
-            if (lyricsMemoryCache.get(refreshed.id) == null) {
+            if (lyricsMemoryCache.get(artTarget.id) == null) {
                 runCatching {
                     lyricsRepository.getLyricsForTrack(
-                        track = refreshed,
+                        track = artTarget,
                         allowNetworkFetch = lyricsAutoFetchEnabled,
                         forceRefresh = false
                     )
                 }.getOrNull()?.let { doc ->
-                    lyricsMemoryCache.put(refreshed.id, doc)
+                    lyricsMemoryCache.put(artTarget.id, doc)
                 }
             }
         }
     }
 
     private suspend fun analyzeTrackIfNeeded(track: Track) {
+        if (track.id <= 0L || track.isOnlineStream) return
         if (track.bpm != null && track.energy != null && track.musicalKey != null) return
         val result = runCatching {
             analyzer.analyzeUri(Uri.parse(track.contentUri), track.durationMs)
@@ -999,13 +1152,14 @@ class RexPlaybackManager @Inject constructor(
     }
 
     private fun persistStateAsync() {
-        val ids = _queue.value.map { it.id }
-        val curId = _queue.value.getOrNull(_currentIndex.value)?.id
-        val pos = engine.positionMs.value
+        val localQueueIds = _queue.value.filter { it.id > 0L && !it.isOnlineStream }.map { it.id }
+        val curTrack = _queue.value.getOrNull(_currentIndex.value)
+        val curId = curTrack?.takeIf { it.id > 0L && !it.isOnlineStream }?.id
+        val pos = _unifiedPositionMs.value
         val shuffle = _shuffleEnabled.value
         val repeat = _repeatMode.value
         scope.launch(Dispatchers.IO) {
-            prefsRepo.savePlaybackState(ids, curId, pos, shuffle, repeat)
+            prefsRepo.savePlaybackState(localQueueIds, curId, pos, shuffle, repeat)
         }
     }
 }

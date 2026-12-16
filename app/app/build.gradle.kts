@@ -31,8 +31,8 @@ android {
         applicationId = "com.rexmusic.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 26
-        versionName = "1.0.23-beta.3"
+        versionCode = 27
+        versionName = "1.0.23-beta.4"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables.useSupportLibrary = true
@@ -78,6 +78,7 @@ android {
     }
 
     compileOptions {
+        isCoreLibraryDesugaringEnabled = true
         sourceCompatibility = JavaVersion.VERSION_21
         targetCompatibility = JavaVersion.VERSION_21
     }
@@ -207,7 +208,9 @@ dependencies {
     implementation(libs.androidx.palette.ktx)
     implementation(libs.jaudiotagger)
 
-    // In-App On-Device Audio Acquisition & Transcoding Engine
+    // In-App On-Device Audio Acquisition, Stream Extraction & Transcoding Engine
+    coreLibraryDesugaring(libs.desugar.jdk.libs.nio)
+    implementation(libs.newpipe.extractor)
     implementation(libs.youtubedl.library)
     implementation(libs.youtubedl.ffmpeg)
 

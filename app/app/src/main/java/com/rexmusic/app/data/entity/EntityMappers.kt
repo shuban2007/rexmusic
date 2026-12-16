@@ -12,6 +12,7 @@ import com.rexmusic.app.domain.model.Playlist
 import com.rexmusic.app.domain.model.SpotifyPlaylist
 import com.rexmusic.app.domain.model.SpotifyTrackCandidate
 import com.rexmusic.app.domain.model.Track
+import com.rexmusic.app.domain.model.TrackSource
 import kotlinx.serialization.json.Json
 
 private val mapperJson = Json {
@@ -46,7 +47,14 @@ fun TrackEntity.toDomain(): Track = Track(
     musicalKey = musicalKey,
     introEndMs = introEndMs,
     outroStartMs = outroStartMs,
-    contentHash = contentHash
+    contentHash = contentHash,
+    sourceType = when {
+        folderUri == "rexmusic://downloads" ||
+            folderName.contains("RexMusic", ignoreCase = true) ||
+            folderName.contains("SpotiDown", ignoreCase = true) -> TrackSource.DOWNLOADED
+        contentUri.startsWith("content://media/") -> TrackSource.MEDIA_STORE
+        else -> TrackSource.LOCAL_SAF
+    }
 )
 
 fun Track.toEntity(): TrackEntity = TrackEntity(

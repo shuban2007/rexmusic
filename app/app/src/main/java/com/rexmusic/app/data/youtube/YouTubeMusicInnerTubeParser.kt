@@ -392,7 +392,7 @@ object YouTubeMusicInnerTubeParser {
         }
     }
 
-    private fun parseTrackFromResponsiveListItem(row: JsonObject): ParsedYouTubeTrackItem? {
+    internal fun parseTrackFromResponsiveListItem(row: JsonObject): ParsedYouTubeTrackItem? {
         val videoId = extractVideoIdFromTrackRow(row) ?: return null
         val flexCols = row["flexColumns"]?.asArrayOrNull().orEmpty()
         val fixedCols = row["fixedColumns"]?.asArrayOrNull().orEmpty()
@@ -482,7 +482,7 @@ object YouTubeMusicInnerTubeParser {
         )
     }
 
-    private fun extractVideoIdFromTrackRow(row: JsonObject): String? {
+    internal fun extractVideoIdFromTrackRow(row: JsonObject): String? {
         row["playlistItemData"]?.asObjectOrNull()?.get("videoId")?.asStringOrNull()
             ?.takeIf { it.isNotBlank() }?.let { return it }
 
@@ -499,7 +499,7 @@ object YouTubeMusicInnerTubeParser {
         return null
     }
 
-    private fun extractContinuationToken(root: JsonObject): String? {
+    internal fun extractContinuationToken(root: JsonObject): String? {
         findFirstObject(root, "nextContinuationData")?.get("continuation")?.asStringOrNull()
             ?.takeIf { it.isNotBlank() }?.let { return it }
         findFirstObject(root, "continuationCommand")?.get("token")?.asStringOrNull()
@@ -507,14 +507,14 @@ object YouTubeMusicInnerTubeParser {
         return null
     }
 
-    private fun extractRunsText(element: JsonElement?): String {
+    internal fun extractRunsText(element: JsonElement?): String {
         val obj = element?.asObjectOrNull() ?: return ""
         obj["simpleText"]?.asStringOrNull()?.let { return it }
         val runs = obj["runs"]?.asArrayOrNull() ?: return ""
         return runs.mapNotNull { it.asObjectOrNull()?.get("text")?.asStringOrNull() }.joinToString("")
     }
 
-    private fun bestThumbnailUrl(thumbnails: JsonArray?): String? {
+    internal fun bestThumbnailUrl(thumbnails: JsonArray?): String? {
         if (thumbnails == null || thumbnails.isEmpty()) return null
         val best = thumbnails.mapNotNull { el ->
             val obj = el.asObjectOrNull() ?: return@mapNotNull null
@@ -533,11 +533,11 @@ object YouTubeMusicInnerTubeParser {
         return digest.joinToString("") { "%02x".format(it) }
     }
 
-    private fun findFirstObject(root: JsonObject, targetKey: String): JsonObject? {
+    internal fun findFirstObject(root: JsonObject, targetKey: String): JsonObject? {
         return findFirstObjectInElement(root, targetKey)
     }
 
-    private fun findFirstObjectInElement(el: JsonElement, targetKey: String): JsonObject? {
+    internal fun findFirstObjectInElement(el: JsonElement, targetKey: String): JsonObject? {
         when (el) {
             is JsonObject -> {
                 el[targetKey]?.asObjectOrNull()?.let { return it }
@@ -555,7 +555,7 @@ object YouTubeMusicInnerTubeParser {
         return null
     }
 
-    private fun collectObjectsByKey(root: JsonElement, targetKey: String): List<JsonObject> {
+    internal fun collectObjectsByKey(root: JsonElement, targetKey: String): List<JsonObject> {
         val out = mutableListOf<JsonObject>()
         fun walk(el: JsonElement) {
             when (el) {
@@ -573,7 +573,7 @@ object YouTubeMusicInnerTubeParser {
         return out
     }
 
-    private fun JsonElement.asObjectOrNull(): JsonObject? = this as? JsonObject
-    private fun JsonElement.asArrayOrNull(): JsonArray? = this as? JsonArray
-    private fun JsonElement.asStringOrNull(): String? = (this as? JsonPrimitive)?.contentOrNull
+    internal fun JsonElement.asObjectOrNull(): JsonObject? = this as? JsonObject
+    internal fun JsonElement.asArrayOrNull(): JsonArray? = this as? JsonArray
+    internal fun JsonElement.asStringOrNull(): String? = (this as? JsonPrimitive)?.contentOrNull
 }

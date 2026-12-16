@@ -28,15 +28,20 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Cloud
+import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -59,6 +64,9 @@ import com.kyant.shapes.Capsule
 import com.rexmusic.app.R
 import com.rexmusic.app.domain.model.Playlist
 import com.rexmusic.app.domain.model.Track
+import com.rexmusic.app.ui.components.DeviceFolderCollectionCoverArt
+import com.rexmusic.app.ui.components.OnlineCatalogCardTile
+import com.rexmusic.app.ui.components.OnlineCatalogTrackRow
 import com.rexmusic.app.ui.components.RexArtwork
 import com.rexmusic.app.ui.components.RexGlassCard
 import com.rexmusic.app.ui.components.TrackRowItem
@@ -66,12 +74,14 @@ import com.rexmusic.app.ui.theme.LocalRexGlassEnv
 import com.rexmusic.app.ui.theme.RexColors
 import com.rexmusic.app.ui.viewmodel.AudioLabViewModel
 import com.rexmusic.app.ui.viewmodel.LibraryViewModel
+import com.rexmusic.app.ui.viewmodel.OnlineMusicViewModel
 import com.rexmusic.app.ui.viewmodel.PlaybackViewModel
 
 @Composable
 fun HomeScreen(
     playbackViewModel: PlaybackViewModel,
     libraryViewModel: LibraryViewModel,
+    onlineMusicViewModel: OnlineMusicViewModel,
     audioLabViewModel: AudioLabViewModel,
     scrollToTopTrigger: Int = 0,
     onOpenSearch: () -> Unit,
@@ -80,7 +90,9 @@ fun HomeScreen(
     onOpenAudioLab: () -> Unit,
     onOpenDeviceProfiles: () -> Unit,
     onOpenDownloads: () -> Unit,
-    onOpenPlaylists: () -> Unit
+    onOpenPlaylists: () -> Unit,
+    onOpenSettings: () -> Unit = {},
+    onOpenDeviceFolderPlaylist: () -> Unit = {}
 ) {
     val env = LocalRexGlassEnv.current
     val allTracks by libraryViewModel.sortedTracks.collectAsStateWithLifecycle()
@@ -93,6 +105,12 @@ fun HomeScreen(
     val selectedGenres by libraryViewModel.selectedGenres.collectAsStateWithLifecycle()
     val activeDevice by audioLabViewModel.activeDevice.collectAsStateWithLifecycle()
     val activeProfile by audioLabViewModel.activeProfile.collectAsStateWithLifecycle()
+
+    val onlineModeEnabled by onlineMusicViewModel.onlineModeEnabled.collectAsStateWithLifecycle()
+    val onlineFeed by onlineMusicViewModel.homeFeed.collectAsStateWithLifecycle()
+    val isLoadingOnlineHome by onlineMusicViewModel.isLoadingHome.collectAsStateWithLifecycle()
+    val onlineHomeError by onlineMusicViewModel.homeError.collectAsStateWithLifecycle()
+    val ytSession by onlineMusicViewModel.youtubeSession.collectAsStateWithLifecycle()
 
     val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE &&
         LocalConfiguration.current.screenWidthDp >= 540
@@ -148,7 +166,18 @@ fun HomeScreen(
                             color = RexColors.TextPrimary
                         )
                         Text(
-                            text = "${uniqueAllTracks.size} tracks • ${activeDevice.displayName}",
+                            text = if (onlineModeEnabled) {
+                                buildString {
+                                    append("Online Mode")
+                                    if (ytSession.isConnected && ytSession.displayName.isNotBlank()) {
+                                        append(" • ${ytSession.displayName}")
+                                    } else {
+                                        append(" • ${activeDevice.displayName}")
+                                    }
+                                }
+                            } else {
+                                "${uniqueAllTracks.size} tracks • ${activeDevice.displayName}"
+                            },
                             style = MaterialTheme.typography.bodyMedium,
                             color = RexColors.TextSecondary,
                             maxLines = 1,
@@ -156,13 +185,20 @@ fun HomeScreen(
                         )
                     }
                 }
-                IconButton(onClick = onOpenSearch) {
-                    Icon(Icons.Rounded.Search, contentDescription = "Search", tint = RexColors.TextPrimary)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (onlineModeEnabled) {
+                        IconButton(onClick = { onlineMusicViewModel.refreshOnlineHome(forceRefresh = true) }) {
+                            Icon(Icons.Rounded.Refresh, contentDescription = "Refresh Online Feed", tint = RexColors.IceCyan)
+                        }
+                    }
+                    IconButton(onClick = onOpenSearch) {
+                        Icon(Icons.Rounded.Search, contentDescription = "Search", tint = RexColors.TextPrimary)
+                    }
                 }
             }
         }
 
-        // Unified Top 3 Linear Pill Shortcuts (Auto DJ • Smart Mix • Devices)
+        // Unified Top 3 Linear Pill Shortcuts (Auto DJ • Smart Mix / Online Radio • Devices)
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -178,12 +214,18 @@ fun HomeScreen(
                     modifier = Modifier.weight(1f)
                 )
                 HomeQuickPill(
-                    title = "Smart Mix",
-                    subtitle = if (mixTracks.isNotEmpty()) "${mixTracks.size} tracks" else "Shuffle",
+                    title = if (onlineModeEnabled) "Online Mix" else "Smart Mix",
+                    subtitle = if (onlineModeEnabled) {
+                        "YT Radio"
+                    } else if (mixTracks.isNotEmpty()) {
+                        "${mixTracks.size} tracks"
+                    } else "Shuffle",
                     icon = Icons.Rounded.Shuffle,
                     accent = env.accentColor,
                     onClick = {
-                        if (mixTracks.isNotEmpty()) {
+                        if (onlineModeEnabled) {
+                            onlineMusicViewModel.startOnlineRadioMix()
+                        } else if (mixTracks.isNotEmpty()) {
                             playbackViewModel.playTracks(mixTracks.shuffled(), 0)
                         } else {
                             onOpenFolders()
@@ -202,6 +244,154 @@ fun HomeScreen(
             }
         }
 
+        if (onlineModeEnabled) {
+            if (!ytSession.isConnected) {
+                item(key = "online_home_signin_banner") {
+                    RexGlassCard(
+                        tint = RexColors.IceCyan.copy(alpha = 0.14f),
+                        contentPadding = PaddingValues(14.dp),
+                        onClick = onOpenSettings
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Icon(Icons.Rounded.Cloud, null, tint = RexColors.IceCyan, modifier = Modifier.size(28.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text("Personalize Your Online Feed", style = MaterialTheme.typography.titleMedium, color = RexColors.TextPrimary)
+                                Text(
+                                    "Sign in with Google in Settings → YouTube Login to load your personal Home, History & playlists.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = RexColors.TextSecondary
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (uniqueAllTracks.isNotEmpty()) {
+                item(key = "online_home_pinned_device_folder") {
+                    RexGlassCard(
+                        tint = RexColors.ElectricBlue.copy(alpha = 0.14f),
+                        contentPadding = PaddingValues(12.dp),
+                        onClick = onOpenDeviceFolderPlaylist
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            DeviceFolderCollectionCoverArt(size = 50.dp, cornerRadius = 12.dp)
+                            Spacer(Modifier.width(12.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    text = "Device Music (Folders)",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = RexColors.TextPrimary
+                                )
+                                Text(
+                                    text = "${uniqueAllTracks.size} local tracks • Unified & pinned in Library",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = RexColors.TextSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            OutlinedButton(onClick = { playbackViewModel.playTracks(uniqueAllTracks, 0) }) {
+                                Icon(Icons.Rounded.PlayArrow, null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(2.dp))
+                                Text("Play")
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (isLoadingOnlineHome && onlineFeed.shelves.isEmpty() && onlineFeed.exploreShelves.isEmpty()) {
+                item(key = "online_home_loading") {
+                    RexGlassCard(contentPadding = PaddingValues(20.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            CircularProgressIndicator(modifier = Modifier.size(24.dp), color = env.accentColor, strokeWidth = 2.5.dp)
+                            Text("Loading YouTube Music Home & Explore...", style = MaterialTheme.typography.bodyMedium, color = RexColors.TextSecondary)
+                        }
+                    }
+                }
+            }
+
+            if (!onlineHomeError.isNullOrBlank()) {
+                item(key = "online_home_error") {
+                    RexGlassCard(tint = RexColors.CrimsonRose.copy(alpha = 0.16f)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("Unable to load Online Home", style = MaterialTheme.typography.titleMedium, color = RexColors.TextPrimary)
+                            Text(onlineHomeError.orEmpty(), style = MaterialTheme.typography.bodySmall, color = RexColors.TextSecondary)
+                            Button(
+                                onClick = { onlineMusicViewModel.refreshOnlineHome(forceRefresh = true) },
+                                colors = ButtonDefaults.buttonColors(containerColor = env.accentColor)
+                            ) {
+                                Text("Retry", color = Color.White)
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (onlineFeed.historyTracks.isNotEmpty()) {
+                item(key = "online_history_hdr") {
+                    SectionHeader(title = "Listen Again (YT History)", actionText = "Play All") {
+                        onlineMusicViewModel.playCatalogTracks(onlineFeed.historyTracks, 0)
+                    }
+                }
+                itemsIndexed(onlineFeed.historyTracks.take(10), key = { idx, tr -> "oh_${tr.videoId}_$idx" }) { idx, tr ->
+                    OnlineCatalogTrackRow(
+                        track = tr,
+                        isCurrent = playbackState.currentTrack?.resolvedYoutubeVideoId == tr.videoId,
+                        onClick = { onlineMusicViewModel.playCatalogTracks(onlineFeed.historyTracks, idx) },
+                        onPlayNext = { onlineMusicViewModel.enqueueNext(tr) },
+                        onAddToQueue = { onlineMusicViewModel.addToQueue(tr) },
+                        onDownload = { onlineMusicViewModel.downloadCatalogTrack(tr) },
+                        onOpenArtist = { onlineMusicViewModel.openArtistDetail(it) },
+                        onOpenAlbum = { onlineMusicViewModel.openAlbumDetail(it) }
+                    )
+                }
+            }
+
+            items(onlineFeed.shelves, key = { it.id }) { shelf ->
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = shelf.title,
+                        style = MaterialTheme.typography.headlineSmall,
+                        color = RexColors.TextPrimary
+                    )
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        items(shelf.items, key = { card -> "${shelf.id}_${card.videoId ?: card.browseId ?: card.title}" }) { card ->
+                            OnlineCatalogCardTile(
+                                card = card,
+                                onClick = { onlineMusicViewModel.openCatalogCard(card) }
+                            )
+                        }
+                    }
+                }
+            }
+
+            items(onlineFeed.exploreShelves, key = { "exp_${it.id}" }) { shelf ->
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = shelf.title,
+                        style = MaterialTheme.typography.headlineSmall,
+                        color = RexColors.TextPrimary
+                    )
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        items(shelf.items, key = { card -> "exp_${shelf.id}_${card.videoId ?: card.browseId ?: card.title}" }) { card ->
+                            OnlineCatalogCardTile(
+                                card = card,
+                                onClick = { onlineMusicViewModel.openCatalogCard(card) }
+                            )
+                        }
+                    }
+                }
+            }
+        } else {
         if (selectedGenres.isNotEmpty()) {
             item(key = "home_active_genre_sort") {
                 RexGlassCard(
@@ -324,6 +514,7 @@ fun HomeScreen(
                     onAddToQueue = { playbackViewModel.addToQueue(track) }
                 )
             }
+        }
         }
     }
 }

@@ -32,9 +32,11 @@ import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Cloud
 import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Pause
@@ -77,6 +79,7 @@ import coil3.request.ImageRequest
 import coil3.request.crossfade
 import com.kyant.shapes.RoundedRectangle
 import com.rexmusic.app.R
+import com.rexmusic.app.domain.model.PlaybackOriginType
 import com.rexmusic.app.domain.model.Track
 import com.rexmusic.app.ui.theme.LocalRexGlassEnv
 import com.rexmusic.app.ui.theme.RexColors
@@ -84,6 +87,7 @@ import com.rexmusic.app.ui.theme.adaptiveLiquidGlass
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.withContext
+import java.net.URL
 
 @Composable
 fun rememberDynamicArtworkAccent(artworkUri: String?, defaultColor: Color = RexColors.ElectricBlue): Color {
@@ -97,7 +101,15 @@ fun rememberDynamicArtworkAccent(artworkUri: String?, defaultColor: Color = RexC
         }
         val resolved = withContext(Dispatchers.IO) {
             runCatching {
-                context.contentResolver.openInputStream(Uri.parse(artworkUri))?.use { stream ->
+                val inputStream = if (artworkUri.startsWith("http://") || artworkUri.startsWith("https://")) {
+                    URL(artworkUri).openConnection().apply {
+                        connectTimeout = 6000
+                        readTimeout = 6000
+                    }.getInputStream()
+                } else {
+                    context.contentResolver.openInputStream(Uri.parse(artworkUri))
+                }
+                inputStream?.use { stream ->
                     val opts = BitmapFactory.Options().apply { inSampleSize = 4 }
                     val bmp = BitmapFactory.decodeStream(stream, null, opts) ?: return@runCatching defaultColor
                     val palette = Palette.from(bmp).generate()
@@ -412,7 +424,9 @@ fun FloatingMiniPlayer(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     compact: Boolean = false,
-    onToggleFavorite: (() -> Unit)? = null
+    onToggleFavorite: (() -> Unit)? = null,
+    originTag: String? = null,
+    isBuffering: Boolean = false
 ) {
     val env = LocalRexGlassEnv.current
 
@@ -471,8 +485,16 @@ fun FloatingMiniPlayer(
                         )
                     }
                 }
+                val subLine = buildString {
+                    append(track.artist)
+                    val tag = if (isBuffering) "Buffering..." else originTag?.takeIf { it.isNotBlank() }
+                    if (tag != null) {
+                        append(" • ")
+                        append(tag)
+                    }
+                }
                 Text(
-                    text = track.artist,
+                    text = subLine,
                     style = MaterialTheme.typography.bodyMedium,
                     color = RexColors.TextSecondary,
                     maxLines = 1,
@@ -631,6 +653,74 @@ fun DownloadedCollectionCoverArt(
             contentDescription = "Downloaded",
             tint = Color.White,
             modifier = Modifier.fillMaxSize(0.46f)
+        )
+    }
+}
+
+@Composable
+fun DeviceFolderCollectionCoverArt(
+    modifier: Modifier = Modifier,
+    size: Dp = 64.dp,
+    cornerRadius: Dp = 14.dp
+) {
+    val folderBrush = Brush.linearGradient(
+        colors = listOf(
+            Color(0xFF1D4E89),
+            Color(0xFF2B6CB0),
+            Color(0xFF63B3ED)
+        )
+    )
+    Box(
+        modifier = modifier
+            .size(size)
+            .clip(RoundedCornerShape(cornerRadius))
+            .background(folderBrush),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            imageVector = Icons.Rounded.Folder,
+            contentDescription = "Device Folders",
+            tint = Color.White,
+            modifier = Modifier.fillMaxSize(0.46f)
+        )
+    }
+}
+
+@Composable
+fun PlaybackOriginBadge(
+    origin: PlaybackOriginType,
+    detailLabel: String,
+    isBuffering: Boolean = false,
+    modifier: Modifier = Modifier
+) {
+    val env = LocalRexGlassEnv.current
+    val (tint, icon) = when (origin) {
+        PlaybackOriginType.DOWNLOADS -> RexColors.EmeraldGlow to Icons.Rounded.DownloadDone
+        PlaybackOriginType.DEVICE_FOLDER -> RexColors.ElectricBlue to Icons.Rounded.Folder
+        PlaybackOriginType.ONLINE_STREAM -> RexColors.IceCyan to Icons.Rounded.Cloud
+    }
+    val textColor = if (env.isVinylStudio) RexColors.TextPrimary else tint
+    Row(
+        modifier = modifier
+            .clip(RoundedCornerShape(50))
+            .background(tint.copy(alpha = if (env.isVinylStudio) 0.14f else 0.16f))
+            .padding(horizontal = 10.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp)
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = tint,
+            modifier = Modifier.size(13.dp)
+        )
+        Text(
+            text = if (isBuffering) "Buffering stream..." else detailLabel.ifBlank { origin.playerBannerLabel },
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.SemiBold,
+            color = textColor,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
     }
 }

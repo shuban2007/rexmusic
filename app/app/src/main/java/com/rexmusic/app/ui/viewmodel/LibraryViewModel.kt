@@ -56,6 +56,14 @@ class LibraryViewModel @Inject constructor(
         .map { it.downloadedPinnedAtMs }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 2L)
 
+    val deviceFolderPinned: StateFlow<Boolean> = prefsRepo.preferences
+        .map { it.deviceFolderPinned }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), true)
+
+    val deviceFolderPinnedAtMs: StateFlow<Long> = prefsRepo.preferences
+        .map { it.deviceFolderPinnedAtMs }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 3L)
+
     val likedSongsPinned: StateFlow<Boolean> = prefsRepo.preferences
         .map { it.likedSongsPinned }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), true)
@@ -174,6 +182,10 @@ class LibraryViewModel @Inject constructor(
         _pendingNavigation.value = LibraryPendingNavigation.OpenPlaylist(playlist)
     }
 
+    fun openDeviceFoldersPlaylist() {
+        _pendingNavigation.value = LibraryPendingNavigation.OpenDeviceFolders
+    }
+
     fun consumePendingNavigation() {
         _pendingNavigation.value = null
     }
@@ -268,6 +280,12 @@ class LibraryViewModel @Inject constructor(
         }
     }
 
+    fun setDeviceFolderPinned(pinned: Boolean) {
+        viewModelScope.launch {
+            prefsRepo.setDeviceFolderPinned(pinned, if (pinned) System.currentTimeMillis() else 0L)
+        }
+    }
+
     fun albumPinKey(album: AlbumSummary): String =
         "${LibraryMetadataEngine.normalizeMatchKey(album.album)}::${LibraryMetadataEngine.normalizeMatchKey(album.artist)}"
 
@@ -329,6 +347,7 @@ sealed interface LibraryPendingNavigation {
     data class OpenArtist(val artist: ArtistSummary) : LibraryPendingNavigation
     data class OpenAlbum(val album: AlbumSummary) : LibraryPendingNavigation
     data class OpenPlaylist(val playlist: Playlist) : LibraryPendingNavigation
+    data object OpenDeviceFolders : LibraryPendingNavigation
 }
 
 object LibrarySearchEngine {

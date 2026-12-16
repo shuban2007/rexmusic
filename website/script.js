@@ -433,19 +433,19 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   // Hydrate optional Beta Testing Channel card cleanly without touching Stable card metadata
   const DEFAULT_BETA_RELEASE = {
-    versionCode: 26,
-    versionName: '1.0.23-beta.3',
+    versionCode: 27,
+    versionName: '1.0.23-beta.4',
     publishedAt: '2026-12-16',
-    apkUrl: 'https://github.com/shuban2007/rexmusic/releases/download/v1.0.23-beta.3/RexMusic-1.0.23-beta.3.apk',
-    githubReleaseUrl: 'https://github.com/shuban2007/rexmusic/releases/tag/v1.0.23-beta.3',
-    fileSizeLabel: '134.2 MB',
+    apkUrl: 'https://github.com/shuban2007/rexmusic/releases/download/v1.0.23-beta.4/RexMusic-1.0.23-beta.4.apk',
+    githubReleaseUrl: 'https://github.com/shuban2007/rexmusic/releases/tag/v1.0.23-beta.4',
+    fileSizeLabel: '136.1 MB',
     channelLabel: 'Side-by-Side Prerelease',
-    sha256: '556e467f461cc48d5ee9be40a7368caad1dabfa0c326136f30b76523ed10b576',
+    sha256: 'ed6abc409f57ec22f5caa1c6a81d65a1778c304de9844cb516734e74ae04f198',
     releaseNotes: [
-      'Blocked external redirects to the YouTube Music app and browser after Google sign-in completes, keeping login and verification inside RexMusic.',
-      'Added strict in-app session & library browse verification before auto-saving YouTube Login state and flagging expired sessions for reconnect.',
-      'Removed manual YouTube Music sync controls in favor of automatic library sync on sign-in, channel switch, and Settings inspection.',
-      'Preserves 2-Step Verification foreground keep-alive recovery alongside Liked Songs and YouTube Music playlist batch downloading.',
+      'Added Settings Online Playback Mode toggle with NewPipeExtractor + Media3 ExoPlayer audio-only streaming (WebM Opus / M4A & Low Data preset) routed through RexMusic DSP & beat visualizers.',
+      'Added ytmusicapi-modeled YouTube Music Online Engine for Home shelves, Explore, History, typed Search with live suggestions, Artist/Album/Playlist drill-down, and Watch Radio queues.',
+      'Isolated offline song/genre clutter when Online Mode is active while creating a pinned Device Music (Folders) playlist linking local saved-folder audio.',
+      'Unified Online vs Local playback resolution with clear Streaming Online, Playing from Downloads, and Playing from Saved Folder badges across Player, Vinyl Deck, Queue, and Mini Player.',
     ],
   };
 
@@ -562,7 +562,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       }
       if (navigator.share) {
         try {
-          const betaVer = release.beta?.versionName || '1.0.23-beta.1';
+          const betaVer = release.beta?.versionName || DEFAULT_BETA_RELEASE.versionName;
           await navigator.share({
             title: `RexMusic v${betaVer} Beta for Android`,
             text: 'Try the RexMusic Beta testing build on Android.',

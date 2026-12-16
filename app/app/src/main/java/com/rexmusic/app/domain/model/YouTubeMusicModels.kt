@@ -78,3 +78,140 @@ data class YouTubeImportProgress(
     val failedCount: Int = 0,
     val lastError: String? = null
 )
+
+enum class OnlineSearchFilter(val label: String) {
+    ALL("All"),
+    SONGS("Songs"),
+    ARTISTS("Artists"),
+    ALBUMS("Albums"),
+    PLAYLISTS("Playlists"),
+    DEVICE_FOLDER("Device Folder")
+}
+
+enum class OnlineItemType {
+    SONG,
+    VIDEO,
+    ALBUM,
+    ARTIST,
+    PLAYLIST
+}
+
+data class OnlineCatalogTrack(
+    val videoId: String,
+    val title: String,
+    val artist: String,
+    val album: String = "",
+    val artistBrowseId: String? = null,
+    val albumBrowseId: String? = null,
+    val durationMs: Long = 0L,
+    val artworkUrl: String? = null,
+    val isExplicit: Boolean = false,
+    val matchedLocalTrackId: Long? = null,
+    val isLocalDownloaded: Boolean = false,
+    val localFolderName: String? = null
+) {
+    fun toPlayableStreamTrack(): Track {
+        val stableSyntheticId = -(videoId.hashCode().toLong() and 0x7FFFFFFFL).coerceAtLeast(1L)
+        return Track(
+            id = matchedLocalTrackId ?: stableSyntheticId,
+            contentUri = "rexstream://yt/$videoId",
+            title = title,
+            artist = artist,
+            album = album,
+            albumArtist = artist,
+            durationMs = durationMs,
+            artworkUri = artworkUrl,
+            mimeType = "audio/webm",
+            folderName = localFolderName ?: "YouTube Music",
+            sourceType = TrackSource.ONLINE_STREAM,
+            youtubeVideoId = videoId,
+            streamOriginNote = if (isLocalDownloaded) "Downloaded" else if (matchedLocalTrackId != null) "Saved Folder" else "Streaming Online"
+        )
+    }
+}
+
+data class OnlineCatalogCard(
+    val itemType: OnlineItemType,
+    val title: String,
+    val subtitle: String = "",
+    val artworkUrl: String? = null,
+    val videoId: String? = null,
+    val browseId: String? = null,
+    val playlistId: String? = null,
+    val durationMs: Long = 0L,
+    val track: OnlineCatalogTrack? = null
+)
+
+data class OnlineHomeShelf(
+    val id: String,
+    val title: String,
+    val items: List<OnlineCatalogCard>
+)
+
+data class OnlineHomeFeed(
+    val shelves: List<OnlineHomeShelf> = emptyList(),
+    val historyTracks: List<OnlineCatalogTrack> = emptyList(),
+    val exploreShelves: List<OnlineHomeShelf> = emptyList(),
+    val isAuthenticatedFeed: Boolean = false,
+    val loadedAtMs: Long = 0L,
+    val warningMessage: String? = null
+)
+
+data class OnlineSearchBundle(
+    val query: String = "",
+    val topResult: OnlineCatalogCard? = null,
+    val songs: List<OnlineCatalogTrack> = emptyList(),
+    val artists: List<OnlineCatalogCard> = emptyList(),
+    val albums: List<OnlineCatalogCard> = emptyList(),
+    val playlists: List<OnlineCatalogCard> = emptyList(),
+    val localFolderTracks: List<Track> = emptyList(),
+    val suggestions: List<String> = emptyList()
+)
+
+data class OnlineAlbumDetail(
+    val browseId: String,
+    val title: String,
+    val artist: String,
+    val artistBrowseId: String? = null,
+    val year: String = "",
+    val artworkUrl: String? = null,
+    val audioPlaylistId: String? = null,
+    val tracks: List<OnlineCatalogTrack> = emptyList()
+)
+
+data class OnlineArtistDetail(
+    val channelId: String,
+    val name: String,
+    val subscribersText: String = "",
+    val artworkUrl: String? = null,
+    val topSongs: List<OnlineCatalogTrack> = emptyList(),
+    val songsPlaylistId: String? = null,
+    val albums: List<OnlineCatalogCard> = emptyList(),
+    val singles: List<OnlineCatalogCard> = emptyList()
+)
+
+data class OnlinePlaylistDetail(
+    val browseId: String,
+    val title: String,
+    val subtitle: String = "",
+    val artworkUrl: String? = null,
+    val tracks: List<OnlineCatalogTrack> = emptyList()
+)
+
+data class ResolvedAudioStream(
+    val videoId: String,
+    val url: String,
+    val mimeType: String,
+    val bitrateKbps: Int,
+    val qualityLabel: String,
+    val resolvedAtMs: Long,
+    val expiresAtMs: Long,
+    val fallbackUrls: List<Pair<String, String>> = emptyList(),
+    val durationMs: Long = 0L,
+    val title: String? = null,
+    val artist: String? = null,
+    val artworkUrl: String? = null
+) {
+    fun isExpired(nowMs: Long = System.currentTimeMillis()): Boolean =
+        nowMs >= (expiresAtMs - 120_000L)
+}

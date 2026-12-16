@@ -154,8 +154,7 @@ class DualDeckPcmEngine @Inject constructor(
     private val _autoDjState = MutableStateFlow(AutoDjLiveState())
     val autoDjState: StateFlow<AutoDjLiveState> = _autoDjState.asStateFlow()
 
-    private val _visualizerFrame = MutableStateFlow(VisualizerFrame())
-    val visualizerFrame: StateFlow<VisualizerFrame> = _visualizerFrame.asStateFlow()
+    val visualizerFrame: StateFlow<VisualizerFrame> = dspEngine.visualizerFrame
 
     private val _events = MutableSharedFlow<EngineEvent>(extraBufferCapacity = 16)
     val events: SharedFlow<EngineEvent> = _events.asSharedFlow()
@@ -433,7 +432,7 @@ class DualDeckPcmEngine @Inject constructor(
         synchronized(engineLock) {
             isPlayingFlag = false
             _isPlaying.value = false
-            _visualizerFrame.value = VisualizerFrame()
+            dspEngine.resetVisualizer()
             runCatching { audioTrack?.pause() }
             publishLiveState()
         }
@@ -443,7 +442,7 @@ class DualDeckPcmEngine @Inject constructor(
         synchronized(engineLock) {
             isPlayingFlag = false
             _isPlaying.value = false
-            _visualizerFrame.value = VisualizerFrame()
+            dspEngine.resetVisualizer()
             inCrossfade = false
             primaryDeck.stopAndReset()
             secondaryDeck.stopAndReset()
@@ -621,13 +620,6 @@ class DualDeckPcmEngine @Inject constructor(
         val bufA = FloatArray(blockFrames * 2)
         val bufB = FloatArray(blockFrames * 2)
         val mixBuf = FloatArray(blockFrames * 2)
-        val visBands = FloatArray(16)
-        var visLpBass = 0f
-        var visLpMid = 0f
-        var envBass = 0f
-        var envMid = 0f
-        var envHigh = 0f
-        var envOverall = 0f
         var lastUiEmitNs = 0L
 
         while (running) {
@@ -814,52 +806,9 @@ class DualDeckPcmEngine @Inject constructor(
                 skipFadeInFramesRemaining = (fadeInLeft - framesToRamp).coerceAtLeast(0)
             }
 
-            // Apply full RexDSP Float32 pipeline
+            // Apply full RexDSP Float32 pipeline & shared visualizer analysis prior to master trim
             dspEngine.processStereoFloat(mixBuf, blockFrames)
-
-            // Real-time beat / bass / spectrum analysis prior to master output trim
-            var bassSq = 0f
-            var midSq = 0f
-            var highSq = 0f
-            var totalSq = 0f
-            var visPhase = 0f
-            val nSamples = blockFrames * 2
-            var sIdx = 0
-            while (sIdx < nSamples) {
-                val mono = (mixBuf[sIdx] + mixBuf[sIdx + 1]) * 0.5f
-                visLpBass += 0.021f * (mono - visLpBass)
-                visLpMid += 0.24f * (mono - visLpMid)
-                val mid = visLpMid - visLpBass
-                val high = mono - visLpMid
-                bassSq += visLpBass * visLpBass
-                midSq += mid * mid
-                highSq += high * high
-                totalSq += mono * mono
-                if ((sIdx and 31) == 0) {
-                    visPhase += abs(mono)
-                }
-                sIdx += 2
-            }
-            val invFrames = 1f / blockFrames.toFloat()
-            val rawBass = sqrt((bassSq * invFrames) * 6.8f).coerceIn(0f, 1f)
-            val rawMid = sqrt((midSq * invFrames) * 8.2f).coerceIn(0f, 1f)
-            val rawHigh = sqrt((highSq * invFrames) * 11.2f).coerceIn(0f, 1f)
-            val rawTotal = sqrt((totalSq * invFrames) * 4.8f).coerceIn(0f, 1f)
-            envBass = if (rawBass > envBass) envBass + 0.60f * (rawBass - envBass) else envBass + 0.18f * (rawBass - envBass)
-            envMid = if (rawMid > envMid) envMid + 0.52f * (rawMid - envMid) else envMid + 0.20f * (rawMid - envMid)
-            envHigh = if (rawHigh > envHigh) envHigh + 0.50f * (rawHigh - envHigh) else envHigh + 0.22f * (rawHigh - envHigh)
-            envOverall = if (rawTotal > envOverall) envOverall + 0.48f * (rawTotal - envOverall) else envOverall + 0.16f * (rawTotal - envOverall)
-
-            val modPhase = (System.nanoTime() / 1_000_000_000.0 * PI * 3.0).toFloat() + visPhase
-            for (b in 0 until 16) {
-                val frac = b / 15f
-                val target = when {
-                    frac < 0.30f -> envBass * (0.95f - frac * 0.4f) + 0.12f * envMid * sin(modPhase + b * 0.7f).coerceAtLeast(0f)
-                    frac < 0.70f -> envMid * (0.85f + 0.15f * sin(modPhase * 1.4f + b * 0.9f)) + 0.25f * envBass
-                    else -> envHigh * (0.90f + 0.18f * sin(modPhase * 2.1f + b * 1.2f)) + 0.15f * envMid
-                }.coerceIn(0f, 1f)
-                visBands[b] += 0.42f * (target - visBands[b])
-            }
+            dspEngine.feedVisualizerSamples(mixBuf, blockFrames)
 
             val masterVol = volume * focusDuckScale
             if (masterVol < 0.999f) {
@@ -906,13 +855,6 @@ class DualDeckPcmEngine @Inject constructor(
                 val heardPosMs = (pDeck.positionMs - outputLatencyMs).coerceAtLeast(0L)
                 _positionMs.value = heardPosMs
                 _durationMs.value = max(activeTrack?.durationMs ?: 0L, pDeck.durationMs)
-                _visualizerFrame.value = VisualizerFrame(
-                    bassEnergy = envBass,
-                    midEnergy = envMid,
-                    highEnergy = envHigh,
-                    overallEnergy = envOverall,
-                    bands = List(16) { idx -> visBands[idx] }
-                )
                 publishLiveState()
             }
         }

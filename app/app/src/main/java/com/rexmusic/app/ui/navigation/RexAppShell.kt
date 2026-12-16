@@ -102,6 +102,7 @@ import com.rexmusic.app.domain.model.TransitionPhase
 import com.rexmusic.app.ui.theme.LocalRexGlassEnv
 import com.rexmusic.app.ui.theme.RexColors
 import com.rexmusic.app.ui.components.FloatingMiniPlayer
+import com.rexmusic.app.ui.components.OnlineDetailModalDialog
 import com.rexmusic.app.ui.components.RexAmbientBackground
 import com.rexmusic.app.ui.components.RexDockTabItem
 import com.rexmusic.app.ui.components.RexLiquidBottomDock
@@ -122,6 +123,7 @@ import com.rexmusic.app.ui.screens.SpotifyImportScreen
 import com.rexmusic.app.ui.theme.RexMusicTheme
 import com.rexmusic.app.ui.viewmodel.AudioLabViewModel
 import com.rexmusic.app.ui.viewmodel.LibraryViewModel
+import com.rexmusic.app.ui.viewmodel.OnlineMusicViewModel
 import com.rexmusic.app.ui.viewmodel.PlaybackViewModel
 import com.rexmusic.app.ui.viewmodel.SettingsViewModel
 import com.rexmusic.app.ui.viewmodel.SpotifyAndDownloadsViewModel
@@ -186,6 +188,7 @@ private object StartupSplashTracker {
 fun RexAppShell(
     playbackViewModel: PlaybackViewModel = hiltViewModel(),
     libraryViewModel: LibraryViewModel = hiltViewModel(),
+    onlineMusicViewModel: OnlineMusicViewModel = hiltViewModel(),
     audioLabViewModel: AudioLabViewModel = hiltViewModel(),
     settingsViewModel: SettingsViewModel = hiltViewModel()
 ) {
@@ -312,6 +315,18 @@ fun RexAppShell(
         if (!err.isNullOrBlank()) {
             snackbarHostState.showSnackbar(err)
             playbackViewModel.clearError()
+        }
+    }
+
+    val onlineDetailModal by onlineMusicViewModel.detailModal.collectAsStateWithLifecycle()
+    val isLoadingOnlineDetail by onlineMusicViewModel.isLoadingDetail.collectAsStateWithLifecycle()
+    val onlineStatusMessage by onlineMusicViewModel.statusMessage.collectAsStateWithLifecycle()
+
+    LaunchedEffect(onlineStatusMessage) {
+        val msg = onlineStatusMessage
+        if (!msg.isNullOrBlank()) {
+            snackbarHostState.showSnackbar(msg)
+            onlineMusicViewModel.clearStatusMessage()
         }
     }
 
@@ -486,6 +501,7 @@ fun RexAppShell(
                                 HomeScreen(
                                     playbackViewModel = playbackViewModel,
                                     libraryViewModel = libraryViewModel,
+                                    onlineMusicViewModel = onlineMusicViewModel,
                                     audioLabViewModel = audioLabViewModel,
                                     scrollToTopTrigger = homeScrollToTopNonce,
                                     onOpenSearch = { navController.navigate(RexRoutes.SEARCH) },
@@ -494,7 +510,15 @@ fun RexAppShell(
                                     onOpenAudioLab = { navController.navigate(RexRoutes.AUDIOLAB) },
                                     onOpenDeviceProfiles = { navController.navigate(RexRoutes.DEVICES) },
                                     onOpenDownloads = { navController.navigate(RexRoutes.DOWNLOADS) },
-                                    onOpenPlaylists = { navController.navigate(RexRoutes.PLAYLISTS) }
+                                    onOpenPlaylists = { navController.navigate(RexRoutes.PLAYLISTS) },
+                                    onOpenSettings = { navController.navigate(RexRoutes.SETTINGS) },
+                                    onOpenDeviceFolderPlaylist = {
+                                        libraryViewModel.openDeviceFoldersPlaylist()
+                                        navController.navigate(RexRoutes.LIBRARY) {
+                                            popUpTo(RexRoutes.HOME) { saveState = false }
+                                            launchSingleTop = true
+                                        }
+                                    }
                                 )
                             }
                         }
@@ -505,9 +529,11 @@ fun RexAppShell(
                                 LibraryScreen(
                                     playbackViewModel = playbackViewModel,
                                     libraryViewModel = libraryViewModel,
+                                    onlineMusicViewModel = onlineMusicViewModel,
                                     onOpenFolders = { navController.navigate(RexRoutes.FOLDERS) },
                                     onOpenSearch = { navController.navigate(RexRoutes.SEARCH) },
-                                    onOpenPlaylists = { navController.navigate(RexRoutes.PLAYLISTS) }
+                                    onOpenPlaylists = { navController.navigate(RexRoutes.PLAYLISTS) },
+                                    onOpenSettings = { navController.navigate(RexRoutes.SETTINGS) }
                                 )
                             }
                         }
@@ -559,6 +585,7 @@ fun RexAppShell(
                                 SearchScreen(
                                     libraryViewModel = libraryViewModel,
                                     playbackViewModel = playbackViewModel,
+                                    onlineMusicViewModel = onlineMusicViewModel,
                                     onBack = { navController.popBackStack() },
                                     onOpenLibraryDestination = {
                                         val poppedExisting = navController.popBackStack(RexRoutes.LIBRARY, inclusive = false)
@@ -758,7 +785,9 @@ fun RexAppShell(
                                         onClick = { navController.navigate(RexRoutes.PLAYER) },
                                         compact = true,
                                         modifier = Modifier.weight(1f),
-                                        onToggleFavorite = { playbackViewModel.toggleCurrentFavorite() }
+                                        onToggleFavorite = { playbackViewModel.toggleCurrentFavorite() },
+                                        originTag = playbackState.playbackOrigin.shortLabel,
+                                        isBuffering = playbackState.isBuffering
                                     )
                                 }
                             }
@@ -780,7 +809,9 @@ fun RexAppShell(
                                     onSkipPrevious = { playbackViewModel.skipPrevious() },
                                     onSkipNext = { playbackViewModel.skipNext() },
                                     onClick = { navController.navigate(RexRoutes.PLAYER) },
-                                    onToggleFavorite = { playbackViewModel.toggleCurrentFavorite() }
+                                    onToggleFavorite = { playbackViewModel.toggleCurrentFavorite() },
+                                    originTag = playbackState.playbackOrigin.shortLabel,
+                                    isBuffering = playbackState.isBuffering
                                 )
                             }
                         }
@@ -800,6 +831,22 @@ fun RexAppShell(
                     }
                 }
             }
+
+            OnlineDetailModalDialog(
+                detailState = onlineDetailModal,
+                isLoading = isLoadingOnlineDetail,
+                currentVideoId = playbackState.currentTrack?.resolvedYoutubeVideoId,
+                onDismiss = { onlineMusicViewModel.dismissDetailModal() },
+                onPlayTracks = { list, idx ->
+                    onlineMusicViewModel.playCatalogTracks(list, idx)
+                },
+                onPlayNext = { onlineMusicViewModel.enqueueNext(it) },
+                onAddToQueue = { onlineMusicViewModel.addToQueue(it) },
+                onDownloadTrack = { onlineMusicViewModel.downloadCatalogTrack(it) },
+                onOpenCard = { onlineMusicViewModel.openCatalogCard(it) },
+                onOpenArtist = { onlineMusicViewModel.openArtistDetail(it) },
+                onOpenAlbum = { onlineMusicViewModel.openAlbumDetail(it) }
+            )
 
             AnimatedVisibility(
                 visible = showStartupSplash,

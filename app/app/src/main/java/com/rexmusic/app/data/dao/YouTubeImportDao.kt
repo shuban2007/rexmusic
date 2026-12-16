@@ -33,6 +33,9 @@ interface YouTubeImportDao {
     @Query("SELECT * FROM ytm_track_candidates ORDER BY playlistId ASC, positionInPlaylist ASC")
     fun observeCandidates(): Flow<List<YouTubeTrackCandidateEntity>>
 
+    @Query("SELECT * FROM ytm_track_candidates ORDER BY playlistId ASC, positionInPlaylist ASC")
+    suspend fun getCandidatesSnapshot(): List<YouTubeTrackCandidateEntity>
+
     @Query("SELECT * FROM ytm_track_candidates WHERE playlistId = :playlistId ORDER BY positionInPlaylist ASC")
     fun observeCandidatesForPlaylist(playlistId: String): Flow<List<YouTubeTrackCandidateEntity>>
 

@@ -99,6 +99,7 @@ import com.rexmusic.app.domain.model.PlaybackUiState
 import com.rexmusic.app.domain.model.RepeatMode
 import com.rexmusic.app.domain.model.Track
 import com.rexmusic.app.domain.model.TransitionPhase
+import com.rexmusic.app.ui.components.PlaybackOriginBadge
 import com.rexmusic.app.ui.components.RexLiquidSlider
 import com.rexmusic.app.ui.components.formatDurationMs
 import com.rexmusic.app.ui.viewmodel.PlaybackViewModel
@@ -773,6 +774,14 @@ private fun VinylControlDeckSection(
                             modifier = Modifier.size(if (compact) 17.dp else 19.dp)
                         )
                     }
+                }
+                if (track != null) {
+                    Spacer(Modifier.height(2.dp))
+                    PlaybackOriginBadge(
+                        origin = uiState.playbackOrigin,
+                        detailLabel = uiState.streamSourceLabel,
+                        isBuffering = uiState.isBuffering
+                    )
                 }
             }
 

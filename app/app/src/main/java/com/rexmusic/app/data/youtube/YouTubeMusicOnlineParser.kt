@@ -1,0 +1,668 @@
+package com.rexmusic.app.data.youtube
+
+import com.rexmusic.app.data.youtube.YouTubeMusicInnerTubeParser.asArrayOrNull
+import com.rexmusic.app.data.youtube.YouTubeMusicInnerTubeParser.asObjectOrNull
+import com.rexmusic.app.data.youtube.YouTubeMusicInnerTubeParser.asStringOrNull
+import com.rexmusic.app.data.youtube.YouTubeMusicInnerTubeParser.bestThumbnailUrl
+import com.rexmusic.app.data.youtube.YouTubeMusicInnerTubeParser.collectObjectsByKey
+import com.rexmusic.app.data.youtube.YouTubeMusicInnerTubeParser.extractContinuationToken
+import com.rexmusic.app.data.youtube.YouTubeMusicInnerTubeParser.extractRunsText
+import com.rexmusic.app.data.youtube.YouTubeMusicInnerTubeParser.extractVideoIdFromTrackRow
+import com.rexmusic.app.data.youtube.YouTubeMusicInnerTubeParser.findFirstObject
+import com.rexmusic.app.data.youtube.YouTubeMusicInnerTubeParser.findFirstObjectInElement
+import com.rexmusic.app.domain.model.OnlineAlbumDetail
+import com.rexmusic.app.domain.model.OnlineArtistDetail
+import com.rexmusic.app.domain.model.OnlineCatalogCard
+import com.rexmusic.app.domain.model.OnlineCatalogTrack
+import com.rexmusic.app.domain.model.OnlineHomeShelf
+import com.rexmusic.app.domain.model.OnlineItemType
+import com.rexmusic.app.domain.model.OnlinePlaylistDetail
+import com.rexmusic.app.domain.model.OnlineSearchBundle
+import com.rexmusic.app.domain.model.OnlineSearchFilter
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+
+/**
+ * YouTube Music InnerTube (`WEB_REMIX`) online feed, search, album, artist,
+ * playlist, and watch-radio parsers structured following `sigma67/ytmusicapi` (MIT).
+ */
+object YouTubeMusicOnlineParser {
+
+    fun searchParamsFor(filter: OnlineSearchFilter): String? = when (filter) {
+        OnlineSearchFilter.SONGS -> "EgWKAQIIAWoMEA4QChADEAQQCRAF"
+        OnlineSearchFilter.ARTISTS -> "EgWKAQIgAWoMEA4QChADEAQQCRAF"
+        OnlineSearchFilter.ALBUMS -> "EgWKAQIYAWoMEA4QChADEAQQCRAF"
+        OnlineSearchFilter.PLAYLISTS -> "Eg-KAQwIABAAGAAgACgBMABqChAEEAMQCRAFEAo="
+        OnlineSearchFilter.ALL, OnlineSearchFilter.DEVICE_FOLDER -> null
+    }
+
+    fun parseSearchSuggestions(root: JsonObject): List<String> {
+        val out = LinkedHashSet<String>()
+        for (renderer in collectObjectsByKey(root, "searchSuggestionRenderer")) {
+            val txt = extractRunsText(renderer["suggestion"]).trim()
+            if (txt.isNotBlank()) out.add(txt)
+        }
+        for (renderer in collectObjectsByKey(root, "historySuggestionRenderer")) {
+            val txt = extractRunsText(renderer["suggestion"]).trim()
+            if (txt.isNotBlank()) out.add(txt)
+        }
+        return out.toList().take(10)
+    }
+
+    fun parseMixedShelves(root: JsonObject, idPrefix: String = "shelf"): Pair<List<OnlineHomeShelf>, String?> {
+        val shelves = mutableListOf<OnlineHomeShelf>()
+
+        for ((idx, shelf) in collectObjectsByKey(root, "musicCarouselShelfRenderer").withIndex()) {
+            val header = shelf["header"]?.asObjectOrNull()
+                ?.get("musicCarouselShelfBasicHeaderRenderer")?.asObjectOrNull()
+            val title = extractRunsText(header?.get("title")).trim()
+                .ifBlank { extractRunsText(header?.get("strapline")).trim() }
+                .ifBlank { continue }
+            val contents = shelf["contents"]?.asArrayOrNull().orEmpty()
+            val cards = contents.mapNotNull { el ->
+                val obj = el.asObjectOrNull() ?: return@mapNotNull null
+                obj["musicTwoRowItemRenderer"]?.asObjectOrNull()?.let { parseTwoRowCard(it) }
+                    ?: obj["musicResponsiveListItemRenderer"]?.asObjectOrNull()?.let { row ->
+                        parseRichTrack(row)?.let { tr ->
+                            OnlineCatalogCard(
+                                itemType = OnlineItemType.SONG,
+                                title = tr.title,
+                                subtitle = buildTrackSubtitle(tr.artist, tr.album, tr.durationMs),
+                                artworkUrl = tr.artworkUrl,
+                                videoId = tr.videoId,
+                                durationMs = tr.durationMs,
+                                track = tr
+                            )
+                        }
+                    }
+            }
+            if (cards.isNotEmpty()) {
+                shelves.add(OnlineHomeShelf(id = "${idPrefix}_car_${idx}_${title.hashCode()}", title = title, items = cards))
+            }
+        }
+
+        if (shelves.isEmpty()) {
+            for ((idx, shelf) in collectObjectsByKey(root, "musicShelfRenderer").withIndex()) {
+                val title = extractRunsText(shelf["title"]).trim().ifBlank { "Listen Again" }
+                val contents = shelf["contents"]?.asArrayOrNull().orEmpty()
+                val cards = contents.mapNotNull { el ->
+                    val row = el.asObjectOrNull()?.get("musicResponsiveListItemRenderer")?.asObjectOrNull()
+                        ?: return@mapNotNull null
+                    parseRichTrack(row)?.let { tr ->
+                        OnlineCatalogCard(
+                            itemType = OnlineItemType.SONG,
+                            title = tr.title,
+                            subtitle = buildTrackSubtitle(tr.artist, tr.album, tr.durationMs),
+                            artworkUrl = tr.artworkUrl,
+                            videoId = tr.videoId,
+                            durationMs = tr.durationMs,
+                            track = tr
+                        )
+                    }
+                }
+                if (cards.isNotEmpty()) {
+                    shelves.add(OnlineHomeShelf(id = "${idPrefix}_list_${idx}_${title.hashCode()}", title = title, items = cards))
+                }
+            }
+        }
+
+        for ((idx, grid) in collectObjectsByKey(root, "gridRenderer").withIndex()) {
+            val headerTitle = extractRunsText(
+                grid["header"]?.asObjectOrNull()?.get("gridHeaderRenderer")?.asObjectOrNull()?.get("title")
+            ).trim().ifBlank { "Browse Picks" }
+            val itemsArr = grid["items"]?.asArrayOrNull().orEmpty()
+            val cards = itemsArr.mapNotNull { el ->
+                el.asObjectOrNull()?.get("musicTwoRowItemRenderer")?.asObjectOrNull()?.let { parseTwoRowCard(it) }
+            }
+            if (cards.isNotEmpty()) {
+                shelves.add(OnlineHomeShelf(id = "${idPrefix}_grid_${idx}_${headerTitle.hashCode()}", title = headerTitle, items = cards))
+            }
+        }
+
+        return shelves to extractContinuationToken(root)
+    }
+
+    fun parseSearchResults(root: JsonObject, query: String): OnlineSearchBundle {
+        var topResult: OnlineCatalogCard? = null
+        val songs = LinkedHashMap<String, OnlineCatalogTrack>()
+        val artists = LinkedHashMap<String, OnlineCatalogCard>()
+        val albums = LinkedHashMap<String, OnlineCatalogCard>()
+        val playlists = LinkedHashMap<String, OnlineCatalogCard>()
+
+        collectObjectsByKey(root, "musicCardShelfRenderer").firstOrNull()?.let { card ->
+            topResult = parseCardShelfTopResult(card)
+            topResult?.let { top ->
+                when (top.itemType) {
+                    OnlineItemType.SONG, OnlineItemType.VIDEO -> top.track?.let { songs.putIfAbsent(it.videoId, it) }
+                    OnlineItemType.ARTIST -> top.browseId?.let { artists.putIfAbsent(it, top) }
+                    OnlineItemType.ALBUM -> (top.browseId ?: top.title).let { albums.putIfAbsent(it, top) }
+                    OnlineItemType.PLAYLIST -> (top.browseId ?: top.playlistId ?: top.title).let { playlists.putIfAbsent(it, top) }
+                }
+            }
+            card["contents"]?.asArrayOrNull()?.forEach { child ->
+                child.asObjectOrNull()?.get("musicResponsiveListItemRenderer")?.asObjectOrNull()?.let { row ->
+                    classifyResponsiveSearchRow(row, categoryHint = null, songs, artists, albums, playlists)
+                }
+            }
+        }
+
+        for (shelf in collectObjectsByKey(root, "musicShelfRenderer")) {
+            val shelfTitle = extractRunsText(shelf["title"]).trim()
+            val rows = shelf["contents"]?.asArrayOrNull().orEmpty()
+            for (el in rows) {
+                val row = el.asObjectOrNull()?.get("musicResponsiveListItemRenderer")?.asObjectOrNull() ?: continue
+                classifyResponsiveSearchRow(row, categoryHint = shelfTitle, songs, artists, albums, playlists)
+            }
+        }
+
+        return OnlineSearchBundle(
+            query = query,
+            topResult = topResult,
+            songs = songs.values.toList(),
+            artists = artists.values.toList(),
+            albums = albums.values.toList(),
+            playlists = playlists.values.toList()
+        )
+    }
+
+    fun parseLibraryCardsPage(root: JsonObject, expectedType: OnlineItemType): Pair<List<OnlineCatalogCard>, String?> {
+        val out = LinkedHashMap<String, OnlineCatalogCard>()
+        for (twoRow in collectObjectsByKey(root, "musicTwoRowItemRenderer")) {
+            val parsed = parseTwoRowCard(twoRow) ?: continue
+            if (parsed.itemType == expectedType) {
+                val key = parsed.browseId ?: parsed.videoId ?: parsed.title
+                out.putIfAbsent(key, parsed)
+            }
+        }
+        for (row in collectObjectsByKey(root, "musicResponsiveListItemRenderer")) {
+            val parsed = when (expectedType) {
+                OnlineItemType.ARTIST -> parseArtistRowCard(row)
+                OnlineItemType.ALBUM -> parseAlbumRowCard(row)
+                OnlineItemType.PLAYLIST -> parsePlaylistRowCard(row)
+                else -> null
+            } ?: continue
+            val key = parsed.browseId ?: parsed.title
+            out.putIfAbsent(key, parsed)
+        }
+        return out.values.toList() to extractContinuationToken(root)
+    }
+
+    fun parseAlbumDetail(root: JsonObject, browseId: String): OnlineAlbumDetail? {
+        val responsiveHeader = findFirstObject(root, "musicResponsiveHeaderRenderer")
+        val legacyHeader = findFirstObject(root, "musicDetailHeaderRenderer")
+        val header = responsiveHeader ?: legacyHeader
+
+        val title = header?.let { extractRunsText(it["title"]).trim() }.orEmpty().ifBlank { "Album" }
+        val artUrl = header?.let {
+            bestThumbnailUrl(
+                findFirstObject(it, "thumbnail")?.get("thumbnails")?.asArrayOrNull()
+                    ?: it["thumbnail"]?.asObjectOrNull()?.get("thumbnails")?.asArrayOrNull()
+            )
+        }
+
+        var artistName = ""
+        var artistBrowseId: String? = null
+        var yearText = ""
+
+        header?.get("straplineTextOne")?.let { strap ->
+            artistName = extractRunsText(strap).trim()
+            artistBrowseId = findFirstObjectInElement(strap, "browseEndpoint")?.get("browseId")?.asStringOrNull()
+        }
+        header?.get("subtitle")?.asObjectOrNull()?.get("runs")?.asArrayOrNull()?.forEach { el ->
+            val run = el.asObjectOrNull() ?: return@forEach
+            val txt = run["text"]?.asStringOrNull()?.trim().orEmpty()
+            if (txt.length == 4 && txt.all(Char::isDigit)) {
+                yearText = txt
+            }
+            val bid = run["navigationEndpoint"]?.asObjectOrNull()?.get("browseEndpoint")?.asObjectOrNull()
+                ?.get("browseId")?.asStringOrNull()
+            if (bid?.startsWith("UC") == true && artistName.isBlank()) {
+                artistName = txt
+                artistBrowseId = bid
+            } else if (artistName.isBlank() && txt.isNotBlank() &&
+                txt !in setOf("Album", "Single", "EP", "•", "·", "-", ",") &&
+                !(txt.length == 4 && txt.all(Char::isDigit))
+            ) {
+                artistName = txt
+            }
+        }
+
+        val audioPlaylistId = header?.let { h ->
+            findFirstObject(h, "watchEndpoint")?.get("playlistId")?.asStringOrNull()
+                ?: findFirstObject(h, "watchPlaylistEndpoint")?.get("playlistId")?.asStringOrNull()
+        }
+
+        val parsedTracks = collectObjectsByKey(root, "musicResponsiveListItemRenderer")
+            .mapNotNull { row -> parseRichTrack(row, fallbackArtist = artistName, fallbackAlbum = title, fallbackArt = artUrl) }
+
+        if (parsedTracks.isEmpty() && header == null) return null
+
+        return OnlineAlbumDetail(
+            browseId = browseId,
+            title = title,
+            artist = artistName.ifBlank { "Various Artists" },
+            artistBrowseId = artistBrowseId,
+            year = yearText,
+            artworkUrl = artUrl ?: parsedTracks.firstOrNull { !it.artworkUrl.isNullOrBlank() }?.artworkUrl,
+            audioPlaylistId = audioPlaylistId,
+            tracks = parsedTracks
+        )
+    }
+
+    fun parseArtistDetail(root: JsonObject, channelId: String): OnlineArtistDetail? {
+        val header = findFirstObject(root, "musicImmersiveHeaderRenderer")
+            ?: findFirstObject(root, "musicVisualHeaderRenderer")
+            ?: findFirstObject(root, "musicResponsiveHeaderRenderer")
+            ?: findFirstObject(root, "musicDetailHeaderRenderer")
+
+        val name = header?.let { extractRunsText(it["title"]).trim() }.orEmpty().ifBlank { "Artist" }
+        val artUrl = header?.let {
+            bestThumbnailUrl(
+                findFirstObject(it, "thumbnail")?.get("thumbnails")?.asArrayOrNull()
+                    ?: it["thumbnail"]?.asObjectOrNull()?.get("thumbnails")?.asArrayOrNull()
+            )
+        }
+        val subsText = header?.get("subscriptionButton")?.asObjectOrNull()
+            ?.let { findFirstObject(it, "subscribeButtonRenderer") }
+            ?.let { extractRunsText(it["longSubscriberCountText"]).ifBlank { extractRunsText(it["subscriberCountText"]) } }
+            .orEmpty()
+
+        val firstShelf = collectObjectsByKey(root, "musicShelfRenderer").firstOrNull()
+        val songsBrowseId = firstShelf?.let {
+            findFirstObjectInElement(it["title"] ?: it, "browseEndpoint")?.get("browseId")?.asStringOrNull()
+        }
+        val topSongs = firstShelf?.get("contents")?.asArrayOrNull().orEmpty()
+            .mapNotNull { el ->
+                el.asObjectOrNull()?.get("musicResponsiveListItemRenderer")?.asObjectOrNull()?.let { row ->
+                    parseRichTrack(row, fallbackArtist = name)
+                }
+            }
+
+        val albumsList = mutableListOf<OnlineCatalogCard>()
+        val singlesList = mutableListOf<OnlineCatalogCard>()
+        for (carousel in collectObjectsByKey(root, "musicCarouselShelfRenderer")) {
+            val sectionTitle = extractRunsText(
+                carousel["header"]?.asObjectOrNull()
+                    ?.get("musicCarouselShelfBasicHeaderRenderer")?.asObjectOrNull()
+                    ?.get("title")
+            ).trim()
+            val cards = carousel["contents"]?.asArrayOrNull().orEmpty().mapNotNull { el ->
+                el.asObjectOrNull()?.get("musicTwoRowItemRenderer")?.asObjectOrNull()?.let { parseTwoRowCard(it) }
+            }
+            when {
+                sectionTitle.contains("single", ignoreCase = true) || sectionTitle.contains("ep", ignoreCase = true) ->
+                    singlesList.addAll(cards.filter { it.itemType == OnlineItemType.ALBUM })
+                sectionTitle.contains("album", ignoreCase = true) ->
+                    albumsList.addAll(cards.filter { it.itemType == OnlineItemType.ALBUM })
+                albumsList.isEmpty() ->
+                    albumsList.addAll(cards.filter { it.itemType == OnlineItemType.ALBUM })
+            }
+        }
+
+        if (header == null && topSongs.isEmpty() && albumsList.isEmpty()) return null
+        return OnlineArtistDetail(
+            channelId = channelId,
+            name = name,
+            subscribersText = subsText,
+            artworkUrl = artUrl,
+            topSongs = topSongs,
+            songsPlaylistId = songsBrowseId,
+            albums = albumsList.distinctBy { it.browseId ?: it.title },
+            singles = singlesList.distinctBy { it.browseId ?: it.title }
+        )
+    }
+
+    fun parsePlaylistDetail(root: JsonObject, browseId: String): OnlinePlaylistDetail? {
+        val header = findFirstObject(root, "musicEditablePlaylistDetailHeaderRenderer")
+            ?.get("header")?.asObjectOrNull()?.get("musicResponsiveHeaderRenderer")?.asObjectOrNull()
+            ?: findFirstObject(root, "musicResponsiveHeaderRenderer")
+            ?: findFirstObject(root, "musicDetailHeaderRenderer")
+
+        val title = header?.let { extractRunsText(it["title"]).trim() }.orEmpty().ifBlank { "Playlist" }
+        val subtitle = header?.let { extractRunsText(it["subtitle"]).trim() }.orEmpty()
+        val artUrl = header?.let {
+            bestThumbnailUrl(
+                findFirstObject(it, "thumbnail")?.get("thumbnails")?.asArrayOrNull()
+                    ?: it["thumbnail"]?.asObjectOrNull()?.get("thumbnails")?.asArrayOrNull()
+            )
+        }
+        val tracks = collectObjectsByKey(root, "musicResponsiveListItemRenderer")
+            .mapNotNull { parseRichTrack(it) }
+        if (header == null && tracks.isEmpty()) return null
+        return OnlinePlaylistDetail(
+            browseId = browseId,
+            title = title,
+            subtitle = subtitle,
+            artworkUrl = artUrl ?: tracks.firstOrNull { !it.artworkUrl.isNullOrBlank() }?.artworkUrl,
+            tracks = tracks
+        )
+    }
+
+    fun parseWatchPlaylist(root: JsonObject): List<OnlineCatalogTrack> {
+        val seen = HashSet<String>()
+        val out = mutableListOf<OnlineCatalogTrack>()
+        for (item in collectObjectsByKey(root, "playlistPanelVideoRenderer")) {
+            val videoId = item["videoId"]?.asStringOrNull()?.takeIf { it.isNotBlank() } ?: continue
+            if (!seen.add(videoId)) continue
+            val title = extractRunsText(item["title"]).trim().ifBlank { continue }
+            val byline = item["longBylineText"] ?: item["shortBylineText"]
+            var artist = ""
+            var album = ""
+            var artistBid: String? = null
+            var albumBid: String? = null
+            byline?.asObjectOrNull()?.get("runs")?.asArrayOrNull()?.forEach { runEl ->
+                val run = runEl.asObjectOrNull() ?: return@forEach
+                val txt = run["text"]?.asStringOrNull()?.trim().orEmpty()
+                if (txt.isBlank() || txt in setOf("•", "·", "-", ",", "&")) return@forEach
+                val bid = run["navigationEndpoint"]?.asObjectOrNull()?.get("browseEndpoint")?.asObjectOrNull()
+                    ?.get("browseId")?.asStringOrNull()
+                when {
+                    bid?.startsWith("MPREb_") == true -> {
+                        if (album.isBlank()) {
+                            album = txt
+                            albumBid = bid
+                        }
+                    }
+                    bid?.startsWith("UC") == true -> {
+                        if (artist.isBlank()) {
+                            artist = txt
+                            artistBid = bid
+                        }
+                    }
+                }
+            }
+            if (artist.isBlank()) {
+                artist = extractRunsText(item["shortBylineText"])
+                    .substringBefore(" • ").trim()
+                    .ifBlank { "Unknown Artist" }
+            }
+            val durationMs = YouTubeMusicInnerTubeParser.parseDurationTextToMs(extractRunsText(item["lengthText"]))
+            val artwork = bestThumbnailUrl(item["thumbnail"]?.asObjectOrNull()?.get("thumbnails")?.asArrayOrNull())
+            out.add(
+                OnlineCatalogTrack(
+                    videoId = videoId,
+                    title = title,
+                    artist = artist,
+                    album = album,
+                    artistBrowseId = artistBid,
+                    albumBrowseId = albumBid,
+                    durationMs = durationMs,
+                    artworkUrl = artwork
+                )
+            )
+        }
+        return out
+    }
+
+    internal fun parseRichTrack(
+        row: JsonObject,
+        fallbackArtist: String = "",
+        fallbackAlbum: String = "",
+        fallbackArt: String? = null
+    ): OnlineCatalogTrack? {
+        val base = YouTubeMusicInnerTubeParser.parseTrackFromResponsiveListItem(row) ?: return null
+        var artistBrowseId: String? = null
+        var albumBrowseId: String? = null
+
+        val flexCols = row["flexColumns"]?.asArrayOrNull().orEmpty()
+        for (i in 1 until flexCols.size) {
+            val col = flexCols[i].asObjectOrNull()
+                ?.get("musicResponsiveListItemFlexColumnRenderer")?.asObjectOrNull() ?: continue
+            val runs = col["text"]?.asObjectOrNull()?.get("runs")?.asArrayOrNull().orEmpty()
+            for (runEl in runs) {
+                val bid = runEl.asObjectOrNull()
+                    ?.get("navigationEndpoint")?.asObjectOrNull()
+                    ?.get("browseEndpoint")?.asObjectOrNull()
+                    ?.get("browseId")?.asStringOrNull() ?: continue
+                if (bid.startsWith("UC") && artistBrowseId == null) artistBrowseId = bid
+                if (bid.startsWith("MPRE") && albumBrowseId == null) albumBrowseId = bid
+            }
+        }
+
+        val resolvedArtist = base.artist.takeIf { it.isNotBlank() && it != "Unknown Artist" }
+            ?: fallbackArtist.ifBlank { "Unknown Artist" }
+        val resolvedAlbum = base.album.ifBlank { fallbackAlbum }
+        return OnlineCatalogTrack(
+            videoId = base.videoId,
+            title = base.title,
+            artist = resolvedArtist,
+            album = resolvedAlbum,
+            artistBrowseId = artistBrowseId,
+            albumBrowseId = albumBrowseId,
+            durationMs = base.durationMs,
+            artworkUrl = base.artworkUrl ?: fallbackArt
+        )
+    }
+
+    private fun parseTwoRowCard(item: JsonObject): OnlineCatalogCard? {
+        val title = extractRunsText(item["title"]).trim().ifBlank { return null }
+        val subtitle = extractRunsText(item["subtitle"]).trim()
+        val artUrl = bestThumbnailUrl(
+            item["thumbnailRenderer"]?.asObjectOrNull()
+                ?.get("musicThumbnailRenderer")?.asObjectOrNull()
+                ?.get("thumbnail")?.asObjectOrNull()
+                ?.get("thumbnails")?.asArrayOrNull()
+        )
+        val navBrowse = item["navigationEndpoint"]?.asObjectOrNull()?.get("browseEndpoint")?.asObjectOrNull()
+        val browseId = navBrowse?.get("browseId")?.asStringOrNull()
+        val pageType = navBrowse?.get("browseEndpointContextSupportedConfigs")?.asObjectOrNull()
+            ?.get("browseEndpointContextMusicConfig")?.asObjectOrNull()
+            ?.get("pageType")?.asStringOrNull().orEmpty()
+
+        val watchEndpoint = item["navigationEndpoint"]?.asObjectOrNull()?.get("watchEndpoint")?.asObjectOrNull()
+            ?: item["thumbnailOverlay"]?.asObjectOrNull()?.let { findFirstObject(it, "watchEndpoint") }
+        val videoId = watchEndpoint?.get("videoId")?.asStringOrNull()
+        val playlistId = watchEndpoint?.get("playlistId")?.asStringOrNull()
+            ?: item["thumbnailOverlay"]?.asObjectOrNull()?.let { findFirstObject(it, "watchPlaylistEndpoint") }
+                ?.get("playlistId")?.asStringOrNull()
+
+        val itemType = when {
+            pageType == "MUSIC_PAGE_TYPE_ALBUM" || browseId?.startsWith("MPRE") == true -> OnlineItemType.ALBUM
+            pageType == "MUSIC_PAGE_TYPE_ARTIST" || pageType == "MUSIC_PAGE_TYPE_USER_CHANNEL" ||
+                browseId?.startsWith("UC") == true -> OnlineItemType.ARTIST
+            pageType == "MUSIC_PAGE_TYPE_PLAYLIST" ||
+                browseId?.startsWith("VL") == true ||
+                browseId == "LM" -> OnlineItemType.PLAYLIST
+            !videoId.isNullOrBlank() -> OnlineItemType.SONG
+            !playlistId.isNullOrBlank() -> OnlineItemType.PLAYLIST
+            else -> return null
+        }
+
+        val trackObj = if (itemType == OnlineItemType.SONG && !videoId.isNullOrBlank()) {
+            val cleanArtist = subtitle.substringBefore(" • ").trim().ifBlank { "YouTube Music" }
+            OnlineCatalogTrack(
+                videoId = videoId,
+                title = title,
+                artist = cleanArtist,
+                artworkUrl = artUrl
+            )
+        } else null
+
+        return OnlineCatalogCard(
+            itemType = itemType,
+            title = title,
+            subtitle = subtitle,
+            artworkUrl = artUrl,
+            videoId = videoId,
+            browseId = browseId,
+            playlistId = playlistId,
+            track = trackObj
+        )
+    }
+
+    private fun parseCardShelfTopResult(card: JsonObject): OnlineCatalogCard? {
+        val title = extractRunsText(card["title"]).trim().ifBlank { return null }
+        val subtitle = extractRunsText(card["subtitle"]).trim()
+        val artUrl = bestThumbnailUrl(
+            card["thumbnail"]?.asObjectOrNull()
+                ?.get("musicThumbnailRenderer")?.asObjectOrNull()
+                ?.get("thumbnail")?.asObjectOrNull()
+                ?.get("thumbnails")?.asArrayOrNull()
+        )
+        val onTap = card["onTap"]?.asObjectOrNull() ?: card["title"]?.let { findFirstObjectInElement(it, "navigationEndpoint") }
+        val browseId = card["title"]?.let { findFirstObjectInElement(it, "browseEndpoint") }
+            ?.get("browseId")?.asStringOrNull()
+            ?: findFirstObject(card, "browseEndpoint")?.get("browseId")?.asStringOrNull()
+        val videoId = onTap?.get("watchEndpoint")?.asObjectOrNull()?.get("videoId")?.asStringOrNull()
+            ?: findFirstObject(card, "watchEndpoint")?.get("videoId")?.asStringOrNull()
+
+        val lowerSub = subtitle.lowercase()
+        val itemType = when {
+            lowerSub.startsWith("artist") || browseId?.startsWith("UC") == true -> OnlineItemType.ARTIST
+            lowerSub.startsWith("album") || lowerSub.startsWith("ep") || lowerSub.startsWith("single") ||
+                browseId?.startsWith("MPRE") == true -> OnlineItemType.ALBUM
+            lowerSub.startsWith("playlist") || browseId?.startsWith("VL") == true -> OnlineItemType.PLAYLIST
+            !videoId.isNullOrBlank() -> OnlineItemType.SONG
+            else -> return null
+        }
+
+        val trackObj = if (itemType == OnlineItemType.SONG && !videoId.isNullOrBlank()) {
+            val parsedArtist = card["subtitle"]?.asObjectOrNull()?.get("runs")?.asArrayOrNull()
+                ?.drop(2)?.firstOrNull()?.asObjectOrNull()?.get("text")?.asStringOrNull()?.trim()
+                ?: subtitle.substringAfter("•", "").substringBefore("•").trim().ifBlank { "YouTube Music" }
+            OnlineCatalogTrack(
+                videoId = videoId,
+                title = title,
+                artist = parsedArtist,
+                artworkUrl = artUrl
+            )
+        } else null
+
+        return OnlineCatalogCard(
+            itemType = itemType,
+            title = title,
+            subtitle = subtitle,
+            artworkUrl = artUrl,
+            videoId = videoId,
+            browseId = browseId,
+            track = trackObj
+        )
+    }
+
+    private fun classifyResponsiveSearchRow(
+        row: JsonObject,
+        categoryHint: String?,
+        songs: LinkedHashMap<String, OnlineCatalogTrack>,
+        artists: LinkedHashMap<String, OnlineCatalogCard>,
+        albums: LinkedHashMap<String, OnlineCatalogCard>,
+        playlists: LinkedHashMap<String, OnlineCatalogCard>
+    ) {
+        val navBrowse = row["navigationEndpoint"]?.asObjectOrNull()?.get("browseEndpoint")?.asObjectOrNull()
+        val browseId = navBrowse?.get("browseId")?.asStringOrNull()
+        val pageType = navBrowse?.get("browseEndpointContextSupportedConfigs")?.asObjectOrNull()
+            ?.get("browseEndpointContextMusicConfig")?.asObjectOrNull()
+            ?.get("pageType")?.asStringOrNull().orEmpty()
+        val videoId = extractVideoIdFromTrackRow(row)
+
+        val lowerHint = categoryHint.orEmpty().lowercase()
+        when {
+            pageType == "MUSIC_PAGE_TYPE_ARTIST" || pageType == "MUSIC_PAGE_TYPE_USER_CHANNEL" ||
+                (browseId?.startsWith("UC") == true && videoId == null) ||
+                "artist" in lowerHint -> {
+                parseArtistRowCard(row)?.let { card ->
+                    val k = card.browseId ?: card.title
+                    artists.putIfAbsent(k, card)
+                }
+            }
+            pageType == "MUSIC_PAGE_TYPE_ALBUM" || browseId?.startsWith("MPRE") == true ||
+                "album" in lowerHint -> {
+                parseAlbumRowCard(row)?.let { card ->
+                    val k = card.browseId ?: card.title
+                    albums.putIfAbsent(k, card)
+                }
+            }
+            pageType == "MUSIC_PAGE_TYPE_PLAYLIST" || browseId?.startsWith("VL") == true ||
+                "playlist" in lowerHint -> {
+                parsePlaylistRowCard(row)?.let { card ->
+                    val k = card.browseId ?: card.title
+                    playlists.putIfAbsent(k, card)
+                }
+            }
+            !videoId.isNullOrBlank() -> {
+                parseRichTrack(row)?.let { tr ->
+                    songs.putIfAbsent(tr.videoId, tr)
+                }
+            }
+        }
+    }
+
+    private fun parseArtistRowCard(row: JsonObject): OnlineCatalogCard? {
+        val cols = row["flexColumns"]?.asArrayOrNull().orEmpty()
+        val title = extractFlexColText(cols, 0).ifBlank { return null }
+        val subtitle = extractFlexColText(cols, 1)
+        val bid = row["navigationEndpoint"]?.asObjectOrNull()?.get("browseEndpoint")?.asObjectOrNull()
+            ?.get("browseId")?.asStringOrNull() ?: return null
+        val art = bestThumbnailUrl(
+            row["thumbnail"]?.asObjectOrNull()?.get("musicThumbnailRenderer")?.asObjectOrNull()
+                ?.get("thumbnail")?.asObjectOrNull()?.get("thumbnails")?.asArrayOrNull()
+        )
+        return OnlineCatalogCard(
+            itemType = OnlineItemType.ARTIST,
+            title = title,
+            subtitle = subtitle,
+            artworkUrl = art,
+            browseId = bid
+        )
+    }
+
+    private fun parseAlbumRowCard(row: JsonObject): OnlineCatalogCard? {
+        val cols = row["flexColumns"]?.asArrayOrNull().orEmpty()
+        val title = extractFlexColText(cols, 0).ifBlank { return null }
+        val subtitle = extractFlexColText(cols, 1)
+        val bid = row["navigationEndpoint"]?.asObjectOrNull()?.get("browseEndpoint")?.asObjectOrNull()
+            ?.get("browseId")?.asStringOrNull() ?: return null
+        val art = bestThumbnailUrl(
+            row["thumbnail"]?.asObjectOrNull()?.get("musicThumbnailRenderer")?.asObjectOrNull()
+                ?.get("thumbnail")?.asObjectOrNull()?.get("thumbnails")?.asArrayOrNull()
+        )
+        return OnlineCatalogCard(
+            itemType = OnlineItemType.ALBUM,
+            title = title,
+            subtitle = subtitle,
+            artworkUrl = art,
+            browseId = bid
+        )
+    }
+
+    private fun parsePlaylistRowCard(row: JsonObject): OnlineCatalogCard? {
+        val cols = row["flexColumns"]?.asArrayOrNull().orEmpty()
+        val title = extractFlexColText(cols, 0).ifBlank { return null }
+        val subtitle = extractFlexColText(cols, 1)
+        val rawBid = row["navigationEndpoint"]?.asObjectOrNull()?.get("browseEndpoint")?.asObjectOrNull()
+            ?.get("browseId")?.asStringOrNull() ?: return null
+        val normalizedBid = if (rawBid.startsWith("PL") || rawBid.startsWith("OLAK") || rawBid.startsWith("RD")) {
+            "VL$rawBid"
+        } else {
+            rawBid
+        }
+        val art = bestThumbnailUrl(
+            row["thumbnail"]?.asObjectOrNull()?.get("musicThumbnailRenderer")?.asObjectOrNull()
+                ?.get("thumbnail")?.asObjectOrNull()?.get("thumbnails")?.asArrayOrNull()
+        )
+        return OnlineCatalogCard(
+            itemType = OnlineItemType.PLAYLIST,
+            title = title,
+            subtitle = subtitle,
+            artworkUrl = art,
+            browseId = normalizedBid,
+            playlistId = rawBid.removePrefix("VL")
+        )
+    }
+
+    private fun extractFlexColText(
+        cols: List<kotlinx.serialization.json.JsonElement>,
+        index: Int
+    ): String =
+        cols.getOrNull(index)?.asObjectOrNull()
+            ?.get("musicResponsiveListItemFlexColumnRenderer")?.asObjectOrNull()
+            ?.get("text")?.let(::extractRunsText)?.trim().orEmpty()
+
+    private fun buildTrackSubtitle(artist: String, album: String, durationMs: Long): String = buildString {
+        append(artist)
+        if (album.isNotBlank()) append(" • $album")
+        if (durationMs > 0L) {
+            val sec = durationMs / 1000L
+            append(" • ${sec / 60L}:${"%02d".format(sec % 60L)}")
+        }
+    }
+}

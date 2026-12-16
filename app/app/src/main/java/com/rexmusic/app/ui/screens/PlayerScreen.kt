@@ -139,6 +139,7 @@ import com.rexmusic.app.domain.model.LiquidGlassQuality
 import com.rexmusic.app.domain.model.RepeatMode
 import com.rexmusic.app.domain.model.TransitionPhase
 import com.rexmusic.app.domain.model.VisualizerFrame
+import com.rexmusic.app.ui.components.PlaybackOriginBadge
 import com.rexmusic.app.ui.components.RexAmbientBackground
 import com.rexmusic.app.ui.components.RexArtwork
 import com.rexmusic.app.ui.components.RexLiquidIconCircle
@@ -956,6 +957,13 @@ fun PlayerScreen(
                                                     maxLines = 1,
                                                     overflow = TextOverflow.Ellipsis
                                                 )
+                                                Text(
+                                                    text = qTrack.shortOriginBadgeLabel(),
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = if (qTrack.isOnlineStream) RexColors.IceCyan else RexColors.EmeraldGlow,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
                                             }
                                             IconButton(onClick = { playbackViewModel.removeQueueItem(idx) }) {
                                                 Icon(Icons.Rounded.Close, "Remove", tint = qSecondary)
@@ -1111,6 +1119,14 @@ private fun PlayerControlConsole(
                     )
                 }
             }
+        }
+
+        if (track != null) {
+            PlaybackOriginBadge(
+                origin = uiState.playbackOrigin,
+                detailLabel = uiState.streamSourceLabel,
+                isBuffering = uiState.isBuffering
+            )
         }
 
         // Audio Output Route & BPM / Key Metadata

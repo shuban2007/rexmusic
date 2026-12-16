@@ -1,0 +1,471 @@
+package com.rexmusic.app.ui.components
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
+import androidx.compose.material.icons.automirrored.rounded.QueueMusic
+import androidx.compose.material.icons.rounded.Album
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Cloud
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.DownloadDone
+import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Shuffle
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import com.kyant.shapes.Capsule
+import com.kyant.shapes.RoundedRectangle
+import com.rexmusic.app.domain.model.OnlineCatalogCard
+import com.rexmusic.app.domain.model.OnlineCatalogTrack
+import com.rexmusic.app.domain.model.OnlineItemType
+import com.rexmusic.app.ui.theme.LocalRexGlassEnv
+import com.rexmusic.app.ui.theme.RexColors
+import com.rexmusic.app.ui.theme.adaptiveLiquidGlass
+import com.rexmusic.app.ui.viewmodel.OnlineDetailModalState
+
+@Composable
+fun OnlineCatalogTrackRow(
+    track: OnlineCatalogTrack,
+    isCurrent: Boolean,
+    onClick: () -> Unit,
+    onPlayNext: () -> Unit,
+    onAddToQueue: () -> Unit,
+    onDownload: () -> Unit,
+    onOpenArtist: ((String) -> Unit)? = null,
+    onOpenAlbum: ((String) -> Unit)? = null,
+    modifier: Modifier = Modifier
+) {
+    val env = LocalRexGlassEnv.current
+    var menuExpanded by remember { mutableStateOf(false) }
+
+    val originTint = when {
+        track.isLocalDownloaded -> RexColors.EmeraldGlow
+        track.matchedLocalTrackId != null -> RexColors.ElectricBlue
+        else -> RexColors.IceCyan
+    }
+    val originIcon = when {
+        track.isLocalDownloaded -> Icons.Rounded.DownloadDone
+        track.matchedLocalTrackId != null -> Icons.Rounded.Folder
+        else -> Icons.Rounded.Cloud
+    }
+    val originText = when {
+        track.isLocalDownloaded -> "Downloaded"
+        track.matchedLocalTrackId != null -> "Folder"
+        else -> "Online"
+    }
+
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(if (isCurrent) env.accentColor.copy(alpha = 0.16f) else Color.Transparent)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        RexArtwork(
+            artworkUri = track.artworkUrl,
+            title = track.title,
+            size = 50.dp,
+            cornerRadius = 12.dp
+        )
+        Spacer(Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = track.title,
+                style = MaterialTheme.typography.titleMedium,
+                color = if (isCurrent) env.accentColor else RexColors.TextPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Spacer(Modifier.height(2.dp))
+            val sub = buildString {
+                append(track.artist)
+                if (track.album.isNotBlank()) {
+                    append(" • ")
+                    append(track.album)
+                }
+            }
+            Text(
+                text = sub,
+                style = MaterialTheme.typography.bodyMedium,
+                color = RexColors.TextSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        Spacer(Modifier.width(6.dp))
+        Row(
+            modifier = Modifier
+                .clip(RoundedCornerShape(50))
+                .background(originTint.copy(alpha = 0.16f))
+                .padding(horizontal = 8.dp, vertical = 3.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Icon(originIcon, null, tint = originTint, modifier = Modifier.size(12.dp))
+            Text(
+                text = originText,
+                style = MaterialTheme.typography.labelSmall,
+                color = if (env.isVinylStudio) RexColors.TextPrimary else originTint,
+                fontWeight = FontWeight.SemiBold
+            )
+        }
+        if (track.durationMs > 0L) {
+            Text(
+                text = formatDurationMs(track.durationMs),
+                style = MaterialTheme.typography.labelSmall,
+                color = RexColors.TextSecondary,
+                modifier = Modifier.padding(start = 6.dp)
+            )
+        }
+        Box {
+            IconButton(onClick = { menuExpanded = true }) {
+                Icon(Icons.Rounded.MoreVert, "Options", tint = RexColors.TextSecondary)
+            }
+            DropdownMenu(
+                expanded = menuExpanded,
+                onDismissRequest = { menuExpanded = false }
+            ) {
+                DropdownMenuItem(
+                    text = { Text("Play Next") },
+                    leadingIcon = { Icon(Icons.AutoMirrored.Rounded.QueueMusic, null) },
+                    onClick = {
+                        menuExpanded = false
+                        onPlayNext()
+                    }
+                )
+                DropdownMenuItem(
+                    text = { Text("Add to Queue") },
+                    leadingIcon = { Icon(Icons.AutoMirrored.Rounded.PlaylistAdd, null) },
+                    onClick = {
+                        menuExpanded = false
+                        onAddToQueue()
+                    }
+                )
+                if (track.matchedLocalTrackId == null) {
+                    DropdownMenuItem(
+                        text = { Text("Download Offline") },
+                        leadingIcon = { Icon(Icons.Rounded.Download, null) },
+                        onClick = {
+                            menuExpanded = false
+                            onDownload()
+                        }
+                    )
+                }
+                if (!track.artistBrowseId.isNullOrBlank() && onOpenArtist != null) {
+                    DropdownMenuItem(
+                        text = { Text("Go to Artist") },
+                        leadingIcon = { Icon(Icons.Rounded.Cloud, null) },
+                        onClick = {
+                            menuExpanded = false
+                            onOpenArtist(track.artistBrowseId)
+                        }
+                    )
+                }
+                if (!track.albumBrowseId.isNullOrBlank() && onOpenAlbum != null) {
+                    DropdownMenuItem(
+                        text = { Text("Go to Album") },
+                        leadingIcon = { Icon(Icons.Rounded.Album, null) },
+                        onClick = {
+                            menuExpanded = false
+                            onOpenAlbum(track.albumBrowseId)
+                        }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun OnlineCatalogCardTile(
+    card: OnlineCatalogCard,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val isArtist = card.itemType == OnlineItemType.ARTIST
+    RexGlassCard(
+        modifier = modifier.width(148.dp),
+        shape = RoundedCornerShape(20.dp),
+        contentPadding = PaddingValues(10.dp),
+        onClick = onClick
+    ) {
+        Column(
+            horizontalAlignment = if (isArtist) Alignment.CenterHorizontally else Alignment.Start,
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            RexArtwork(
+                artworkUri = card.artworkUrl,
+                title = card.title,
+                size = 128.dp,
+                cornerRadius = if (isArtist) 64.dp else 14.dp
+            )
+            Text(
+                text = card.title,
+                style = MaterialTheme.typography.titleMedium,
+                color = RexColors.TextPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = if (isArtist) TextAlign.Center else TextAlign.Start,
+                modifier = Modifier.fillMaxWidth()
+            )
+            if (card.subtitle.isNotBlank()) {
+                Text(
+                    text = card.subtitle,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = RexColors.TextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = if (isArtist) TextAlign.Center else TextAlign.Start,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun OnlineDetailModalDialog(
+    detailState: OnlineDetailModalState?,
+    isLoading: Boolean,
+    currentVideoId: String?,
+    onDismiss: () -> Unit,
+    onPlayTracks: (List<OnlineCatalogTrack>, Int) -> Unit,
+    onPlayNext: (OnlineCatalogTrack) -> Unit,
+    onAddToQueue: (OnlineCatalogTrack) -> Unit,
+    onDownloadTrack: (OnlineCatalogTrack) -> Unit,
+    onOpenCard: (OnlineCatalogCard) -> Unit,
+    onOpenArtist: (String) -> Unit,
+    onOpenAlbum: (String) -> Unit
+) {
+    if (detailState == null && !isLoading) return
+    val env = LocalRexGlassEnv.current
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.65f))
+                .clickable(onClick = onDismiss)
+                .padding(14.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            val shape = remember { RoundedRectangle(28.dp) }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .adaptiveLiquidGlass(
+                        shape = shape,
+                        tint = Color(0xFF0C1426).copy(alpha = 0.84f),
+                        blurRadius = 22.dp,
+                        refractionHeight = 16.dp,
+                        refractionAmount = 24.dp,
+                        isOverlaySurface = false
+                    )
+                    .clickable(enabled = false) {}
+                    .padding(16.dp)
+            ) {
+                if (isLoading && detailState == null) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 32.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        CircularProgressIndicator(color = env.accentColor)
+                        Text("Loading from YouTube Music...", color = RexColors.TextSecondary)
+                    }
+                } else if (detailState != null) {
+                    val headerTitle: String
+                    val headerSubtitle: String
+                    val headerArt: String?
+                    val tracks: List<OnlineCatalogTrack>
+                    val artistAlbums: List<OnlineCatalogCard>
+
+                    when (detailState) {
+                        is OnlineDetailModalState.Album -> {
+                            headerTitle = detailState.detail.title
+                            headerSubtitle = buildString {
+                                append(detailState.detail.artist)
+                                if (detailState.detail.year.isNotBlank()) append(" • ${detailState.detail.year}")
+                            }
+                            headerArt = detailState.detail.artworkUrl
+                            tracks = detailState.detail.tracks
+                            artistAlbums = emptyList()
+                        }
+                        is OnlineDetailModalState.Artist -> {
+                            headerTitle = detailState.detail.name
+                            headerSubtitle = detailState.detail.subscribersText.ifBlank { "YouTube Music Artist" }
+                            headerArt = detailState.detail.artworkUrl
+                            tracks = detailState.detail.topSongs
+                            artistAlbums = (detailState.detail.albums + detailState.detail.singles).distinctBy { it.browseId ?: it.title }
+                        }
+                        is OnlineDetailModalState.Playlist -> {
+                            headerTitle = detailState.detail.title
+                            headerSubtitle = detailState.detail.subtitle.ifBlank { "${detailState.detail.tracks.size} tracks" }
+                            headerArt = detailState.detail.artworkUrl
+                            tracks = detailState.detail.tracks
+                            artistAlbums = emptyList()
+                        }
+                    }
+
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(520.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        item {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(
+                                    modifier = Modifier.weight(1f),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    RexArtwork(
+                                        artworkUri = headerArt,
+                                        title = headerTitle,
+                                        size = 64.dp,
+                                        cornerRadius = if (detailState is OnlineDetailModalState.Artist) 32.dp else 14.dp
+                                    )
+                                    Spacer(Modifier.width(12.dp))
+                                    Column(Modifier.weight(1f)) {
+                                        Text(
+                                            text = headerTitle,
+                                            style = MaterialTheme.typography.titleLarge,
+                                            fontWeight = FontWeight.Bold,
+                                            color = RexColors.TextPrimary,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = headerSubtitle,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = RexColors.TextSecondary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                                IconButton(onClick = onDismiss) {
+                                    Icon(Icons.Rounded.Close, "Close", tint = RexColors.TextPrimary)
+                                }
+                            }
+                        }
+
+                        if (tracks.isNotEmpty()) {
+                            item {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Button(
+                                        onClick = { onPlayTracks(tracks, 0) },
+                                        colors = ButtonDefaults.buttonColors(containerColor = RexColors.EmeraldGlow),
+                                        shape = Capsule(),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Icon(Icons.Rounded.PlayArrow, null, tint = Color.Black, modifier = Modifier.size(18.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("Play All", color = Color.Black, fontWeight = FontWeight.SemiBold)
+                                    }
+                                    OutlinedButton(
+                                        onClick = { onPlayTracks(tracks.shuffled(), 0) },
+                                        shape = Capsule(),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Icon(Icons.Rounded.Shuffle, null, modifier = Modifier.size(18.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("Shuffle")
+                                    }
+                                }
+                            }
+                        }
+
+                        itemsIndexed(tracks, key = { idx, t -> "${t.videoId}_$idx" }) { idx, tr ->
+                            OnlineCatalogTrackRow(
+                                track = tr,
+                                isCurrent = currentVideoId == tr.videoId,
+                                onClick = { onPlayTracks(tracks, idx) },
+                                onPlayNext = { onPlayNext(tr) },
+                                onAddToQueue = { onAddToQueue(tr) },
+                                onDownload = { onDownloadTrack(tr) },
+                                onOpenArtist = onOpenArtist,
+                                onOpenAlbum = onOpenAlbum
+                            )
+                        }
+
+                        if (artistAlbums.isNotEmpty()) {
+                            item {
+                                Spacer(Modifier.height(6.dp))
+                                Text(
+                                    text = "Albums & Singles",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = RexColors.TextPrimary
+                                )
+                                Spacer(Modifier.height(8.dp))
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    items(artistAlbums, key = { it.browseId ?: it.title }) { card ->
+                                        OnlineCatalogCardTile(card = card, onClick = { onOpenCard(card) })
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

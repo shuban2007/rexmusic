@@ -1,0 +1,374 @@
+package com.rexmusic.app.audio.playback
+
+import android.content.Context
+import android.os.Handler
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.exoplayer.DefaultRenderersFactory
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import com.rexmusic.app.audio.dsp.RexDspAudioProcessor
+import com.rexmusic.app.audio.dsp.RexDspEngine
+import com.rexmusic.app.audio.streaming.OnlineStreamResolver
+import com.rexmusic.app.domain.model.OnlineStreamQuality
+import com.rexmusic.app.domain.model.ResolvedAudioStream
+import com.rexmusic.app.domain.model.Track
+import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import javax.inject.Inject
+import javax.inject.Singleton
+
+/**
+ * Shared Media3 ExoPlayer audio streaming deck wired directly through [RexDspAudioProcessor]
+ * so streamed YouTube Music tracks share RexDSP 12-stage processing, Per-Device EQ profiles,
+ * 60fps Karaoke Lyrics positioning, beat visualizers, and automatic stream fallback recovery.
+ */
+@UnstableApi
+@Singleton
+class OnlineExoPlayerController @Inject constructor(
+    @ApplicationContext private val context: Context,
+    private val dspEngine: RexDspEngine,
+    private val streamResolver: OnlineStreamResolver
+) {
+    sealed class Event {
+        data class TrackEnded(val track: Track) : Event()
+        data class PlaybackError(val message: String, val failedTrack: Track) : Event()
+        data class StreamInfoReady(val track: Track, val stream: ResolvedAudioStream) : Event()
+    }
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    private val _isPlaying = MutableStateFlow(false)
+    val isPlaying: StateFlow<Boolean> = _isPlaying.asStateFlow()
+
+    private val _isBuffering = MutableStateFlow(false)
+    val isBuffering: StateFlow<Boolean> = _isBuffering.asStateFlow()
+
+    private val _positionMs = MutableStateFlow(0L)
+    val positionMs: StateFlow<Long> = _positionMs.asStateFlow()
+
+    private val _durationMs = MutableStateFlow(0L)
+    val durationMs: StateFlow<Long> = _durationMs.asStateFlow()
+
+    private val _events = MutableSharedFlow<Event>(extraBufferCapacity = 16)
+    val events: SharedFlow<Event> = _events.asSharedFlow()
+
+    private var player: ExoPlayer? = null
+    private var positionTickerJob: Job? = null
+    private var activeLoadJob: Job? = null
+
+    private var activeTrack: Track? = null
+    private var activeResolved: ResolvedAudioStream? = null
+    private var currentQuality: OnlineStreamQuality = OnlineStreamQuality.HIGH_OPUS
+    private var fallbackCursor = 0
+    private var didFreshReextract = false
+    private var pendingVolume = 1.0f
+
+    private fun ensurePlayerOnMain(): ExoPlayer {
+        player?.let { return it }
+        val renderersFactory = object : DefaultRenderersFactory(context) {
+            override fun buildAudioSink(
+                context: Context,
+                enableFloatOutput: Boolean,
+                enableAudioTrackPlaybackParams: Boolean
+            ): AudioSink {
+                return DefaultAudioSink.Builder(context)
+                    .setEnableFloatOutput(true)
+                    .setAudioProcessors(arrayOf(RexDspAudioProcessor(dspEngine)))
+                    .build()
+            }
+        }
+
+        val httpFactory = DefaultHttpDataSource.Factory()
+            .setUserAgent(STREAM_USER_AGENT)
+            .setAllowCrossProtocolRedirects(true)
+            .setConnectTimeoutMs(20_000)
+            .setReadTimeoutMs(30_000)
+
+        val audioAttrs = AudioAttributes.Builder()
+            .setUsage(C.USAGE_MEDIA)
+            .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
+            .build()
+
+        return ExoPlayer.Builder(context, renderersFactory)
+            .setMediaSourceFactory(DefaultMediaSourceFactory(httpFactory))
+            .setAudioAttributes(audioAttrs, /* handleAudioFocus= */ true)
+            .setHandleAudioBecomingNoisy(true)
+            .build()
+            .also { exo ->
+                exo.volume = pendingVolume
+                exo.addListener(playerListener)
+                player = exo
+            }
+    }
+
+    private val playerListener = object : Player.Listener {
+        override fun onPlaybackStateChanged(playbackState: Int) {
+            val exo = player ?: return
+            when (playbackState) {
+                Player.STATE_BUFFERING -> {
+                    _isBuffering.value = true
+                }
+                Player.STATE_READY -> {
+                    _isBuffering.value = false
+                    val dur = exo.duration.takeIf { it != C.TIME_UNSET && it > 0L }
+                    if (dur != null) {
+                        _durationMs.value = dur
+                    }
+                    syncPlayingState(exo.isPlaying)
+                }
+                Player.STATE_ENDED -> {
+                    _isBuffering.value = false
+                    syncPlayingState(false)
+                    stopTicker()
+                    activeTrack?.let { finished ->
+                        _events.tryEmit(Event.TrackEnded(finished))
+                    }
+                }
+                Player.STATE_IDLE -> {
+                    _isBuffering.value = false
+                    syncPlayingState(false)
+                }
+            }
+        }
+
+        override fun onIsPlayingChanged(isPlaying: Boolean) {
+            syncPlayingState(isPlaying)
+        }
+
+        override fun onPlayerError(error: PlaybackException) {
+            val track = activeTrack ?: return
+            scope.launch {
+                tryRecoverFromStreamError(track, error)
+            }
+        }
+    }
+
+    suspend fun loadTrack(
+        track: Track,
+        quality: OnlineStreamQuality,
+        startPositionMs: Long = 0L,
+        autoPlay: Boolean = true
+    ) {
+        activeLoadJob?.cancel()
+        currentQuality = quality
+        activeTrack = track
+        fallbackCursor = 0
+        didFreshReextract = false
+        _positionMs.value = startPositionMs.coerceAtLeast(0L)
+        _durationMs.value = track.durationMs
+        _isBuffering.value = true
+
+        val videoId = track.resolvedYoutubeVideoId
+        if (videoId.isNullOrBlank()) {
+            _isBuffering.value = false
+            _events.tryEmit(Event.PlaybackError("Missing YouTube track identifier.", track))
+            return
+        }
+
+        activeLoadJob = scope.launch {
+            val resolvedRes = streamResolver.resolveAudioStream(videoId, quality, forceRefresh = false)
+            val resolved = resolvedRes.getOrElse { err ->
+                _isBuffering.value = false
+                _isPlaying.value = false
+                _events.tryEmit(
+                    Event.PlaybackError(
+                        err.message ?: "Unable to resolve audio stream for ${track.title}.",
+                        track
+                    )
+                )
+                return@launch
+            }
+            if (activeTrack?.resolvedYoutubeVideoId != videoId) return@launch
+
+            activeResolved = resolved
+            if (resolved.durationMs > 0L) {
+                _durationMs.value = resolved.durationMs
+            }
+            _events.tryEmit(Event.StreamInfoReady(track, resolved))
+            playUrlOnExo(resolved.url, resolved.mimeType, startPositionMs, autoPlay)
+        }
+    }
+
+    private suspend fun tryRecoverFromStreamError(track: Track, error: PlaybackException) {
+        val exo = player
+        val resumePos = exo?.currentPosition?.coerceAtLeast(0L) ?: _positionMs.value
+        val shouldPlay = exo?.playWhenReady ?: _isPlaying.value
+        val resolved = activeResolved
+
+        if (resolved != null && fallbackCursor < resolved.fallbackUrls.size) {
+            val (nextUrl, nextMime) = resolved.fallbackUrls[fallbackCursor]
+            fallbackCursor++
+            _isBuffering.value = true
+            playUrlOnExo(nextUrl, nextMime, resumePos, shouldPlay)
+            return
+        }
+
+        val videoId = track.resolvedYoutubeVideoId
+        if (!videoId.isNullOrBlank() && !didFreshReextract) {
+            didFreshReextract = true
+            streamResolver.invalidateStream(videoId)
+            val fallbackQuality = if (currentQuality == OnlineStreamQuality.HIGH_OPUS) {
+                OnlineStreamQuality.LOW_DATA
+            } else {
+                currentQuality
+            }
+            val refreshed = streamResolver.resolveAudioStream(videoId, fallbackQuality, forceRefresh = true)
+                .getOrNull()
+            if (refreshed != null && activeTrack?.resolvedYoutubeVideoId == videoId) {
+                activeResolved = refreshed
+                fallbackCursor = 0
+                _events.tryEmit(Event.StreamInfoReady(track, refreshed))
+                playUrlOnExo(refreshed.url, refreshed.mimeType, resumePos, shouldPlay)
+                return
+            }
+        }
+
+        _isBuffering.value = false
+        syncPlayingState(false)
+        _events.tryEmit(
+            Event.PlaybackError(
+                error.localizedMessage ?: "Stream interrupted on ${track.title}.",
+                track
+            )
+        )
+    }
+
+    private suspend fun playUrlOnExo(
+        url: String,
+        mimeType: String,
+        startPositionMs: Long,
+        autoPlay: Boolean
+    ) = withContext(Dispatchers.Main.immediate) {
+        val exo = ensurePlayerOnMain()
+        val mediaItem = MediaItem.Builder()
+            .setUri(url)
+            .setMimeType(mimeType)
+            .build()
+        exo.setMediaItem(mediaItem, startPositionMs.coerceAtLeast(0L))
+        exo.prepare()
+        exo.playWhenReady = autoPlay
+        syncPlayingState(autoPlay)
+    }
+
+    fun play() {
+        scope.launch {
+            player?.let { exo ->
+                exo.playWhenReady = true
+                exo.play()
+                syncPlayingState(true)
+            }
+        }
+    }
+
+    fun pause() {
+        scope.launch {
+            player?.let { exo ->
+                exo.playWhenReady = false
+                exo.pause()
+                syncPlayingState(false)
+            }
+        }
+    }
+
+    fun stop() {
+        activeLoadJob?.cancel()
+        activeTrack = null
+        activeResolved = null
+        _isBuffering.value = false
+        _isPlaying.value = false
+        _positionMs.value = 0L
+        stopTicker()
+        scope.launch {
+            player?.stop()
+            player?.clearMediaItems()
+        }
+        dspEngine.resetVisualizer()
+    }
+
+    fun seekTo(positionMs: Long) {
+        val clamped = positionMs.coerceAtLeast(0L)
+        _positionMs.value = clamped
+        scope.launch {
+            player?.seekTo(clamped)
+        }
+    }
+
+    fun setVolume(vol: Float) {
+        pendingVolume = vol.coerceIn(0f, 1f)
+        scope.launch {
+            player?.volume = pendingVolume
+        }
+    }
+
+    fun release() {
+        stopTicker()
+        activeLoadJob?.cancel()
+        scope.launch {
+            player?.removeListener(playerListener)
+            player?.release()
+            player = null
+        }
+    }
+
+    private fun syncPlayingState(playing: Boolean) {
+        _isPlaying.value = playing
+        if (playing) {
+            startTicker()
+        } else {
+            stopTicker()
+            player?.let { exo ->
+                val pos = exo.currentPosition
+                if (pos >= 0L) _positionMs.value = pos
+            }
+        }
+    }
+
+    private fun startTicker() {
+        if (positionTickerJob?.isActive == true) return
+        positionTickerJob = scope.launch(Dispatchers.Main.immediate) {
+            while (isActive && _isPlaying.value) {
+                val exo = player
+                if (exo != null) {
+                    val pos = exo.currentPosition
+                    if (pos >= 0L) _positionMs.value = pos
+                    val dur = exo.duration
+                    if (dur != C.TIME_UNSET && dur > 0L) {
+                        _durationMs.value = dur
+                    }
+                }
+                delay(16L)
+            }
+        }
+    }
+
+    private fun stopTicker() {
+        positionTickerJob?.cancel()
+        positionTickerJob = null
+    }
+
+    companion object {
+        private const val STREAM_USER_AGENT =
+            "Mozilla/5.0 (Linux; Android 14; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+    }
+}

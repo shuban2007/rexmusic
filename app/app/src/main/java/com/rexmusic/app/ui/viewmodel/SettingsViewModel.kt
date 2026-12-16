@@ -14,6 +14,7 @@ import com.rexmusic.app.domain.model.AppUpdateState
 import com.rexmusic.app.domain.model.AutoDjSettings
 import com.rexmusic.app.domain.model.DownloadAudioQuality
 import com.rexmusic.app.domain.model.LiquidGlassQuality
+import com.rexmusic.app.domain.model.OnlineStreamQuality
 import com.rexmusic.app.domain.model.PendingYouTubeAuthState
 import com.rexmusic.app.domain.model.RexAppThemeStyle
 import com.rexmusic.app.domain.model.RexThemeColorMode
@@ -135,6 +136,18 @@ class SettingsViewModel @Inject constructor(
     fun setKillMusicOnExit(enabled: Boolean) {
         viewModelScope.launch {
             prefsRepo.setKillMusicOnExit(enabled)
+        }
+    }
+
+    fun setOnlineModeEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            prefsRepo.setOnlineModeEnabled(enabled)
+        }
+    }
+
+    fun setOnlineStreamQuality(quality: OnlineStreamQuality) {
+        viewModelScope.launch {
+            prefsRepo.setOnlineStreamQuality(quality)
         }
     }
 

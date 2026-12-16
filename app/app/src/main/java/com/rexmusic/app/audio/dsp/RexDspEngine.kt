@@ -5,6 +5,7 @@ import com.rexmusic.app.domain.model.DspEngineStatus
 import com.rexmusic.app.domain.model.DspSettings
 import com.rexmusic.app.domain.model.GRAPHIC_EQ_FREQUENCIES_HZ
 import com.rexmusic.app.domain.model.ParametricFilterType
+import com.rexmusic.app.domain.model.VisualizerFrame
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -19,6 +20,8 @@ import kotlin.math.ln
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
+import kotlin.math.sin
+import kotlin.math.sqrt
 import kotlin.math.tanh
 
 /**
@@ -38,6 +41,19 @@ class RexDspEngine @Inject constructor(
 
     private val _status = MutableStateFlow(DspEngineStatus())
     val status: StateFlow<DspEngineStatus> = _status.asStateFlow()
+
+    private val _visualizerFrame = MutableStateFlow(VisualizerFrame())
+    val visualizerFrame: StateFlow<VisualizerFrame> = _visualizerFrame.asStateFlow()
+
+    private val visLock = Any()
+    private val visBands = FloatArray(16)
+    private var visLpBass = 0f
+    private var visLpMid = 0f
+    private var envBass = 0f
+    private var envMid = 0f
+    private var envHigh = 0f
+    private var envOverall = 0f
+    private var lastVisEmitNs = 0L
 
     @Volatile
     private var currentSampleRateHz = 48000
@@ -455,6 +471,88 @@ class RexDspEngine @Inject constructor(
             loudnessGain = 1.0f
         }
         _status.update { it.copy(limiterGainReductionDb = 0f, loudnessGainDb = 0f) }
+        resetVisualizer()
+    }
+
+    fun resetVisualizer() {
+        synchronized(visLock) {
+            visBands.fill(0f)
+            visLpBass = 0f
+            visLpMid = 0f
+            envBass = 0f
+            envMid = 0f
+            envHigh = 0f
+            envOverall = 0f
+            lastVisEmitNs = 0L
+        }
+        _visualizerFrame.value = VisualizerFrame()
+    }
+
+    /**
+     * Computes real-time bass/mid/high energy and 16-band visualizer envelope from any
+     * stereo interleaved Float32 block (shared across DualDeckPcmEngine & Online ExoPlayer).
+     */
+    fun feedVisualizerSamples(buffer: FloatArray, frameCount: Int) {
+        if (frameCount <= 0 || buffer.size < frameCount * 2) return
+        val emitFrame: VisualizerFrame? = synchronized(visLock) {
+            var bassSq = 0f
+            var midSq = 0f
+            var highSq = 0f
+            var totalSq = 0f
+            var visPhase = 0f
+            val nSamples = frameCount * 2
+            var sIdx = 0
+            while (sIdx < nSamples) {
+                val mono = (buffer[sIdx] + buffer[sIdx + 1]) * 0.5f
+                visLpBass += 0.021f * (mono - visLpBass)
+                visLpMid += 0.24f * (mono - visLpMid)
+                val mid = visLpMid - visLpBass
+                val high = mono - visLpMid
+                bassSq += visLpBass * visLpBass
+                midSq += mid * mid
+                highSq += high * high
+                totalSq += mono * mono
+                if ((sIdx and 31) == 0) {
+                    visPhase += abs(mono)
+                }
+                sIdx += 2
+            }
+            val invFrames = 1f / frameCount.toFloat()
+            val rawBass = sqrt((bassSq * invFrames) * 6.8f).coerceIn(0f, 1f)
+            val rawMid = sqrt((midSq * invFrames) * 8.2f).coerceIn(0f, 1f)
+            val rawHigh = sqrt((highSq * invFrames) * 11.2f).coerceIn(0f, 1f)
+            val rawTotal = sqrt((totalSq * invFrames) * 4.8f).coerceIn(0f, 1f)
+            envBass = if (rawBass > envBass) envBass + 0.60f * (rawBass - envBass) else envBass + 0.18f * (rawBass - envBass)
+            envMid = if (rawMid > envMid) envMid + 0.52f * (rawMid - envMid) else envMid + 0.20f * (rawMid - envMid)
+            envHigh = if (rawHigh > envHigh) envHigh + 0.50f * (rawHigh - envHigh) else envHigh + 0.22f * (rawHigh - envHigh)
+            envOverall = if (rawTotal > envOverall) envOverall + 0.48f * (rawTotal - envOverall) else envOverall + 0.16f * (rawTotal - envOverall)
+
+            val modPhase = (System.nanoTime() / 1_000_000_000.0 * PI * 3.0).toFloat() + visPhase
+            for (b in 0 until 16) {
+                val frac = b / 15f
+                val target = when {
+                    frac < 0.30f -> envBass * (0.95f - frac * 0.4f) + 0.12f * envMid * sin(modPhase + b * 0.7f).coerceAtLeast(0f)
+                    frac < 0.70f -> envMid * (0.85f + 0.15f * sin(modPhase * 1.4f + b * 0.9f)) + 0.25f * envBass
+                    else -> envHigh * (0.90f + 0.18f * sin(modPhase * 2.1f + b * 1.2f)) + 0.15f * envMid
+                }.coerceIn(0f, 1f)
+                visBands[b] += 0.42f * (target - visBands[b])
+            }
+
+            val nowNs = System.nanoTime()
+            if (nowNs - lastVisEmitNs >= 16_000_000L) {
+                lastVisEmitNs = nowNs
+                VisualizerFrame(
+                    bassEnergy = envBass,
+                    midEnergy = envMid,
+                    highEnergy = envHigh,
+                    overallEnergy = envOverall,
+                    bands = List(16) { idx -> visBands[idx] }
+                )
+            } else null
+        }
+        if (emitFrame != null) {
+            _visualizerFrame.value = emitFrame
+        }
     }
 
     companion object {

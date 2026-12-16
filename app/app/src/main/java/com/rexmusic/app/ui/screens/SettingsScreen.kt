@@ -46,6 +46,7 @@ import androidx.compose.material.icons.rounded.BrightnessAuto
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Cloud
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Download
@@ -104,6 +105,7 @@ import com.rexmusic.app.domain.model.AlbumVisualizerStyle
 import com.rexmusic.app.domain.model.AppUpdateVersionComparator
 import com.rexmusic.app.domain.model.DownloadAudioQuality
 import com.rexmusic.app.domain.model.LiquidGlassQuality
+import com.rexmusic.app.domain.model.OnlineStreamQuality
 import com.rexmusic.app.domain.model.PendingYouTubeAuthState
 import com.rexmusic.app.domain.model.RexAppThemeStyle
 import com.rexmusic.app.domain.model.RexThemeColorMode
@@ -118,6 +120,7 @@ import com.rexmusic.app.ui.theme.RexColors
 import com.rexmusic.app.ui.viewmodel.SettingsViewModel
 
 private enum class SettingsPearlCategory {
+    ONLINE_MODE,
     LIQUID_GLASS,
     VISUALIZER,
     AUTOMIX,
@@ -193,6 +196,18 @@ fun SettingsScreen(
 
     val pearlSpecs = remember(prefs, cachedLyricsCount, updateState, env.accentColor, ytPlaylists.size, ytImportProgress.isSyncing) {
         listOf(
+            SettingsPearlSpec(
+                category = SettingsPearlCategory.ONLINE_MODE,
+                title = "Online Playback Mode",
+                summary = if (prefs.onlineModeEnabled) {
+                    "Live YouTube Music streaming • ${prefs.onlineStreamQuality.label}"
+                } else {
+                    "Offline local folders only • Tap to switch to Online Mode"
+                },
+                badge = if (prefs.onlineModeEnabled) "Online" else "Offline",
+                icon = Icons.Rounded.Cloud,
+                tint = if (prefs.onlineModeEnabled) RexColors.EmeraldGlow else RexColors.IceCyan
+            ),
             SettingsPearlSpec(
                 category = SettingsPearlCategory.LIQUID_GLASS,
                 title = "Theme",
@@ -379,8 +394,70 @@ fun SettingsScreen(
                 }
             }
 
+            // Prominent Quick Online / Offline Switch Pearl at the very top
+            item(key = "online_mode_quick_pearl") {
+                val pearlShape = remember { Capsule() }
+                val onlineAccent = if (prefs.onlineModeEnabled) RexColors.EmeraldGlow else RexColors.IceCyan
+                val monochromeIconTint = if (env.isLightTheme) Color.Black else Color.White
+                RexGlassCard(
+                    shape = pearlShape,
+                    tint = onlineAccent.copy(alpha = if (prefs.onlineModeEnabled) 0.22f else 0.12f),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
+                    onClick = { activePearlName = SettingsPearlCategory.ONLINE_MODE.name }
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(CircleShape)
+                                .background(onlineAccent.copy(alpha = 0.18f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Cloud,
+                                contentDescription = "Go Online",
+                                tint = monochromeIconTint,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Go Online (YouTube Music)",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = RexColors.TextPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = if (prefs.onlineModeEnabled) {
+                                    "Online playback active • Offline feed hidden"
+                                } else {
+                                    "Switch to ad-free streaming & live search"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = RexColors.TextSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        RexLiquidToggle(
+                            checked = prefs.onlineModeEnabled,
+                            onCheckedChange = viewModel::setOnlineModeEnabled,
+                            activeColor = RexColors.EmeraldGlow,
+                            isOverlaySurface = false
+                        )
+                    }
+                }
+            }
+
             // Pearl-Shaped Category Tabs
-            items(pearlSpecs, key = { it.category.name }) { spec ->
+            items(pearlSpecs.filter { it.category != SettingsPearlCategory.ONLINE_MODE }, key = { it.category.name }) { spec ->
                 SettingsPearlTab(
                     spec = spec,
                     isActive = activePearl == spec.category,
@@ -565,6 +642,51 @@ fun SettingsScreen(
                                     verticalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
                                     when (selectedCategory) {
+                                        SettingsPearlCategory.ONLINE_MODE -> {
+                                            ToggleRow(
+                                                title = "Go Online (Streaming Mode)",
+                                                subtitle = "Turns off offline local clutter and switches Home, Search & playback to YouTube Music streaming while keeping your saved folder unified in a pinned Folder Playlist.",
+                                                checked = prefs.onlineModeEnabled,
+                                                onCheckedChange = viewModel::setOnlineModeEnabled
+                                            )
+                                            Text(
+                                                "Streaming Audio Quality",
+                                                style = MaterialTheme.typography.titleMedium,
+                                                color = RexColors.TextPrimary
+                                            )
+                                            OnlineStreamQuality.entries.forEach { qual ->
+                                                val chosen = prefs.onlineStreamQuality == qual
+                                                Row(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .clip(RoundedCornerShape(14.dp))
+                                                        .clickable { viewModel.setOnlineStreamQuality(qual) }
+                                                        .padding(vertical = 6.dp, horizontal = 2.dp),
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    RadioButton(
+                                                        selected = chosen,
+                                                        onClick = { viewModel.setOnlineStreamQuality(qual) }
+                                                    )
+                                                    Spacer(Modifier.width(6.dp))
+                                                    Column(Modifier.weight(1f)) {
+                                                        Text(qual.label, style = MaterialTheme.typography.titleSmall, color = RexColors.TextPrimary)
+                                                        Text(qual.subtitle, style = MaterialTheme.typography.labelSmall, color = RexColors.TextSecondary)
+                                                    }
+                                                }
+                                            }
+                                            SettingsLinkRow(
+                                                title = if (ytSession.isConnected) "YouTube Login: ${ytSession.displayName}" else "Connect YouTube / Google Account",
+                                                subtitle = if (ytSession.isConnected) {
+                                                    "Signed in • Powers personalized Home, History & playlists"
+                                                } else {
+                                                    "Sign in to fetch your personal YouTube Music Home & library"
+                                                },
+                                                icon = Icons.Rounded.AccountCircle,
+                                                onClick = { activePearlName = SettingsPearlCategory.YOUTUBE_LOGIN.name }
+                                            )
+                                        }
+
                                         SettingsPearlCategory.LIQUID_GLASS -> {
                                             Text(
                                                 "App Theme Style",
@@ -1264,6 +1386,8 @@ fun SettingsScreen(
                                                     "• Chris Banes Haze: Apache-2.0\n" +
                                                     "• Coil, OkHttp, Retrofit, Hilt: Apache-2.0\n" +
                                                     "• jaudiotagger: LGPL-2.1\n" +
+                                                    "• TeamNewPipe NewPipeExtractor (v0.27.1): GPL-3.0-or-later\n" +
+                                                    "• sigma67 ytmusicapi reference & InnerTube catalog schema: MIT\n" +
                                                     "• youtubedl-android & yt-dlp + FFmpeg (on-device acquisition): GPL-3.0 / LGPL\n" +
                                                     "• Architectural References: YumaPlayer (GPL-3.0) and JamesDSPManager (GPL-2.0). RexMusic's DSP & Dual-Deck Auto DJ engines are clean-room original implementations avoiding GPL-2.0/GPL-3.0 conflicts.",
                                                 style = MaterialTheme.typography.bodyMedium,

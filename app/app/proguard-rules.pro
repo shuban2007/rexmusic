@@ -39,7 +39,11 @@
 -dontwarn okio.**
 -dontwarn retrofit2.**
 
-# On-device yt-dlp / FFmpeg engine (Android 15 R8 compatibility)
+# On-device yt-dlp / FFmpeg & NewPipeExtractor (Android 15 R8 compatibility)
 -keep class org.apache.commons.compress.** { *; }
 -keep class com.yausername.** { *; }
 -dontwarn org.apache.commons.compress.**
+-keep class org.schabi.newpipe.extractor.** { *; }
+-keep class org.mozilla.javascript.** { *; }
+-keep class org.mozilla.classfile.ClassFileWriter
+-dontwarn org.mozilla.javascript.tools.**

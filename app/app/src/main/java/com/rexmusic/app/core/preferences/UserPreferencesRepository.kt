@@ -18,6 +18,7 @@ import com.rexmusic.app.domain.model.DownloaderServerConfig
 import com.rexmusic.app.domain.model.DspSettings
 import com.rexmusic.app.domain.model.LibraryScanMode
 import com.rexmusic.app.domain.model.LiquidGlassQuality
+import com.rexmusic.app.domain.model.OnlineStreamQuality
 import com.rexmusic.app.domain.model.RepeatMode
 import com.rexmusic.app.domain.model.RexAppThemeStyle
 import com.rexmusic.app.domain.model.RexThemeColorMode
@@ -82,7 +83,11 @@ data class UserPreferencesSnapshot(
     val pinnedAlbums: Map<String, Long> = emptyMap(),
     val pinnedArtists: Map<String, Long> = emptyMap(),
     val killMusicOnExit: Boolean = false,
-    val autoCheckUpdates: Boolean = true
+    val autoCheckUpdates: Boolean = true,
+    val onlineModeEnabled: Boolean = false,
+    val onlineStreamQuality: OnlineStreamQuality = OnlineStreamQuality.HIGH_OPUS,
+    val deviceFolderPinned: Boolean = true,
+    val deviceFolderPinnedAtMs: Long = 3L
 )
 
 data class SpotifyTokens(
@@ -176,6 +181,10 @@ class UserPreferencesRepository @Inject constructor(
         val PINNED_ARTISTS = stringSetPreferencesKey("pinned_artists_set")
         val KILL_MUSIC_ON_EXIT = booleanPreferencesKey("kill_music_on_exit")
         val AUTO_CHECK_UPDATES = booleanPreferencesKey("auto_check_updates")
+        val ONLINE_MODE_ENABLED = booleanPreferencesKey("online_mode_enabled")
+        val ONLINE_STREAM_QUALITY = stringPreferencesKey("online_stream_quality")
+        val DEVICE_FOLDER_PINNED = booleanPreferencesKey("device_folder_pinned")
+        val DEVICE_FOLDER_PINNED_AT = longPreferencesKey("device_folder_pinned_at_ms")
     }
 
     val preferences: Flow<UserPreferencesSnapshot> = context.rexDataStore.data.map { prefs ->
@@ -285,7 +294,13 @@ class UserPreferencesRepository @Inject constructor(
             pinnedAlbums = decodePinnedMap(prefs[Keys.PINNED_ALBUMS]),
             pinnedArtists = decodePinnedMap(prefs[Keys.PINNED_ARTISTS]),
             killMusicOnExit = prefs[Keys.KILL_MUSIC_ON_EXIT] ?: false,
-            autoCheckUpdates = prefs[Keys.AUTO_CHECK_UPDATES] ?: true
+            autoCheckUpdates = prefs[Keys.AUTO_CHECK_UPDATES] ?: true,
+            onlineModeEnabled = prefs[Keys.ONLINE_MODE_ENABLED] ?: false,
+            onlineStreamQuality = prefs[Keys.ONLINE_STREAM_QUALITY]?.let { q ->
+                runCatching { OnlineStreamQuality.valueOf(q) }.getOrNull()
+            } ?: OnlineStreamQuality.HIGH_OPUS,
+            deviceFolderPinned = prefs[Keys.DEVICE_FOLDER_PINNED] ?: true,
+            deviceFolderPinnedAtMs = prefs[Keys.DEVICE_FOLDER_PINNED_AT] ?: 3L
         )
     }
 
@@ -617,6 +632,25 @@ class UserPreferencesRepository @Inject constructor(
     suspend fun setAutoCheckUpdates(enabled: Boolean) {
         context.rexDataStore.edit {
             it[Keys.AUTO_CHECK_UPDATES] = enabled
+        }
+    }
+
+    suspend fun setOnlineModeEnabled(enabled: Boolean) {
+        context.rexDataStore.edit {
+            it[Keys.ONLINE_MODE_ENABLED] = enabled
+        }
+    }
+
+    suspend fun setOnlineStreamQuality(quality: OnlineStreamQuality) {
+        context.rexDataStore.edit {
+            it[Keys.ONLINE_STREAM_QUALITY] = quality.name
+        }
+    }
+
+    suspend fun setDeviceFolderPinned(pinned: Boolean, pinnedAtMs: Long) {
+        context.rexDataStore.edit {
+            it[Keys.DEVICE_FOLDER_PINNED] = pinned
+            it[Keys.DEVICE_FOLDER_PINNED_AT] = if (pinned) pinnedAtMs else 0L
         }
     }
 

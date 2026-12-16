@@ -680,18 +680,24 @@ class YouTubeMusicRepository @Inject constructor(
         return Result.success(tracks)
     }
 
-    private suspend fun executeInnerTubePost(
+    internal suspend fun currentCredentialsOrDefault(): YouTubeMusicCredentials =
+        prefsRepo.youtubeCredentials.first()
+
+    internal suspend fun executeInnerTubePost(
         endpointWithQuery: String,
         creds: YouTubeMusicCredentials,
-        bodyJson: JsonObject
+        bodyJson: JsonObject,
+        allowPublicFallback: Boolean = false
     ): Result<JsonObject> {
         val cookieMap = YouTubeMusicInnerTubeParser.parseCookieInput(creds.cookieHeader)
         var attempt = 0
         while (true) {
             val authHeader = YouTubeMusicInnerTubeParser.buildAuthorizationHeader(cookieMap)
-                ?: return Result.failure(
+            if (authHeader == null && !allowPublicFallback) {
+                return Result.failure(
                     IllegalStateException("Missing SAPISID token for YouTube Music. Please reconnect your Google account.")
                 )
+            }
             val separator = if ('?' in endpointWithQuery) '&' else '?'
             val baseOrigin = innerTubeBaseUrlOverride?.trimEnd('/') ?: YouTubeMusicInnerTubeParser.YTM_ORIGIN
             val url = "${baseOrigin}/youtubei/v1/${endpointWithQuery}${separator}prettyPrint=false"
@@ -699,8 +705,6 @@ class YouTubeMusicRepository @Inject constructor(
             val requestBuilder = Request.Builder()
                 .url(url)
                 .post(bodyJson.toString().toRequestBody(JSON_MEDIA_TYPE))
-                .header("Authorization", authHeader)
-                .header("Cookie", creds.cookieHeader)
                 .header("Origin", YouTubeMusicInnerTubeParser.YTM_ORIGIN)
                 .header("Referer", "${YouTubeMusicInnerTubeParser.YTM_ORIGIN}/")
                 .header("X-Origin", YouTubeMusicInnerTubeParser.YTM_ORIGIN)
@@ -709,10 +713,15 @@ class YouTubeMusicRepository @Inject constructor(
                     "X-Youtube-Client-Version",
                     creds.clientVersion.ifBlank { YouTubeMusicInnerTubeParser.DEFAULT_WEB_REMIX_VERSION }
                 )
-                .header("X-Goog-AuthUser", creds.authUserIndex.ifBlank { "0" })
                 .header("User-Agent", ANDROID_MOBILE_CHROME_UA)
                 .header("Accept", "application/json")
 
+            if (authHeader != null && creds.cookieHeader.isNotBlank()) {
+                requestBuilder
+                    .header("Authorization", authHeader)
+                    .header("Cookie", creds.cookieHeader)
+                    .header("X-Goog-AuthUser", creds.authUserIndex.ifBlank { "0" })
+            }
             if (creds.pageId.isNotBlank()) {
                 requestBuilder.header("X-Goog-PageId", creds.pageId)
             }

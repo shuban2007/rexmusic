@@ -1,0 +1,232 @@
+package com.rexmusic.app.audio.streaming
+
+import android.net.Uri
+import android.util.LruCache
+import com.rexmusic.app.domain.model.OnlineStreamQuality
+import com.rexmusic.app.domain.model.ResolvedAudioStream
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import org.schabi.newpipe.extractor.MediaFormat
+import org.schabi.newpipe.extractor.NewPipe
+import org.schabi.newpipe.extractor.ServiceList
+import org.schabi.newpipe.extractor.localization.Localization
+import org.schabi.newpipe.extractor.stream.AudioStream
+import org.schabi.newpipe.extractor.stream.DeliveryMethod
+import org.schabi.newpipe.extractor.stream.StreamInfo
+import java.util.concurrent.ConcurrentHashMap
+import javax.inject.Inject
+import javax.inject.Singleton
+
+data class AudioCandidateDescriptor(
+    val url: String,
+    val formatName: String,
+    val mimeType: String,
+    val bitrateKbps: Int,
+    val isProgressiveHttp: Boolean,
+    val isOpusContainer: Boolean,
+    val isM4aContainer: Boolean
+)
+
+/**
+ * Resolves direct audio-only Google stream URLs from YouTube Music videoIds via NewPipeExtractor v0.27.1:
+ * - Prefers progressive HTTP `.webm` Opus (64-160 kbps) or M4A fallback
+ * - Respects `OnlineStreamQuality.LOW_DATA` (`AUDIO_QUALITY_LOW` lowest reliable bitrate)
+ * - Short-lived in-memory URL cache (~5 hours / Google `expire=` parameter cap), auto-invalidated on 403/error
+ * - Zero video+audio muxed downloads
+ */
+@Singleton
+class OnlineStreamResolver @Inject constructor(
+    private val downloader: RexNewPipeDownloader
+) {
+    private val cache = LruCache<String, ResolvedAudioStream>(64)
+    private val perKeyMutexes = ConcurrentHashMap<String, Mutex>()
+
+    @Volatile
+    private var initialized = false
+
+    internal var extractorOverride: (suspend (videoId: String, quality: OnlineStreamQuality) -> ResolvedAudioStream)? = null
+
+    private fun ensureInitialized() {
+        if (initialized) return
+        synchronized(this) {
+            if (!initialized) {
+                NewPipe.init(downloader, Localization.DEFAULT)
+                initialized = true
+            }
+        }
+    }
+
+    suspend fun resolveAudioStream(
+        videoId: String,
+        quality: OnlineStreamQuality = OnlineStreamQuality.HIGH_OPUS,
+        forceRefresh: Boolean = false
+    ): Result<ResolvedAudioStream> = withContext(Dispatchers.IO) {
+        val cleanId = videoId.trim()
+        if (cleanId.isBlank()) {
+            return@withContext Result.failure(IllegalArgumentException("Missing YouTube video ID."))
+        }
+
+        val cacheKey = "$cleanId|${quality.name}"
+        if (!forceRefresh) {
+            synchronized(cache) {
+                val cached = cache.get(cacheKey)
+                if (cached != null && !cached.isExpired()) {
+                    return@withContext Result.success(cached)
+                }
+            }
+        }
+
+        val mutex = perKeyMutexes.computeIfAbsent(cacheKey) { Mutex() }
+        mutex.withLock {
+            if (!forceRefresh) {
+                synchronized(cache) {
+                    val cached = cache.get(cacheKey)
+                    if (cached != null && !cached.isExpired()) {
+                        return@withLock Result.success(cached)
+                    }
+                }
+            }
+
+            runCatching {
+                val resolved = extractorOverride?.invoke(cleanId, quality)
+                    ?: extractViaNewPipe(cleanId, quality)
+                synchronized(cache) {
+                    cache.put(cacheKey, resolved)
+                }
+                resolved
+            }
+        }
+    }
+
+    fun invalidateStream(videoId: String) {
+        val cleanId = videoId.trim()
+        synchronized(cache) {
+            for (q in OnlineStreamQuality.entries) {
+                cache.remove("$cleanId|${q.name}")
+            }
+        }
+    }
+
+    fun clearAll() {
+        synchronized(cache) { cache.evictAll() }
+    }
+
+    private fun extractViaNewPipe(videoId: String, quality: OnlineStreamQuality): ResolvedAudioStream {
+        ensureInitialized()
+        val info = StreamInfo.getInfo(
+            ServiceList.YouTube,
+            "https://music.youtube.com/watch?v=$videoId"
+        )
+        val audioStreams = info.audioStreams.orEmpty()
+        val descriptors = audioStreams.mapNotNull { it.toDescriptorOrNull() }
+        if (descriptors.isEmpty()) {
+            throw IllegalStateException("No audio-only streams available for this track.")
+        }
+
+        val ranked = rankAudioCandidates(descriptors, quality)
+        val primary = ranked.first()
+        val fallbacks = ranked.drop(1).map { it.url to it.mimeType }
+        val resolvedAt = System.currentTimeMillis()
+        val urlExpireMs = extractUrlExpireMs(primary.url)
+        val cappedExpire = if (urlExpireMs != null) {
+            minOf(urlExpireMs, resolvedAt + MAX_CACHE_TTL_MS)
+        } else {
+            resolvedAt + MAX_CACHE_TTL_MS
+        }
+
+        val qualityLabel = if (quality == OnlineStreamQuality.LOW_DATA) {
+            "Low Data • ${primary.formatName} ${primary.bitrateKbps.coerceAtLeast(48)}k"
+        } else {
+            "${primary.formatName} ${primary.bitrateKbps.coerceAtLeast(64)} kbps"
+        }
+
+        return ResolvedAudioStream(
+            videoId = videoId,
+            url = primary.url,
+            mimeType = primary.mimeType,
+            bitrateKbps = primary.bitrateKbps,
+            qualityLabel = qualityLabel,
+            resolvedAtMs = resolvedAt,
+            expiresAtMs = cappedExpire,
+            fallbackUrls = fallbacks,
+            durationMs = info.duration.coerceAtLeast(0L) * 1000L,
+            title = info.name?.takeIf { it.isNotBlank() },
+            artist = info.uploaderName?.takeIf { it.isNotBlank() },
+            artworkUrl = info.thumbnails?.maxByOrNull { it.width }?.url
+        )
+    }
+
+    private fun AudioStream.toDescriptorOrNull(): AudioCandidateDescriptor? {
+        if (!isUrl) return null
+        val streamUrl = content.trim()
+        if (streamUrl.isBlank()) return null
+
+        val fmt = format
+        val fmtName = when (fmt) {
+            MediaFormat.WEBMA_OPUS -> "WebM Opus"
+            MediaFormat.OPUS -> "Opus"
+            MediaFormat.WEBMA -> "WebM Audio"
+            MediaFormat.M4A -> "M4A AAC"
+            MediaFormat.MP3 -> "MP3"
+            MediaFormat.OGG -> "OGG"
+            else -> fmt?.name ?: "Audio"
+        }
+        val mime = fmt?.mimeType ?: if (fmt == MediaFormat.M4A) "audio/mp4" else "audio/webm"
+        val isProgressive = deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP
+        val isOpus = fmt == MediaFormat.WEBMA_OPUS || fmt == MediaFormat.OPUS || fmt == MediaFormat.WEBMA
+        val isM4a = fmt == MediaFormat.M4A
+        val kbps = when {
+            averageBitrate > 0 -> averageBitrate
+            else -> 128
+        }
+
+        return AudioCandidateDescriptor(
+            url = streamUrl,
+            formatName = fmtName,
+            mimeType = mime,
+            bitrateKbps = kbps,
+            isProgressiveHttp = isProgressive,
+            isOpusContainer = isOpus,
+            isM4aContainer = isM4a
+        )
+    }
+
+    companion object {
+        private const val MAX_CACHE_TTL_MS = 5L * 60L * 60L * 1000L // ~5h < 6h YouTube expiry window
+
+        fun rankAudioCandidates(
+            candidates: List<AudioCandidateDescriptor>,
+            quality: OnlineStreamQuality
+        ): List<AudioCandidateDescriptor> {
+            return when (quality) {
+                OnlineStreamQuality.HIGH_OPUS -> {
+                    candidates.sortedWith(
+                        compareByDescending<AudioCandidateDescriptor> { it.isProgressiveHttp }
+                            .thenByDescending { it.isOpusContainer }
+                            .thenByDescending { it.bitrateKbps in 96..192 }
+                            .thenByDescending { it.bitrateKbps }
+                            .thenByDescending { it.isM4aContainer }
+                    )
+                }
+                OnlineStreamQuality.LOW_DATA -> {
+                    candidates.sortedWith(
+                        compareByDescending<AudioCandidateDescriptor> { it.isProgressiveHttp }
+                            .thenByDescending { it.isOpusContainer }
+                            .thenBy { it.bitrateKbps.coerceAtLeast(1) }
+                    )
+                }
+            }
+        }
+
+        fun extractUrlExpireMs(url: String): Long? {
+            return runCatching {
+                val uri = Uri.parse(url)
+                uri.getQueryParameter("expire")?.toLongOrNull()?.takeIf { it > 1_600_000_000L }?.let { sec ->
+                    sec * 1000L
+                }
+            }.getOrNull()
+        }
+    }
+}

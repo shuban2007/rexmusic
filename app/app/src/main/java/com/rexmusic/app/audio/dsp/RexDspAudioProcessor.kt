@@ -56,6 +56,7 @@ class RexDspAudioProcessor(
         }
 
         dspEngine.processStereoFloat(floatScratch, frameCount)
+        dspEngine.feedVisualizerSamples(floatScratch, frameCount)
 
         val outBuf = replaceOutputBuffer(frameCount * 8).order(ByteOrder.LITTLE_ENDIAN)
         for (i in 0 until sampleCount) {

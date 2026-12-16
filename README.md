@@ -164,6 +164,8 @@ RexMusic would not exist without the incredible open-source projects, audio rese
 - [**MuwMx / YumaPlayer**](https://github.com/MuwMx/YumaPlayer) (`GPL-3.0` Reference) — Architectural inspiration for dual-deck Auto DJ transitions, BPM scoring, and equal-power crossfade design.
 - [**james34602 / JamesDSPManager**](https://github.com/james34602/JamesDSPManager) (`GPL-2.0` Reference) — Conceptual inspiration for audiophile EQ stages, BS2B crossfeed, stereo width, and dynamic processing.
 - [**junkfood02 / youtubedl-android**](https://github.com/junkfood02/youtubedl-android) (`GPL-3.0` / `LGPL`) — Native mobile audio extraction and FFmpeg transcoding support.
+- [**TeamNewPipe / NewPipeExtractor**](https://github.com/TeamNewPipe/NewPipeExtractor) (`GPL-3.0-or-later`) — Audio-only stream URL extraction (`WebM Opus` / `M4A` / `Low Data`) powering Online Mode inside Media3 ExoPlayer.
+- [**sigma67 / ytmusicapi**](https://github.com/sigma67/ytmusicapi) (`MIT` Reference) — Inspiration for structured YouTube Music InnerTube catalog shelves, typed search filters, artist/album parsing, and Watch Radio queues.
 - [**spotDL / spotify-downloader**](https://github.com/spotDL/spotify-downloader) (`MIT`) — Inspiration for playlist resolution, metadata matching, and the optional companion Python service.
 
 ### Lyrics, Tags & Android Foundation

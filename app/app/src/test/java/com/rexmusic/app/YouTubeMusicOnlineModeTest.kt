@@ -1,0 +1,825 @@
+package com.rexmusic.app
+
+import android.content.Context
+import android.database.sqlite.SQLiteConstraintException
+import android.net.Uri
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
+import com.rexmusic.app.audio.playback.UnifiedTrackResolver
+import com.rexmusic.app.audio.streaming.AudioCandidateDescriptor
+import com.rexmusic.app.audio.streaming.OnlineStreamResolver
+import com.rexmusic.app.audio.streaming.RexNewPipeDownloader
+import com.rexmusic.app.core.preferences.UserPreferencesRepository
+import com.rexmusic.app.data.database.RexMusicDatabase
+import com.rexmusic.app.data.entity.PlayHistoryEntity
+import com.rexmusic.app.data.entity.TrackEntity
+import com.rexmusic.app.data.repository.LibraryRepository
+import com.rexmusic.app.data.youtube.YouTubeMusicOnlineParser
+import com.rexmusic.app.domain.model.OnlineCatalogTrack
+import com.rexmusic.app.domain.model.OnlineItemType
+import com.rexmusic.app.domain.model.OnlineSearchFilter
+import com.rexmusic.app.domain.model.OnlineStreamQuality
+import com.rexmusic.app.domain.model.PlaybackOriginType
+import com.rexmusic.app.domain.model.ResolvedAudioStream
+import com.rexmusic.app.domain.model.Track
+import com.rexmusic.app.domain.model.TrackSource
+import io.mockk.every
+import io.mockk.mockk
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonObject
+import okhttp3.OkHttpClient
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import java.io.File
+import java.util.concurrent.atomic.AtomicInteger
+
+@RunWith(RobolectricTestRunner::class)
+class YouTubeMusicOnlineModeTest {
+
+    private lateinit var context: Context
+    private lateinit var prefsRepo: UserPreferencesRepository
+    private val json = Json { ignoreUnknownKeys = true; isLenient = true }
+    private val tempFiles = mutableListOf<File>()
+
+    @Before
+    fun setup() {
+        context = ApplicationProvider.getApplicationContext()
+        prefsRepo = UserPreferencesRepository(context)
+    }
+
+    @After
+    fun tearDown() {
+        runCatching {
+            runBlocking {
+                prefsRepo.setOnlineModeEnabled(false)
+                prefsRepo.setOnlineStreamQuality(OnlineStreamQuality.HIGH_OPUS)
+                prefsRepo.setDeviceFolderPinned(false, 0L)
+            }
+        }
+        tempFiles.forEach { runCatching { it.delete() } }
+    }
+
+    @Test
+    fun searchParamsMatchYtmusicapiFilters() {
+        assertEquals("EgWKAQIIAWoMEA4QChADEAQQCRAF", YouTubeMusicOnlineParser.searchParamsFor(OnlineSearchFilter.SONGS))
+        assertEquals("EgWKAQIgAWoMEA4QChADEAQQCRAF", YouTubeMusicOnlineParser.searchParamsFor(OnlineSearchFilter.ARTISTS))
+        assertEquals("EgWKAQIYAWoMEA4QChADEAQQCRAF", YouTubeMusicOnlineParser.searchParamsFor(OnlineSearchFilter.ALBUMS))
+        assertEquals(
+            "Eg-KAQwIABAAGAAgACgBMABqChAEEAMQCRAFEAo=",
+            YouTubeMusicOnlineParser.searchParamsFor(OnlineSearchFilter.PLAYLISTS)
+        )
+        assertNull(YouTubeMusicOnlineParser.searchParamsFor(OnlineSearchFilter.ALL))
+        assertNull(YouTubeMusicOnlineParser.searchParamsFor(OnlineSearchFilter.DEVICE_FOLDER))
+    }
+
+    @Test
+    fun parseSearchSuggestionsDeduplicatesAndPreservesOrder() {
+        val root = parseJson(
+            """
+            {
+              "contents": [
+                {
+                  "searchSuggestionsSectionRenderer": {
+                    "contents": [
+                      { "historySuggestionRenderer": { "suggestion": { "runs": [{"text": "daft punk"}] } } },
+                      { "searchSuggestionRenderer": { "suggestion": { "runs": [{"text": "daft punk get lucky"}] } } },
+                      { "searchSuggestionRenderer": { "suggestion": { "runs": [{"text": "daft punk"}] } } },
+                      { "searchSuggestionRenderer": { "suggestion": { "runs": [{"text": "tame impala"}] } } },
+                      { "historySuggestionRenderer": { "suggestion": { "runs": [{"text": "discovery album"}] } } }
+                    ]
+                  }
+                }
+              ]
+            }
+            """.trimIndent()
+        )
+        val suggestions = YouTubeMusicOnlineParser.parseSearchSuggestions(root)
+        assertEquals(
+            listOf("daft punk get lucky", "daft punk", "tame impala", "discovery album"),
+            suggestions
+        )
+    }
+
+    @Test
+    fun parseSearchResultsExtractsTopResultAndCategorizedEntities() {
+        val root = parseJson(
+            """
+            {
+              "contents": {
+                "tabbedSearchResultsRenderer": {
+                  "tabs": [
+                    {
+                      "tabRenderer": {
+                        "content": {
+                          "sectionListRenderer": {
+                            "contents": [
+                              {
+                                "musicCardShelfRenderer": {
+                                  "title": {
+                                    "runs": [
+                                      {
+                                        "text": "Starboy",
+                                        "navigationEndpoint": {
+                                          "watchEndpoint": { "videoId": "topVid1" }
+                                        }
+                                      }
+                                    ]
+                                  },
+                                  "subtitle": {
+                                    "runs": [
+                                      {"text": "Song"},
+                                      {"text": " • "},
+                                      {"text": "The Weeknd"}
+                                    ]
+                                  },
+                                  "thumbnail": {
+                                    "musicThumbnailRenderer": {
+                                      "thumbnail": {
+                                        "thumbnails": [
+                                          {"url": "https://img.test/starboy.jpg", "width": 544, "height": 544}
+                                        ]
+                                      }
+                                    }
+                                  }
+                                }
+                              },
+                              {
+                                "musicShelfRenderer": {
+                                  "title": { "runs": [{"text": "Songs"}] },
+                                  "contents": [
+                                    {
+                                      "musicResponsiveListItemRenderer": {
+                                        "playlistItemData": { "videoId": "songVid2" },
+                                        "flexColumns": [
+                                          {
+                                            "musicResponsiveListItemFlexColumnRenderer": {
+                                              "text": { "runs": [{"text": "Blinding Lights"}] }
+                                            }
+                                          },
+                                          {
+                                            "musicResponsiveListItemFlexColumnRenderer": {
+                                              "text": {
+                                                "runs": [
+                                                  {
+                                                    "text": "The Weeknd",
+                                                    "navigationEndpoint": {
+                                                      "browseEndpoint": { "browseId": "UCweeknd123" }
+                                                    }
+                                                  },
+                                                  {"text": " • "},
+                                                  {
+                                                    "text": "After Hours",
+                                                    "navigationEndpoint": {
+                                                      "browseEndpoint": { "browseId": "MPREb_after" }
+                                                    }
+                                                  },
+                                                  {"text": " • "},
+                                                  {"text": "3:20"}
+                                                ]
+                                              }
+                                            }
+                                          }
+                                        ],
+                                        "thumbnail": {
+                                          "musicThumbnailRenderer": {
+                                            "thumbnail": {
+                                              "thumbnails": [{"url": "https://img.test/blinding.jpg", "width": 226, "height": 226}]
+                                            }
+                                          }
+                                        }
+                                      }
+                                    }
+                                  ]
+                                }
+                              },
+                              {
+                                "musicShelfRenderer": {
+                                  "title": { "runs": [{"text": "Artists"}] },
+                                  "contents": [
+                                    {
+                                      "musicResponsiveListItemRenderer": {
+                                        "navigationEndpoint": {
+                                          "browseEndpoint": {
+                                            "browseId": "UCartist456",
+                                            "browseEndpointContextSupportedConfigs": {
+                                              "browseEndpointContextMusicConfig": { "pageType": "MUSIC_PAGE_TYPE_ARTIST" }
+                                            }
+                                          }
+                                        },
+                                        "flexColumns": [
+                                          { "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": [{"text": "The Weeknd"}] } } },
+                                          { "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": [{"text": "Artist • 110M monthly listeners"}] } } }
+                                        ]
+                                      }
+                                    }
+                                  ]
+                                }
+                              },
+                              {
+                                "musicShelfRenderer": {
+                                  "title": { "runs": [{"text": "Albums"}] },
+                                  "contents": [
+                                    {
+                                      "musicResponsiveListItemRenderer": {
+                                        "navigationEndpoint": {
+                                          "browseEndpoint": {
+                                            "browseId": "MPREb_dawn",
+                                            "browseEndpointContextSupportedConfigs": {
+                                              "browseEndpointContextMusicConfig": { "pageType": "MUSIC_PAGE_TYPE_ALBUM" }
+                                            }
+                                          }
+                                        },
+                                        "flexColumns": [
+                                          { "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": [{"text": "Dawn FM"}] } } },
+                                          { "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": [{"text": "Album • The Weeknd • 2022"}] } } }
+                                        ]
+                                      }
+                                    }
+                                  ]
+                                }
+                              },
+                              {
+                                "musicShelfRenderer": {
+                                  "title": { "runs": [{"text": "Playlists"}] },
+                                  "contents": [
+                                    {
+                                      "musicResponsiveListItemRenderer": {
+                                        "navigationEndpoint": {
+                                          "browseEndpoint": {
+                                            "browseId": "VLRDCLAK_synth",
+                                            "browseEndpointContextSupportedConfigs": {
+                                              "browseEndpointContextMusicConfig": { "pageType": "MUSIC_PAGE_TYPE_PLAYLIST" }
+                                            }
+                                          }
+                                        },
+                                        "flexColumns": [
+                                          { "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": [{"text": "Synthwave Night"}] } } },
+                                          { "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": [{"text": "YouTube Music • 40 songs"}] } } }
+                                        ]
+                                      }
+                                    }
+                                  ]
+                                }
+                              }
+                            ]
+                          }
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+            """.trimIndent()
+        )
+
+        val bundle = YouTubeMusicOnlineParser.parseSearchResults(root, "The Weeknd")
+        assertNotNull(bundle.topResult)
+        assertEquals("Starboy", bundle.topResult?.title)
+        assertEquals(OnlineItemType.SONG, bundle.topResult?.itemType)
+        assertTrue(bundle.songs.any { it.videoId == "topVid1" })
+
+        val blinding = bundle.songs.firstOrNull { it.videoId == "songVid2" }
+        assertNotNull(blinding)
+        assertEquals("Blinding Lights", blinding?.title)
+        assertEquals("The Weeknd", blinding?.artist)
+        assertEquals("After Hours", blinding?.album)
+        assertEquals("UCweeknd123", blinding?.artistBrowseId)
+        assertEquals("MPREb_after", blinding?.albumBrowseId)
+        assertEquals(200_000L, blinding?.durationMs)
+
+        assertEquals(1, bundle.artists.size)
+        assertEquals("UCartist456", bundle.artists.first().browseId)
+        assertEquals(1, bundle.albums.size)
+        assertEquals("Dawn FM", bundle.albums.first().title)
+        assertEquals(1, bundle.playlists.size)
+        assertEquals("VLRDCLAK_synth", bundle.playlists.first().browseId)
+    }
+
+    @Test
+    fun parseMixedShelvesExtractsCardsTracksAndContinuation() {
+        val root = parseJson(
+            """
+            {
+              "contents": {
+                "singleColumnBrowseResultsRenderer": {
+                  "tabs": [
+                    {
+                      "tabRenderer": {
+                        "content": {
+                          "sectionListRenderer": {
+                            "continuations": [
+                              { "nextContinuationData": { "continuation": "CONT_HOME_2" } }
+                            ],
+                            "contents": [
+                              {
+                                "musicCarouselShelfRenderer": {
+                                  "header": {
+                                    "musicCarouselShelfBasicHeaderRenderer": {
+                                      "title": { "runs": [{"text": "Quick picks"}] }
+                                    }
+                                  },
+                                  "contents": [
+                                    {
+                                      "musicTwoRowItemRenderer": {
+                                        "title": { "runs": [{"text": "Random Access Memories"}] },
+                                        "subtitle": { "runs": [{"text": "Album • Daft Punk"}] },
+                                        "navigationEndpoint": {
+                                          "browseEndpoint": {
+                                            "browseId": "MPREb_ram",
+                                            "browseEndpointContextSupportedConfigs": {
+                                              "browseEndpointContextMusicConfig": { "pageType": "MUSIC_PAGE_TYPE_ALBUM" }
+                                            }
+                                          }
+                                        },
+                                        "thumbnailRenderer": {
+                                          "musicThumbnailRenderer": {
+                                            "thumbnail": {
+                                              "thumbnails": [{"url": "https://img.test/ram.jpg", "width": 544, "height": 544}]
+                                            }
+                                          }
+                                        }
+                                      }
+                                    },
+                                    {
+                                      "musicResponsiveListItemRenderer": {
+                                        "playlistItemData": { "videoId": "pickVid1" },
+                                        "flexColumns": [
+                                          { "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": [{"text": "Instant Crush"}] } } },
+                                          { "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": [{"text": "Daft Punk"}, {"text": " • "}, {"text": "5:37"}] } } }
+                                        ]
+                                      }
+                                    }
+                                  ]
+                                }
+                              }
+                            ]
+                          }
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+            """.trimIndent()
+        )
+
+        val (shelves, nextToken) = YouTubeMusicOnlineParser.parseMixedShelves(root, idPrefix = "home")
+        assertEquals("CONT_HOME_2", nextToken)
+        assertEquals(1, shelves.size)
+        assertEquals("Quick picks", shelves.first().title)
+        assertEquals(2, shelves.first().items.size)
+        assertEquals(OnlineItemType.ALBUM, shelves.first().items[0].itemType)
+        assertEquals("MPREb_ram", shelves.first().items[0].browseId)
+        assertEquals(OnlineItemType.SONG, shelves.first().items[1].itemType)
+        assertEquals("pickVid1", shelves.first().items[1].videoId)
+    }
+
+    @Test
+    fun parseAlbumDetailAndArtistDetailExtractFullMetadata() {
+        val albumRoot = parseJson(
+            """
+            {
+              "header": {
+                "musicResponsiveHeaderRenderer": {
+                  "title": { "runs": [{"text": "Currents"}] },
+                  "straplineTextOne": {
+                    "runs": [
+                      {
+                        "text": "Tame Impala",
+                        "navigationEndpoint": { "browseEndpoint": { "browseId": "UCtame" } }
+                      }
+                    ]
+                  },
+                  "subtitle": { "runs": [{"text": "Album"}, {"text": " • "}, {"text": "2015"}] },
+                  "thumbnail": {
+                    "musicThumbnailRenderer": {
+                      "thumbnail": { "thumbnails": [{"url": "https://img.test/currents.jpg", "width": 544, "height": 544}] }
+                    }
+                  },
+                  "buttons": [
+                    {
+                      "musicPlayButtonRenderer": {
+                        "playNavigationEndpoint": {
+                          "watchEndpoint": { "playlistId": "OLAK5uy_currents" }
+                        }
+                      }
+                    }
+                  ]
+                }
+              },
+              "contents": {
+                "twoColumnBrowseResultsRenderer": {
+                  "secondaryContents": {
+                    "sectionListRenderer": {
+                      "contents": [
+                        {
+                          "musicShelfRenderer": {
+                            "contents": [
+                              {
+                                "musicResponsiveListItemRenderer": {
+                                  "playlistItemData": { "videoId": "letItHappenVid" },
+                                  "flexColumns": [
+                                    { "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": [{"text": "Let It Happen"}] } } },
+                                    { "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": [{"text": "7:47"}] } } }
+                                  ]
+                                }
+                              }
+                            ]
+                          }
+                        }
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+            """.trimIndent()
+        )
+        val album = YouTubeMusicOnlineParser.parseAlbumDetail(albumRoot, "MPREb_currents")
+        assertNotNull(album)
+        assertEquals("Currents", album?.title)
+        assertEquals("Tame Impala", album?.artist)
+        assertEquals("UCtame", album?.artistBrowseId)
+        assertEquals("2015", album?.year)
+        assertEquals("OLAK5uy_currents", album?.audioPlaylistId)
+        assertEquals(1, album?.tracks?.size)
+        assertEquals("Let It Happen", album?.tracks?.first()?.title)
+        assertEquals("Tame Impala", album?.tracks?.first()?.artist)
+        assertEquals("Currents", album?.tracks?.first()?.album)
+
+        val artistRoot = parseJson(
+            """
+            {
+              "header": {
+                "musicImmersiveHeaderRenderer": {
+                  "title": { "runs": [{"text": "Tame Impala"}] },
+                  "subscriptionButton": {
+                    "subscribeButtonRenderer": {
+                      "subscriberCountText": { "runs": [{"text": "3.8M subscribers"}] }
+                    }
+                  },
+                  "thumbnail": {
+                    "musicThumbnailRenderer": {
+                      "thumbnail": { "thumbnails": [{"url": "https://img.test/tame_art.jpg", "width": 544, "height": 544}] }
+                    }
+                  }
+                }
+              },
+              "contents": {
+                "singleColumnBrowseResultsRenderer": {
+                  "tabs": [
+                    {
+                      "tabRenderer": {
+                        "content": {
+                          "sectionListRenderer": {
+                            "contents": [
+                              {
+                                "musicShelfRenderer": {
+                                  "title": {
+                                    "runs": [
+                                      {
+                                        "text": "Songs",
+                                        "navigationEndpoint": { "browseEndpoint": { "browseId": "VLartistTop" } }
+                                      }
+                                    ]
+                                  },
+                                  "contents": [
+                                    {
+                                      "musicResponsiveListItemRenderer": {
+                                        "playlistItemData": { "videoId": "lessIKnowVid" },
+                                        "flexColumns": [
+                                          { "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": [{"text": "The Less I Know The Better"}] } } },
+                                          { "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": [{"text": "3:36"}] } } }
+                                        ]
+                                      }
+                                    }
+                                  ]
+                                }
+                              },
+                              {
+                                "musicCarouselShelfRenderer": {
+                                  "header": { "musicCarouselShelfBasicHeaderRenderer": { "title": { "runs": [{"text": "Albums"}] } } },
+                                  "contents": [
+                                    {
+                                      "musicTwoRowItemRenderer": {
+                                        "title": { "runs": [{"text": "Lonerism"}] },
+                                        "subtitle": { "runs": [{"text": "2012"}] },
+                                        "navigationEndpoint": {
+                                          "browseEndpoint": {
+                                            "browseId": "MPREb_lonerism",
+                                            "browseEndpointContextSupportedConfigs": {
+                                              "browseEndpointContextMusicConfig": { "pageType": "MUSIC_PAGE_TYPE_ALBUM" }
+                                            }
+                                          }
+                                        }
+                                      }
+                                    }
+                                  ]
+                                }
+                              },
+                              {
+                                "musicCarouselShelfRenderer": {
+                                  "header": { "musicCarouselShelfBasicHeaderRenderer": { "title": { "runs": [{"text": "Singles & EPs"}] } } },
+                                  "contents": [
+                                    {
+                                      "musicTwoRowItemRenderer": {
+                                        "title": { "runs": [{"text": "Patience"}] },
+                                        "subtitle": { "runs": [{"text": "2019"}] },
+                                        "navigationEndpoint": {
+                                          "browseEndpoint": {
+                                            "browseId": "MPREb_patience",
+                                            "browseEndpointContextSupportedConfigs": {
+                                              "browseEndpointContextMusicConfig": { "pageType": "MUSIC_PAGE_TYPE_ALBUM" }
+                                            }
+                                          }
+                                        }
+                                      }
+                                    }
+                                  ]
+                                }
+                              }
+                            ]
+                          }
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+            """.trimIndent()
+        )
+
+        val artist = YouTubeMusicOnlineParser.parseArtistDetail(artistRoot, "UCtame")
+        assertNotNull(artist)
+        assertEquals("Tame Impala", artist?.name)
+        assertEquals("3.8M subscribers", artist?.subscribersText)
+        assertEquals("VLartistTop", artist?.songsPlaylistId)
+        assertEquals(1, artist?.topSongs?.size)
+        assertEquals("The Less I Know The Better", artist?.topSongs?.first()?.title)
+        assertEquals(1, artist?.albums?.size)
+        assertEquals("Lonerism", artist?.albums?.first()?.title)
+        assertEquals(1, artist?.singles?.size)
+        assertEquals("Patience", artist?.singles?.first()?.title)
+    }
+
+    @Test
+    fun parseWatchPlaylistExtractsQueueAndDeduplicatesVideoIds() {
+        val watchRoot = parseJson(
+            """
+            {
+              "contents": {
+                "singleColumnMusicWatchNextResultsRenderer": {
+                  "tabbedRenderer": {
+                    "watchNextTabbedResultsRenderer": {
+                      "tabs": [
+                        {
+                          "tabRenderer": {
+                            "content": {
+                              "musicQueueRenderer": {
+                                "content": {
+                                  "playlistPanelRenderer": {
+                                    "contents": [
+                                      {
+                                        "playlistPanelVideoRenderer": {
+                                          "videoId": "rad1",
+                                          "title": { "runs": [{"text": "Midnight City"}] },
+                                          "longBylineText": {
+                                            "runs": [
+                                              {"text": "M83", "navigationEndpoint": {"browseEndpoint": {"browseId": "UCm83"}}},
+                                              {"text": " • "},
+                                              {"text": "Hurry Up, We're Dreaming", "navigationEndpoint": {"browseEndpoint": {"browseId": "MPREb_huwd"}}}
+                                            ]
+                                          },
+                                          "lengthText": { "runs": [{"text": "4:03"}] },
+                                          "thumbnail": { "thumbnails": [{"url": "https://img.test/m83.jpg", "width": 544, "height": 544}] }
+                                        }
+                                      },
+                                      {
+                                        "playlistPanelVideoRenderer": {
+                                          "videoId": "rad1",
+                                          "title": { "runs": [{"text": "Duplicate Skip"}] },
+                                          "lengthText": { "runs": [{"text": "4:03"}] }
+                                        }
+                                      },
+                                      {
+                                        "playlistPanelVideoRenderer": {
+                                          "videoId": "rad2",
+                                          "title": { "runs": [{"text": "Outro"}] },
+                                          "shortBylineText": { "runs": [{"text": "M83 • 2011"}] },
+                                          "lengthText": { "runs": [{"text": "4:07"}] }
+                                        }
+                                      }
+                                    ]
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+            """.trimIndent()
+        )
+
+        val tracks = YouTubeMusicOnlineParser.parseWatchPlaylist(watchRoot)
+        assertEquals(2, tracks.size)
+        assertEquals("rad1", tracks[0].videoId)
+        assertEquals("M83", tracks[0].artist)
+        assertEquals("Hurry Up, We're Dreaming", tracks[0].album)
+        assertEquals(243_000L, tracks[0].durationMs)
+        assertEquals("rad2", tracks[1].videoId)
+        assertEquals("M83", tracks[1].artist)
+    }
+
+    @Test
+    fun streamResolverRanksQualitiesParsesExpiryCachesAndInvalidates() = runTest {
+        val candidates = listOf(
+            AudioCandidateDescriptor("https://nonprog/opus", "WebM Opus", "audio/webm", 160, isProgressiveHttp = false, isOpusContainer = true, isM4aContainer = false),
+            AudioCandidateDescriptor("https://prog/m4a128", "M4A AAC", "audio/mp4", 128, isProgressiveHttp = true, isOpusContainer = false, isM4aContainer = true),
+            AudioCandidateDescriptor("https://prog/opus48", "WebM Opus", "audio/webm", 48, isProgressiveHttp = true, isOpusContainer = true, isM4aContainer = false),
+            AudioCandidateDescriptor("https://prog/opus160", "WebM Opus", "audio/webm", 160, isProgressiveHttp = true, isOpusContainer = true, isM4aContainer = false),
+            AudioCandidateDescriptor("https://prog/opus256", "WebM Opus", "audio/webm", 256, isProgressiveHttp = true, isOpusContainer = true, isM4aContainer = false)
+        )
+
+        val highRanked = OnlineStreamResolver.rankAudioCandidates(candidates, OnlineStreamQuality.HIGH_OPUS)
+        assertEquals("https://prog/opus160", highRanked.first().url)
+
+        val lowRanked = OnlineStreamResolver.rankAudioCandidates(candidates, OnlineStreamQuality.LOW_DATA)
+        assertEquals("https://prog/opus48", lowRanked.first().url)
+
+        assertEquals(
+            1_800_000_000_000L,
+            OnlineStreamResolver.extractUrlExpireMs("https://rr1.googlevideo.com/videoplayback?itag=251&expire=1800000000")
+        )
+        assertNull(OnlineStreamResolver.extractUrlExpireMs("https://rr1.googlevideo.com/videoplayback?expire=100"))
+
+        val expiringSoon = ResolvedAudioStream(
+            videoId = "v1",
+            url = "https://stream/1",
+            mimeType = "audio/webm",
+            bitrateKbps = 128,
+            qualityLabel = "WebM Opus 128 kbps",
+            resolvedAtMs = 1_000_000L,
+            expiresAtMs = 2_000_000L
+        )
+        assertFalse(expiringSoon.isExpired(nowMs = 1_879_000L))
+        assertTrue(expiringSoon.isExpired(nowMs = 1_880_000L))
+
+        val downloader = RexNewPipeDownloader(OkHttpClient())
+        val resolver = OnlineStreamResolver(downloader)
+        val extractCount = AtomicInteger(0)
+        resolver.extractorOverride = { videoId, _ ->
+            val n = extractCount.incrementAndGet()
+            ResolvedAudioStream(
+                videoId = videoId,
+                url = "https://stream/$videoId/$n",
+                mimeType = "audio/webm",
+                bitrateKbps = 160,
+                qualityLabel = "WebM Opus 160 kbps",
+                resolvedAtMs = System.currentTimeMillis(),
+                expiresAtMs = System.currentTimeMillis() + 3_600_000L
+            )
+        }
+
+        val first = resolver.resolveAudioStream("vidCache1", OnlineStreamQuality.HIGH_OPUS).getOrThrow()
+        val second = resolver.resolveAudioStream("vidCache1", OnlineStreamQuality.HIGH_OPUS).getOrThrow()
+        assertEquals(first.url, second.url)
+        assertEquals(1, extractCount.get())
+
+        resolver.invalidateStream("vidCache1")
+        val third = resolver.resolveAudioStream("vidCache1", OnlineStreamQuality.HIGH_OPUS).getOrThrow()
+        assertEquals("https://stream/vidCache1/2", third.url)
+        assertEquals(2, extractCount.get())
+    }
+
+    @Test
+    fun trackOriginBadgesRoomFkSafetyUnifiedResolverAndOnlinePreferencesWork() = runTest {
+        val onlineTrack = OnlineCatalogTrack(
+            videoId = "ytVid99",
+            title = "Genesis",
+            artist = "Justice",
+            album = "Cross"
+        ).toPlayableStreamTrack()
+
+        assertTrue(onlineTrack.id < 0L)
+        assertTrue(onlineTrack.isOnlineStream)
+        assertFalse(onlineTrack.isDownloadedFile)
+        assertEquals("ytVid99", onlineTrack.resolvedYoutubeVideoId)
+        assertEquals("Streaming Online", onlineTrack.shortOriginBadgeLabel())
+
+        val downloadedTrack = Track(
+            id = 5L,
+            contentUri = "content://downloads/5",
+            title = "Local Lossless",
+            artist = "Artist",
+            album = "Single",
+            folderName = "RexMusic",
+            mimeType = "audio/flac",
+            sourceType = TrackSource.DOWNLOADED
+        )
+        assertTrue(downloadedTrack.isDownloadedFile)
+        assertEquals("Downloaded", downloadedTrack.shortOriginBadgeLabel())
+
+        val database = Room.inMemoryDatabaseBuilder(context, RexMusicDatabase::class.java)
+            .allowMainThreadQueries()
+            .setQueryExecutor { it.run() }
+            .setTransactionExecutor { it.run() }
+            .build()
+
+        try {
+            // Verify Room PlayHistory FK rejects unguarded negative synthetic IDs (why RexPlaybackManager guards id > 0L)
+            var fkRejectedNegative = false
+            try {
+                database.trackDao().insertPlayHistory(
+                    PlayHistoryEntity(trackId = onlineTrack.id, playedAtMs = 1_000L)
+                )
+            } catch (_: SQLiteConstraintException) {
+                fkRejectedNegative = true
+            }
+            assertTrue("PlayHistory FK must reject negative synthetic IDs", fkRejectedNegative)
+
+            val localFlac = File.createTempFile("rex_unified_", ".flac").also {
+                it.writeBytes(byteArrayOf(0x66, 0x4C, 0x61, 0x43))
+                tempFiles.add(it)
+            }
+            val localDownloadedMatch = Track(
+                id = 77L,
+                contentUri = Uri.fromFile(localFlac).toString(),
+                title = "Genesis",
+                artist = "Justice",
+                album = "Cross",
+                durationMs = 234_000L,
+                mimeType = "audio/flac",
+                folderName = "RexMusic",
+                sourceType = TrackSource.DOWNLOADED
+            )
+            // Ensure valid FK insert succeeds for real local TrackEntity
+            database.trackDao().upsertTrack(
+                TrackEntity(
+                    id = 77L,
+                    contentUri = localDownloadedMatch.contentUri,
+                    title = "Genesis",
+                    artist = "Justice",
+                    album = "Cross",
+                    durationMs = 234_000L,
+                    mimeType = "audio/flac",
+                    folderName = "RexMusic"
+                )
+            )
+            database.trackDao().insertPlayHistory(PlayHistoryEntity(trackId = 77L, playedAtMs = 2_000L))
+
+            val libraryRepo = mockk<LibraryRepository>(relaxed = true)
+            every { libraryRepo.allTracks } returns flowOf(listOf(localDownloadedMatch))
+
+            val resolver = UnifiedTrackResolver(context, libraryRepo, database.youtubeImportDao())
+            val unifiedDownloaded = resolver.resolveForPlayback(
+                onlineTrack.copy(durationMs = 234_000L)
+            )
+            assertFalse(unifiedDownloaded.useOnlineExoEngine)
+            assertEquals(PlaybackOriginType.DOWNLOADS, unifiedDownloaded.originType)
+            assertTrue(unifiedDownloaded.sourceLabel.contains("Playing from Downloads"))
+
+            every { libraryRepo.allTracks } returns flowOf(emptyList())
+            val resolverNoLocal = UnifiedTrackResolver(context, libraryRepo, database.youtubeImportDao())
+            val fallbackOnline = resolverNoLocal.resolveForPlayback(onlineTrack)
+            assertTrue(fallbackOnline.useOnlineExoEngine)
+            assertEquals(PlaybackOriginType.ONLINE_STREAM, fallbackOnline.originType)
+            assertEquals("Streaming Online", fallbackOnline.sourceLabel)
+        } finally {
+            runCatching { Thread.sleep(600L) }
+            runCatching { database.close() }
+        }
+
+        prefsRepo.setOnlineModeEnabled(true)
+        prefsRepo.setOnlineStreamQuality(OnlineStreamQuality.LOW_DATA)
+        prefsRepo.setDeviceFolderPinned(true, 987654321L)
+
+        val snap = prefsRepo.preferences.first()
+        assertTrue(snap.onlineModeEnabled)
+        assertEquals(OnlineStreamQuality.LOW_DATA, snap.onlineStreamQuality)
+        assertTrue(snap.deviceFolderPinned)
+        assertEquals(987654321L, snap.deviceFolderPinnedAtMs)
+    }
+
+    private fun parseJson(raw: String): JsonObject = json.parseToJsonElement(raw).jsonObject
+}

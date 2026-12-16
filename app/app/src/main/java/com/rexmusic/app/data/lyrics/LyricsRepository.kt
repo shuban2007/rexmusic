@@ -76,19 +76,21 @@ class LyricsRepository @Inject constructor(
             }
         }
 
-        // 2. Sidecar .lrc detection in same folder
-        findSidecarLrc(track)?.let { sidecarRaw ->
-            val doc = LrcParser.parse(sidecarRaw, trackKey, LyricsSource.SIDECAR_LRC, track.durationMs)
-            cacheLyrics(track, trackKey, doc, sidecarRaw)
-            return@withContext doc
-        }
+        if (!track.isOnlineStream) {
+            // 2. Sidecar .lrc detection in same folder
+            findSidecarLrc(track)?.let { sidecarRaw ->
+                val doc = LrcParser.parse(sidecarRaw, trackKey, LyricsSource.SIDECAR_LRC, track.durationMs)
+                cacheLyrics(track, trackKey, doc, sidecarRaw)
+                return@withContext doc
+            }
 
-        // 3. Embedded tag lyrics via jaudiotagger
-        val ext = track.contentUri.substringAfterLast('.', "mp3").substringBefore('?')
-        metadataExtractor.extractEmbeddedLyrics(Uri.parse(track.contentUri), ext)?.let { embedded ->
-            val doc = LrcParser.parse(embedded, trackKey, LyricsSource.EMBEDDED_TAG, track.durationMs)
-            cacheLyrics(track, trackKey, doc, if (doc.synced) embedded else null)
-            return@withContext doc
+            // 3. Embedded tag lyrics via jaudiotagger
+            val ext = track.contentUri.substringAfterLast('.', "mp3").substringBefore('?')
+            metadataExtractor.extractEmbeddedLyrics(Uri.parse(track.contentUri), ext)?.let { embedded ->
+                val doc = LrcParser.parse(embedded, trackKey, LyricsSource.EMBEDDED_TAG, track.durationMs)
+                cacheLyrics(track, trackKey, doc, if (doc.synced) embedded else null)
+                return@withContext doc
+            }
         }
 
         // 4. LRCLIB network lookup with metadata normalization

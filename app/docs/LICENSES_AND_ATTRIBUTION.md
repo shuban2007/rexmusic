@@ -14,6 +14,8 @@ RexMusic is an independent native Android audiophile music player (`com.rexmusic
 | [Kyant0/AndroidLiquidGlass](https://github.com/Kyant0/AndroidLiquidGlass) (`backdrop-android:2.0.1`) | Real-time AGSL liquid glass refraction & blur | Apache License 2.0 |
 | [chrisbanes/haze](https://github.com/chrisbanes/haze) (`haze-android:2.2.0`) | Cross-version frosted glass blur fallback | Apache License 2.0 |
 | [jthink/jaudiotagger](https://bitbucket.org/ijabz/jaudiotagger) (`3.0.1`) | Audio tag & embedded lyrics metadata extraction | LGPL-2.1 |
+| [TeamNewPipe/NewPipeExtractor](https://github.com/TeamNewPipe/NewPipeExtractor) (`v0.27.1`) | In-app audio-only stream resolution for Online Mode | GPL-3.0-or-later |
+| [sigma67/ytmusicapi](https://github.com/sigma67/ytmusicapi) | Architectural reference for YouTube Music InnerTube catalog & search parsing | MIT License (Ref.) |
 | [spotDL/spotify-downloader](https://github.com/spotDL/spotify-downloader) | Optional external Python backend acquisition tool | MIT License |
 | FastAPI, Uvicorn, Pydantic | Optional backend REST/SSE/WebSocket server | MIT License |
 

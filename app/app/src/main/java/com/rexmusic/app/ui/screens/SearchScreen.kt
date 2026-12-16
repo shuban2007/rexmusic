@@ -16,18 +16,25 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SuggestionChip
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -38,13 +45,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.rexmusic.app.domain.model.AlbumSummary
 import com.rexmusic.app.domain.model.ArtistSummary
+import com.rexmusic.app.domain.model.OnlineItemType
+import com.rexmusic.app.domain.model.OnlineSearchFilter
 import com.rexmusic.app.domain.model.Playlist
+import com.rexmusic.app.ui.components.OnlineCatalogCardTile
+import com.rexmusic.app.ui.components.OnlineCatalogTrackRow
 import com.rexmusic.app.ui.components.RexArtwork
 import com.rexmusic.app.ui.components.RexGlassCard
 import com.rexmusic.app.ui.components.TrackRowItem
@@ -53,6 +65,7 @@ import com.rexmusic.app.ui.components.rexChromeBottomPadding
 import com.rexmusic.app.ui.theme.LocalRexGlassEnv
 import com.rexmusic.app.ui.theme.RexColors
 import com.rexmusic.app.ui.viewmodel.LibraryViewModel
+import com.rexmusic.app.ui.viewmodel.OnlineMusicViewModel
 import com.rexmusic.app.ui.viewmodel.PlaybackViewModel
 
 private enum class SearchCategoryFilter(val label: String) {
@@ -67,13 +80,27 @@ private enum class SearchCategoryFilter(val label: String) {
 fun SearchScreen(
     libraryViewModel: LibraryViewModel,
     playbackViewModel: PlaybackViewModel,
+    onlineMusicViewModel: OnlineMusicViewModel,
     onBack: () -> Unit,
     onOpenLibraryDestination: () -> Unit = {}
 ) {
     val env = LocalRexGlassEnv.current
+    val onlineModeEnabled by onlineMusicViewModel.onlineModeEnabled.collectAsStateWithLifecycle()
+    val playbackState by playbackViewModel.uiState.collectAsStateWithLifecycle()
+
+    if (onlineModeEnabled) {
+        OnlineSearchContent(
+            onlineMusicViewModel = onlineMusicViewModel,
+            libraryViewModel = libraryViewModel,
+            playbackViewModel = playbackViewModel,
+            playbackState = playbackState,
+            onBack = onBack
+        )
+        return
+    }
+
     val query by libraryViewModel.searchQuery.collectAsStateWithLifecycle()
     val bundle by libraryViewModel.searchBundle.collectAsStateWithLifecycle()
-    val playbackState by playbackViewModel.uiState.collectAsStateWithLifecycle()
     var activeFilter by rememberSaveable { mutableStateOf(SearchCategoryFilter.ALL) }
 
     val showArtists = (activeFilter == SearchCategoryFilter.ALL || activeFilter == SearchCategoryFilter.ARTISTS) &&
@@ -521,6 +548,236 @@ private fun SearchPlaylistRow(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
+            }
+        }
+    }
+}
+
+@Composable
+private fun OnlineSearchContent(
+    onlineMusicViewModel: OnlineMusicViewModel,
+    libraryViewModel: LibraryViewModel,
+    playbackViewModel: PlaybackViewModel,
+    playbackState: com.rexmusic.app.domain.model.PlaybackUiState,
+    onBack: () -> Unit
+) {
+    val env = LocalRexGlassEnv.current
+    val query by onlineMusicViewModel.searchQuery.collectAsStateWithLifecycle()
+    val activeFilter by onlineMusicViewModel.searchFilter.collectAsStateWithLifecycle()
+    val bundle by onlineMusicViewModel.searchBundle.collectAsStateWithLifecycle()
+    val suggestions by onlineMusicViewModel.searchSuggestions.collectAsStateWithLifecycle()
+    val isSearching by onlineMusicViewModel.isSearching.collectAsStateWithLifecycle()
+    val searchError by onlineMusicViewModel.searchError.collectAsStateWithLifecycle()
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(onClick = onBack) {
+                Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back", tint = RexColors.TextPrimary)
+            }
+            OutlinedTextField(
+                value = query,
+                onValueChange = { onlineMusicViewModel.updateSearchQuery(it) },
+                placeholder = { Text("Search YouTube Music & Device Folder...") },
+                leadingIcon = { Icon(Icons.Rounded.Search, null) },
+                trailingIcon = {
+                    if (query.isNotEmpty()) {
+                        IconButton(onClick = { onlineMusicViewModel.updateSearchQuery("") }) {
+                            Icon(Icons.Rounded.Close, "Clear")
+                        }
+                    }
+                },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(onSearch = { onlineMusicViewModel.submitSearchNow() }),
+                shape = RoundedCornerShape(18.dp),
+                modifier = Modifier.weight(1f)
+            )
+        }
+
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(OnlineSearchFilter.entries) { filter ->
+                FilterChip(
+                    selected = activeFilter == filter,
+                    onClick = { onlineMusicViewModel.updateSearchFilter(filter) },
+                    label = { Text(filter.label) }
+                )
+            }
+        }
+
+        if (isSearching) {
+            LinearProgressIndicator(
+                modifier = Modifier.fillMaxWidth(),
+                color = env.accentColor
+            )
+        }
+
+        if (suggestions.isNotEmpty() && query.isNotBlank()) {
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(suggestions, key = { "sug_$it" }) { suggestion ->
+                    SuggestionChip(
+                        onClick = {
+                            onlineMusicViewModel.updateSearchQuery(suggestion)
+                            onlineMusicViewModel.submitSearchNow()
+                        },
+                        label = { Text(suggestion) }
+                    )
+                }
+            }
+        }
+
+        LazyColumn(
+            modifier = Modifier.weight(1f),
+            contentPadding = PaddingValues(bottom = rexChromeBottomPadding()),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            if (!searchError.isNullOrBlank()) {
+                item(key = "online_search_err") {
+                    RexGlassCard(tint = RexColors.CrimsonRose.copy(alpha = 0.16f)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("Online search issue", style = MaterialTheme.typography.titleMedium, color = RexColors.TextPrimary)
+                            Text(searchError.orEmpty(), style = MaterialTheme.typography.bodySmall, color = RexColors.TextSecondary)
+                            Button(
+                                onClick = { onlineMusicViewModel.submitSearchNow() },
+                                colors = ButtonDefaults.buttonColors(containerColor = env.accentColor)
+                            ) {
+                                Text("Retry", color = androidx.compose.ui.graphics.Color.White)
+                            }
+                        }
+                    }
+                }
+            }
+
+            val showDeviceOnly = activeFilter == OnlineSearchFilter.DEVICE_FOLDER
+            if (!showDeviceOnly) {
+                bundle.topResult?.let { top ->
+                    if (activeFilter == OnlineSearchFilter.ALL) {
+                        item(key = "os_top") {
+                            SearchSectionHeader("Top Result", Icons.Rounded.Search)
+                            Spacer(Modifier.height(6.dp))
+                            RexGlassCard(
+                                tint = env.accentColor.copy(alpha = 0.16f),
+                                contentPadding = androidx.compose.foundation.layout.PaddingValues(12.dp),
+                                onClick = { onlineMusicViewModel.openCatalogCard(top) }
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    RexArtwork(
+                                        artworkUri = top.artworkUrl,
+                                        title = top.title,
+                                        size = 64.dp,
+                                        cornerRadius = if (top.itemType == OnlineItemType.ARTIST) 32.dp else 14.dp
+                                    )
+                                    Spacer(Modifier.width(12.dp))
+                                    Column(Modifier.weight(1f)) {
+                                        Text(top.title, style = MaterialTheme.typography.titleLarge, color = RexColors.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        if (top.subtitle.isNotBlank()) {
+                                            Text(top.subtitle, style = MaterialTheme.typography.bodyMedium, color = RexColors.TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if ((activeFilter == OnlineSearchFilter.ALL || activeFilter == OnlineSearchFilter.SONGS) && bundle.songs.isNotEmpty()) {
+                    item(key = "os_hdr_songs") {
+                        SearchSectionHeader("Songs (${bundle.songs.size})", Icons.Rounded.Search)
+                    }
+                    itemsIndexed(bundle.songs, key = { idx, tr -> "os_s_${tr.videoId}_$idx" }) { idx, tr ->
+                        OnlineCatalogTrackRow(
+                            track = tr,
+                            isCurrent = playbackState.currentTrack?.resolvedYoutubeVideoId == tr.videoId,
+                            onClick = { onlineMusicViewModel.playSingleTrackWithRadio(tr) },
+                            onPlayNext = { onlineMusicViewModel.enqueueNext(tr) },
+                            onAddToQueue = { onlineMusicViewModel.addToQueue(tr) },
+                            onDownload = { onlineMusicViewModel.downloadCatalogTrack(tr) },
+                            onOpenArtist = { onlineMusicViewModel.openArtistDetail(it) },
+                            onOpenAlbum = { onlineMusicViewModel.openAlbumDetail(it) }
+                        )
+                    }
+                }
+
+                if ((activeFilter == OnlineSearchFilter.ALL || activeFilter == OnlineSearchFilter.ARTISTS) && bundle.artists.isNotEmpty()) {
+                    item(key = "os_hdr_artists") {
+                        SearchSectionHeader("Artists (${bundle.artists.size})", Icons.Rounded.Person)
+                    }
+                    item(key = "os_row_artists") {
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            items(bundle.artists, key = { it.browseId ?: it.title }) { card ->
+                                OnlineCatalogCardTile(card = card, onClick = { onlineMusicViewModel.openCatalogCard(card) })
+                            }
+                        }
+                    }
+                }
+
+                if ((activeFilter == OnlineSearchFilter.ALL || activeFilter == OnlineSearchFilter.ALBUMS) && bundle.albums.isNotEmpty()) {
+                    item(key = "os_hdr_albums") {
+                        SearchSectionHeader("Albums (${bundle.albums.size})", Icons.Rounded.Album)
+                    }
+                    item(key = "os_row_albums") {
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            items(bundle.albums, key = { it.browseId ?: it.title }) { card ->
+                                OnlineCatalogCardTile(card = card, onClick = { onlineMusicViewModel.openCatalogCard(card) })
+                            }
+                        }
+                    }
+                }
+
+                if ((activeFilter == OnlineSearchFilter.ALL || activeFilter == OnlineSearchFilter.PLAYLISTS) && bundle.playlists.isNotEmpty()) {
+                    item(key = "os_hdr_playlists") {
+                        SearchSectionHeader("Playlists (${bundle.playlists.size})", Icons.AutoMirrored.Rounded.QueueMusic)
+                    }
+                    item(key = "os_row_playlists") {
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            items(bundle.playlists, key = { it.browseId ?: it.title }) { card ->
+                                OnlineCatalogCardTile(card = card, onClick = { onlineMusicViewModel.openCatalogCard(card) })
+                            }
+                        }
+                    }
+                }
+            }
+
+            if ((showDeviceOnly || (activeFilter == OnlineSearchFilter.ALL && query.isNotBlank())) && bundle.localFolderTracks.isNotEmpty()) {
+                item(key = "os_hdr_device") {
+                    SearchSectionHeader("From Your Device Folder (${bundle.localFolderTracks.size})", Icons.Rounded.Folder)
+                }
+                itemsIndexed(bundle.localFolderTracks, key = { _, t -> "os_loc_${t.id}" }) { idx, tr ->
+                    TrackRowItem(
+                        track = tr,
+                        isCurrent = playbackState.currentTrack?.id == tr.id,
+                        isPlaying = playbackState.isPlaying,
+                        onClick = { playbackViewModel.playTracks(bundle.localFolderTracks, idx) },
+                        onToggleFavorite = { libraryViewModel.toggleFavorite(tr) },
+                        onPlayNext = { playbackViewModel.playNext(tr) },
+                        onAddToQueue = { playbackViewModel.addToQueue(tr) }
+                    )
+                }
+            }
+
+            val hasNothing = bundle.songs.isEmpty() && bundle.artists.isEmpty() && bundle.albums.isEmpty() &&
+                bundle.playlists.isEmpty() && (!showDeviceOnly || bundle.localFolderTracks.isEmpty())
+            if (hasNothing && !isSearching && searchError == null) {
+                item(key = "os_empty") {
+                    RexGlassCard(tint = env.accentColor.copy(alpha = 0.12f)) {
+                        Text(
+                            text = if (query.isBlank() && !showDeviceOnly) {
+                                "Search any song, artist, album, or playlist on YouTube Music — or tap \"Device Folder\" to browse your saved local tracks."
+                            } else {
+                                "No matches found for \"${query.trim()}\"."
+                            },
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = RexColors.TextSecondary
+                        )
+                    }
+                }
             }
         }
     }

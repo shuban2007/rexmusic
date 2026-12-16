@@ -119,15 +119,29 @@ data class LibraryScanProgress(
     val lastError: String? = null
 )
 
+enum class OnlineStreamQuality(val label: String, val subtitle: String) {
+    HIGH_OPUS("High Quality", "Audio-only WebM Opus / M4A up to 160 kbps"),
+    LOW_DATA("Low Data / Compatibility", "Low-bitrate Opus/M4A (~48–64 kbps, ideal for slow networks)")
+}
+
+enum class PlaybackOriginType(val shortLabel: String, val playerBannerLabel: String) {
+    DOWNLOADS("Downloaded", "Playing from Downloads"),
+    DEVICE_FOLDER("Saved Folder", "Playing from Saved Folder"),
+    ONLINE_STREAM("Online", "Streaming Online")
+}
+
 data class PlaybackUiState(
     val currentTrack: Track? = null,
     val queue: List<Track> = emptyList(),
     val currentIndex: Int = -1,
     val isPlaying: Boolean = false,
+    val isBuffering: Boolean = false,
     val positionMs: Long = 0L,
     val durationMs: Long = 0L,
     val shuffleEnabled: Boolean = false,
     val repeatMode: RepeatMode = RepeatMode.OFF,
     val activeEngineLabel: String = "Dual-Deck PCM",
+    val playbackOrigin: PlaybackOriginType = PlaybackOriginType.DEVICE_FOLDER,
+    val streamSourceLabel: String = "",
     val errorMessage: String? = null
 )

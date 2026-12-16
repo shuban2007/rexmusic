@@ -3,7 +3,8 @@ package com.rexmusic.app.domain.model
 enum class TrackSource {
     LOCAL_SAF,
     MEDIA_STORE,
-    DOWNLOADED
+    DOWNLOADED,
+    ONLINE_STREAM
 }
 
 data class Track(
@@ -33,8 +34,39 @@ data class Track(
     val musicalKey: String? = null,
     val introEndMs: Long? = null,
     val outroStartMs: Long? = null,
-    val contentHash: String = ""
-)
+    val contentHash: String = "",
+    val sourceType: TrackSource = TrackSource.LOCAL_SAF,
+    val youtubeVideoId: String? = null,
+    val streamOriginNote: String? = null
+) {
+    val isOnlineStream: Boolean
+        get() = sourceType == TrackSource.ONLINE_STREAM ||
+            contentUri.startsWith("rexstream://yt/") ||
+            contentUri.startsWith("http://") ||
+            contentUri.startsWith("https://")
+
+    val isDownloadedFile: Boolean
+        get() = !isOnlineStream && (
+            sourceType == TrackSource.DOWNLOADED ||
+                folderUri == "rexmusic://downloads" ||
+                folderName.contains("RexMusic", ignoreCase = true) ||
+                folderName.contains("SpotiDown", ignoreCase = true)
+            )
+
+    val resolvedYoutubeVideoId: String?
+        get() = youtubeVideoId?.takeIf { it.isNotBlank() }
+            ?: if (contentUri.startsWith("rexstream://yt/")) {
+                contentUri.removePrefix("rexstream://yt/").substringBefore('?').takeIf { it.isNotBlank() }
+            } else {
+                null
+            }
+
+    fun shortOriginBadgeLabel(): String = when {
+        isOnlineStream -> streamOriginNote?.takeIf { it.isNotBlank() } ?: "Streaming Online"
+        isDownloadedFile -> "Downloaded"
+        else -> folderName.takeIf { it.isNotBlank() && it != "Music" } ?: "Saved Folder"
+    }
+}
 
 data class MusicFolder(
     val uri: String,
