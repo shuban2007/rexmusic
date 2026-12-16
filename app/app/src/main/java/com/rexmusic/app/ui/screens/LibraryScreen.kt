@@ -52,6 +52,8 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.FolderOpen
@@ -2840,6 +2842,24 @@ private fun LibraryDetailContainer(
                                 ) {
                                     Icon(Icons.Rounded.Shuffle, null)
                                 }
+                                if (detailView is LibraryDetailView.YouTubePlaylistDetail && ytPlaylistCatalogTracks.isNotEmpty()) {
+                                    val allDownloaded = ytPlaylistCatalogTracks.all { it.isLocalDownloaded }
+                                    OutlinedButton(
+                                        onClick = {
+                                            onlineMusicViewModel.downloadSyncedYouTubePlaylist(
+                                                playlistId = detailView.ytPlaylist.youtubePlaylistId,
+                                                playlistTitle = detailView.ytPlaylist.title,
+                                                tracks = ytPlaylistCatalogTracks
+                                            )
+                                        }
+                                    ) {
+                                        Icon(
+                                            imageVector = if (allDownloaded) Icons.Rounded.DownloadDone else Icons.Rounded.Download,
+                                            contentDescription = "Download Playlist",
+                                            tint = if (allDownloaded) RexColors.EmeraldGlow else RexColors.IceCyan
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -2850,41 +2870,71 @@ private fun LibraryDetailContainer(
                             is LibraryDetailView.LikedSongs -> combinedLikedPlayables.isNotEmpty()
                             else -> detailTracks.isNotEmpty()
                         }
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Button(
-                                onClick = {
-                                    when (detailView) {
-                                        is LibraryDetailView.YouTubePlaylistDetail ->
-                                            onlineMusicViewModel.playCatalogTracks(ytPlaylistCatalogTracks, 0)
-                                        is LibraryDetailView.LikedSongs ->
-                                            if (combinedLikedPlayables.isNotEmpty()) playbackViewModel.playTracks(combinedLikedPlayables, 0)
-                                        else -> if (detailTracks.isNotEmpty()) playbackViewModel.playTracks(detailTracks, 0)
-                                    }
-                                },
-                                enabled = hasPlayable,
-                                colors = ButtonDefaults.buttonColors(containerColor = RexColors.EmeraldGlow),
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Icon(Icons.Rounded.PlayArrow, null, tint = Color.Black)
-                                Spacer(Modifier.width(4.dp))
-                                Text("Play All", color = Color.Black)
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Button(
+                                    onClick = {
+                                        when (detailView) {
+                                            is LibraryDetailView.YouTubePlaylistDetail ->
+                                                onlineMusicViewModel.playCatalogTracks(ytPlaylistCatalogTracks, 0)
+                                            is LibraryDetailView.LikedSongs ->
+                                                if (combinedLikedPlayables.isNotEmpty()) playbackViewModel.playTracks(combinedLikedPlayables, 0)
+                                            else -> if (detailTracks.isNotEmpty()) playbackViewModel.playTracks(detailTracks, 0)
+                                        }
+                                    },
+                                    enabled = hasPlayable,
+                                    colors = ButtonDefaults.buttonColors(containerColor = RexColors.EmeraldGlow),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Icon(Icons.Rounded.PlayArrow, null, tint = Color.Black)
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Play All", color = Color.Black)
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        when (detailView) {
+                                            is LibraryDetailView.YouTubePlaylistDetail ->
+                                                onlineMusicViewModel.playCatalogTracks(ytPlaylistCatalogTracks.shuffled(), 0)
+                                            is LibraryDetailView.LikedSongs ->
+                                                if (combinedLikedPlayables.isNotEmpty()) playbackViewModel.playTracks(combinedLikedPlayables.shuffled(), 0)
+                                            else -> if (detailTracks.isNotEmpty()) playbackViewModel.playTracks(detailTracks.shuffled(), 0)
+                                        }
+                                    },
+                                    enabled = hasPlayable,
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Icon(Icons.Rounded.Shuffle, null)
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Shuffle")
+                                }
                             }
-                            OutlinedButton(
-                                onClick = {
-                                    when (detailView) {
-                                        is LibraryDetailView.YouTubePlaylistDetail ->
-                                            onlineMusicViewModel.playCatalogTracks(ytPlaylistCatalogTracks.shuffled(), 0)
-                                        is LibraryDetailView.LikedSongs ->
-                                            if (combinedLikedPlayables.isNotEmpty()) playbackViewModel.playTracks(combinedLikedPlayables.shuffled(), 0)
-                                        else -> if (detailTracks.isNotEmpty()) playbackViewModel.playTracks(detailTracks.shuffled(), 0)
-                                    }
-                                },
-                                enabled = hasPlayable,
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Icon(Icons.Rounded.Shuffle, null)
-                                Spacer(Modifier.width(4.dp))
-                                Text("Shuffle")
+                            if (detailView is LibraryDetailView.YouTubePlaylistDetail && ytPlaylistCatalogTracks.isNotEmpty()) {
+                                val allDownloaded = ytPlaylistCatalogTracks.all { it.isLocalDownloaded }
+                                OutlinedButton(
+                                    onClick = {
+                                        onlineMusicViewModel.downloadSyncedYouTubePlaylist(
+                                            playlistId = detailView.ytPlaylist.youtubePlaylistId,
+                                            playlistTitle = detailView.ytPlaylist.title,
+                                            tracks = ytPlaylistCatalogTracks
+                                        )
+                                    },
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Icon(
+                                        imageVector = if (allDownloaded) Icons.Rounded.DownloadDone else Icons.Rounded.Download,
+                                        contentDescription = null,
+                                        tint = if (allDownloaded) RexColors.EmeraldGlow else RexColors.IceCyan,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        if (allDownloaded) {
+                                            "All ${ytPlaylistCatalogTracks.size} Songs Downloaded"
+                                        } else {
+                                            "Download Playlist (${ytPlaylistCatalogTracks.size})"
+                                        }
+                                    )
+                                }
                             }
                         }
                     }

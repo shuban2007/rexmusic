@@ -279,6 +279,7 @@ fun OnlineDetailModalDialog(
     onPlayNext: (OnlineCatalogTrack) -> Unit,
     onAddToQueue: (OnlineCatalogTrack) -> Unit,
     onDownloadTrack: (OnlineCatalogTrack) -> Unit,
+    onDownloadPlaylist: (String, List<OnlineCatalogTrack>) -> Unit = { _, _ -> },
     onOpenCard: (OnlineCatalogCard) -> Unit,
     onOpenArtist: (String) -> Unit,
     onOpenAlbum: (String) -> Unit
@@ -414,28 +415,58 @@ fun OnlineDetailModalDialog(
 
                         if (resolvedTracks.isNotEmpty()) {
                             item {
-                                Row(
+                                Column(
                                     modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    Button(
-                                        onClick = { onPlayTracks(resolvedTracks, 0) },
-                                        colors = ButtonDefaults.buttonColors(containerColor = RexColors.EmeraldGlow),
-                                        shape = Capsule(),
-                                        modifier = Modifier.weight(1f)
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                                     ) {
-                                        Icon(Icons.Rounded.PlayArrow, null, tint = Color.Black, modifier = Modifier.size(18.dp))
-                                        Spacer(Modifier.width(4.dp))
-                                        Text("Play All", color = Color.Black, fontWeight = FontWeight.SemiBold)
+                                        Button(
+                                            onClick = { onPlayTracks(resolvedTracks, 0) },
+                                            colors = ButtonDefaults.buttonColors(containerColor = RexColors.EmeraldGlow),
+                                            shape = Capsule(),
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Icon(Icons.Rounded.PlayArrow, null, tint = Color.Black, modifier = Modifier.size(18.dp))
+                                            Spacer(Modifier.width(4.dp))
+                                            Text("Play All", color = Color.Black, fontWeight = FontWeight.SemiBold)
+                                        }
+                                        OutlinedButton(
+                                            onClick = { onPlayTracks(resolvedTracks.shuffled(), 0) },
+                                            shape = Capsule(),
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Icon(Icons.Rounded.Shuffle, null, modifier = Modifier.size(18.dp))
+                                            Spacer(Modifier.width(4.dp))
+                                            Text("Shuffle")
+                                        }
                                     }
-                                    OutlinedButton(
-                                        onClick = { onPlayTracks(resolvedTracks.shuffled(), 0) },
-                                        shape = Capsule(),
-                                        modifier = Modifier.weight(1f)
-                                    ) {
-                                        Icon(Icons.Rounded.Shuffle, null, modifier = Modifier.size(18.dp))
-                                        Spacer(Modifier.width(4.dp))
-                                        Text("Shuffle")
+                                    if (detailState is OnlineDetailModalState.Playlist) {
+                                        val allDownloaded = resolvedTracks.all { it.isLocalDownloaded }
+                                        OutlinedButton(
+                                            onClick = { onDownloadPlaylist(headerTitle, resolvedTracks) },
+                                            shape = Capsule(),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Icon(
+                                                imageVector = if (allDownloaded) Icons.Rounded.DownloadDone else Icons.Rounded.Download,
+                                                contentDescription = null,
+                                                tint = if (allDownloaded) RexColors.EmeraldGlow else RexColors.IceCyan,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                            Spacer(Modifier.width(6.dp))
+                                            Text(
+                                                text = if (allDownloaded) {
+                                                    "All ${resolvedTracks.size} Songs Downloaded"
+                                                } else {
+                                                    "Download Playlist (${resolvedTracks.size})"
+                                                },
+                                                color = Color.White,
+                                                fontWeight = FontWeight.SemiBold
+                                            )
+                                        }
                                     }
                                 }
                             }

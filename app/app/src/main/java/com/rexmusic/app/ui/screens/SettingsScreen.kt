@@ -579,7 +579,27 @@ fun SettingsScreen(
                                                     )
                                                     Spacer(Modifier.width(6.dp))
                                                     Column(Modifier.weight(1f)) {
-                                                        Text(qual.label, style = MaterialTheme.typography.titleSmall, color = RexColors.TextPrimary)
+                                                        Row(
+                                                            verticalAlignment = Alignment.CenterVertically,
+                                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                                        ) {
+                                                            Text(
+                                                                qual.label,
+                                                                style = MaterialTheme.typography.titleSmall,
+                                                                color = RexColors.TextPrimary
+                                                            )
+                                                            qual.badgeNote?.let { badge ->
+                                                                Text(
+                                                                    text = badge,
+                                                                    style = MaterialTheme.typography.labelSmall,
+                                                                    color = Color(0xFFFBBF24),
+                                                                    modifier = Modifier
+                                                                        .clip(RoundedCornerShape(6.dp))
+                                                                        .background(Color(0xFFFBBF24).copy(alpha = 0.14f))
+                                                                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                                                                )
+                                                            }
+                                                        }
                                                         Text(qual.subtitle, style = MaterialTheme.typography.labelSmall, color = RexColors.TextSecondary)
                                                     }
                                                 }

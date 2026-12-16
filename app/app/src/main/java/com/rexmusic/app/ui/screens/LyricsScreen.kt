@@ -36,13 +36,20 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.EditNote
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -83,6 +90,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import com.rexmusic.app.domain.model.LyricLine
+import com.rexmusic.app.domain.model.LyricsProviderPreference
 import com.rexmusic.app.domain.model.LyricsSource
 import com.rexmusic.app.ui.components.RexArtwork
 import com.rexmusic.app.ui.components.RexGlassCard
@@ -105,6 +113,8 @@ fun LyricsScreen(
     val uiState by playbackViewModel.uiState.collectAsStateWithLifecycle()
     val lyricsDoc by playbackViewModel.lyricsDocument.collectAsStateWithLifecycle()
     val isFetching by playbackViewModel.isFetchingLyrics.collectAsStateWithLifecycle()
+    val lyricsProvider by playbackViewModel.lyricsProvider.collectAsStateWithLifecycle()
+    val isYouTubeConnected by playbackViewModel.isYouTubeConnected.collectAsStateWithLifecycle()
 
     val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     var showEditLrcDialog by remember { mutableStateOf(false) }
@@ -115,10 +125,17 @@ fun LyricsScreen(
 
     val sourceBadge = when {
         lyricsDoc == null -> ""
+        lyricsDoc!!.source == LyricsSource.YOUTUBE_MUSIC && lyricsDoc!!.synced ->
+            "YouTube Music • Synced Lyrics"
+        lyricsDoc!!.source == LyricsSource.YOUTUBE_MUSIC && !lyricsDoc!!.plainLyrics.isNullOrBlank() ->
+            "YouTube Music • Lyrics"
         lyricsDoc!!.synced && !lyricsDoc!!.isWordTimingEstimated -> "Enhanced LRC • Word-Synced"
         lyricsDoc!!.synced && lyricsDoc!!.source == LyricsSource.SIDECAR_LRC -> "Local .LRC • Estimated Word Timing"
+        lyricsDoc!!.synced && lyricsDoc!!.source == LyricsSource.LRCLIB -> "LRCLIB • Estimated Word Timing"
         lyricsDoc!!.synced -> "${lyricsDoc!!.source.name} • Estimated Word Timing"
-        !lyricsDoc!!.plainLyrics.isNullOrBlank() -> "Unsynced Lyrics (${lyricsDoc!!.source.name})"
+        !lyricsDoc!!.plainLyrics.isNullOrBlank() && lyricsDoc!!.source == LyricsSource.LRCLIB ->
+            "LRCLIB • Plain Lyrics"
+        !lyricsDoc!!.plainLyrics.isNullOrBlank() -> "Lyrics (${lyricsDoc!!.source.name})"
         else -> "No Lyrics Found"
     }
 
@@ -241,6 +258,19 @@ fun LyricsScreen(
                         showEditLrcDialog = true
                     }
                 )
+                LyricsProviderMenuButton(
+                    selectedProvider = lyricsProvider,
+                    isYouTubeConnected = isYouTubeConnected,
+                    onSelectProvider = playbackViewModel::setLyricsProvider,
+                    onRefreshLyrics = playbackViewModel::refreshLyrics,
+                    onOpenPasteLrc = {
+                        customLrcInput = ""
+                        showEditLrcDialog = true
+                    },
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(top = 4.dp, end = 4.dp)
+                )
             }
         }
     } else {
@@ -289,6 +319,16 @@ fun LyricsScreen(
                         )
                     }
                 }
+                LyricsProviderMenuButton(
+                    selectedProvider = lyricsProvider,
+                    isYouTubeConnected = isYouTubeConnected,
+                    onSelectProvider = playbackViewModel::setLyricsProvider,
+                    onRefreshLyrics = playbackViewModel::refreshLyrics,
+                    onOpenPasteLrc = {
+                        customLrcInput = ""
+                        showEditLrcDialog = true
+                    }
+                )
             }
 
             Spacer(Modifier.height(10.dp))
@@ -339,6 +379,106 @@ fun LyricsScreen(
                 TextButton(onClick = { showEditLrcDialog = false }) { Text("Cancel") }
             }
         )
+    }
+}
+
+@Composable
+private fun LyricsProviderMenuButton(
+    selectedProvider: LyricsProviderPreference,
+    isYouTubeConnected: Boolean,
+    onSelectProvider: (LyricsProviderPreference) -> Unit,
+    onRefreshLyrics: () -> Unit,
+    onOpenPasteLrc: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var expanded by remember { mutableStateOf(false) }
+    Box(modifier = modifier) {
+        IconButton(onClick = { expanded = true }) {
+            Icon(
+                imageVector = Icons.Rounded.MoreVert,
+                contentDescription = "Lyrics provider options",
+                tint = Color.White
+            )
+        }
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false },
+            containerColor = Color(0xFF151C2C)
+        ) {
+            Text(
+                text = "LYRICS SOURCE",
+                style = MaterialTheme.typography.labelSmall,
+                color = RexColors.TextSecondary,
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+            )
+            val entries = listOf(
+                Triple(
+                    LyricsProviderPreference.AUTO,
+                    "Auto (Default)",
+                    if (isYouTubeConnected) "YouTube Music first • LRCLIB fallback" else "Local / LRCLIB • YT Music when online"
+                ),
+                Triple(
+                    LyricsProviderPreference.YOUTUBE_MUSIC,
+                    "YouTube Music",
+                    "Official YT Music with LRCLIB fallback"
+                ),
+                Triple(
+                    LyricsProviderPreference.LRCLIB,
+                    "LRCLIB (Open Source)",
+                    "Community word & line-synced lyrics"
+                )
+            )
+            entries.forEach { (pref, title, subtitle) ->
+                val isSelected = selectedProvider == pref
+                DropdownMenuItem(
+                    text = {
+                        Column {
+                            Text(
+                                text = title,
+                                color = if (isSelected) RexColors.EmeraldGlow else Color.White,
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                            )
+                            Text(
+                                text = subtitle,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = RexColors.TextSecondary
+                            )
+                        }
+                    },
+                    trailingIcon = if (isSelected) {
+                        {
+                            Icon(
+                                imageVector = Icons.Rounded.Check,
+                                contentDescription = "Selected",
+                                tint = RexColors.EmeraldGlow,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    } else null,
+                    onClick = {
+                        expanded = false
+                        onSelectProvider(pref)
+                    }
+                )
+            }
+            HorizontalDivider(color = Color.White.copy(alpha = 0.10f))
+            DropdownMenuItem(
+                text = { Text("Refresh Lyrics", color = Color.White) },
+                leadingIcon = { Icon(Icons.Rounded.Refresh, null, tint = RexColors.IceCyan) },
+                onClick = {
+                    expanded = false
+                    onRefreshLyrics()
+                }
+            )
+            DropdownMenuItem(
+                text = { Text("Paste Custom LRC", color = Color.White) },
+                leadingIcon = { Icon(Icons.Rounded.EditNote, null, tint = Color.White.copy(alpha = 0.85f)) },
+                onClick = {
+                    expanded = false
+                    onOpenPasteLrc()
+                }
+            )
+        }
     }
 }
 

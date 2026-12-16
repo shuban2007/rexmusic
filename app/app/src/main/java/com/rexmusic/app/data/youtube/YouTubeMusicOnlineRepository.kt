@@ -2,7 +2,10 @@ package com.rexmusic.app.data.youtube
 
 import com.rexmusic.app.audio.playback.UnifiedTrackResolver
 import com.rexmusic.app.data.dao.YouTubeImportDao
+import com.rexmusic.app.data.lyrics.MetadataNormalizer
 import com.rexmusic.app.data.repository.LibraryRepository
+import com.rexmusic.app.domain.library.LibraryMetadataEngine
+import com.rexmusic.app.domain.model.LyricsDocument
 import com.rexmusic.app.domain.model.OnlineAlbumDetail
 import com.rexmusic.app.domain.model.OnlineArtistDetail
 import com.rexmusic.app.domain.model.OnlineCatalogCard
@@ -270,6 +273,77 @@ class YouTubeMusicOnlineRepository @Inject constructor(
         )
     }
 
+    /**
+     * Resolves an artist name (e.g. from the currently playing online track) via YouTube Music
+     * search -> artist channel browse, falling back cleanly to song search results if no dedicated
+     * artist channel browseId is returned.
+     */
+    suspend fun resolveAndFetchArtistByName(
+        rawArtist: String,
+        rawAlbumArtist: String = ""
+    ): Result<OnlineArtistDetail> = withContext(Dispatchers.IO) {
+        val primary = LibraryMetadataEngine.extractPrimaryArtist(rawArtist, rawAlbumArtist)
+            .ifBlank { rawArtist.trim() }
+        val queries = linkedSetOf<String>().apply {
+            if (primary.isNotBlank()) add(primary)
+            val cleaned = rawArtist.split(",", "&", "feat.", "ft.", "x ", "×")
+                .firstOrNull()?.trim().orEmpty()
+            if (cleaned.isNotBlank()) add(cleaned)
+        }.filter { it.isNotBlank() && !it.equals("Unknown Artist", ignoreCase = true) }
+
+        if (queries.isEmpty()) {
+            return@withContext Result.failure(IllegalArgumentException("No artist information available for this track."))
+        }
+
+        for (q in queries) {
+            val artistSearch = searchOnline(q, OnlineSearchFilter.ARTISTS).getOrNull()
+            val candidateCard = artistSearch?.artists?.firstOrNull { !it.browseId.isNullOrBlank() }
+                ?: artistSearch?.topResult?.takeIf {
+                    it.itemType == OnlineItemType.ARTIST && !it.browseId.isNullOrBlank()
+                }
+            val channelId = candidateCard?.browseId
+            if (!channelId.isNullOrBlank()) {
+                val fetched = fetchArtistDetail(channelId).getOrNull()
+                if (fetched != null) {
+                    return@withContext Result.success(
+                        if (fetched.artworkUrl.isNullOrBlank() && !candidateCard.artworkUrl.isNullOrBlank()) {
+                            fetched.copy(artworkUrl = candidateCard.artworkUrl)
+                        } else fetched
+                    )
+                }
+            }
+
+            // Fallback: check unified search + top songs by artist name
+            val allBundle = searchOnline(q, OnlineSearchFilter.ALL).getOrNull()
+            val cardFromAll = allBundle?.artists?.firstOrNull { !it.browseId.isNullOrBlank() }
+                ?: allBundle?.topResult?.takeIf {
+                    it.itemType == OnlineItemType.ARTIST && !it.browseId.isNullOrBlank()
+                }
+            val browseFallback = cardFromAll?.browseId
+            if (!browseFallback.isNullOrBlank()) {
+                val fetched = fetchArtistDetail(browseFallback).getOrNull()
+                if (fetched != null) return@withContext Result.success(fetched)
+            }
+
+            val songMatches = allBundle?.songs?.ifEmpty { null }
+                ?: searchOnline(q, OnlineSearchFilter.SONGS).getOrNull()?.songs.orEmpty()
+            if (songMatches.isNotEmpty()) {
+                return@withContext Result.success(
+                    OnlineArtistDetail(
+                        channelId = "",
+                        name = q,
+                        subscribersText = "${songMatches.size} YouTube Music tracks",
+                        artworkUrl = songMatches.firstOrNull { !it.artworkUrl.isNullOrBlank() }?.artworkUrl,
+                        topSongs = songMatches.take(25),
+                        albums = allBundle?.albums.orEmpty()
+                    )
+                )
+            }
+        }
+
+        Result.failure(IllegalStateException("Could not load \"$primary\" on YouTube Music right now."))
+    }
+
     suspend fun fetchPlaylistDetail(browseId: String): Result<OnlinePlaylistDetail> = withContext(Dispatchers.IO) {
         val normalizedBrowse = if (browseId.startsWith("PL") || browseId.startsWith("RD") || browseId.startsWith("OLAK")) {
             "VL$browseId"
@@ -290,6 +364,53 @@ class YouTubeMusicOnlineRepository @Inject constructor(
         Result.success(
             detail.copy(tracks = detail.tracks.map { enrichTrackWithLocalMatch(it, localTracks, matchedMap) })
         )
+    }
+
+    /**
+     * Fetches official synced or plain lyrics from YouTube Music InnerTube (`next` -> Lyrics `browseId` -> `browse`,
+     * matching `sigma67/ytmusicapi.get_lyrics`). Works for online tracks directly via `videoId` and resolves local
+     * tracks cleanly by song search.
+     */
+    suspend fun fetchLyricsForTrack(track: Track): LyricsDocument? = withContext(Dispatchers.IO) {
+        val trackKey = MetadataNormalizer.buildTrackCacheKey(track.title, track.artist, track.durationMs)
+        val creds = youtubeRepo.currentCredentialsOrDefault()
+
+        val videoId = track.resolvedYoutubeVideoId
+            ?: resolveBestVideoIdForLyrics(track)
+            ?: return@withContext null
+
+        val nextBody = buildJsonObject {
+            put("context", YouTubeMusicInnerTubeParser.buildInnerTubeContext(creds.clientVersion, creds.visitorData))
+            put("videoId", videoId)
+            put("isAudioOnly", true)
+        }
+        val nextRoot = youtubeRepo.executeInnerTubePost("next", creds, nextBody, allowPublicFallback = true)
+            .getOrNull() ?: return@withContext null
+        val lyricsBrowseId = YouTubeMusicOnlineParser.parseWatchLyricsBrowseId(nextRoot)
+            ?: return@withContext null
+
+        val browseBody = buildJsonObject {
+            put("context", YouTubeMusicInnerTubeParser.buildInnerTubeContext(creds.clientVersion, creds.visitorData))
+            put("browseId", lyricsBrowseId)
+        }
+        val browseRoot = youtubeRepo.executeInnerTubePost("browse", creds, browseBody, allowPublicFallback = true)
+            .getOrNull() ?: return@withContext null
+        YouTubeMusicOnlineParser.parseBrowseLyrics(
+            root = browseRoot,
+            trackKey = trackKey,
+            fallbackDurationMs = track.durationMs
+        )
+    }
+
+    private suspend fun resolveBestVideoIdForLyrics(track: Track): String? {
+        val cleanTitle = MetadataNormalizer.normalizeTitle(track.title).trim()
+        if (cleanTitle.isBlank()) return null
+        val cleanArtist = MetadataNormalizer.normalizeArtist(track.artist).trim()
+        val query = listOf(cleanTitle, cleanArtist).filter { it.isNotBlank() && it != "Unknown Artist" }.joinToString(" ")
+        val bundle = searchOnline(query, OnlineSearchFilter.SONGS).getOrNull() ?: return null
+        return bundle.songs.firstOrNull()?.videoId
+            ?: bundle.topResult?.videoId
+            ?: bundle.topResult?.track?.videoId
     }
 
     /**

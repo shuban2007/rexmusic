@@ -558,12 +558,17 @@ fun RexAppShell(
                                 onOpenAudioLab = { navController.navigate(RexRoutes.AUDIOLAB) },
                                 onOpenDeviceProfiles = { navController.navigate(RexRoutes.DEVICES) },
                                 onOpenArtist = { rawArtist, rawAlbumArtist ->
-                                    libraryViewModel.openArtistByName(rawArtist, rawAlbumArtist)
-                                    val poppedExisting = navController.popBackStack(RexRoutes.LIBRARY, inclusive = false)
-                                    if (!poppedExisting) {
-                                        navController.navigate(RexRoutes.LIBRARY) {
-                                            popUpTo(RexRoutes.HOME) { saveState = false }
-                                            launchSingleTop = true
+                                    val curTrack = playbackState.currentTrack
+                                    if (prefs.onlineModeEnabled || curTrack?.isOnlineStream == true) {
+                                        onlineMusicViewModel.openArtistByName(rawArtist, rawAlbumArtist)
+                                    } else {
+                                        libraryViewModel.openArtistByName(rawArtist, rawAlbumArtist)
+                                        val poppedExisting = navController.popBackStack(RexRoutes.LIBRARY, inclusive = false)
+                                        if (!poppedExisting) {
+                                            navController.navigate(RexRoutes.LIBRARY) {
+                                                popUpTo(RexRoutes.HOME) { saveState = false }
+                                                launchSingleTop = true
+                                            }
                                         }
                                     }
                                 }
@@ -843,6 +848,7 @@ fun RexAppShell(
                 onPlayNext = { onlineMusicViewModel.enqueueNext(it) },
                 onAddToQueue = { onlineMusicViewModel.addToQueue(it) },
                 onDownloadTrack = { onlineMusicViewModel.downloadCatalogTrack(it) },
+                onDownloadPlaylist = { title, list -> onlineMusicViewModel.downloadCatalogPlaylist(title, list) },
                 onOpenCard = { onlineMusicViewModel.openCatalogCard(it) },
                 onOpenArtist = { onlineMusicViewModel.openArtistDetail(it) },
                 onOpenAlbum = { onlineMusicViewModel.openAlbumDetail(it) }

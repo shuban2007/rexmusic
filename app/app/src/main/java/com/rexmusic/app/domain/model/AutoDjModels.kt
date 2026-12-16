@@ -119,9 +119,20 @@ data class LibraryScanProgress(
     val lastError: String? = null
 )
 
-enum class OnlineStreamQuality(val label: String, val subtitle: String) {
-    HIGH_OPUS("High Quality", "Audio-only WebM Opus / M4A up to 160 kbps"),
-    LOW_DATA("Low Data / Compatibility", "Low-bitrate Opus/M4A (~48–64 kbps, ideal for slow networks)")
+enum class OnlineStreamQuality(
+    val label: String,
+    val subtitle: String,
+    val badgeNote: String? = null
+) {
+    LOW_DATA(
+        label = "Low Data / Compatibility",
+        subtitle = "Reliable ~48–96 kbps M4A / Opus stream (Recommended default for instant playback)"
+    ),
+    HIGH_OPUS(
+        label = "High Quality",
+        subtitle = "Audio-only WebM Opus / HQ M4A up to 160+ kbps • Auto-switches to fast fallback in under 2s if unavailable",
+        badgeNote = "YT Music Premium only"
+    )
 }
 
 enum class PlaybackOriginType(val shortLabel: String, val playerBannerLabel: String) {

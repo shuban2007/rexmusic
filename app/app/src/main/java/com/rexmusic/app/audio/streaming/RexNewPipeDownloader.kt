@@ -19,10 +19,17 @@ class RexNewPipeDownloader @Inject constructor(
     okHttpClient: OkHttpClient
 ) : Downloader() {
 
+    @Volatile
+    private var youtubeSessionCookieHeader: String = ""
+
+    fun updateSessionCookieHeader(cookieHeader: String) {
+        youtubeSessionCookieHeader = cookieHeader.trim()
+    }
+
     private val client: OkHttpClient = okHttpClient.newBuilder()
-        .connectTimeout(20, TimeUnit.SECONDS)
-        .readTimeout(35, TimeUnit.SECONDS)
-        .writeTimeout(25, TimeUnit.SECONDS)
+        .connectTimeout(10, TimeUnit.SECONDS)
+        .readTimeout(18, TimeUnit.SECONDS)
+        .writeTimeout(15, TimeUnit.SECONDS)
         .followRedirects(true)
         .followSslRedirects(true)
         .build()
@@ -33,14 +40,20 @@ class RexNewPipeDownloader @Inject constructor(
 
         val headers = request.headers()
         var hasUserAgent = false
+        var hasCookie = false
         for ((key, values) in headers) {
             if (key.equals("User-Agent", ignoreCase = true)) hasUserAgent = true
+            if (key.equals("Cookie", ignoreCase = true)) hasCookie = true
             for (v in values) {
                 builder.addHeader(key, v)
             }
         }
         if (!hasUserAgent) {
             builder.header("User-Agent", DEFAULT_BROWSER_UA)
+        }
+        val cookies = youtubeSessionCookieHeader
+        if (!hasCookie && cookies.isNotBlank() && isYouTubeOriginUrl(request.url())) {
+            builder.header("Cookie", cookies)
         }
 
         val method = request.httpMethod().uppercase()
@@ -77,5 +90,10 @@ class RexNewPipeDownloader @Inject constructor(
     companion object {
         private const val DEFAULT_BROWSER_UA =
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:140.0) Gecko/20100101 Firefox/140.0"
+
+        private fun isYouTubeOriginUrl(url: String): Boolean {
+            val lower = url.lowercase()
+            return "youtube.com/" in lower || "youtubei.googleapis.com/" in lower
+        }
     }
 }

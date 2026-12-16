@@ -18,6 +18,7 @@ import com.rexmusic.app.domain.model.DownloaderServerConfig
 import com.rexmusic.app.domain.model.DspSettings
 import com.rexmusic.app.domain.model.LibraryScanMode
 import com.rexmusic.app.domain.model.LiquidGlassQuality
+import com.rexmusic.app.domain.model.LyricsProviderPreference
 import com.rexmusic.app.domain.model.OnlineStreamQuality
 import com.rexmusic.app.domain.model.RepeatMode
 import com.rexmusic.app.domain.model.RexAppThemeStyle
@@ -85,7 +86,8 @@ data class UserPreferencesSnapshot(
     val killMusicOnExit: Boolean = false,
     val autoCheckUpdates: Boolean = true,
     val onlineModeEnabled: Boolean = false,
-    val onlineStreamQuality: OnlineStreamQuality = OnlineStreamQuality.HIGH_OPUS,
+    val onlineStreamQuality: OnlineStreamQuality = OnlineStreamQuality.LOW_DATA,
+    val lyricsProvider: LyricsProviderPreference = LyricsProviderPreference.AUTO,
     val deviceFolderPinned: Boolean = true,
     val deviceFolderPinnedAtMs: Long = 3L,
     val shareListeningActivity: Boolean = true
@@ -184,6 +186,7 @@ class UserPreferencesRepository @Inject constructor(
         val AUTO_CHECK_UPDATES = booleanPreferencesKey("auto_check_updates")
         val ONLINE_MODE_ENABLED = booleanPreferencesKey("online_mode_enabled")
         val ONLINE_STREAM_QUALITY = stringPreferencesKey("online_stream_quality")
+        val LYRICS_PROVIDER = stringPreferencesKey("lyrics_provider_preference")
         val DEVICE_FOLDER_PINNED = booleanPreferencesKey("device_folder_pinned")
         val DEVICE_FOLDER_PINNED_AT = longPreferencesKey("device_folder_pinned_at_ms")
         val SHARE_LISTENING_ACTIVITY = booleanPreferencesKey("share_listening_activity")
@@ -300,7 +303,10 @@ class UserPreferencesRepository @Inject constructor(
             onlineModeEnabled = prefs[Keys.ONLINE_MODE_ENABLED] ?: false,
             onlineStreamQuality = prefs[Keys.ONLINE_STREAM_QUALITY]?.let { q ->
                 runCatching { OnlineStreamQuality.valueOf(q) }.getOrNull()
-            } ?: OnlineStreamQuality.HIGH_OPUS,
+            } ?: OnlineStreamQuality.LOW_DATA,
+            lyricsProvider = prefs[Keys.LYRICS_PROVIDER]?.let { p ->
+                runCatching { LyricsProviderPreference.valueOf(p) }.getOrNull()
+            } ?: LyricsProviderPreference.AUTO,
             deviceFolderPinned = prefs[Keys.DEVICE_FOLDER_PINNED] ?: true,
             deviceFolderPinnedAtMs = prefs[Keys.DEVICE_FOLDER_PINNED_AT] ?: 3L,
             shareListeningActivity = prefs[Keys.SHARE_LISTENING_ACTIVITY] ?: true
@@ -647,6 +653,12 @@ class UserPreferencesRepository @Inject constructor(
     suspend fun setOnlineStreamQuality(quality: OnlineStreamQuality) {
         context.rexDataStore.edit {
             it[Keys.ONLINE_STREAM_QUALITY] = quality.name
+        }
+    }
+
+    suspend fun setLyricsProvider(provider: LyricsProviderPreference) {
+        context.rexDataStore.edit {
+            it[Keys.LYRICS_PROVIDER] = provider.name
         }
     }
 

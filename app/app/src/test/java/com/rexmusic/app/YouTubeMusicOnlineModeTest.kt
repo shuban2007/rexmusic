@@ -10,22 +10,35 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.rexmusic.app.audio.dsp.RexDspAudioProcessor
 import com.rexmusic.app.audio.dsp.RexDspEngine
+import com.rexmusic.app.audio.playback.OnlineExoPlayerController
 import com.rexmusic.app.audio.playback.UnifiedTrackResolver
 import com.rexmusic.app.audio.streaming.AudioCandidateDescriptor
 import com.rexmusic.app.audio.streaming.OnlineStreamResolver
 import com.rexmusic.app.audio.streaming.RexNewPipeDownloader
 import com.rexmusic.app.audio.streaming.YoutubeChunkedOkHttpDataSource
 import com.rexmusic.app.core.preferences.UserPreferencesRepository
+import com.rexmusic.app.core.preferences.UserPreferencesSnapshot
 import com.rexmusic.app.data.database.RexMusicDatabase
+import com.rexmusic.app.data.downloader.DownloadRepository
+import com.rexmusic.app.data.downloader.OnDeviceAudioAcquirer
 import com.rexmusic.app.data.entity.PlayHistoryEntity
 import com.rexmusic.app.data.entity.PlaylistEntity
 import com.rexmusic.app.data.entity.TrackEntity
 import com.rexmusic.app.data.entity.YouTubePlaylistEntity
 import com.rexmusic.app.data.entity.YouTubeTrackCandidateEntity
+import com.rexmusic.app.data.lyrics.LyricsRepository
+import com.rexmusic.app.data.media.AudioMetadataExtractor
 import com.rexmusic.app.data.repository.LibraryRepository
+import com.rexmusic.app.data.spotify.SpotifyImportRepository
 import com.rexmusic.app.data.youtube.YouTubeMusicOnlineParser
 import com.rexmusic.app.data.youtube.YouTubeMusicOnlineRepository
 import com.rexmusic.app.data.youtube.YouTubeMusicRepository
+import com.rexmusic.app.domain.model.DownloadJob
+import com.rexmusic.app.domain.model.DownloadJobStatus
+import com.rexmusic.app.domain.model.LyricsDocument
+import com.rexmusic.app.domain.model.LyricsProviderPreference
+import com.rexmusic.app.domain.model.LyricsSource
+import com.rexmusic.app.domain.model.MatchStatus
 import com.rexmusic.app.domain.model.OnlineCatalogTrack
 import com.rexmusic.app.domain.model.OnlineItemType
 import com.rexmusic.app.domain.model.OnlineSearchFilter
@@ -34,6 +47,8 @@ import com.rexmusic.app.domain.model.PlaybackOriginType
 import com.rexmusic.app.domain.model.ResolvedAudioStream
 import com.rexmusic.app.domain.model.Track
 import com.rexmusic.app.domain.model.TrackSource
+import com.rexmusic.app.domain.model.YouTubeTrackCandidate
+import com.rexmusic.app.service.MusicPlaybackService
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
@@ -87,7 +102,8 @@ class YouTubeMusicOnlineModeTest {
         runCatching {
             runBlocking {
                 prefsRepo.setOnlineModeEnabled(false)
-                prefsRepo.setOnlineStreamQuality(OnlineStreamQuality.HIGH_OPUS)
+                prefsRepo.setOnlineStreamQuality(OnlineStreamQuality.LOW_DATA)
+                prefsRepo.setLyricsProvider(LyricsProviderPreference.AUTO)
                 prefsRepo.setDeviceFolderPinned(false, 0L)
                 prefsRepo.setShareListeningActivity(true)
             }
@@ -1466,6 +1482,444 @@ class YouTubeMusicOnlineModeTest {
             assertTrue(statsReq.contains("c=WEB_REMIX"))
             assertTrue(statsReq.contains("cpn="))
             assertTrue(statsReq.contains("docid=vid_hist_123"))
+        } finally {
+            runCatching { mockServer.shutdown() }
+            runCatching { Thread.sleep(600L) }
+            runCatching { database.close() }
+        }
+    }
+
+    @Test
+    fun defaultOnlineQualityIsLowDataWithPremiumLabelAndSubTwoSecondFallback() = runTest {
+        val defaultSnap = UserPreferencesSnapshot()
+        assertEquals(OnlineStreamQuality.LOW_DATA, defaultSnap.onlineStreamQuality)
+        assertEquals(LyricsProviderPreference.AUTO, defaultSnap.lyricsProvider)
+
+        val hqBadge = OnlineStreamQuality.HIGH_OPUS.badgeNote.orEmpty()
+        assertTrue(hqBadge.contains("Premium", ignoreCase = true))
+
+        assertTrue(OnlineExoPlayerController.HIGH_QUALITY_FAST_FALLBACK_MS < 2_000L)
+        assertEquals(
+            1_800L,
+            OnlineExoPlayerController.bufferingTimeoutMsForAttempt(
+                quality = OnlineStreamQuality.HIGH_OPUS,
+                hasReachedReady = false,
+                fallbackCursor = 0,
+                didFreshReextract = false
+            )
+        )
+        assertEquals(
+            OnlineExoPlayerController.INITIAL_BUFFER_TIMEOUT_MS,
+            OnlineExoPlayerController.bufferingTimeoutMsForAttempt(
+                quality = OnlineStreamQuality.LOW_DATA,
+                hasReachedReady = false,
+                fallbackCursor = 0,
+                didFreshReextract = false
+            )
+        )
+
+        val candidates = listOf(
+            AudioCandidateDescriptor("https://prog/opus160", "WebM Opus", "audio/webm", 160, isProgressiveHttp = true, isOpusContainer = true, isM4aContainer = false),
+            AudioCandidateDescriptor("https://prog/opus128", "WebM Opus", "audio/webm", 128, isProgressiveHttp = true, isOpusContainer = true, isM4aContainer = false),
+            AudioCandidateDescriptor("https://prog/m4a64", "M4A AAC", "audio/mp4", 64, isProgressiveHttp = true, isOpusContainer = false, isM4aContainer = true)
+        )
+        val rankedHq = OnlineStreamResolver.rankAudioCandidates(candidates, OnlineStreamQuality.HIGH_OPUS)
+        assertEquals("https://prog/opus160", rankedHq[0].url)
+        assertEquals("https://prog/m4a64", rankedHq[1].url)
+    }
+
+    @Test
+    fun youtubeMusicLyricsParserAndSignedInProviderRoutingWithLrclibFallbackWork() = runTest {
+        val nextJson = parseJson(
+            """
+            {
+              "contents": {
+                "singleColumnMusicWatchNextResultsRenderer": {
+                  "tabbedRenderer": {
+                    "watchNextTabbedResultsRenderer": {
+                      "tabs": [
+                        { "tabRenderer": { "title": "Up next" } },
+                        { "tabRenderer": { "title": "Lyrics", "endpoint": { "browseEndpoint": { "browseId": "MPLYt12345" } } } }
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+            """.trimIndent()
+        )
+        assertEquals("MPLYt12345", YouTubeMusicOnlineParser.parseWatchLyricsBrowseId(nextJson))
+
+        val syncedBrowseJson = parseJson(
+            """
+            {
+              "contents": {
+                "elementRenderer": {
+                  "newElement": {
+                    "type": {
+                      "componentType": {
+                        "model": {
+                          "timedLyricsModel": {
+                            "lyricsData": {
+                              "timedLyrics": [
+                                { "lyricLine": "First glowing line", "cueRange": { "startTimeMilliseconds": "1200", "endTimeMilliseconds": "3400" } },
+                                { "lyricLine": "Second glowing line", "cueRange": { "startTimeMilliseconds": "3600", "endTimeMilliseconds": "6000" } }
+                              ]
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+            """.trimIndent()
+        )
+        val parsedSynced = YouTubeMusicOnlineParser.parseBrowseLyrics(syncedBrowseJson, "k_sync", 180_000L)
+        assertNotNull(parsedSynced)
+        assertEquals(LyricsSource.YOUTUBE_MUSIC, parsedSynced!!.source)
+        assertTrue(parsedSynced.synced)
+        assertEquals(2, parsedSynced.lines.size)
+        assertEquals("First glowing line", parsedSynced.lines[0].text)
+
+        val plainBrowseJson = parseJson(
+            """
+            {
+              "contents": {
+                "sectionListRenderer": {
+                  "contents": [
+                    { "musicDescriptionShelfRenderer": { "description": { "runs": [{"text": "Plain verse line one\nPlain verse line two"}] } } }
+                  ]
+                }
+              }
+            }
+            """.trimIndent()
+        )
+        val parsedPlain = YouTubeMusicOnlineParser.parseBrowseLyrics(plainBrowseJson, "k_plain", 180_000L)
+        assertNotNull(parsedPlain)
+        assertEquals(LyricsSource.YOUTUBE_MUSIC, parsedPlain!!.source)
+        assertFalse(parsedPlain.synced)
+        assertTrue(parsedPlain.plainLyrics!!.contains("Plain verse line two"))
+
+        // Verify LyricsRepository provider selection + fallback + persistence
+        prefsRepo.setLyricsProvider(LyricsProviderPreference.YOUTUBE_MUSIC)
+        assertEquals(LyricsProviderPreference.YOUTUBE_MUSIC, prefsRepo.preferences.first().lyricsProvider)
+
+        val database = Room.inMemoryDatabaseBuilder(context, RexMusicDatabase::class.java)
+            .allowMainThreadQueries()
+            .setQueryExecutor { it.run() }
+            .setTransactionExecutor { it.run() }
+            .build()
+        val mockServer = MockWebServer()
+        mockServer.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                return MockResponse()
+                    .setResponseCode(200)
+                    .setHeader("Content-Type", "application/json")
+                    .setBody("""{"id":99,"trackName":"Starboy","artistName":"The Weeknd","syncedLyrics":"[00:05.00]LRCLIB fallback line"}""")
+            }
+        }
+        mockServer.start()
+
+        try {
+            val serverUrl = mockServer.url("/")
+            val okHttp = OkHttpClient.Builder()
+                .addInterceptor { chain ->
+                    val req = chain.request()
+                    val rewritten = req.url.newBuilder()
+                        .scheme(serverUrl.scheme)
+                        .host(serverUrl.host)
+                        .port(serverUrl.port)
+                        .build()
+                    chain.proceed(req.newBuilder().url(rewritten).build())
+                }
+                .build()
+            val lyricsRepo = LyricsRepository(
+                context = context,
+                lyricsDao = database.lyricsDao(),
+                metadataExtractor = AudioMetadataExtractor(context),
+                okHttpClient = okHttp,
+                json = json
+            )
+            val testTrack = Track(
+                id = -101L,
+                contentUri = "rexstream://yt/starboy99",
+                title = "Starboy",
+                artist = "The Weeknd",
+                album = "Starboy",
+                durationMs = 230_000L,
+                sourceType = TrackSource.ONLINE_STREAM,
+                youtubeVideoId = "starboy99"
+            )
+
+            // Signed in + AUTO -> YouTube Music comes first
+            val ytDoc = LyricsDocument(
+                trackKey = "starboy",
+                source = LyricsSource.YOUTUBE_MUSIC,
+                synced = true,
+                lines = parsedSynced.lines
+            )
+            val signedInDoc = lyricsRepo.getLyricsForTrack(
+                track = testTrack,
+                allowNetworkFetch = true,
+                forceRefresh = true,
+                providerPreference = LyricsProviderPreference.AUTO,
+                isYouTubeSignedIn = true,
+                youtubeLyricsFetcher = { ytDoc }
+            )
+            assertEquals(LyricsSource.YOUTUBE_MUSIC, signedInDoc.source)
+
+            // Signed in + AUTO fallback -> falls back cleanly to LRCLIB when YT Music returns null
+            val fallbackDoc = lyricsRepo.getLyricsForTrack(
+                track = testTrack,
+                allowNetworkFetch = true,
+                forceRefresh = true,
+                providerPreference = LyricsProviderPreference.AUTO,
+                isYouTubeSignedIn = true,
+                youtubeLyricsFetcher = { null }
+            )
+            assertEquals(LyricsSource.LRCLIB, fallbackDoc.source)
+            assertTrue(fallbackDoc.lines.first().text.contains("LRCLIB fallback"))
+
+            // Explicit LRCLIB bypasses YT Music even if fetcher returns YT doc
+            val explicitLrclibDoc = lyricsRepo.getLyricsForTrack(
+                track = testTrack,
+                allowNetworkFetch = true,
+                forceRefresh = true,
+                providerPreference = LyricsProviderPreference.LRCLIB,
+                isYouTubeSignedIn = true,
+                youtubeLyricsFetcher = { ytDoc }
+            )
+            assertEquals(LyricsSource.LRCLIB, explicitLrclibDoc.source)
+        } finally {
+            runCatching { mockServer.shutdown() }
+            runCatching { Thread.sleep(600L) }
+            runCatching { database.close() }
+        }
+    }
+
+    @Test
+    fun notificationCustomLayoutExposesLikeDislikeShuffleActionsAndUpdatesState() {
+        val offLayout = MusicPlaybackService.buildNotificationCustomLayout(
+            isFavorite = false,
+            shuffleEnabled = false
+        )
+        assertEquals(3, offLayout.size)
+        assertEquals(MusicPlaybackService.CMD_TOGGLE_LIKE, offLayout[0].sessionCommand?.customAction)
+        assertEquals("Like", offLayout[0].displayName.toString())
+        assertEquals(MusicPlaybackService.CMD_DISLIKE_SKIP, offLayout[1].sessionCommand?.customAction)
+        assertEquals("Dislike", offLayout[1].displayName.toString())
+        assertEquals(MusicPlaybackService.CMD_TOGGLE_SHUFFLE, offLayout[2].sessionCommand?.customAction)
+        assertEquals("Shuffle Off", offLayout[2].displayName.toString())
+
+        val activeLayout = MusicPlaybackService.buildNotificationCustomLayout(
+            isFavorite = true,
+            shuffleEnabled = true
+        )
+        assertEquals("Unlike", activeLayout[0].displayName.toString())
+        assertEquals("Shuffle On", activeLayout[2].displayName.toString())
+    }
+
+    @Test
+    fun onlineArtistResolverAndYouTubePlaylistBatchDownloadWorkCleanly() = runTest {
+        val database = Room.inMemoryDatabaseBuilder(context, RexMusicDatabase::class.java)
+            .allowMainThreadQueries()
+            .setQueryExecutor { it.run() }
+            .setTransactionExecutor { it.run() }
+            .build()
+        val mockServer = MockWebServer()
+        mockServer.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val path = request.path.orEmpty()
+                val reqBody = request.body.readUtf8()
+                return when {
+                    path.startsWith("/youtubei/v1/search") -> {
+                        MockResponse().setResponseCode(200).setBody(
+                            """
+                            {
+                              "contents": {
+                                "tabbedSearchResultsRenderer": {
+                                  "tabs": [{
+                                    "tabRenderer": {
+                                      "content": {
+                                        "sectionListRenderer": {
+                                          "contents": [{
+                                            "musicShelfRenderer": {
+                                              "title": { "runs": [{"text": "Artists"}] },
+                                              "contents": [{
+                                                "musicResponsiveListItemRenderer": {
+                                                  "navigationEndpoint": {
+                                                    "browseEndpoint": {
+                                                      "browseId": "UCweeknd999",
+                                                      "browseEndpointContextSupportedConfigs": {
+                                                        "browseEndpointContextMusicConfig": { "pageType": "MUSIC_PAGE_TYPE_ARTIST" }
+                                                      }
+                                                    }
+                                                  },
+                                                  "flexColumns": [
+                                                    { "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": [{"text": "The Weeknd"}] } } },
+                                                    { "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": [{"text": "Artist"}] } } }
+                                                  ]
+                                                }
+                                              }]
+                                            }
+                                          }]
+                                        }
+                                      }
+                                    }
+                                  }]
+                                }
+                              }
+                            }
+                            """.trimIndent()
+                        )
+                    }
+                    path.startsWith("/youtubei/v1/browse") && reqBody.contains("UCweeknd999") -> {
+                        MockResponse().setResponseCode(200).setBody(
+                            """
+                            {
+                              "header": {
+                                "musicImmersiveHeaderRenderer": {
+                                  "title": { "runs": [{"text": "The Weeknd"}] },
+                                  "description": { "runs": [{"text": "110M monthly listeners"}] },
+                                  "thumbnail": { "musicThumbnailRenderer": { "thumbnail": { "thumbnails": [{"url": "https://img.test/weeknd.jpg", "width": 800, "height": 800}] } } }
+                                }
+                              },
+                              "contents": {
+                                "singleColumnBrowseResultsRenderer": {
+                                  "tabs": [{
+                                    "tabRenderer": {
+                                      "content": {
+                                        "sectionListRenderer": {
+                                          "contents": [{
+                                            "musicShelfRenderer": {
+                                              "title": { "runs": [{"text": "Songs"}] },
+                                              "contents": [{
+                                                "musicResponsiveListItemRenderer": {
+                                                  "playlistItemData": { "videoId": "vid_blinding" },
+                                                  "flexColumns": [
+                                                    { "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": [{"text": "Blinding Lights"}] } } },
+                                                    { "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": [{"text": "The Weeknd • After Hours • 3:20"}] } } }
+                                                  ]
+                                                }
+                                              }]
+                                            }
+                                          }]
+                                        }
+                                      }
+                                    }
+                                  }]
+                                }
+                              }
+                            }
+                            """.trimIndent()
+                        )
+                    }
+                    else -> MockResponse().setResponseCode(200).setBody("{}")
+                }
+            }
+        }
+        mockServer.start()
+
+        try {
+            val serverUrl = mockServer.url("/")
+            val okHttp = OkHttpClient.Builder()
+                .addInterceptor { chain ->
+                    val req = chain.request()
+                    val rewritten = req.url.newBuilder()
+                        .scheme(serverUrl.scheme)
+                        .host(serverUrl.host)
+                        .port(serverUrl.port)
+                        .build()
+                    chain.proceed(req.newBuilder().url(rewritten).build())
+                }
+                .build()
+
+            val libraryRepo = mockk<LibraryRepository>(relaxed = true)
+            coEvery { libraryRepo.allTracks } returns flowOf(emptyList())
+            val ytRepo = YouTubeMusicRepository(
+                prefsRepo = prefsRepo,
+                youtubeDao = database.youtubeImportDao(),
+                playlistDao = database.playlistDao(),
+                libraryRepository = libraryRepo,
+                okHttpClient = okHttp,
+                json = json
+            )
+            val onlineRepo = YouTubeMusicOnlineRepository(
+                youtubeRepo = ytRepo,
+                youtubeDao = database.youtubeImportDao(),
+                libraryRepository = libraryRepo,
+                okHttpClient = okHttp
+            )
+            val artistDetail = onlineRepo.resolveAndFetchArtistByName("The Weeknd, Daft Punk", "").getOrThrow()
+            assertEquals("The Weeknd", artistDetail.name)
+            assertEquals("UCweeknd999", artistDetail.channelId)
+            assertEquals(1, artistDetail.topSongs.size)
+            assertEquals("Blinding Lights", artistDetail.topSongs.first().title)
+
+            val spotifyRepo = mockk<SpotifyImportRepository>(relaxed = true)
+            val lyricsRepo = LyricsRepository(
+                context = context,
+                lyricsDao = database.lyricsDao(),
+                metadataExtractor = AudioMetadataExtractor(context),
+                okHttpClient = okHttp,
+                json = json
+            )
+            val noopAcquirer = object : OnDeviceAudioAcquirer {
+                override suspend fun acquireAudioFile(
+                    job: DownloadJob,
+                    workDir: File,
+                    onProgress: suspend (Float, DownloadJobStatus, String) -> Unit
+                ): File = throw java.io.IOException("Cancelled in test")
+                override fun cancelAcquisition(jobId: String) {}
+            }
+            val dlRepo = DownloadRepository(
+                context = context,
+                downloadDao = database.downloadJobDao(),
+                spotifyDao = database.spotifyImportDao(),
+                youtubeDao = database.youtubeImportDao(),
+                libraryRepository = libraryRepo,
+                spotifyImportRepository = spotifyRepo,
+                youtubeRepo = ytRepo,
+                lyricsRepository = lyricsRepo,
+                prefsRepo = prefsRepo,
+                onDeviceAcquirer = noopAcquirer
+            )
+            dlRepo.initialRecoveryJob.join()
+
+            val candidates = listOf(
+                YouTubeTrackCandidate(
+                    id = "c1",
+                    playlistId = "VL_test_pl",
+                    positionInPlaylist = 0,
+                    videoId = "vid_1",
+                    title = "Track One",
+                    artist = "Artist A",
+                    album = "Album X",
+                    durationMs = 200_000L,
+                    matchStatus = MatchStatus.READY_TO_DOWNLOAD
+                ),
+                YouTubeTrackCandidate(
+                    id = "c2",
+                    playlistId = "VL_test_pl",
+                    positionInPlaylist = 1,
+                    videoId = "vid_2",
+                    title = "Track Two",
+                    artist = "Artist B",
+                    album = "Album Y",
+                    durationMs = 210_000L,
+                    matchStatus = MatchStatus.READY_TO_DOWNLOAD
+                )
+            )
+            val firstReport = dlRepo.enqueueApprovedYouTubeCandidatesReport(candidates, "Late Night Mix").getOrThrow()
+            assertEquals(2, firstReport.queuedCount + firstReport.pausedCount)
+
+            val dupReport = dlRepo.enqueueApprovedYouTubeCandidatesReport(candidates, "Late Night Mix").getOrThrow()
+            assertEquals(0, dupReport.queuedCount + dupReport.pausedCount)
+            assertEquals(2, dupReport.skippedDuplicateCount)
+            dlRepo.deleteEntireQueue()
+            dlRepo.closeForTest()
         } finally {
             runCatching { mockServer.shutdown() }
             runCatching { Thread.sleep(600L) }

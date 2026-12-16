@@ -11,6 +11,10 @@ import com.rexmusic.app.data.youtube.YouTubeMusicInnerTubeParser.extractVideoIdF
 import com.rexmusic.app.data.youtube.YouTubeMusicInnerTubeParser.findFirstObject
 import com.rexmusic.app.data.youtube.YouTubeMusicInnerTubeParser.findFirstObjectInElement
 import com.rexmusic.app.data.youtube.YouTubeMusicInnerTubeParser.findFirstThumbnailsArray
+import com.rexmusic.app.domain.model.LyricLine
+import com.rexmusic.app.domain.model.LyricsDocument
+import com.rexmusic.app.domain.model.LyricsSource
+import com.rexmusic.app.data.lyrics.LrcParser
 import com.rexmusic.app.domain.model.OnlineAlbumDetail
 import com.rexmusic.app.domain.model.OnlineArtistDetail
 import com.rexmusic.app.domain.model.OnlineCatalogCard
@@ -660,6 +664,111 @@ object YouTubeMusicOnlineParser {
         cols.getOrNull(index)?.asObjectOrNull()
             ?.get("musicResponsiveListItemFlexColumnRenderer")?.asObjectOrNull()
             ?.get("text")?.let(::extractRunsText)?.trim().orEmpty()
+
+    fun parseWatchLyricsBrowseId(root: JsonObject): String? {
+        val tabs = collectObjectsByKey(root, "tabRenderer")
+        for (tab in tabs) {
+            val endpoint = tab["endpoint"]?.asObjectOrNull()?.get("browseEndpoint")?.asObjectOrNull()
+                ?: continue
+            val browseId = endpoint["browseId"]?.asStringOrNull().orEmpty()
+            val title = tab["title"]?.asStringOrNull()?.trim().orEmpty()
+            val pageType = endpoint["browseEndpointContextSupportedConfigs"]?.asObjectOrNull()
+                ?.get("browseEndpointContextMusicConfig")?.asObjectOrNull()
+                ?.get("pageType")?.asStringOrNull().orEmpty()
+            if (
+                browseId.startsWith("MPLYt") ||
+                title.equals("Lyrics", ignoreCase = true) ||
+                pageType == "MUSIC_PAGE_TYPE_TRACK_LYRICS"
+            ) {
+                return browseId
+            }
+        }
+        return collectObjectsByKey(root, "browseEndpoint")
+            .mapNotNull { it["browseId"]?.asStringOrNull() }
+            .firstOrNull { it.startsWith("MPLYt") }
+    }
+
+    fun parseBrowseLyrics(
+        root: JsonObject,
+        trackKey: String,
+        fallbackDurationMs: Long
+    ): LyricsDocument? {
+        // 1. Timed / synced lyrics (`timedLyricsModel` / `timedLyricsData`)
+        val timedEntries = mutableListOf<Triple<Long, Long, String>>()
+        val lyricsDataObj = findFirstObject(root, "timedLyricsModel")
+            ?.get("lyricsData")?.asObjectOrNull()
+            ?: findFirstObject(root, "lyricsData")
+
+        val timedArrays = listOfNotNull(
+            lyricsDataObj?.get("timedLyrics")?.asArrayOrNull(),
+            lyricsDataObj?.get("timedLyricsData")?.asArrayOrNull()
+        ).firstOrNull()
+
+        if (timedArrays != null) {
+            for (el in timedArrays) {
+                val obj = el.asObjectOrNull() ?: continue
+                val lineText = obj["lyricLine"]?.asStringOrNull()?.trim()
+                    ?: extractRunsText(obj["text"]).trim()
+                val cue = obj["cueRange"]?.asObjectOrNull()
+                val startMs = cue?.get("startTimeMilliseconds")?.asStringOrNull()?.toLongOrNull()
+                    ?: obj["startTimeMilliseconds"]?.asStringOrNull()?.toLongOrNull()
+                    ?: continue
+                val endMs = cue?.get("endTimeMilliseconds")?.asStringOrNull()?.toLongOrNull()
+                    ?: obj["endTimeMilliseconds"]?.asStringOrNull()?.toLongOrNull()
+                    ?: (startMs + 3000L)
+                timedEntries.add(Triple(startMs.coerceAtLeast(0L), endMs.coerceAtLeast(startMs + 200L), lineText))
+            }
+        } else {
+            // Fallback search for loose `timedLyricsData` arrays inside nested renderers
+            for (node in collectObjectsByKey(root, "cueRange")) {
+                // Handled only when parent object has lyricLine; scan timedLyricsRenderer / lyricLine objects cleanly
+                node.size
+            }
+            for (obj in collectObjectsByKey(root, "lyricLine").ifEmpty { emptyList() }) {
+                val lineText = obj["lyricLine"]?.asStringOrNull()?.trim().orEmpty()
+                val cue = obj["cueRange"]?.asObjectOrNull()
+                val startMs = cue?.get("startTimeMilliseconds")?.asStringOrNull()?.toLongOrNull() ?: continue
+                val endMs = cue["endTimeMilliseconds"]?.asStringOrNull()?.toLongOrNull() ?: (startMs + 3000L)
+                timedEntries.add(Triple(startMs.coerceAtLeast(0L), endMs.coerceAtLeast(startMs + 200L), lineText))
+            }
+        }
+
+        val cleanedTimed = timedEntries
+            .filter { it.third.isNotBlank() }
+            .sortedBy { it.first }
+        if (cleanedTimed.isNotEmpty()) {
+            val rawLrc = buildString {
+                cleanedTimed.forEach { (startMs, _, text) ->
+                    val mins = startMs / 60_000L
+                    val secs = (startMs % 60_000L) / 1000L
+                    val centis = (startMs % 1000L) / 10L
+                    append("[%02d:%02d.%02d]%s\n".format(mins, secs, centis, text))
+                }
+            }
+            return LrcParser.parse(
+                rawLrc = rawLrc,
+                trackKey = trackKey,
+                source = LyricsSource.YOUTUBE_MUSIC,
+                fallbackDurationMs = fallbackDurationMs
+            )
+        }
+
+        // 2. Unsynced plain lyrics (`musicDescriptionShelfRenderer`)
+        for (shelf in collectObjectsByKey(root, "musicDescriptionShelfRenderer")) {
+            val text = extractRunsText(shelf["description"]).trim()
+            if (text.isNotBlank() && text.length >= 12) {
+                return LyricsDocument(
+                    trackKey = trackKey,
+                    source = LyricsSource.YOUTUBE_MUSIC,
+                    synced = false,
+                    plainLyrics = text,
+                    lines = emptyList(),
+                    isWordTimingEstimated = true
+                )
+            }
+        }
+        return null
+    }
 
     private fun buildTrackSubtitle(artist: String, album: String, durationMs: Long): String = buildString {
         append(artist)

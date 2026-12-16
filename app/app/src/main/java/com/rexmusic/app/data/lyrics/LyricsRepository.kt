@@ -7,6 +7,7 @@ import com.rexmusic.app.data.dao.LyricsDao
 import com.rexmusic.app.data.entity.LyricsCacheEntity
 import com.rexmusic.app.data.media.AudioMetadataExtractor
 import com.rexmusic.app.domain.model.LyricsDocument
+import com.rexmusic.app.domain.model.LyricsProviderPreference
 import com.rexmusic.app.domain.model.LyricsSource
 import com.rexmusic.app.domain.model.Track
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -49,54 +50,108 @@ class LyricsRepository @Inject constructor(
     suspend fun getLyricsForTrack(
         track: Track,
         allowNetworkFetch: Boolean = true,
-        forceRefresh: Boolean = false
+        forceRefresh: Boolean = false,
+        providerPreference: LyricsProviderPreference = LyricsProviderPreference.AUTO,
+        isYouTubeSignedIn: Boolean = false,
+        youtubeLyricsFetcher: (suspend (Track) -> LyricsDocument?)? = null
     ): LyricsDocument = withContext(Dispatchers.IO) {
         val trackKey = MetadataNormalizer.buildTrackCacheKey(track.title, track.artist, track.durationMs)
+        val preferYouTubeMusic = providerPreference == LyricsProviderPreference.YOUTUBE_MUSIC ||
+            (providerPreference == LyricsProviderPreference.AUTO && isYouTubeSignedIn && youtubeLyricsFetcher != null)
 
-        // 1. Offline Room cache
+        // 1. Offline Room cache (respecting explicit provider preference when network refresh is allowed)
         if (!forceRefresh) {
             lyricsDao.getByTrackKey(trackKey)?.let { cached ->
-                if (!cached.rawLrc.isNullOrBlank()) {
-                    return@withContext LrcParser.parse(
-                        rawLrc = cached.rawLrc,
-                        trackKey = trackKey,
-                        source = runCatching { LyricsSource.valueOf(cached.source) }.getOrDefault(LyricsSource.LOCAL_CACHE),
-                        fallbackDurationMs = track.durationMs
-                    )
-                } else if (!cached.plainLyrics.isNullOrBlank()) {
-                    return@withContext LyricsDocument(
-                        trackKey = trackKey,
-                        source = LyricsSource.LOCAL_CACHE,
-                        synced = false,
-                        plainLyrics = cached.plainLyrics,
-                        isWordTimingEstimated = true,
-                        fetchedAtMs = cached.fetchedAtMs
-                    )
+                val cachedSource = runCatching { LyricsSource.valueOf(cached.source) }.getOrDefault(LyricsSource.LOCAL_CACHE)
+                val cacheMatchesPreference = when {
+                    cachedSource == LyricsSource.LOCAL_CACHE -> true
+                    !allowNetworkFetch -> true
+                    providerPreference == LyricsProviderPreference.LRCLIB -> cachedSource == LyricsSource.LRCLIB
+                    providerPreference == LyricsProviderPreference.YOUTUBE_MUSIC -> cachedSource == LyricsSource.YOUTUBE_MUSIC
+                    preferYouTubeMusic -> cachedSource == LyricsSource.YOUTUBE_MUSIC
+                    else -> true
+                }
+                if (cacheMatchesPreference) {
+                    if (!cached.rawLrc.isNullOrBlank()) {
+                        return@withContext LrcParser.parse(
+                            rawLrc = cached.rawLrc,
+                            trackKey = trackKey,
+                            source = cachedSource,
+                            fallbackDurationMs = track.durationMs
+                        )
+                    } else if (!cached.plainLyrics.isNullOrBlank()) {
+                        return@withContext LyricsDocument(
+                            trackKey = trackKey,
+                            source = cachedSource,
+                            synced = false,
+                            plainLyrics = cached.plainLyrics,
+                            isWordTimingEstimated = true,
+                            fetchedAtMs = cached.fetchedAtMs
+                        )
+                    }
                 }
             }
         }
 
-        if (!track.isOnlineStream) {
-            // 2. Sidecar .lrc detection in same folder
-            findSidecarLrc(track)?.let { sidecarRaw ->
-                val doc = LrcParser.parse(sidecarRaw, trackKey, LyricsSource.SIDECAR_LRC, track.durationMs)
-                cacheLyrics(track, trackKey, doc, sidecarRaw)
-                return@withContext doc
-            }
-
-            // 3. Embedded tag lyrics via jaudiotagger
-            val ext = track.contentUri.substringAfterLast('.', "mp3").substringBefore('?')
-            metadataExtractor.extractEmbeddedLyrics(Uri.parse(track.contentUri), ext)?.let { embedded ->
-                val doc = LrcParser.parse(embedded, trackKey, LyricsSource.EMBEDDED_TAG, track.durationMs)
-                cacheLyrics(track, trackKey, doc, if (doc.synced) embedded else null)
-                return@withContext doc
-            }
+        suspend fun tryYouTubeMusic(): LyricsDocument? {
+            if (!allowNetworkFetch || youtubeLyricsFetcher == null) return null
+            val ytDoc = runCatching { youtubeLyricsFetcher.invoke(track) }.getOrNull()
+                ?.takeIf { it.lines.isNotEmpty() || !it.plainLyrics.isNullOrBlank() }
+                ?: return null
+            val rawLrc = if (ytDoc.synced && ytDoc.lines.isNotEmpty()) {
+                serializeLinesToLrc(ytDoc.lines)
+            } else null
+            cacheLyrics(track, trackKey, ytDoc, rawLrc)
+            return ytDoc
         }
 
-        // 4. LRCLIB network lookup with metadata normalization
-        if (allowNetworkFetch) {
-            fetchFromLrclib(track, trackKey)?.let { fetched ->
-                return@withContext fetched
+        fun tryLocalSidecarAndEmbedded(): LyricsDocument? {
+            if (track.isOnlineStream) return null
+            findSidecarLrc(track)?.let { sidecarRaw ->
+                val doc = LrcParser.parse(sidecarRaw, trackKey, LyricsSource.SIDECAR_LRC, track.durationMs)
+                return doc
+            }
+            val ext = track.contentUri.substringAfterLast('.', "mp3").substringBefore('?')
+            metadataExtractor.extractEmbeddedLyrics(Uri.parse(track.contentUri), ext)?.let { embedded ->
+                return LrcParser.parse(embedded, trackKey, LyricsSource.EMBEDDED_TAG, track.durationMs)
+            }
+            return null
+        }
+
+        // Explicit LRCLIB selection skips YT Music & returns open-source LRCLIB directly
+        if (providerPreference == LyricsProviderPreference.LRCLIB) {
+            if (allowNetworkFetch) {
+                fetchFromLrclib(track, trackKey)?.let { fetched ->
+                    return@withContext fetched
+                }
+            }
+            tryLocalSidecarAndEmbedded()?.let { local ->
+                cacheLyrics(track, trackKey, local, if (local.synced) serializeLinesToLrc(local.lines) else null)
+                return@withContext local
+            }
+        } else if (preferYouTubeMusic) {
+            // Default for YT Music logged-in users or explicit YT Music selection: YT Music first, LRCLIB fallback
+            tryYouTubeMusic()?.let { return@withContext it }
+            tryLocalSidecarAndEmbedded()?.let { local ->
+                cacheLyrics(track, trackKey, local, if (local.synced) serializeLinesToLrc(local.lines) else null)
+                return@withContext local
+            }
+            if (allowNetworkFetch) {
+                fetchFromLrclib(track, trackKey)?.let { fetched ->
+                    return@withContext fetched
+                }
+            }
+        } else {
+            // Offline / non-signed-in Auto mode: local sidecar/embedded -> LRCLIB -> YT Music fallback
+            tryLocalSidecarAndEmbedded()?.let { local ->
+                cacheLyrics(track, trackKey, local, if (local.synced) serializeLinesToLrc(local.lines) else null)
+                return@withContext local
+            }
+            if (allowNetworkFetch) {
+                fetchFromLrclib(track, trackKey)?.let { fetched ->
+                    return@withContext fetched
+                }
+                tryYouTubeMusic()?.let { return@withContext it }
             }
         }
 
@@ -107,6 +162,15 @@ class LyricsRepository @Inject constructor(
             plainLyrics = null,
             lines = emptyList()
         )
+    }
+
+    private fun serializeLinesToLrc(lines: List<com.rexmusic.app.domain.model.LyricLine>): String = buildString {
+        for (line in lines) {
+            val mins = line.startMs / 60_000L
+            val secs = (line.startMs % 60_000L) / 1000L
+            val centis = (line.startMs % 1000L) / 10L
+            append("[%02d:%02d.%02d]%s\n".format(mins, secs, centis, line.text))
+        }
     }
 
     fun observeCachedLyricsCount() = lyricsDao.observeCachedCount()

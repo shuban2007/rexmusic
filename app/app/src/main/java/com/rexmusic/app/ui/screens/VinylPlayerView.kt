@@ -36,6 +36,8 @@ import androidx.compose.material.icons.automirrored.rounded.VolumeDown
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.Equalizer
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
@@ -48,7 +50,9 @@ import androidx.compose.material.icons.rounded.RepeatOne
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -103,6 +107,7 @@ import com.rexmusic.app.ui.components.PlaybackOriginBadge
 import com.rexmusic.app.ui.components.RexLiquidSlider
 import com.rexmusic.app.ui.components.formatDurationMs
 import com.rexmusic.app.ui.viewmodel.PlaybackViewModel
+import com.rexmusic.app.ui.viewmodel.TrackDownloadActionState
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -140,7 +145,9 @@ fun VinylPlayerContent(
     onOpenDeviceProfiles: () -> Unit,
     onShowQueue: () -> Unit,
     automixEnabled: Boolean = true,
-    onArtistClick: () -> Unit = {}
+    onArtistClick: () -> Unit = {},
+    downloadState: TrackDownloadActionState = TrackDownloadActionState.AVAILABLE,
+    onDownloadClick: () -> Unit = {}
 ) {
     val haptics = LocalHapticFeedback.current
     val durationMs = uiState.durationMs.coerceAtLeast(1L)
@@ -250,6 +257,8 @@ fun VinylPlayerContent(
                             onShowQueue = onShowQueue,
                             automixEnabled = automixEnabled,
                             onArtistClick = onArtistClick,
+                            downloadState = downloadState,
+                            onDownloadClick = onDownloadClick,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .verticalScroll(rememberScrollState())
@@ -306,6 +315,8 @@ fun VinylPlayerContent(
                     onShowQueue = onShowQueue,
                     automixEnabled = automixEnabled,
                     onArtistClick = onArtistClick,
+                    downloadState = downloadState,
+                    onDownloadClick = onDownloadClick,
                     modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 4.dp, bottom = 14.dp)
                 )
             }
@@ -724,7 +735,9 @@ private fun VinylControlDeckSection(
     onShowQueue: () -> Unit,
     modifier: Modifier = Modifier,
     automixEnabled: Boolean = true,
-    onArtistClick: () -> Unit = {}
+    onArtistClick: () -> Unit = {},
+    downloadState: TrackDownloadActionState = TrackDownloadActionState.AVAILABLE,
+    onDownloadClick: () -> Unit = {}
 ) {
     Column(
         modifier = modifier.fillMaxWidth(),
@@ -789,8 +802,8 @@ private fun VinylControlDeckSection(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(2.dp)
             ) {
-                val iconButtonSize = if (automixEnabled) 38.dp else 44.dp
-                val iconGlyphSize = if (automixEnabled) 22.dp else 24.dp
+                val iconButtonSize = if (automixEnabled) 35.dp else 40.dp
+                val iconGlyphSize = if (automixEnabled) 20.dp else 22.dp
                 AnimatedVisibility(
                     visible = automixEnabled,
                     enter = fadeIn() + scaleIn(initialScale = 0.8f),
@@ -811,6 +824,38 @@ private fun VinylControlDeckSection(
                             },
                             modifier = Modifier.size(iconGlyphSize)
                         )
+                    }
+                }
+                if (track != null) {
+                    IconButton(
+                        onClick = onDownloadClick,
+                        modifier = Modifier.size(iconButtonSize)
+                    ) {
+                        when (downloadState) {
+                            TrackDownloadActionState.QUEUED_OR_DOWNLOADING -> {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp,
+                                    color = palette.activeLedColor
+                                )
+                            }
+                            TrackDownloadActionState.DOWNLOADED -> {
+                                Icon(
+                                    imageVector = Icons.Rounded.DownloadDone,
+                                    contentDescription = "Downloaded",
+                                    tint = Color(0xFF10B981).copy(alpha = 0.86f),
+                                    modifier = Modifier.size(iconGlyphSize)
+                                )
+                            }
+                            TrackDownloadActionState.AVAILABLE -> {
+                                Icon(
+                                    imageVector = Icons.Rounded.Download,
+                                    contentDescription = "Download Song",
+                                    tint = palette.textSecondary,
+                                    modifier = Modifier.size(iconGlyphSize)
+                                )
+                            }
+                        }
                     }
                 }
                 IconButton(onClick = onToggleFavorite, modifier = Modifier.size(iconButtonSize)) {

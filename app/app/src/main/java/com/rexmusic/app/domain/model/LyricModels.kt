@@ -1,11 +1,18 @@
 package com.rexmusic.app.domain.model
 
 enum class LyricsSource {
+    YOUTUBE_MUSIC,
     SIDECAR_LRC,
     EMBEDDED_TAG,
     LRCLIB,
     LOCAL_CACHE,
     NONE
+}
+
+enum class LyricsProviderPreference(val label: String, val subtitle: String) {
+    AUTO("Auto (Smart)", "YouTube Music first when signed in, with LRCLIB fallback"),
+    YOUTUBE_MUSIC("YouTube Music", "Official YT Music lyrics with LRCLIB fallback"),
+    LRCLIB("LRCLIB (Open Source)", "Community synced word & line lyrics")
 }
 
 data class LyricWord(

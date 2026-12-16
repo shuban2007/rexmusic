@@ -17,23 +17,23 @@
     "Resuming playback from lock screen or notification now restores and heals missing song covers automatically"
   ],
   "beta": {
-    "versionCode": 29,
-    "versionName": "1.0.23-beta.6",
+    "versionCode": 30,
+    "versionName": "1.0.23-beta.7",
     "publishedAt": "2026-12-16",
     "downloadPageUrl": "https://rexmusic.antideploy.app/download#beta-release",
-    "apkUrl": "https://github.com/shuban2007/rexmusic/releases/download/v1.0.23-beta.6/RexMusic-1.0.23-beta.6.apk",
-    "githubReleaseUrl": "https://github.com/shuban2007/rexmusic/releases/tag/v1.0.23-beta.6",
-    "fileName": "RexMusic-1.0.23-beta.6.apk",
+    "apkUrl": "https://github.com/shuban2007/rexmusic/releases/download/v1.0.23-beta.7/RexMusic-1.0.23-beta.7.apk",
+    "githubReleaseUrl": "https://github.com/shuban2007/rexmusic/releases/tag/v1.0.23-beta.7",
+    "fileName": "RexMusic-1.0.23-beta.7.apk",
     "fileSizeLabel": "136.2 MB",
     "channelLabel": "Side-by-Side Prerelease",
     "minAndroid": "Android 8.0 – 15",
     "targetSdk": 35,
-    "sha256": "fb7562f7acd04f8eda79beb5cdc75c3ac999303b8d4245469281f805af07ca1d",
+    "sha256": "dc65e5247afef525ec27cc9f7e8e6d50c86500f4f53df112821ce88ca556e287",
     "releaseNotes": [
-      "Added strict per-Google-account Online Mode session isolation: signing out or switching Google accounts immediately wipes previous YT Music playlists, YT Liked Songs, Home/History caches, and online queue while keeping local favorites intact",
-      "Fixed track-mismatch playback bugs by eliminating loose fuzzy swaps across Slowed/Remix edits, using collision-free 64-bit FNV-1a online track IDs, and halting previous ExoPlayer audio before loading the selected track",
-      "Grouped downloaded Spotify playlists into a clean dedicated Spotify Playlists folder alongside unified Device Music (Folders) and removed automated playlist clutter in Online Mode",
-      "Added 4-second automatic session verification polling during Google 2-Step Verification login, a Share Listening Activity with Google setting for YT Music recommendations, and a cleaner streamlined Settings layout"
+      "Defaulted Online Streaming to Low Data / Fast Compatibility, labeled High Quality as YT Music Premium only, passed signed-in YouTube cookies during stream resolution, and added sub-2-second (1.8s) fast fallback if High Quality stalls or is unavailable",
+      "Added native Android media notification and lock-screen Like, Dislike, and Shuffle controls synced live across both local and Online Mode tracks",
+      "Added a top-right 3-dot lyrics provider selector on the Karaoke Lyrics screen (YouTube Music vs LRCLIB Open Source), defaulting signed-in Google accounts to YouTube Music with automatic LRCLIB fallback",
+      "Wired Online Mode artist lookup when tapping artist names from either Liquid Glass or Vinyl Turntable players, plus subtle 1-tap Download buttons on both players and full YouTube playlist Download buttons"
     ]
   }
 }

@@ -9,10 +9,13 @@ import androidx.annotation.OptIn
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.session.CommandButton
 import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.LibraryResult
 import androidx.media3.session.MediaLibraryService
 import androidx.media3.session.MediaSession
+import androidx.media3.session.SessionCommand
+import androidx.media3.session.SessionResult
 import com.google.common.collect.ImmutableList
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
@@ -29,7 +32,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.guava.future
 import kotlinx.coroutines.launch
 import javax.inject.Inject
@@ -81,6 +86,34 @@ class MusicPlaybackService : MediaLibraryService() {
             .setSessionActivity(sessionActivity)
             .setBitmapLoader(rexBitmapLoader)
             .build()
+
+        val initialUi = playbackManager.uiState.value
+        mediaLibrarySession?.setCustomLayout(
+            buildNotificationCustomLayout(
+                isFavorite = initialUi.currentTrack?.isFavorite == true,
+                shuffleEnabled = initialUi.shuffleEnabled
+            )
+        )
+
+        serviceScope.launch(Dispatchers.Main.immediate) {
+            playbackManager.uiState
+                .map { state ->
+                    Triple(
+                        state.currentTrack?.id ?: 0L,
+                        state.currentTrack?.isFavorite == true,
+                        state.shuffleEnabled
+                    )
+                }
+                .distinctUntilChanged()
+                .collect { (_, isFav, shuffleOn) ->
+                    mediaLibrarySession?.setCustomLayout(
+                        buildNotificationCustomLayout(
+                            isFavorite = isFav,
+                            shuffleEnabled = shuffleOn
+                        )
+                    )
+                }
+        }
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaLibrarySession? {
@@ -116,7 +149,46 @@ class MusicPlaybackService : MediaLibraryService() {
             session: MediaSession,
             controller: MediaSession.ControllerInfo
         ): MediaSession.ConnectionResult {
-            return MediaSession.ConnectionResult.AcceptedResultBuilder(session).build()
+            val sessionCommands = MediaSession.ConnectionResult.DEFAULT_SESSION_AND_LIBRARY_COMMANDS
+                .buildUpon()
+                .add(SessionCommand(CMD_TOGGLE_LIKE, Bundle.EMPTY))
+                .add(SessionCommand(CMD_DISLIKE_SKIP, Bundle.EMPTY))
+                .add(SessionCommand(CMD_TOGGLE_SHUFFLE, Bundle.EMPTY))
+                .build()
+            val curState = playbackManager.uiState.value
+            return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
+                .setAvailableSessionCommands(sessionCommands)
+                .setCustomLayout(
+                    buildNotificationCustomLayout(
+                        isFavorite = curState.currentTrack?.isFavorite == true,
+                        shuffleEnabled = curState.shuffleEnabled
+                    )
+                )
+                .build()
+        }
+
+        override fun onCustomCommand(
+            session: MediaSession,
+            controller: MediaSession.ControllerInfo,
+            customCommand: SessionCommand,
+            args: Bundle
+        ): ListenableFuture<SessionResult> {
+            when (customCommand.customAction) {
+                CMD_TOGGLE_LIKE -> playbackManager.toggleCurrentFavorite()
+                CMD_DISLIKE_SKIP -> playbackManager.dislikeCurrentAndSkip()
+                CMD_TOGGLE_SHUFFLE -> playbackManager.toggleShuffle()
+                else -> return Futures.immediateFuture(
+                    SessionResult(SessionResult.RESULT_ERROR_NOT_SUPPORTED)
+                )
+            }
+            val updated = playbackManager.uiState.value
+            session.setCustomLayout(
+                buildNotificationCustomLayout(
+                    isFavorite = updated.currentTrack?.isFavorite == true,
+                    shuffleEnabled = updated.shuffleEnabled
+                )
+            )
+            return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
         }
 
         override fun onGetLibraryRoot(
@@ -231,5 +303,40 @@ class MusicPlaybackService : MediaLibraryService() {
         private const val NODE_ALL_SONGS = "rex_all_songs"
         private const val NODE_PLAYLISTS = "rex_playlists"
         private const val NODE_PLAYLIST_PREFIX = "rex_pl_"
+
+        internal const val CMD_TOGGLE_LIKE = "com.rexmusic.app.action.TOGGLE_LIKE"
+        internal const val CMD_DISLIKE_SKIP = "com.rexmusic.app.action.DISLIKE_SKIP"
+        internal const val CMD_TOGGLE_SHUFFLE = "com.rexmusic.app.action.TOGGLE_SHUFFLE"
+
+        internal fun buildNotificationCustomLayout(
+            isFavorite: Boolean,
+            shuffleEnabled: Boolean
+        ): ImmutableList<CommandButton> {
+            val likeButton = CommandButton.Builder(
+                if (isFavorite) CommandButton.ICON_HEART_FILLED else CommandButton.ICON_HEART_UNFILLED
+            )
+                .setCustomIconResId(if (isFavorite) R.drawable.ic_notif_like_on else R.drawable.ic_notif_like_off)
+                .setDisplayName(if (isFavorite) "Unlike" else "Like")
+                .setSessionCommand(SessionCommand(CMD_TOGGLE_LIKE, Bundle.EMPTY))
+                .build()
+
+            val dislikeButton = CommandButton.Builder(CommandButton.ICON_THUMB_DOWN_UNFILLED)
+                .setCustomIconResId(R.drawable.ic_notif_dislike)
+                .setDisplayName("Dislike")
+                .setSessionCommand(SessionCommand(CMD_DISLIKE_SKIP, Bundle.EMPTY))
+                .build()
+
+            val shuffleButton = CommandButton.Builder(
+                if (shuffleEnabled) CommandButton.ICON_SHUFFLE_ON else CommandButton.ICON_SHUFFLE_OFF
+            )
+                .setCustomIconResId(
+                    if (shuffleEnabled) R.drawable.ic_notif_shuffle_on else R.drawable.ic_notif_shuffle_off
+                )
+                .setDisplayName(if (shuffleEnabled) "Shuffle On" else "Shuffle Off")
+                .setSessionCommand(SessionCommand(CMD_TOGGLE_SHUFFLE, Bundle.EMPTY))
+                .build()
+
+            return ImmutableList.of(likeButton, dislikeButton, shuffleButton)
+        }
     }
 }

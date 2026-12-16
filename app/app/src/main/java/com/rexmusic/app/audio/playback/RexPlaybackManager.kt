@@ -17,6 +17,7 @@ import com.rexmusic.app.domain.library.LibraryMetadataEngine
 import com.rexmusic.app.domain.model.AutoDjSettings
 import com.rexmusic.app.domain.model.GenreTrackSortMode
 import com.rexmusic.app.domain.model.LyricsDocument
+import com.rexmusic.app.domain.model.LyricsProviderPreference
 import com.rexmusic.app.domain.model.OnlineStreamQuality
 import com.rexmusic.app.domain.model.PlaybackOriginType
 import com.rexmusic.app.domain.model.PlaybackUiState
@@ -104,8 +105,10 @@ class RexPlaybackManager @Inject constructor(
 
     private var currentAutoDjSettings = AutoDjSettings()
     private var lyricsAutoFetchEnabled = true
+    @Volatile private var currentLyricsProvider: LyricsProviderPreference = LyricsProviderPreference.AUTO
+    @Volatile private var isYouTubeSignedIn: Boolean = false
     @Volatile private var currentOnlineModeEnabled: Boolean? = null
-    @Volatile private var currentOnlineQuality: OnlineStreamQuality = OnlineStreamQuality.HIGH_OPUS
+    @Volatile private var currentOnlineQuality: OnlineStreamQuality = OnlineStreamQuality.LOW_DATA
 
     @Volatile
     var killMusicOnExitEnabled: Boolean = false
@@ -290,7 +293,10 @@ class RexPlaybackManager @Inject constructor(
                     lyricsRepository.getLyricsForTrack(
                         track = track,
                         allowNetworkFetch = lyricsAutoFetchEnabled,
-                        forceRefresh = forceLyricsRefresh
+                        forceRefresh = forceLyricsRefresh,
+                        providerPreference = currentLyricsProvider,
+                        isYouTubeSignedIn = isYouTubeSignedIn,
+                        youtubeLyricsFetcher = youtubeOnlineRepo::fetchLyricsForTrack
                     )
                 }.getOrNull()
                 if (doc != null) {
@@ -304,7 +310,17 @@ class RexPlaybackManager @Inject constructor(
         }
     }
 
-    fun refreshLyricsForCurrent() {
+    fun refreshLyricsForCurrent(forceRefresh: Boolean = true) {
+        val current = _queue.value.getOrNull(_currentIndex.value) ?: return
+        prefetchTrackContextOnChange(current, forceLyricsRefresh = forceRefresh)
+    }
+
+    fun setLyricsProviderPreference(provider: LyricsProviderPreference) {
+        currentLyricsProvider = provider
+        lyricsMemoryCache.evictAll()
+        scope.launch(Dispatchers.IO) {
+            prefsRepo.setLyricsProvider(provider)
+        }
         val current = _queue.value.getOrNull(_currentIndex.value) ?: return
         prefetchTrackContextOnChange(current, forceLyricsRefresh = true)
     }
@@ -401,10 +417,26 @@ class RexPlaybackManager @Inject constructor(
         }
 
         scope.launch {
+            prefsRepo.youtubeCredentials.collect { creds ->
+                onlineExoPlayer.updateYouTubeSessionCookies(creds.cookieHeader)
+            }
+        }
+
+        scope.launch {
             prefsRepo.preferences.collect { prefs ->
                 val wasSkipSilence = currentAutoDjSettings.autoSkipSilenceEnabled
                 currentAutoDjSettings = prefs.autoDjSettings
                 lyricsAutoFetchEnabled = prefs.lyricsAutoFetch
+                val prevProvider = currentLyricsProvider
+                val prevYtSignedIn = isYouTubeSignedIn
+                currentLyricsProvider = prefs.lyricsProvider
+                isYouTubeSignedIn = prefs.youtubeMusicSession.isConnected
+                if (prevProvider != prefs.lyricsProvider || prevYtSignedIn != prefs.youtubeMusicSession.isConnected) {
+                    lyricsMemoryCache.evictAll()
+                    _queue.value.getOrNull(_currentIndex.value)?.let { active ->
+                        prefetchTrackContextOnChange(active, forceLyricsRefresh = false)
+                    }
+                }
                 killMusicOnExitEnabled = prefs.killMusicOnExit
                 currentOnlineQuality = prefs.onlineStreamQuality
 
@@ -697,6 +729,21 @@ class RexPlaybackManager @Inject constructor(
             scope.launch(Dispatchers.IO) {
                 libraryRepository.toggleFavorite(trackId, isFavorite)
             }
+        }
+    }
+
+    fun toggleCurrentFavorite() {
+        val current = _queue.value.getOrNull(_currentIndex.value) ?: return
+        setTrackFavorite(current.id, !current.isFavorite)
+    }
+
+    fun dislikeCurrentAndSkip() {
+        val current = _queue.value.getOrNull(_currentIndex.value) ?: return
+        setTrackFavorite(current.id, false)
+        if (_queue.value.size > 1) {
+            skipNext()
+        } else {
+            pause()
         }
     }
 
@@ -1186,7 +1233,10 @@ class RexPlaybackManager @Inject constructor(
                     lyricsRepository.getLyricsForTrack(
                         track = artTarget,
                         allowNetworkFetch = lyricsAutoFetchEnabled,
-                        forceRefresh = false
+                        forceRefresh = false,
+                        providerPreference = currentLyricsProvider,
+                        isYouTubeSignedIn = isYouTubeSignedIn,
+                        youtubeLyricsFetcher = youtubeOnlineRepo::fetchLyricsForTrack
                     )
                 }.getOrNull()?.let { doc ->
                     lyricsMemoryCache.put(artTarget.id, doc)

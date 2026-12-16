@@ -1,14 +1,17 @@
 package com.rexmusic.app.ui.viewmodel
 
+import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.rexmusic.app.audio.playback.RexPlaybackManager
 import com.rexmusic.app.core.preferences.UserPreferencesRepository
 import com.rexmusic.app.data.dao.YouTubeImportDao
+import com.rexmusic.app.data.downloader.BatchEnqueueReport
 import com.rexmusic.app.data.downloader.DownloadRepository
 import com.rexmusic.app.data.entity.toDomain
 import com.rexmusic.app.data.repository.LibraryRepository
 import com.rexmusic.app.data.youtube.YouTubeMusicOnlineRepository
+import com.rexmusic.app.domain.model.MatchStatus
 import com.rexmusic.app.domain.model.OnlineAlbumDetail
 import com.rexmusic.app.domain.model.OnlineArtistDetail
 import com.rexmusic.app.domain.model.OnlineCatalogCard
@@ -23,7 +26,9 @@ import com.rexmusic.app.domain.model.Track
 import com.rexmusic.app.domain.model.YouTubeMusicAccountSession
 import com.rexmusic.app.domain.model.YouTubePlaylist
 import com.rexmusic.app.domain.model.YouTubeTrackCandidate
+import com.rexmusic.app.service.DownloadWorker
 import dagger.hilt.android.lifecycle.HiltViewModel
+import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -45,6 +50,7 @@ sealed interface OnlineDetailModalState {
 
 @HiltViewModel
 class OnlineMusicViewModel @Inject constructor(
+    @ApplicationContext private val appContext: Context,
     private val onlineRepo: YouTubeMusicOnlineRepository,
     private val youtubeRepo: com.rexmusic.app.data.youtube.YouTubeMusicRepository,
     private val streamResolver: com.rexmusic.app.audio.streaming.OnlineStreamResolver,
@@ -61,7 +67,7 @@ class OnlineMusicViewModel @Inject constructor(
 
     val streamQuality: StateFlow<OnlineStreamQuality> = prefsRepo.preferences
         .map { it.onlineStreamQuality }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), OnlineStreamQuality.HIGH_OPUS)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), OnlineStreamQuality.LOW_DATA)
 
     val youtubeSession: StateFlow<YouTubeMusicAccountSession> = prefsRepo.preferences
         .map { it.youtubeMusicSession }
@@ -309,6 +315,20 @@ class OnlineMusicViewModel @Inject constructor(
         }
     }
 
+    fun openArtistByName(rawArtist: String, rawAlbumArtist: String = "") {
+        viewModelScope.launch {
+            _isLoadingDetail.value = true
+            onlineRepo.resolveAndFetchArtistByName(rawArtist, rawAlbumArtist)
+                .onSuccess { detail ->
+                    _detailModal.value = OnlineDetailModalState.Artist(detail)
+                }
+                .onFailure { err ->
+                    _statusMessage.value = err.message ?: "Could not open artist page"
+                }
+            _isLoadingDetail.value = false
+        }
+    }
+
     fun openPlaylistDetail(browseId: String, fallbackArtworkUrl: String? = null) {
         viewModelScope.launch {
             _isLoadingDetail.value = true
@@ -371,10 +391,72 @@ class OnlineMusicViewModel @Inject constructor(
                 spotifyTrackId = track.videoId
             )
             res.onSuccess {
+                DownloadWorker.enqueue(appContext)
                 _statusMessage.value = "Queued \"${track.title}\" for download"
             }.onFailure { err ->
                 _statusMessage.value = err.message ?: "Could not queue download"
             }
+        }
+    }
+
+    fun downloadCatalogPlaylist(playlistTitle: String, tracks: List<OnlineCatalogTrack>) {
+        if (tracks.isEmpty()) {
+            _statusMessage.value = "No downloadable tracks in \"$playlistTitle\"."
+            return
+        }
+        viewModelScope.launch {
+            val playlistKey = "ytm_pl_${playlistTitle.hashCode()}"
+            val candidates = tracks.mapIndexed { idx, tr ->
+                YouTubeTrackCandidate(
+                    id = "${playlistKey}_${tr.videoId}_$idx",
+                    playlistId = playlistKey,
+                    positionInPlaylist = idx,
+                    videoId = tr.videoId,
+                    title = tr.title,
+                    artist = tr.artist,
+                    album = tr.album,
+                    durationMs = tr.durationMs,
+                    artworkUrl = tr.artworkUrl,
+                    matchedLocalTrackId = tr.matchedLocalTrackId,
+                    matchStatus = if (tr.matchedLocalTrackId != null) MatchStatus.EXACT_LOCAL else MatchStatus.READY_TO_DOWNLOAD
+                )
+            }
+            val report = downloadRepository.enqueueApprovedYouTubeCandidatesReport(
+                candidates = candidates,
+                collectionTitle = playlistTitle
+            ).getOrElse { err ->
+                _statusMessage.value = err.message ?: "Failed to queue playlist downloads"
+                return@launch
+            }
+            if (report.queuedCount > 0) {
+                DownloadWorker.enqueue(appContext)
+            }
+            _statusMessage.value = formatPlaylistDownloadStatus(playlistTitle, report)
+        }
+    }
+
+    fun downloadSyncedYouTubePlaylist(playlistId: String, playlistTitle: String, tracks: List<OnlineCatalogTrack>) {
+        viewModelScope.launch {
+            val report = downloadRepository.enqueueYouTubePlaylistById(playlistId, playlistTitle).getOrElse {
+                downloadCatalogPlaylist(playlistTitle, tracks)
+                return@launch
+            }
+            if (report.queuedCount > 0) {
+                DownloadWorker.enqueue(appContext)
+            }
+            _statusMessage.value = formatPlaylistDownloadStatus(playlistTitle, report)
+        }
+    }
+
+    private fun formatPlaylistDownloadStatus(title: String, report: BatchEnqueueReport): String = buildString {
+        when {
+            report.queuedCount > 0 -> append("Queued ${report.queuedCount} tracks from \"$title\"")
+            report.pausedCount > 0 -> append("Paused ${report.pausedCount} tracks from \"$title\" (waiting for internet)")
+            report.alreadyInLibraryCount > 0 -> append("All tracks from \"$title\" are already downloaded")
+            else -> append("No new tracks queued from \"$title\"")
+        }
+        if (report.skippedDuplicateCount > 0) {
+            append(" (${report.skippedDuplicateCount} already in queue)")
         }
     }
 

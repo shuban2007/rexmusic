@@ -64,6 +64,8 @@ import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.DragIndicator
 import androidx.compose.material.icons.rounded.Equalizer
 import androidx.compose.material.icons.rounded.Favorite
@@ -78,6 +80,7 @@ import androidx.compose.material.icons.rounded.RepeatOne
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -178,6 +181,8 @@ fun PlayerScreen(
     val autoDjState by playbackViewModel.autoDjState.collectAsStateWithLifecycle()
     val visualizerStyle by playbackViewModel.albumVisualizerStyle.collectAsStateWithLifecycle()
     val visualizerIntensity by playbackViewModel.visualizerIntensity.collectAsStateWithLifecycle()
+    val trackDownloadState by playbackViewModel.currentTrackDownloadState.collectAsStateWithLifecycle()
+    val playerNotice by playbackViewModel.playerNotice.collectAsStateWithLifecycle()
     val activeDevice by audioLabViewModel.activeDevice.collectAsStateWithLifecycle()
     val activeProfile by audioLabViewModel.activeProfile.collectAsStateWithLifecycle()
     val autoDjSettings by audioLabViewModel.autoDjSettings.collectAsStateWithLifecycle()
@@ -284,7 +289,9 @@ fun PlayerScreen(
                 onOpenDeviceProfiles = onOpenDeviceProfiles,
                 onShowQueue = { showQueueSheet = true },
                 automixEnabled = autoDjSettings.automixEnabled,
-                onArtistClick = { track?.let { onOpenArtist(it.artist, it.albumArtist) } }
+                onArtistClick = { track?.let { onOpenArtist(it.artist, it.albumArtist) } },
+                downloadState = trackDownloadState,
+                onDownloadClick = { playbackViewModel.downloadCurrentTrack() }
             )
         } else {
             // Layer 1 (Captured): Apple Music full-bleed blurred album art background + top/bottom glass contrast scrims
@@ -493,6 +500,8 @@ fun PlayerScreen(
                                     onOpenLyrics = onOpenLyrics,
                                     onShowQueue = { showQueueSheet = true },
                                     onArtistClick = { track?.let { onOpenArtist(it.artist, it.albumArtist) } },
+                                    downloadState = trackDownloadState,
+                                    onDownloadClick = { playbackViewModel.downloadCurrentTrack() },
                                     modifier = Modifier.verticalScroll(rememberScrollState())
                                 )
                             }
@@ -617,13 +626,41 @@ fun PlayerScreen(
                                 onToggleMute = toggleMute,
                                 onOpenLyrics = onOpenLyrics,
                                 onShowQueue = { showQueueSheet = true },
-                                onArtistClick = { track?.let { onOpenArtist(it.artist, it.albumArtist) } }
+                                onArtistClick = { track?.let { onOpenArtist(it.artist, it.albumArtist) } },
+                                downloadState = trackDownloadState,
+                                onDownloadClick = { playbackViewModel.downloadCurrentTrack() }
                             )
                         }
                     }
                 }
             }
         }
+        }
+
+        AnimatedVisibility(
+            visible = playerNotice != null,
+            enter = fadeIn() + slideInVertically { -it / 2 },
+            exit = fadeOut() + slideOutVertically { -it / 2 },
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .statusBarsPadding()
+                .padding(top = 56.dp, start = 20.dp, end = 20.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .background(Color(0xFF101829).copy(alpha = 0.88f))
+                    .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(50))
+                    .padding(horizontal = 16.dp, vertical = 8.dp)
+            ) {
+                Text(
+                    text = playerNotice.orEmpty(),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
 
         // In-Window Up Next Queue Overlay (Liquid Glass OR Vinyl Studio Ceramic/Charcoal Sheet)
@@ -1044,7 +1081,10 @@ private fun PlayerControlConsole(
     onOpenLyrics: () -> Unit,
     onShowQueue: () -> Unit,
     modifier: Modifier = Modifier,
-    onArtistClick: () -> Unit = {}
+    onArtistClick: () -> Unit = {},
+    downloadState: com.rexmusic.app.ui.viewmodel.TrackDownloadActionState =
+        com.rexmusic.app.ui.viewmodel.TrackDownloadActionState.AVAILABLE,
+    onDownloadClick: () -> Unit = {}
 ) {
     Column(
         modifier = modifier
@@ -1102,21 +1142,56 @@ private fun PlayerControlConsole(
                 }
             }
             if (track != null) {
-                val heartScale by animateFloatAsState(
-                    targetValue = if (heartPressedBump) 1.34f else 1f,
-                    animationSpec = spring(dampingRatio = 0.45f, stiffness = 520f),
-                    label = "heartBounce"
-                )
-                IconButton(onClick = onFavoriteClick) {
-                    Icon(
-                        imageVector = if (track.isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                        contentDescription = if (track.isFavorite) "Remove from Favorites" else "Add to Favorites",
-                        tint = if (track.isFavorite) RexColors.CrimsonRose else Color.White.copy(alpha = 0.78f),
-                        modifier = Modifier.graphicsLayer {
-                            scaleX = heartScale
-                            scaleY = heartScale
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    IconButton(
+                        onClick = onDownloadClick,
+                        modifier = Modifier.size(36.dp)
+                    ) {
+                        when (downloadState) {
+                            com.rexmusic.app.ui.viewmodel.TrackDownloadActionState.QUEUED_OR_DOWNLOADING -> {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp,
+                                    color = RexColors.IceCyan
+                                )
+                            }
+                            com.rexmusic.app.ui.viewmodel.TrackDownloadActionState.DOWNLOADED -> {
+                                Icon(
+                                    imageVector = Icons.Rounded.DownloadDone,
+                                    contentDescription = "Downloaded",
+                                    tint = RexColors.EmeraldGlow.copy(alpha = 0.84f),
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                            com.rexmusic.app.ui.viewmodel.TrackDownloadActionState.AVAILABLE -> {
+                                Icon(
+                                    imageVector = Icons.Rounded.Download,
+                                    contentDescription = "Download Song",
+                                    tint = Color.White.copy(alpha = 0.72f),
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
                         }
+                    }
+                    val heartScale by animateFloatAsState(
+                        targetValue = if (heartPressedBump) 1.34f else 1f,
+                        animationSpec = spring(dampingRatio = 0.45f, stiffness = 520f),
+                        label = "heartBounce"
                     )
+                    IconButton(onClick = onFavoriteClick, modifier = Modifier.size(38.dp)) {
+                        Icon(
+                            imageVector = if (track.isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                            contentDescription = if (track.isFavorite) "Remove from Favorites" else "Add to Favorites",
+                            tint = if (track.isFavorite) RexColors.CrimsonRose else Color.White.copy(alpha = 0.78f),
+                            modifier = Modifier.graphicsLayer {
+                                scaleX = heartScale
+                                scaleY = heartScale
+                            }
+                        )
+                    }
                 }
             }
         }

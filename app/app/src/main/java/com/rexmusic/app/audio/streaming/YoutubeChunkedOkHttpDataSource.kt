@@ -42,9 +42,9 @@ class YoutubeChunkedOkHttpDataSource(
 
     private val streamingClient: OkHttpClient = okHttpClient.newBuilder()
         .apply { interceptors().clear() }
-        .connectTimeout(12, TimeUnit.SECONDS)
-        .readTimeout(15, TimeUnit.SECONDS)
-        .callTimeout(25, TimeUnit.SECONDS)
+        .connectTimeout(6, TimeUnit.SECONDS)
+        .readTimeout(8, TimeUnit.SECONDS)
+        .callTimeout(18, TimeUnit.SECONDS)
         .followRedirects(true)
         .followSslRedirects(true)
         .build()

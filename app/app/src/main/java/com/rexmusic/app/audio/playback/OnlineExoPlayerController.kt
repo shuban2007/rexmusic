@@ -85,12 +85,17 @@ class OnlineExoPlayerController @Inject constructor(
 
     private var activeTrack: Track? = null
     private var activeResolved: ResolvedAudioStream? = null
-    private var currentQuality: OnlineStreamQuality = OnlineStreamQuality.HIGH_OPUS
+    private var currentQuality: OnlineStreamQuality = OnlineStreamQuality.LOW_DATA
     private var fallbackCursor = 0
     private var didFreshReextract = false
+    private var hasReachedReadyForAttempt = false
     private var pendingVolume = 1.0f
     private var requestedAutoPlay = true
     private val loadGeneration = AtomicLong(0L)
+
+    fun updateYouTubeSessionCookies(cookieHeader: String) {
+        streamResolver.updateSessionCookies(cookieHeader)
+    }
 
     fun isPreparedForTrack(videoId: String): Boolean {
         val exo = player ?: return false
@@ -153,6 +158,7 @@ class OnlineExoPlayerController @Inject constructor(
                     startBufferingWatchdog(exo)
                 }
                 Player.STATE_READY -> {
+                    hasReachedReadyForAttempt = true
                     cancelBufferingWatchdog()
                     _isBuffering.value = false
                     val dur = exo.duration.takeIf { it != C.TIME_UNSET && it > 0L }
@@ -200,8 +206,14 @@ class OnlineExoPlayerController @Inject constructor(
         val startPos = exo.currentPosition.coerceAtLeast(0L)
         val watchedTrack = activeTrack ?: return
         val watchedGen = loadGeneration.get()
+        val timeoutMs = bufferingTimeoutMsForAttempt(
+            quality = currentQuality,
+            hasReachedReady = hasReachedReadyForAttempt,
+            fallbackCursor = fallbackCursor,
+            didFreshReextract = didFreshReextract
+        )
         bufferingWatchdogJob = scope.launch(Dispatchers.Main.immediate) {
-            delay(BUFFER_STALL_TIMEOUT_MS)
+            delay(timeoutMs)
             val currentExo = player ?: return@launch
             if (isActive &&
                 loadGeneration.get() == watchedGen &&
@@ -239,6 +251,7 @@ class OnlineExoPlayerController @Inject constructor(
         activeResolved = null
         requestedAutoPlay = autoPlay
         fallbackCursor = 0
+        hasReachedReadyForAttempt = false
         didFreshReextract = false
         _positionMs.value = startPositionMs.coerceAtLeast(0L)
         _durationMs.value = track.durationMs
@@ -349,6 +362,7 @@ class OnlineExoPlayerController @Inject constructor(
         expectedGen: Long
     ) = withContext(Dispatchers.Main.immediate) {
         if (loadGeneration.get() != expectedGen) return@withContext
+        hasReachedReadyForAttempt = false
         val exo = ensurePlayerOnMain()
         val mediaItem = MediaItem.Builder()
             .setUri(url)
@@ -460,8 +474,24 @@ class OnlineExoPlayerController @Inject constructor(
     }
 
     companion object {
-        private const val BUFFER_STALL_TIMEOUT_MS = 14_000L
+        internal const val HIGH_QUALITY_FAST_FALLBACK_MS = 1_800L
+        internal const val INITIAL_BUFFER_TIMEOUT_MS = 5_000L
+        private const val BUFFER_STALL_TIMEOUT_MS = 10_000L
         private const val STREAM_USER_AGENT =
             "Mozilla/5.0 (Linux; Android 14; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+
+        internal fun bufferingTimeoutMsForAttempt(
+            quality: OnlineStreamQuality,
+            hasReachedReady: Boolean,
+            fallbackCursor: Int,
+            didFreshReextract: Boolean
+        ): Long = when {
+            !hasReachedReady &&
+                quality == OnlineStreamQuality.HIGH_OPUS &&
+                fallbackCursor == 0 &&
+                !didFreshReextract -> HIGH_QUALITY_FAST_FALLBACK_MS
+            !hasReachedReady -> INITIAL_BUFFER_TIMEOUT_MS
+            else -> BUFFER_STALL_TIMEOUT_MS
+        }
     }
 }

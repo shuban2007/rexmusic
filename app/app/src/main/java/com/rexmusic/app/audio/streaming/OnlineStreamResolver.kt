@@ -109,6 +109,10 @@ class OnlineStreamResolver @Inject constructor(
         }
     }
 
+    fun updateSessionCookies(cookieHeader: String) {
+        downloader.updateSessionCookieHeader(cookieHeader)
+    }
+
     fun clearAll() {
         synchronized(cache) { cache.evictAll() }
     }
@@ -202,13 +206,29 @@ class OnlineStreamResolver @Inject constructor(
         ): List<AudioCandidateDescriptor> {
             return when (quality) {
                 OnlineStreamQuality.HIGH_OPUS -> {
-                    candidates.sortedWith(
+                    val primaryOrdered = candidates.sortedWith(
                         compareByDescending<AudioCandidateDescriptor> { it.isProgressiveHttp }
                             .thenByDescending { it.isOpusContainer }
                             .thenByDescending { it.bitrateKbps in 96..192 }
                             .thenByDescending { it.bitrateKbps }
                             .thenByDescending { it.isM4aContainer }
                     )
+                    if (primaryOrdered.size <= 2) {
+                        primaryOrdered
+                    } else {
+                        val bestHq = primaryOrdered.first()
+                        val remaining = primaryOrdered.drop(1)
+                        val fastFallback = remaining.sortedWith(
+                            compareByDescending<AudioCandidateDescriptor> { it.isProgressiveHttp }
+                                .thenByDescending { it.isM4aContainer }
+                                .thenBy { it.bitrateKbps.coerceAtLeast(1) }
+                        ).firstOrNull { it.url != bestHq.url }
+                        if (fastFallback != null) {
+                            listOf(bestHq, fastFallback) + remaining.filterNot { it.url == fastFallback.url }
+                        } else {
+                            primaryOrdered
+                        }
+                    }
                 }
                 OnlineStreamQuality.LOW_DATA -> {
                     candidates.sortedWith(

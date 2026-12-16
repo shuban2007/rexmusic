@@ -1,28 +1,47 @@
 package com.rexmusic.app.ui.viewmodel
 
+import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.rexmusic.app.audio.playback.RexPlaybackManager
 import com.rexmusic.app.core.preferences.UserPreferencesRepository
+import com.rexmusic.app.data.downloader.DownloadRepository
 import com.rexmusic.app.data.repository.LibraryRepository
+import com.rexmusic.app.domain.library.LibraryMetadataEngine
 import com.rexmusic.app.domain.model.AlbumVisualizerStyle
 import com.rexmusic.app.domain.model.AutoDjLiveState
+import com.rexmusic.app.domain.model.DownloadJobStatus
 import com.rexmusic.app.domain.model.LyricsDocument
+import com.rexmusic.app.domain.model.LyricsProviderPreference
 import com.rexmusic.app.domain.model.PlaybackUiState
 import com.rexmusic.app.domain.model.Track
 import com.rexmusic.app.domain.model.VisualizerFrame
+import com.rexmusic.app.service.DownloadWorker
 import dagger.hilt.android.lifecycle.HiltViewModel
+import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
+enum class TrackDownloadActionState {
+    AVAILABLE,
+    QUEUED_OR_DOWNLOADING,
+    DOWNLOADED
+}
+
 @HiltViewModel
 class PlaybackViewModel @Inject constructor(
+    @ApplicationContext private val appContext: Context,
     private val playbackManager: RexPlaybackManager,
     private val libraryRepository: LibraryRepository,
+    private val downloadRepository: DownloadRepository,
     prefsRepo: UserPreferencesRepository
 ) : ViewModel() {
 
@@ -39,12 +58,48 @@ class PlaybackViewModel @Inject constructor(
         .map { it.visualizerIntensity }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0.85f)
 
+    val lyricsProvider: StateFlow<LyricsProviderPreference> = prefsRepo.preferences
+        .map { it.lyricsProvider }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), LyricsProviderPreference.AUTO)
+
+    val isYouTubeConnected: StateFlow<Boolean> = prefsRepo.preferences
+        .map { it.youtubeMusicSession.isConnected }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
+
     val isFetchingLyrics: StateFlow<Boolean> = playbackManager.isFetchingLyrics
     val selectedGenres: StateFlow<List<String>> = libraryRepository.selectedGenres
 
     val lyricsDocument: StateFlow<LyricsDocument?> = playbackManager.currentLyrics
         .map { it?.second }
         .stateIn(viewModelScope, SharingStarted.Eagerly, playbackManager.currentLyrics.value?.second)
+
+    val currentTrackDownloadState: StateFlow<TrackDownloadActionState> = combine(
+        playbackManager.uiState.map { it.currentTrack },
+        downloadRepository.jobs
+    ) { track, jobs ->
+        if (track == null) return@combine TrackDownloadActionState.AVAILABLE
+        if (track.isDownloadedFile || !track.isOnlineStream && track.id > 0L) {
+            return@combine TrackDownloadActionState.DOWNLOADED
+        }
+        val ytVid = track.resolvedYoutubeVideoId
+        val titleKey = LibraryMetadataEngine.normalizeMatchKey(track.title)
+        val matchingJob = jobs.firstOrNull { job ->
+            (!ytVid.isNullOrBlank() && (job.spotifyTrackId == ytVid || job.spotifyTrackId == "ytm_$ytVid")) ||
+                (titleKey.isNotBlank() &&
+                    LibraryMetadataEngine.normalizeMatchKey(job.title) == titleKey)
+        }
+        when (matchingJob?.status) {
+            DownloadJobStatus.COMPLETED -> TrackDownloadActionState.DOWNLOADED
+            DownloadJobStatus.QUEUED,
+            DownloadJobStatus.MATCHING,
+            DownloadJobStatus.DOWNLOADING,
+            DownloadJobStatus.PROCESSING -> TrackDownloadActionState.QUEUED_OR_DOWNLOADING
+            else -> TrackDownloadActionState.AVAILABLE
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), TrackDownloadActionState.AVAILABLE)
+
+    private val _playerNotice = MutableStateFlow<String?>(null)
+    val playerNotice: StateFlow<String?> = _playerNotice.asStateFlow()
 
     init {
         viewModelScope.launch {
@@ -76,10 +131,12 @@ class PlaybackViewModel @Inject constructor(
     fun triggerManualMixNow() = playbackManager.triggerManualMixNow()
     fun clearError() = playbackManager.clearError()
 
-    fun toggleCurrentFavorite() {
-        val track = uiState.value.currentTrack ?: return
-        playbackManager.setTrackFavorite(track.id, !track.isFavorite)
-    }
+    fun toggleCurrentFavorite() = playbackManager.toggleCurrentFavorite()
+
+    fun dislikeCurrentAndSkip() = playbackManager.dislikeCurrentAndSkip()
+
+    fun setLyricsProvider(provider: LyricsProviderPreference) =
+        playbackManager.setLyricsProviderPreference(provider)
 
     fun refreshLyrics() {
         playbackManager.refreshLyricsForCurrent()
@@ -87,6 +144,39 @@ class PlaybackViewModel @Inject constructor(
 
     fun saveCustomLrc(rawLrc: String) {
         playbackManager.saveCustomLrcForCurrent(rawLrc)
+    }
+
+    fun downloadCurrentTrack() {
+        val track = uiState.value.currentTrack ?: return
+        if (track.isDownloadedFile || (!track.isOnlineStream && track.id > 0L)) {
+            emitPlayerNotice("\"${track.title}\" is already in your local library")
+            return
+        }
+        viewModelScope.launch {
+            val res = downloadRepository.enqueueTrackDownload(
+                title = track.title,
+                artist = track.artist,
+                album = track.album,
+                artworkUrl = track.artworkUri,
+                spotifyTrackId = track.resolvedYoutubeVideoId
+            )
+            res.onSuccess {
+                DownloadWorker.enqueue(appContext)
+                emitPlayerNotice("Downloading \"${track.title}\"")
+            }.onFailure { err ->
+                emitPlayerNotice(err.message ?: "Already downloaded or queued")
+            }
+        }
+    }
+
+    private fun emitPlayerNotice(msg: String) {
+        viewModelScope.launch {
+            _playerNotice.value = msg
+            delay(2600L)
+            if (_playerNotice.value == msg) {
+                _playerNotice.value = null
+            }
+        }
     }
 
     fun removeSelectedGenre(genre: String) {
