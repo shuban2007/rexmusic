@@ -537,6 +537,25 @@ object YouTubeMusicInnerTubeParser {
         return findFirstObjectInElement(root, targetKey)
     }
 
+    internal fun findFirstThumbnailsArray(el: JsonElement?): JsonArray? {
+        if (el == null) return null
+        when (el) {
+            is JsonObject -> {
+                el["thumbnails"]?.asArrayOrNull()?.takeIf { it.isNotEmpty() }?.let { return it }
+                for ((_, child) in el) {
+                    findFirstThumbnailsArray(child)?.let { return it }
+                }
+            }
+            is JsonArray -> {
+                for (child in el) {
+                    findFirstThumbnailsArray(child)?.let { return it }
+                }
+            }
+            else -> Unit
+        }
+        return null
+    }
+
     internal fun findFirstObjectInElement(el: JsonElement, targetKey: String): JsonObject? {
         when (el) {
             is JsonObject -> {

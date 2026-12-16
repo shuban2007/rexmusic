@@ -592,6 +592,14 @@ class RexPlaybackManager @Inject constructor(
 
     private fun handlePlaybackError(message: String, failedTrack: Track) {
         val friendly = friendlyPlaybackError(message, failedTrack)
+        if (failedTrack.isOnlineStream || _activeEngineOnline.value) {
+            consecutivePlaybackErrors = 0
+            onlineExoPlayer.stop()
+            _streamSourceLabel.value = "Stream failed • Tap Play to retry"
+            _errorMessage.value = friendly
+            persistStateAsync()
+            return
+        }
         val curQueue = _queue.value
         val curTrack = curQueue.getOrNull(_currentIndex.value)
         if (curTrack?.id != failedTrack.id || curQueue.size <= 1) {
@@ -851,15 +859,26 @@ class RexPlaybackManager @Inject constructor(
             } else if (cur != null) {
                 ensureCurrentArtworkLoaded(cur)
                 ensurePlaybackServiceAlive()
-                scope.launch(Dispatchers.IO) {
-                    if (_activeEngineOnline.value) onlineExoPlayer.play() else engine.play()
+                val onlineVid = cur.resolvedYoutubeVideoId
+                if (_activeEngineOnline.value && onlineVid != null && !onlineExoPlayer.isPreparedForTrack(onlineVid)) {
+                    loadTrackOffMain(cur, completedPrevious = null, autoPlay = true)
+                } else {
+                    scope.launch(Dispatchers.IO) {
+                        if (_activeEngineOnline.value) onlineExoPlayer.play() else engine.play()
+                    }
                 }
             }
         }
     }
 
     fun play() {
-        _uiState.value.currentTrack?.let { ensureCurrentArtworkLoaded(it) }
+        val cur = _uiState.value.currentTrack
+        cur?.let { ensureCurrentArtworkLoaded(it) }
+        val onlineVid = cur?.resolvedYoutubeVideoId
+        if (_activeEngineOnline.value && cur != null && onlineVid != null && !onlineExoPlayer.isPreparedForTrack(onlineVid)) {
+            loadTrackOffMain(cur, completedPrevious = null, autoPlay = true)
+            return
+        }
         if (_activeEngineOnline.value) onlineExoPlayer.play() else engine.play()
     }
 

@@ -3,12 +3,18 @@ package com.rexmusic.app
 import android.content.Context
 import android.database.sqlite.SQLiteConstraintException
 import android.net.Uri
+import androidx.media3.common.C
+import androidx.media3.common.audio.AudioProcessor
+import androidx.media3.datasource.DataSpec
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import com.rexmusic.app.audio.dsp.RexDspAudioProcessor
+import com.rexmusic.app.audio.dsp.RexDspEngine
 import com.rexmusic.app.audio.playback.UnifiedTrackResolver
 import com.rexmusic.app.audio.streaming.AudioCandidateDescriptor
 import com.rexmusic.app.audio.streaming.OnlineStreamResolver
 import com.rexmusic.app.audio.streaming.RexNewPipeDownloader
+import com.rexmusic.app.audio.streaming.YoutubeChunkedOkHttpDataSource
 import com.rexmusic.app.core.preferences.UserPreferencesRepository
 import com.rexmusic.app.data.database.RexMusicDatabase
 import com.rexmusic.app.data.entity.PlayHistoryEntity
@@ -33,7 +39,13 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 import okhttp3.OkHttpClient
+import okhttp3.mockwebserver.Dispatcher
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.RecordedRequest
+import okio.Buffer
 import org.junit.After
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -43,7 +55,10 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import java.io.ByteArrayOutputStream
 import java.io.File
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.util.concurrent.atomic.AtomicInteger
 
 @RunWith(RobolectricTestRunner::class)
@@ -819,6 +834,209 @@ class YouTubeMusicOnlineModeTest {
         assertEquals(OnlineStreamQuality.LOW_DATA, snap.onlineStreamQuality)
         assertTrue(snap.deviceFolderPinned)
         assertEquals(987654321L, snap.deviceFolderPinnedAtMs)
+    }
+
+    @Test
+    fun parseAlbumDetailExtractsBackgroundAndMicroformatArtworkWhenHeaderHasNone() {
+        val root = parseJson(
+            """
+            {
+              "background": {
+                "musicThumbnailRenderer": {
+                  "thumbnail": {
+                    "thumbnails": [
+                      {"url": "https://yt3.googleusercontent.com/huss_cover=w226-h226-l90-rj", "width": 226, "height": 226},
+                      {"url": "https://yt3.googleusercontent.com/huss_cover=w544-h544-l90-rj", "width": 544, "height": 544}
+                    ]
+                  }
+                }
+              },
+              "microformat": {
+                "microformatDataRenderer": {
+                  "thumbnail": {
+                    "thumbnails": [
+                      {"url": "https://yt3.googleusercontent.com/huss_cover=w544-h544-l90-rj", "width": 544, "height": 544}
+                    ]
+                  }
+                }
+              },
+              "contents": {
+                "twoColumnBrowseResultsRenderer": {
+                  "tabs": [
+                    {
+                      "tabRenderer": {
+                        "content": {
+                          "sectionListRenderer": {
+                            "contents": [
+                              {
+                                "musicResponsiveHeaderRenderer": {
+                                  "title": { "runs": [{"text": "HUSS HUSS FUNK"}] },
+                                  "straplineTextOne": { "runs": [{"text": "yatashi"}] },
+                                  "subtitle": { "runs": [{"text": "EP"}, {"text": " • "}, {"text": "2026"}] }
+                                }
+                              }
+                            ]
+                          }
+                        }
+                      }
+                    }
+                  ],
+                  "secondaryContents": {
+                    "sectionListRenderer": {
+                      "contents": [
+                        {
+                          "musicShelfRenderer": {
+                            "contents": [
+                              {
+                                "musicResponsiveListItemRenderer": {
+                                  "playlistItemData": { "videoId": "hussVid1" },
+                                  "flexColumns": [
+                                    { "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": [{"text": "HUSS HUSS FUNK"}] } } },
+                                    { "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": [{"text": "1:10"}] } } }
+                                  ]
+                                }
+                              },
+                              {
+                                "musicResponsiveListItemRenderer": {
+                                  "playlistItemData": { "videoId": "hussVid2" },
+                                  "flexColumns": [
+                                    { "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": [{"text": "HUSS HUSS FUNK (Slowed)"}] } } },
+                                    { "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": [{"text": "1:17"}] } } }
+                                  ]
+                                }
+                              }
+                            ]
+                          }
+                        }
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+            """.trimIndent()
+        )
+
+        val album = YouTubeMusicOnlineParser.parseAlbumDetail(root, "MPREb_f012czZDzf7")
+        assertNotNull(album)
+        assertEquals("HUSS HUSS FUNK", album?.title)
+        assertEquals("yatashi", album?.artist)
+        assertEquals("2026", album?.year)
+        assertTrue(album?.artworkUrl?.contains("w544-h544") == true)
+        assertEquals(2, album?.tracks?.size)
+        assertEquals(album?.artworkUrl, album?.tracks?.get(0)?.artworkUrl)
+        assertEquals(album?.artworkUrl, album?.tracks?.get(1)?.artworkUrl)
+    }
+
+    @Test
+    fun chunkedOkHttpDataSourceStreamsMultiChunkRangeAndSeeksCleanly() {
+        val fullPayload = ByteArray(150) { i -> ((i * 31) and 0xFF).toByte() }
+        val rangeHeaders = mutableListOf<String>()
+
+        val mockServer = MockWebServer()
+        mockServer.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val rangeHdr = request.getHeader("Range").orEmpty()
+                rangeHeaders.add(rangeHdr)
+                val match = Regex("""bytes=(\d+)-(\d+)""").find(rangeHdr)
+                    ?: return MockResponse().setResponseCode(200).setBody(Buffer().write(fullPayload))
+                val start = match.groupValues[1].toInt()
+                val reqEnd = match.groupValues[2].toInt()
+                if (start >= fullPayload.size) {
+                    return MockResponse().setResponseCode(416)
+                        .addHeader("Content-Range", "bytes */${fullPayload.size}")
+                }
+                val end = minOf(reqEnd, fullPayload.size - 1)
+                val slice = fullPayload.copyOfRange(start, end + 1)
+                return MockResponse()
+                    .setResponseCode(206)
+                    .addHeader("Content-Range", "bytes $start-$end/${fullPayload.size}")
+                    .addHeader("Content-Length", slice.size.toString())
+                    .setBody(Buffer().write(slice))
+            }
+        }
+        mockServer.start()
+
+        try {
+            val ds = YoutubeChunkedOkHttpDataSource(
+                okHttpClient = OkHttpClient(),
+                userAgent = "RexTest/1.0",
+                chunkSizeBytes = 64L
+            )
+            val streamUri = Uri.parse("${mockServer.url("/videoplayback")}?clen=${fullPayload.size}")
+            val openedLen = ds.open(DataSpec(streamUri))
+            assertEquals(fullPayload.size.toLong(), openedLen)
+
+            val collected = ByteArrayOutputStream()
+            val buf = ByteArray(40)
+            while (true) {
+                val r = ds.read(buf, 0, buf.size)
+                if (r == C.RESULT_END_OF_INPUT) break
+                collected.write(buf, 0, r)
+            }
+            ds.close()
+
+            assertArrayEquals(fullPayload, collected.toByteArray())
+            assertEquals(listOf("bytes=0-63", "bytes=64-127", "bytes=128-149"), rangeHeaders)
+
+            // Verify byte seek offset into trailing slice
+            val tailLen = ds.open(DataSpec(streamUri, 100L, C.LENGTH_UNSET.toLong()))
+            assertEquals(50L, tailLen)
+            val tailOut = ByteArrayOutputStream()
+            while (true) {
+                val r = ds.read(buf, 0, buf.size)
+                if (r == C.RESULT_END_OF_INPUT) break
+                tailOut.write(buf, 0, r)
+            }
+            ds.close()
+            assertArrayEquals(fullPayload.copyOfRange(100, 150), tailOut.toByteArray())
+        } finally {
+            runCatching { mockServer.shutdown() }
+        }
+    }
+
+    @Test
+    fun dspAudioProcessorOutputsPcm16ForStereoAndMonoWithoutStalling() {
+        val dspEngine = RexDspEngine(context)
+        val processor = RexDspAudioProcessor(dspEngine)
+
+        // Stereo PCM-16 in -> Stereo PCM-16 out
+        val stereoOut = processor.configure(
+            AudioProcessor.AudioFormat(48_000, 2, C.ENCODING_PCM_16BIT)
+        )
+        assertEquals(2, stereoOut.channelCount)
+        assertEquals(C.ENCODING_PCM_16BIT, stereoOut.encoding)
+        processor.flush()
+
+        val inStereo = ByteBuffer.allocateDirect(8 * 4).order(ByteOrder.LITTLE_ENDIAN)
+        for (i in 0 until 8) {
+            inStereo.putShort(6000)
+            inStereo.putShort(-6000)
+        }
+        inStereo.flip()
+        processor.queueInput(inStereo)
+        assertFalse(inStereo.hasRemaining())
+        val renderedStereo = processor.getOutput()
+        assertEquals(8 * 4, renderedStereo.remaining())
+
+        // Mono PCM-16 in -> Stereo PCM-16 upmix out
+        val monoOut = processor.configure(
+            AudioProcessor.AudioFormat(48_000, 1, C.ENCODING_PCM_16BIT)
+        )
+        assertEquals(2, monoOut.channelCount)
+        assertEquals(C.ENCODING_PCM_16BIT, monoOut.encoding)
+        processor.flush()
+
+        val inMono = ByteBuffer.allocateDirect(4 * 2).order(ByteOrder.LITTLE_ENDIAN)
+        for (i in 0 until 4) {
+            inMono.putShort(4000)
+        }
+        inMono.flip()
+        processor.queueInput(inMono)
+        assertFalse(inMono.hasRemaining())
+        val renderedMono = processor.getOutput()
+        assertEquals(4 * 4, renderedMono.remaining())
+        processor.reset()
     }
 
     private fun parseJson(raw: String): JsonObject = json.parseToJsonElement(raw).jsonObject

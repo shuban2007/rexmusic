@@ -1,0 +1,413 @@
+package com.rexmusic.app.audio.streaming
+
+import android.net.Uri
+import androidx.media3.common.C
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.BaseDataSource
+import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DataSpec
+import androidx.media3.datasource.HttpDataSource
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.Response
+import java.io.EOFException
+import java.io.IOException
+import java.io.InputStream
+import java.util.concurrent.TimeUnit
+
+/**
+ * High-throughput chunked OkHttp [DataSource] tailored for YouTube `googlevideo.com` progressive
+ * audio streams alongside standard HTTP sources:
+ * - Splits unbounded `videoplayback` reads into bounded 512 KB HTTP `Range` chunks so YouTube CDN
+ *   serves at full edge bandwidth instead of throttling un-ranged file downloads (~30 KB/s stalls).
+ * - Uses OkHttp HTTP/2 connection pooling and IPv4/IPv6 happy-eyeballs on mobile LTE/5G networks.
+ * - Retries transient chunk disconnects seamlessly at the exact byte cursor.
+ */
+@UnstableApi
+class YoutubeChunkedOkHttpDataSource(
+    okHttpClient: OkHttpClient,
+    private val userAgent: String,
+    private val chunkSizeBytes: Long = DEFAULT_CHUNK_BYTES
+) : BaseDataSource(/* isNetwork = */ true) {
+
+    class Factory(
+        private val okHttpClient: OkHttpClient,
+        private val userAgent: String,
+        private val chunkSizeBytes: Long = DEFAULT_CHUNK_BYTES
+    ) : DataSource.Factory {
+        override fun createDataSource(): DataSource =
+            YoutubeChunkedOkHttpDataSource(okHttpClient, userAgent, chunkSizeBytes)
+    }
+
+    private val streamingClient: OkHttpClient = okHttpClient.newBuilder()
+        .apply { interceptors().clear() }
+        .connectTimeout(12, TimeUnit.SECONDS)
+        .readTimeout(15, TimeUnit.SECONDS)
+        .callTimeout(25, TimeUnit.SECONDS)
+        .followRedirects(true)
+        .followSslRedirects(true)
+        .build()
+
+    private var dataSpec: DataSpec? = null
+    private var currentResponse: Response? = null
+    private var currentStream: InputStream? = null
+
+    private var opened = false
+    private var chunkedRangeMode = false
+    private var currentReadPosition = 0L
+    private var totalRemainingRequested = C.LENGTH_UNSET.toLong()
+    private var remainingInCurrentChunk = C.LENGTH_UNSET.toLong()
+    private var lastChunkWasTerminal = false
+    private var knownTotalResourceLength = C.LENGTH_UNSET.toLong()
+
+    @Throws(IOException::class)
+    override fun open(dataSpec: DataSpec): Long {
+        this.dataSpec = dataSpec
+        transferInitializing(dataSpec)
+
+        val uri = dataSpec.uri
+        val startPos = dataSpec.position.coerceAtLeast(0L)
+        currentReadPosition = startPos
+        totalRemainingRequested = dataSpec.length
+        knownTotalResourceLength = extractQueryClen(uri) ?: C.LENGTH_UNSET.toLong()
+        chunkedRangeMode = shouldUseChunkedRange(uri)
+        lastChunkWasTerminal = false
+
+        val initial = openNextChunk(dataSpec, isInitialOpen = true)
+        opened = true
+        transferStarted(dataSpec)
+        return initial
+    }
+
+    @Throws(IOException::class)
+    override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+        if (length == 0) return 0
+        if (totalRemainingRequested == 0L) return C.RESULT_END_OF_INPUT
+
+        val spec = dataSpec ?: return C.RESULT_END_OF_INPUT
+
+        while (true) {
+            if (totalRemainingRequested == 0L) return C.RESULT_END_OF_INPUT
+
+            val stream = currentStream
+            if (stream == null) {
+                if (!chunkedRangeMode || lastChunkWasTerminal) return C.RESULT_END_OF_INPUT
+                val avail = openNextChunk(spec, isInitialOpen = false)
+                if (avail == 0L) return C.RESULT_END_OF_INPUT
+                continue
+            }
+
+            val maxToRead = if (totalRemainingRequested != C.LENGTH_UNSET.toLong()) {
+                minOf(length.toLong(), totalRemainingRequested).toInt()
+            } else {
+                length
+            }
+            if (maxToRead <= 0) return C.RESULT_END_OF_INPUT
+
+            val readCount = try {
+                stream.read(buffer, offset, maxToRead)
+            } catch (ioe: IOException) {
+                if (chunkedRangeMode && retriesRemainingForRead(ioe)) {
+                    closeActiveChunkOnly()
+                    if (openNextChunkWithRetry(spec)) {
+                        continue
+                    }
+                }
+                throw HttpDataSource.HttpDataSourceException.createForIOException(
+                    ioe,
+                    spec,
+                    HttpDataSource.HttpDataSourceException.TYPE_READ
+                )
+            }
+
+            if (readCount > 0) {
+                currentReadPosition += readCount
+                if (totalRemainingRequested != C.LENGTH_UNSET.toLong()) {
+                    totalRemainingRequested -= readCount
+                }
+                if (remainingInCurrentChunk != C.LENGTH_UNSET.toLong()) {
+                    remainingInCurrentChunk = (remainingInCurrentChunk - readCount).coerceAtLeast(0L)
+                }
+                bytesTransferred(readCount)
+                return readCount
+            }
+
+            // Current chunk hit EOF
+            closeActiveChunkOnly()
+            if (!chunkedRangeMode || lastChunkWasTerminal) {
+                return C.RESULT_END_OF_INPUT
+            }
+            if (knownTotalResourceLength != C.LENGTH_UNSET.toLong() && currentReadPosition >= knownTotalResourceLength) {
+                return C.RESULT_END_OF_INPUT
+            }
+            val nextAvail = if (openNextChunkWithRetry(spec)) remainingInCurrentChunk else 0L
+            if (nextAvail == 0L && lastChunkWasTerminal) {
+                return C.RESULT_END_OF_INPUT
+            }
+        }
+    }
+
+    override fun getUri(): Uri? = dataSpec?.uri
+
+    override fun getResponseHeaders(): Map<String, List<String>> =
+        currentResponse?.headers?.toMultimap() ?: emptyMap()
+
+    @Throws(HttpDataSource.HttpDataSourceException::class)
+    override fun close() {
+        dataSpec = null
+        try {
+            closeActiveChunkOnly()
+        } catch (ioe: IOException) {
+            val dummySpec = DataSpec(Uri.EMPTY)
+            throw HttpDataSource.HttpDataSourceException.createForIOException(
+                ioe,
+                dummySpec,
+                HttpDataSource.HttpDataSourceException.TYPE_CLOSE
+            )
+        } finally {
+            if (opened) {
+                opened = false
+                transferEnded()
+            }
+        }
+    }
+
+    private fun openNextChunkWithRetry(spec: DataSpec): Boolean {
+        var attempt = 0
+        var lastErr: IOException? = null
+        while (attempt < MAX_CHUNK_RETRIES) {
+            try {
+                val res = openNextChunk(spec, isInitialOpen = false)
+                return res != 0L || !lastChunkWasTerminal
+            } catch (ioe: IOException) {
+                lastErr = ioe
+                closeActiveChunkOnly()
+                attempt++
+            }
+        }
+        throw lastErr ?: IOException("Stream chunk interrupted")
+    }
+
+    @Throws(IOException::class)
+    private fun openNextChunk(spec: DataSpec, isInitialOpen: Boolean): Long {
+        closeActiveChunkOnly()
+
+        val pos = currentReadPosition
+        if (knownTotalResourceLength != C.LENGTH_UNSET.toLong() && pos >= knownTotalResourceLength) {
+            lastChunkWasTerminal = true
+            remainingInCurrentChunk = 0L
+            return 0L
+        }
+
+        val reqBuilder = Request.Builder().url(spec.uri.toString())
+        var hasUa = false
+        for ((k, v) in spec.httpRequestHeaders) {
+            if (k.equals("Range", ignoreCase = true)) continue
+            if (k.equals("User-Agent", ignoreCase = true)) hasUa = true
+            reqBuilder.header(k, v)
+        }
+        if (!hasUa) {
+            reqBuilder.header("User-Agent", userAgent)
+        }
+        reqBuilder.header("Accept-Encoding", "identity")
+        if (isYoutubeMediaHost(spec.uri)) {
+            reqBuilder.header("Origin", "https://music.youtube.com")
+            reqBuilder.header("Referer", "https://music.youtube.com/")
+        }
+
+        var expectedChunkCap = C.LENGTH_UNSET.toLong()
+        if (chunkedRangeMode) {
+            val endExclusiveFromRemaining = if (totalRemainingRequested != C.LENGTH_UNSET.toLong()) {
+                pos + minOf(totalRemainingRequested, chunkSizeBytes) - 1L
+            } else {
+                pos + chunkSizeBytes - 1L
+            }
+            val boundedEnd = if (knownTotalResourceLength != C.LENGTH_UNSET.toLong()) {
+                minOf(endExclusiveFromRemaining, knownTotalResourceLength - 1L)
+            } else {
+                endExclusiveFromRemaining
+            }.coerceAtLeast(pos)
+            expectedChunkCap = (boundedEnd - pos) + 1L
+            reqBuilder.header("Range", "bytes=$pos-$boundedEnd")
+        } else if (pos != 0L || spec.length != C.LENGTH_UNSET.toLong()) {
+            val rangeHeader = buildString {
+                append("bytes=")
+                append(pos)
+                append("-")
+                if (spec.length != C.LENGTH_UNSET.toLong()) {
+                    append(pos + spec.length - 1L)
+                }
+            }
+            reqBuilder.header("Range", rangeHeader)
+        }
+
+        val response = try {
+            streamingClient.newCall(reqBuilder.build()).execute()
+        } catch (ioe: IOException) {
+            throw HttpDataSource.HttpDataSourceException.createForIOException(
+                ioe,
+                spec,
+                if (isInitialOpen) HttpDataSource.HttpDataSourceException.TYPE_OPEN
+                else HttpDataSource.HttpDataSourceException.TYPE_READ
+            )
+        }
+
+        val code = response.code
+        if (code == 416) {
+            response.close()
+            lastChunkWasTerminal = true
+            remainingInCurrentChunk = 0L
+            if (isInitialOpen && pos == 0L) {
+                throw HttpDataSource.InvalidResponseCodeException(
+                    code,
+                    response.message,
+                    null,
+                    response.headers.toMultimap(),
+                    spec,
+                    ByteArray(0)
+                )
+            }
+            return 0L
+        }
+
+        if (code < 200 || code > 299) {
+            val errBytes = runCatching { response.body.bytes() }.getOrElse { ByteArray(0) }
+            val hdrs = response.headers.toMultimap()
+            val msg = response.message
+            response.close()
+            throw HttpDataSource.InvalidResponseCodeException(
+                code,
+                msg,
+                EOFException("HTTP $code"),
+                hdrs,
+                spec,
+                errBytes
+            )
+        }
+
+        val contentRange = response.header("Content-Range")
+        val contentLength = response.body.contentLength().takeIf { it >= 0L } ?: C.LENGTH_UNSET.toLong()
+        val totalFromHeader = parseTotalLengthFromContentRange(contentRange)
+        if (totalFromHeader != null) {
+            knownTotalResourceLength = totalFromHeader
+        }
+
+        currentResponse = response
+        currentStream = response.body.byteStream()
+        remainingInCurrentChunk = contentLength
+
+        // If server ignored Range and returned 200 full body, treat stream as single response
+        if (chunkedRangeMode && code == 200 && contentRange == null) {
+            if (totalRemainingRequested != C.LENGTH_UNSET.toLong() && pos > 0L) {
+                // Fast-skip manually only if small un-ranged server ignored Range on initial open
+                skipFullyOrThrow(currentStream!!, pos)
+            }
+            chunkedRangeMode = false
+            lastChunkWasTerminal = true
+            val resolvedLen = if (contentLength != C.LENGTH_UNSET.toLong()) {
+                maxOf(0L, contentLength - pos)
+            } else {
+                C.LENGTH_UNSET.toLong()
+            }
+            if (totalRemainingRequested != C.LENGTH_UNSET.toLong() && resolvedLen != C.LENGTH_UNSET.toLong()) {
+                totalRemainingRequested = minOf(totalRemainingRequested, resolvedLen)
+            }
+            return if (isInitialOpen) {
+                totalRemainingRequested.takeIf { it != C.LENGTH_UNSET.toLong() } ?: resolvedLen
+            } else resolvedLen
+        }
+
+        // HTTP 206 partial content chunk handling
+        if (chunkedRangeMode) {
+            if (knownTotalResourceLength != C.LENGTH_UNSET.toLong()) {
+                val endByte = parseRangeEndFromContentRange(contentRange)
+                    ?: (pos + (contentLength.takeIf { it > 0L } ?: expectedChunkCap) - 1L)
+                lastChunkWasTerminal = endByte >= knownTotalResourceLength - 1L
+            } else if (contentLength != C.LENGTH_UNSET.toLong() && expectedChunkCap > 0L && contentLength < expectedChunkCap) {
+                lastChunkWasTerminal = true
+            }
+        } else {
+            lastChunkWasTerminal = true
+        }
+
+        if (isInitialOpen) {
+            if (totalRemainingRequested == C.LENGTH_UNSET.toLong() && knownTotalResourceLength != C.LENGTH_UNSET.toLong()) {
+                totalRemainingRequested = maxOf(0L, knownTotalResourceLength - pos)
+            } else if (totalRemainingRequested != C.LENGTH_UNSET.toLong() && knownTotalResourceLength != C.LENGTH_UNSET.toLong()) {
+                totalRemainingRequested = minOf(totalRemainingRequested, maxOf(0L, knownTotalResourceLength - pos))
+            }
+            return totalRemainingRequested.takeIf { it != C.LENGTH_UNSET.toLong() }
+                ?: knownTotalResourceLength.takeIf { it != C.LENGTH_UNSET.toLong() }?.let { maxOf(0L, it - pos) }
+                ?: C.LENGTH_UNSET.toLong()
+        }
+
+        return contentLength
+    }
+
+    private fun closeActiveChunkOnly() {
+        runCatching { currentStream?.close() }
+        currentStream = null
+        runCatching { currentResponse?.close() }
+        currentResponse = null
+    }
+
+    private fun retriesRemainingForRead(ioe: IOException): Boolean {
+        val msg = ioe.message.orEmpty().lowercase()
+        return "unexpected end of stream" in msg ||
+            "timeout" in msg ||
+            "reset" in msg ||
+            "closed" in msg ||
+            ioe !is HttpDataSource.InvalidResponseCodeException
+    }
+
+    private fun skipFullyOrThrow(stream: InputStream, bytesToSkip: Long) {
+        var remaining = bytesToSkip
+        val skipBuf = ByteArray(8192)
+        val spec = dataSpec ?: DataSpec(Uri.EMPTY)
+        while (remaining > 0L) {
+            val skipped = stream.read(skipBuf, 0, minOf(remaining, skipBuf.size.toLong()).toInt())
+            if (skipped == -1) {
+                throw HttpDataSource.HttpDataSourceException(
+                    spec,
+                    PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE,
+                    HttpDataSource.HttpDataSourceException.TYPE_OPEN
+                )
+            }
+            remaining -= skipped
+        }
+    }
+
+    companion object {
+        const val DEFAULT_CHUNK_BYTES = 512L * 1024L // 512 KB avoids YouTube CDN progressive throttling
+        private const val MAX_CHUNK_RETRIES = 2
+
+        private val CONTENT_RANGE_REGEX = Regex("""bytes\s+(\d+)-(\d+)/(\d+|\*)""", RegexOption.IGNORE_CASE)
+
+        internal fun shouldUseChunkedRange(uri: Uri): Boolean {
+            val host = uri.host.orEmpty().lowercase()
+            return "googlevideo.com" in host || uri.path.orEmpty().contains("videoplayback")
+        }
+
+        private fun isYoutubeMediaHost(uri: Uri): Boolean {
+            val host = uri.host.orEmpty().lowercase()
+            return "googlevideo.com" in host || "youtube.com" in host || "youtu.be" in host
+        }
+
+        internal fun parseTotalLengthFromContentRange(header: String?): Long? {
+            if (header.isNullOrBlank()) return null
+            val match = CONTENT_RANGE_REGEX.find(header) ?: return null
+            val totalStr = match.groupValues.getOrNull(3) ?: return null
+            return if (totalStr == "*") null else totalStr.toLongOrNull()?.takeIf { it > 0L }
+        }
+
+        internal fun parseRangeEndFromContentRange(header: String?): Long? {
+            if (header.isNullOrBlank()) return null
+            val match = CONTENT_RANGE_REGEX.find(header) ?: return null
+            return match.groupValues.getOrNull(2)?.toLongOrNull()
+        }
+
+        internal fun extractQueryClen(uri: Uri): Long? =
+            uri.getQueryParameter("clen")?.toLongOrNull()?.takeIf { it > 0L }
+    }
+}

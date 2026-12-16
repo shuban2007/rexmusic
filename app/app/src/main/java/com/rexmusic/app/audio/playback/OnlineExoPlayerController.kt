@@ -8,7 +8,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.audio.AudioSink
@@ -17,6 +17,7 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import com.rexmusic.app.audio.dsp.RexDspAudioProcessor
 import com.rexmusic.app.audio.dsp.RexDspEngine
 import com.rexmusic.app.audio.streaming.OnlineStreamResolver
+import com.rexmusic.app.audio.streaming.YoutubeChunkedOkHttpDataSource
 import com.rexmusic.app.domain.model.OnlineStreamQuality
 import com.rexmusic.app.domain.model.ResolvedAudioStream
 import com.rexmusic.app.domain.model.Track
@@ -35,20 +36,23 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
 import javax.inject.Inject
 import javax.inject.Singleton
 
 /**
  * Shared Media3 ExoPlayer audio streaming deck wired directly through [RexDspAudioProcessor]
- * so streamed YouTube Music tracks share RexDSP 12-stage processing, Per-Device EQ profiles,
- * 60fps Karaoke Lyrics positioning, beat visualizers, and automatic stream fallback recovery.
+ * and [YoutubeChunkedOkHttpDataSource] so streamed YouTube Music tracks buffer cleanly in chunks,
+ * share RexDSP 12-stage processing, Per-Device EQ profiles, 60fps Karaoke Lyrics positioning,
+ * beat visualizers, and automatic stream fallback recovery.
  */
 @UnstableApi
 @Singleton
 class OnlineExoPlayerController @Inject constructor(
     @ApplicationContext private val context: Context,
     private val dspEngine: RexDspEngine,
-    private val streamResolver: OnlineStreamResolver
+    private val streamResolver: OnlineStreamResolver,
+    private val okHttpClient: OkHttpClient
 ) {
     sealed class Event {
         data class TrackEnded(val track: Track) : Event()
@@ -76,6 +80,7 @@ class OnlineExoPlayerController @Inject constructor(
     private var player: ExoPlayer? = null
     private var positionTickerJob: Job? = null
     private var activeLoadJob: Job? = null
+    private var bufferingWatchdogJob: Job? = null
 
     private var activeTrack: Track? = null
     private var activeResolved: ResolvedAudioStream? = null
@@ -83,6 +88,13 @@ class OnlineExoPlayerController @Inject constructor(
     private var fallbackCursor = 0
     private var didFreshReextract = false
     private var pendingVolume = 1.0f
+    private var requestedAutoPlay = true
+
+    fun isPreparedForTrack(videoId: String): Boolean {
+        val exo = player ?: return false
+        if (activeTrack?.resolvedYoutubeVideoId != videoId) return false
+        return exo.playbackState != Player.STATE_IDLE && exo.playerError == null
+    }
 
     private fun ensurePlayerOnMain(): ExoPlayer {
         player?.let { return it }
@@ -93,17 +105,24 @@ class OnlineExoPlayerController @Inject constructor(
                 enableAudioTrackPlaybackParams: Boolean
             ): AudioSink {
                 return DefaultAudioSink.Builder(context)
-                    .setEnableFloatOutput(true)
                     .setAudioProcessors(arrayOf(RexDspAudioProcessor(dspEngine)))
                     .build()
             }
         }
 
-        val httpFactory = DefaultHttpDataSource.Factory()
-            .setUserAgent(STREAM_USER_AGENT)
-            .setAllowCrossProtocolRedirects(true)
-            .setConnectTimeoutMs(20_000)
-            .setReadTimeoutMs(30_000)
+        val chunkedDataSourceFactory = YoutubeChunkedOkHttpDataSource.Factory(
+            okHttpClient = okHttpClient,
+            userAgent = STREAM_USER_AGENT
+        )
+
+        val loadControl = DefaultLoadControl.Builder()
+            .setBufferDurationsMs(
+                /* minBufferMs = */ 12_000,
+                /* maxBufferMs = */ 30_000,
+                /* bufferForPlaybackMs = */ 750,
+                /* bufferForPlaybackAfterRebufferMs = */ 1_500
+            )
+            .build()
 
         val audioAttrs = AudioAttributes.Builder()
             .setUsage(C.USAGE_MEDIA)
@@ -111,8 +130,9 @@ class OnlineExoPlayerController @Inject constructor(
             .build()
 
         return ExoPlayer.Builder(context, renderersFactory)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(httpFactory))
-            .setAudioAttributes(audioAttrs, /* handleAudioFocus= */ true)
+            .setMediaSourceFactory(DefaultMediaSourceFactory(chunkedDataSourceFactory))
+            .setLoadControl(loadControl)
+            .setAudioAttributes(audioAttrs, /* handleAudioFocus = */ true)
             .setHandleAudioBecomingNoisy(true)
             .build()
             .also { exo ->
@@ -128,8 +148,10 @@ class OnlineExoPlayerController @Inject constructor(
             when (playbackState) {
                 Player.STATE_BUFFERING -> {
                     _isBuffering.value = true
+                    startBufferingWatchdog(exo)
                 }
                 Player.STATE_READY -> {
+                    cancelBufferingWatchdog()
                     _isBuffering.value = false
                     val dur = exo.duration.takeIf { it != C.TIME_UNSET && it > 0L }
                     if (dur != null) {
@@ -138,6 +160,7 @@ class OnlineExoPlayerController @Inject constructor(
                     syncPlayingState(exo.isPlaying)
                 }
                 Player.STATE_ENDED -> {
+                    cancelBufferingWatchdog()
                     _isBuffering.value = false
                     syncPlayingState(false)
                     stopTicker()
@@ -146,6 +169,7 @@ class OnlineExoPlayerController @Inject constructor(
                     }
                 }
                 Player.STATE_IDLE -> {
+                    cancelBufferingWatchdog()
                     _isBuffering.value = false
                     syncPlayingState(false)
                 }
@@ -153,15 +177,43 @@ class OnlineExoPlayerController @Inject constructor(
         }
 
         override fun onIsPlayingChanged(isPlaying: Boolean) {
+            if (isPlaying) cancelBufferingWatchdog()
             syncPlayingState(isPlaying)
         }
 
         override fun onPlayerError(error: PlaybackException) {
+            cancelBufferingWatchdog()
             val track = activeTrack ?: return
             scope.launch {
-                tryRecoverFromStreamError(track, error)
+                tryRecoverFromStreamError(track, error.localizedMessage ?: "Audio stream failed")
             }
         }
+    }
+
+    private fun startBufferingWatchdog(exo: ExoPlayer) {
+        if (bufferingWatchdogJob?.isActive == true) return
+        val startPos = exo.currentPosition.coerceAtLeast(0L)
+        val watchedTrack = activeTrack ?: return
+        bufferingWatchdogJob = scope.launch(Dispatchers.Main.immediate) {
+            delay(BUFFER_STALL_TIMEOUT_MS)
+            val currentExo = player ?: return@launch
+            if (isActive &&
+                currentExo.playbackState == Player.STATE_BUFFERING &&
+                currentExo.playWhenReady &&
+                activeTrack?.resolvedYoutubeVideoId == watchedTrack.resolvedYoutubeVideoId &&
+                kotlin.math.abs(currentExo.currentPosition - startPos) < 500L
+            ) {
+                tryRecoverFromStreamError(
+                    watchedTrack,
+                    "Stream timed out while buffering (${currentQuality.label})"
+                )
+            }
+        }
+    }
+
+    private fun cancelBufferingWatchdog() {
+        bufferingWatchdogJob?.cancel()
+        bufferingWatchdogJob = null
     }
 
     suspend fun loadTrack(
@@ -171,8 +223,10 @@ class OnlineExoPlayerController @Inject constructor(
         autoPlay: Boolean = true
     ) {
         activeLoadJob?.cancel()
+        cancelBufferingWatchdog()
         currentQuality = quality
         activeTrack = track
+        requestedAutoPlay = autoPlay
         fallbackCursor = 0
         didFreshReextract = false
         _positionMs.value = startPositionMs.coerceAtLeast(0L)
@@ -210,16 +264,24 @@ class OnlineExoPlayerController @Inject constructor(
         }
     }
 
-    private suspend fun tryRecoverFromStreamError(track: Track, error: PlaybackException) {
+    private suspend fun tryRecoverFromStreamError(track: Track, reason: String) {
+        cancelBufferingWatchdog()
         val exo = player
         val resumePos = exo?.currentPosition?.coerceAtLeast(0L) ?: _positionMs.value
-        val shouldPlay = exo?.playWhenReady ?: _isPlaying.value
+        val shouldPlay = if (resumePos == 0L) requestedAutoPlay else (exo?.playWhenReady ?: requestedAutoPlay)
         val resolved = activeResolved
 
         if (resolved != null && fallbackCursor < resolved.fallbackUrls.size) {
             val (nextUrl, nextMime) = resolved.fallbackUrls[fallbackCursor]
             fallbackCursor++
             _isBuffering.value = true
+            val fallbackLabel = if ("mp4" in nextMime.lowercase()) "M4A AAC Fallback" else "WebM Opus Fallback"
+            _events.tryEmit(
+                Event.StreamInfoReady(
+                    track,
+                    resolved.copy(url = nextUrl, mimeType = nextMime, qualityLabel = fallbackLabel)
+                )
+            )
             playUrlOnExo(nextUrl, nextMime, resumePos, shouldPlay)
             return
         }
@@ -248,7 +310,7 @@ class OnlineExoPlayerController @Inject constructor(
         syncPlayingState(false)
         _events.tryEmit(
             Event.PlaybackError(
-                error.localizedMessage ?: "Stream interrupted on ${track.title}.",
+                reason.ifBlank { "Stream interrupted on ${track.title}." },
                 track
             )
         )
@@ -265,9 +327,9 @@ class OnlineExoPlayerController @Inject constructor(
             .setUri(url)
             .setMimeType(mimeType)
             .build()
+        exo.playWhenReady = autoPlay
         exo.setMediaItem(mediaItem, startPositionMs.coerceAtLeast(0L))
         exo.prepare()
-        exo.playWhenReady = autoPlay
         syncPlayingState(autoPlay)
     }
 
@@ -293,6 +355,7 @@ class OnlineExoPlayerController @Inject constructor(
 
     fun stop() {
         activeLoadJob?.cancel()
+        cancelBufferingWatchdog()
         activeTrack = null
         activeResolved = null
         _isBuffering.value = false
@@ -323,6 +386,7 @@ class OnlineExoPlayerController @Inject constructor(
 
     fun release() {
         stopTicker()
+        cancelBufferingWatchdog()
         activeLoadJob?.cancel()
         scope.launch {
             player?.removeListener(playerListener)
@@ -368,6 +432,7 @@ class OnlineExoPlayerController @Inject constructor(
     }
 
     companion object {
+        private const val BUFFER_STALL_TIMEOUT_MS = 14_000L
         private const val STREAM_USER_AGENT =
             "Mozilla/5.0 (Linux; Android 14; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
     }

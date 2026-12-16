@@ -248,17 +248,26 @@ class OnlineMusicViewModel @Inject constructor(
                 }
                 if (track != null) playSingleTrackWithRadio(track)
             }
-            OnlineItemType.ALBUM -> card.browseId?.let(::openAlbumDetail)
-            OnlineItemType.ARTIST -> card.browseId?.let(::openArtistDetail)
-            OnlineItemType.PLAYLIST -> (card.browseId ?: card.playlistId)?.let(::openPlaylistDetail)
+            OnlineItemType.ALBUM -> card.browseId?.let { openAlbumDetail(it, card.artworkUrl) }
+            OnlineItemType.ARTIST -> card.browseId?.let { openArtistDetail(it, card.artworkUrl) }
+            OnlineItemType.PLAYLIST -> (card.browseId ?: card.playlistId)?.let { openPlaylistDetail(it, card.artworkUrl) }
         }
     }
 
-    fun openAlbumDetail(browseId: String) {
+    fun openAlbumDetail(browseId: String, fallbackArtworkUrl: String? = null) {
         viewModelScope.launch {
             _isLoadingDetail.value = true
             onlineRepo.fetchAlbumDetail(browseId).onSuccess { detail ->
-                _detailModal.value = OnlineDetailModalState.Album(detail)
+                val resolvedArt = detail.artworkUrl ?: fallbackArtworkUrl
+                val repaired = detail.copy(
+                    artworkUrl = resolvedArt,
+                    tracks = detail.tracks.map { tr ->
+                        if (tr.artworkUrl.isNullOrBlank() && !resolvedArt.isNullOrBlank()) {
+                            tr.copy(artworkUrl = resolvedArt)
+                        } else tr
+                    }
+                )
+                _detailModal.value = OnlineDetailModalState.Album(repaired)
             }.onFailure { err ->
                 _statusMessage.value = err.message ?: "Failed to load album"
             }
@@ -266,11 +275,12 @@ class OnlineMusicViewModel @Inject constructor(
         }
     }
 
-    fun openArtistDetail(channelId: String) {
+    fun openArtistDetail(channelId: String, fallbackArtworkUrl: String? = null) {
         viewModelScope.launch {
             _isLoadingDetail.value = true
             onlineRepo.fetchArtistDetail(channelId).onSuccess { detail ->
-                _detailModal.value = OnlineDetailModalState.Artist(detail)
+                val resolvedArt = detail.artworkUrl ?: fallbackArtworkUrl
+                _detailModal.value = OnlineDetailModalState.Artist(detail.copy(artworkUrl = resolvedArt))
             }.onFailure { err ->
                 _statusMessage.value = err.message ?: "Failed to load artist"
             }
@@ -278,11 +288,20 @@ class OnlineMusicViewModel @Inject constructor(
         }
     }
 
-    fun openPlaylistDetail(browseId: String) {
+    fun openPlaylistDetail(browseId: String, fallbackArtworkUrl: String? = null) {
         viewModelScope.launch {
             _isLoadingDetail.value = true
             onlineRepo.fetchPlaylistDetail(browseId).onSuccess { detail ->
-                _detailModal.value = OnlineDetailModalState.Playlist(detail)
+                val resolvedArt = detail.artworkUrl ?: fallbackArtworkUrl
+                val repaired = detail.copy(
+                    artworkUrl = resolvedArt,
+                    tracks = detail.tracks.map { tr ->
+                        if (tr.artworkUrl.isNullOrBlank() && !resolvedArt.isNullOrBlank()) {
+                            tr.copy(artworkUrl = resolvedArt)
+                        } else tr
+                    }
+                )
+                _detailModal.value = OnlineDetailModalState.Playlist(repaired)
             }.onFailure { err ->
                 _statusMessage.value = err.message ?: "Failed to load playlist"
             }

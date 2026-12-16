@@ -17,23 +17,23 @@
     "Resuming playback from lock screen or notification now restores and heals missing song covers automatically"
   ],
   "beta": {
-    "versionCode": 27,
-    "versionName": "1.0.23-beta.4",
+    "versionCode": 28,
+    "versionName": "1.0.23-beta.5",
     "publishedAt": "2026-12-16",
     "downloadPageUrl": "https://rexmusic.antideploy.app/download#beta-release",
-    "apkUrl": "https://github.com/shuban2007/rexmusic/releases/download/v1.0.23-beta.4/RexMusic-1.0.23-beta.4.apk",
-    "githubReleaseUrl": "https://github.com/shuban2007/rexmusic/releases/tag/v1.0.23-beta.4",
-    "fileName": "RexMusic-1.0.23-beta.4.apk",
-    "fileSizeLabel": "136.1 MB",
+    "apkUrl": "https://github.com/shuban2007/rexmusic/releases/download/v1.0.23-beta.5/RexMusic-1.0.23-beta.5.apk",
+    "githubReleaseUrl": "https://github.com/shuban2007/rexmusic/releases/tag/v1.0.23-beta.5",
+    "fileName": "RexMusic-1.0.23-beta.5.apk",
+    "fileSizeLabel": "136.2 MB",
     "channelLabel": "Side-by-Side Prerelease",
     "minAndroid": "Android 8.0 – 15",
     "targetSdk": 35,
-    "sha256": "ed6abc409f57ec22f5caa1c6a81d65a1778c304de9844cb516734e74ae04f198",
+    "sha256": "64f1f47f7a15301283a70508665c23be84c5703eccbfa42379afb2cf2f106a54",
     "releaseNotes": [
-      "Added Settings Online Playback Mode toggle with NewPipeExtractor + Media3 ExoPlayer audio-only streaming (WebM Opus / M4A & Low Data preset) routed through RexMusic DSP & beat visualizers",
-      "Added ytmusicapi-modeled YouTube Music Online Engine for Home shelves, Explore, History, typed Search with live suggestions, Artist/Album/Playlist drill-down, and Watch Radio queues",
-      "Isolated offline song/genre clutter when Online Mode is active while creating a pinned Device Music (Folders) playlist linking local saved-folder audio",
-      "Unified Online vs Local playback resolution with clear Streaming Online, Playing from Downloads, and Playing from Saved Folder badges across Player, Vinyl Deck, Queue, and Mini Player"
+      "Fixed infinite buffering on Online Mode streams across both High Quality (WebM Opus) and Low Data modes via 512 KB chunked OkHttp HTTP 206 streaming, fast-start buffering, and a 14 s stall watchdog",
+      "Switched Media3 RexDspAudioProcessor output to universal 16-bit stereo PCM (with mono upmixing) for reliable AudioTrack playback across Android devices, DACs, and Bluetooth codecs",
+      "Stopped online playback errors from auto-skipping or deleting the selected song from the queue; tapping Play now cleanly retries the selected track",
+      "Fixed missing cover artwork inside online Album and Playlist modals (and their track rows) by reading InnerTube background and microformat thumbnails alongside card artwork fallback"
     ]
   }
 }

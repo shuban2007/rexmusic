@@ -10,6 +10,7 @@ import com.rexmusic.app.data.youtube.YouTubeMusicInnerTubeParser.extractRunsText
 import com.rexmusic.app.data.youtube.YouTubeMusicInnerTubeParser.extractVideoIdFromTrackRow
 import com.rexmusic.app.data.youtube.YouTubeMusicInnerTubeParser.findFirstObject
 import com.rexmusic.app.data.youtube.YouTubeMusicInnerTubeParser.findFirstObjectInElement
+import com.rexmusic.app.data.youtube.YouTubeMusicInnerTubeParser.findFirstThumbnailsArray
 import com.rexmusic.app.domain.model.OnlineAlbumDetail
 import com.rexmusic.app.domain.model.OnlineArtistDetail
 import com.rexmusic.app.domain.model.OnlineCatalogCard
@@ -193,12 +194,7 @@ object YouTubeMusicOnlineParser {
         val header = responsiveHeader ?: legacyHeader
 
         val title = header?.let { extractRunsText(it["title"]).trim() }.orEmpty().ifBlank { "Album" }
-        val artUrl = header?.let {
-            bestThumbnailUrl(
-                findFirstObject(it, "thumbnail")?.get("thumbnails")?.asArrayOrNull()
-                    ?: it["thumbnail"]?.asObjectOrNull()?.get("thumbnails")?.asArrayOrNull()
-            )
-        }
+        val artUrl = extractBestArtworkUrl(header, root["background"], root["microformat"])
 
         var artistName = ""
         var artistBrowseId: String? = null
@@ -232,10 +228,15 @@ object YouTubeMusicOnlineParser {
                 ?: findFirstObject(h, "watchPlaylistEndpoint")?.get("playlistId")?.asStringOrNull()
         }
 
-        val parsedTracks = collectObjectsByKey(root, "musicResponsiveListItemRenderer")
+        val parsedTracksRaw = collectObjectsByKey(root, "musicResponsiveListItemRenderer")
             .mapNotNull { row -> parseRichTrack(row, fallbackArtist = artistName, fallbackAlbum = title, fallbackArt = artUrl) }
 
-        if (parsedTracks.isEmpty() && header == null) return null
+        if (parsedTracksRaw.isEmpty() && header == null) return null
+
+        val finalArt = artUrl ?: parsedTracksRaw.firstOrNull { !it.artworkUrl.isNullOrBlank() }?.artworkUrl
+        val finalTracks = parsedTracksRaw.map { tr ->
+            if (tr.artworkUrl.isNullOrBlank() && !finalArt.isNullOrBlank()) tr.copy(artworkUrl = finalArt) else tr
+        }
 
         return OnlineAlbumDetail(
             browseId = browseId,
@@ -243,9 +244,9 @@ object YouTubeMusicOnlineParser {
             artist = artistName.ifBlank { "Various Artists" },
             artistBrowseId = artistBrowseId,
             year = yearText,
-            artworkUrl = artUrl ?: parsedTracks.firstOrNull { !it.artworkUrl.isNullOrBlank() }?.artworkUrl,
+            artworkUrl = finalArt,
             audioPlaylistId = audioPlaylistId,
-            tracks = parsedTracks
+            tracks = finalTracks
         )
     }
 
@@ -256,12 +257,7 @@ object YouTubeMusicOnlineParser {
             ?: findFirstObject(root, "musicDetailHeaderRenderer")
 
         val name = header?.let { extractRunsText(it["title"]).trim() }.orEmpty().ifBlank { "Artist" }
-        val artUrl = header?.let {
-            bestThumbnailUrl(
-                findFirstObject(it, "thumbnail")?.get("thumbnails")?.asArrayOrNull()
-                    ?: it["thumbnail"]?.asObjectOrNull()?.get("thumbnails")?.asArrayOrNull()
-            )
-        }
+        val artUrl = extractBestArtworkUrl(header, root["background"], root["microformat"])
         val subsText = header?.get("subscriptionButton")?.asObjectOrNull()
             ?.let { findFirstObject(it, "subscribeButtonRenderer") }
             ?.let { extractRunsText(it["longSubscriberCountText"]).ifBlank { extractRunsText(it["subscriberCountText"]) } }
@@ -320,22 +316,30 @@ object YouTubeMusicOnlineParser {
 
         val title = header?.let { extractRunsText(it["title"]).trim() }.orEmpty().ifBlank { "Playlist" }
         val subtitle = header?.let { extractRunsText(it["subtitle"]).trim() }.orEmpty()
-        val artUrl = header?.let {
-            bestThumbnailUrl(
-                findFirstObject(it, "thumbnail")?.get("thumbnails")?.asArrayOrNull()
-                    ?: it["thumbnail"]?.asObjectOrNull()?.get("thumbnails")?.asArrayOrNull()
-            )
+        val artUrl = extractBestArtworkUrl(header, root["background"], root["microformat"])
+        val tracksRaw = collectObjectsByKey(root, "musicResponsiveListItemRenderer")
+            .mapNotNull { parseRichTrack(it, fallbackArt = artUrl) }
+        if (header == null && tracksRaw.isEmpty()) return null
+        val finalArt = artUrl ?: tracksRaw.firstOrNull { !it.artworkUrl.isNullOrBlank() }?.artworkUrl
+        val finalTracks = tracksRaw.map { tr ->
+            if (tr.artworkUrl.isNullOrBlank() && !finalArt.isNullOrBlank()) tr.copy(artworkUrl = finalArt) else tr
         }
-        val tracks = collectObjectsByKey(root, "musicResponsiveListItemRenderer")
-            .mapNotNull { parseRichTrack(it) }
-        if (header == null && tracks.isEmpty()) return null
         return OnlinePlaylistDetail(
             browseId = browseId,
             title = title,
             subtitle = subtitle,
-            artworkUrl = artUrl ?: tracks.firstOrNull { !it.artworkUrl.isNullOrBlank() }?.artworkUrl,
-            tracks = tracks
+            artworkUrl = finalArt,
+            tracks = finalTracks
         )
+    }
+
+    private fun extractBestArtworkUrl(vararg nodes: kotlinx.serialization.json.JsonElement?): String? {
+        for (node in nodes) {
+            val arr = findFirstThumbnailsArray(node) ?: continue
+            val url = bestThumbnailUrl(arr)
+            if (!url.isNullOrBlank()) return url
+        }
+        return null
     }
 
     fun parseWatchPlaylist(root: JsonObject): List<OnlineCatalogTrack> {

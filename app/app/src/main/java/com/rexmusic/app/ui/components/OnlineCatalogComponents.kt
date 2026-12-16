@@ -358,6 +358,13 @@ fun OnlineDetailModalDialog(
                         }
                     }
 
+                    val resolvedTracks = remember(tracks, headerArt) {
+                        if (headerArt.isNullOrBlank()) tracks
+                        else tracks.map { tr ->
+                            if (tr.artworkUrl.isNullOrBlank()) tr.copy(artworkUrl = headerArt) else tr
+                        }
+                    }
+
                     LazyColumn(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -405,14 +412,14 @@ fun OnlineDetailModalDialog(
                             }
                         }
 
-                        if (tracks.isNotEmpty()) {
+                        if (resolvedTracks.isNotEmpty()) {
                             item {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
                                     Button(
-                                        onClick = { onPlayTracks(tracks, 0) },
+                                        onClick = { onPlayTracks(resolvedTracks, 0) },
                                         colors = ButtonDefaults.buttonColors(containerColor = RexColors.EmeraldGlow),
                                         shape = Capsule(),
                                         modifier = Modifier.weight(1f)
@@ -422,7 +429,7 @@ fun OnlineDetailModalDialog(
                                         Text("Play All", color = Color.Black, fontWeight = FontWeight.SemiBold)
                                     }
                                     OutlinedButton(
-                                        onClick = { onPlayTracks(tracks.shuffled(), 0) },
+                                        onClick = { onPlayTracks(resolvedTracks.shuffled(), 0) },
                                         shape = Capsule(),
                                         modifier = Modifier.weight(1f)
                                     ) {
@@ -434,11 +441,11 @@ fun OnlineDetailModalDialog(
                             }
                         }
 
-                        itemsIndexed(tracks, key = { idx, t -> "${t.videoId}_$idx" }) { idx, tr ->
+                        itemsIndexed(resolvedTracks, key = { idx, t -> "${t.videoId}_$idx" }) { idx, tr ->
                             OnlineCatalogTrackRow(
                                 track = tr,
                                 isCurrent = currentVideoId == tr.videoId,
-                                onClick = { onPlayTracks(tracks, idx) },
+                                onClick = { onPlayTracks(resolvedTracks, idx) },
                                 onPlayNext = { onPlayNext(tr) },
                                 onAddToQueue = { onAddToQueue(tr) },
                                 onDownload = { onDownloadTrack(tr) },
