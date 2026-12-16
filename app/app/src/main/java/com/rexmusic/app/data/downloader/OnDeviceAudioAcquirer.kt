@@ -5,6 +5,7 @@ import android.graphics.BitmapFactory
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.util.Log
+import com.rexmusic.app.audio.streaming.AudioCandidateDescriptor
 import com.rexmusic.app.domain.library.LibraryMetadataEngine
 import com.rexmusic.app.domain.model.DownloadAudioQuality
 import com.rexmusic.app.domain.model.DownloadJob
@@ -558,6 +559,112 @@ class YoutubeDlAudioAcquirer @Inject constructor(
 
     override fun cancelAcquisition(jobId: String) {
         runCatching { YoutubeDL.getInstance().destroyProcessById(jobId) }
+    }
+
+    /**
+     * Resolves direct playable audio stream descriptors via in-app yt-dlp (`--dump-single-json --force-ipv4`)
+     * as a resilient fallback whenever NewPipe / direct InnerTube extraction hits Wi-Fi IP or bot challenges.
+     */
+    suspend fun resolveStreamDescriptorsViaYtDlp(
+        videoId: String,
+        cookieHeader: String = ""
+    ): List<AudioCandidateDescriptor> = withContext(Dispatchers.IO) {
+        ensureInitialized(forceExtractorCheck = false)
+        val cacheDir = File(context.cacheDir, "rex_ytdlp_cache").apply { mkdirs() }
+        val url = "https://music.youtube.com/watch?v=${videoId.trim()}"
+        val cookieFile = writeNetscapeCookieTempFile(cookieHeader)
+        try {
+            val request = YoutubeDLRequest(url).apply {
+                addOption("--dump-single-json")
+                addOption("--no-playlist")
+                addOption("--no-update")
+                addOption("--skip-download")
+                addOption("--force-ipv4")
+                addOption("--cache-dir", cacheDir.absolutePath)
+                addOption("--remote-components", "ejs:github")
+                addOption("--socket-timeout", "18")
+                addOption("-f", "bestaudio/best")
+                if (cookieFile != null) {
+                    addOption("--cookies", cookieFile.absolutePath)
+                }
+            }
+            val resp = YoutubeDL.getInstance().execute(request, "stream_$videoId")
+            val rawOut = resp.out?.trim().orEmpty()
+            val jsonLine = rawOut.lineSequence().lastOrNull { it.trimStart().startsWith("{") } ?: return@withContext emptyList()
+            val root = json.parseToJsonElement(jsonLine).jsonObject
+            val candidates = mutableListOf<AudioCandidateDescriptor>()
+
+            fun extractFromFormatObj(fmtObj: kotlinx.serialization.json.JsonObject) {
+                val urlStr = fmtObj["url"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+                if (!urlStr.startsWith("http")) return
+                val vcodec = fmtObj["vcodec"]?.jsonPrimitive?.contentOrNull?.lowercase().orEmpty()
+                val acodec = fmtObj["acodec"]?.jsonPrimitive?.contentOrNull?.lowercase().orEmpty()
+                if (vcodec.isNotBlank() && vcodec != "none") return
+                if (acodec == "none") return
+                val ext = fmtObj["ext"]?.jsonPrimitive?.contentOrNull?.lowercase().orEmpty()
+                val protocol = fmtObj["protocol"]?.jsonPrimitive?.contentOrNull?.lowercase().orEmpty()
+                val isProgressive = "m3u8" !in protocol && "dash" !in protocol && !urlStr.contains("manifest")
+                val abr = fmtObj["abr"]?.jsonPrimitive?.contentOrNull?.toDoubleOrNull()?.toInt()
+                    ?: fmtObj["tbr"]?.jsonPrimitive?.contentOrNull?.toDoubleOrNull()?.toInt()
+                    ?: 128
+                val isOpus = "opus" in acodec || ext == "webm" || ext == "opus"
+                val isM4a = ext == "m4a" || "mp4a" in acodec || "aac" in acodec
+                val mime = when {
+                    isM4a -> "audio/mp4"
+                    isOpus -> "audio/webm"
+                    else -> "audio/webm"
+                }
+                val fmtName = if (isM4a) "M4A AAC" else if (isOpus) "WebM Opus" else ext.uppercase().ifBlank { "Audio" }
+                candidates.add(
+                    AudioCandidateDescriptor(
+                        url = urlStr,
+                        formatName = fmtName,
+                        mimeType = mime,
+                        bitrateKbps = abr.coerceAtLeast(48),
+                        isProgressiveHttp = isProgressive,
+                        isOpusContainer = isOpus,
+                        isM4aContainer = isM4a
+                    )
+                )
+            }
+
+            root["requested_formats"]?.jsonArray?.forEach { el ->
+                runCatching { extractFromFormatObj(el.jsonObject) }
+            }
+            root["formats"]?.jsonArray?.forEach { el ->
+                runCatching { extractFromFormatObj(el.jsonObject) }
+            }
+            if (candidates.isEmpty()) {
+                extractFromFormatObj(root)
+            }
+            candidates.distinctBy { it.url }
+        } finally {
+            runCatching { cookieFile?.delete() }
+        }
+    }
+
+    private fun writeNetscapeCookieTempFile(cookieHeader: String): File? {
+        val raw = cookieHeader.trim()
+        if (raw.isBlank()) return null
+        val pairs = raw.split(';')
+            .mapNotNull { seg ->
+                val eq = seg.indexOf('=')
+                if (eq <= 0) null else seg.substring(0, eq).trim() to seg.substring(eq + 1).trim()
+            }
+            .filter { (k, v) -> k.isNotBlank() && v.isNotBlank() }
+        if (pairs.isEmpty()) return null
+        val dir = File(context.cacheDir, "rex_ytdlp_cookies").apply { mkdirs() }
+        val file = File(dir, "yt_cookies_${System.nanoTime()}.txt")
+        val expire = (System.currentTimeMillis() / 1000L) + 86400L * 30L
+        val content = buildString {
+            append("# Netscape HTTP Cookie File\n")
+            for ((k, v) in pairs) {
+                append(".youtube.com\tTRUE\t/\tTRUE\t$expire\t$k\t$v\n")
+                append(".google.com\tTRUE\t/\tTRUE\t$expire\t$k\t$v\n")
+            }
+        }
+        file.writeText(content)
+        return file
     }
 
     private fun cleanWorkDirAudio(dir: File) {

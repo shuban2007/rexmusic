@@ -55,6 +55,8 @@ import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.FolderSpecial
@@ -103,6 +105,7 @@ import com.rexmusic.app.domain.model.GenreTrackSortMode
 import com.rexmusic.app.domain.model.MusicFolder
 import com.rexmusic.app.domain.model.OnlineCatalogCard
 import com.rexmusic.app.domain.model.OnlineCatalogTrack
+import com.rexmusic.app.domain.model.OnlineCollectionKind
 import com.rexmusic.app.domain.model.Playlist
 import com.rexmusic.app.domain.model.Track
 import com.rexmusic.app.domain.model.YouTubePlaylist
@@ -134,7 +137,7 @@ enum class LibraryTab(val label: String) {
     SONGS("Songs"),
     FOLDERS("Folders"),
     GENRES("Genres"),
-    FAVORITES("Liked Songs")
+    FAVORITES("Favorites")
 }
 
 private enum class LibrarySortOption(val label: String) {
@@ -160,8 +163,11 @@ private sealed interface PlaylistSheetTarget {
     data object DeviceFolders : PlaylistSheetTarget
     data object Downloaded : PlaylistSheetTarget
     data class CustomPlaylist(val playlist: Playlist) : PlaylistSheetTarget
+    data class YouTubePlaylistTarget(val ytPlaylist: YouTubePlaylist) : PlaylistSheetTarget
     data class AlbumTarget(val album: AlbumSummary) : PlaylistSheetTarget
     data class ArtistTarget(val artist: ArtistSummary) : PlaylistSheetTarget
+    data class OnlineAlbumTarget(val card: OnlineCatalogCard) : PlaylistSheetTarget
+    data class OnlineArtistTarget(val card: OnlineCatalogCard) : PlaylistSheetTarget
 }
 
 private sealed interface UnifiedLibraryEntry {
@@ -171,6 +177,7 @@ private sealed interface UnifiedLibraryEntry {
     val sortUpdatedMs: Long
     val isPinned: Boolean
     val pinnedAtMs: Long
+    val isFavorite: Boolean get() = false
 
     data class LikedSongsEntry(
         val trackCount: Int,
@@ -214,7 +221,8 @@ private sealed interface UnifiedLibraryEntry {
     data class YouTubePlaylistEntry(
         val ytPlaylist: YouTubePlaylist,
         override val isPinned: Boolean = false,
-        override val pinnedAtMs: Long = 0L
+        override val pinnedAtMs: Long = 0L,
+        override val isFavorite: Boolean = false
     ) : UnifiedLibraryEntry {
         override val stableKey = "entry_ytpl_${ytPlaylist.youtubePlaylistId}"
         override val sortTitle = ytPlaylist.title
@@ -225,7 +233,8 @@ private sealed interface UnifiedLibraryEntry {
     data class OnlineAlbumCardEntry(
         val card: OnlineCatalogCard,
         override val isPinned: Boolean = false,
-        override val pinnedAtMs: Long = 0L
+        override val pinnedAtMs: Long = 0L,
+        override val isFavorite: Boolean = false
     ) : UnifiedLibraryEntry {
         override val stableKey = "entry_onalb_${card.browseId ?: card.title}"
         override val sortTitle = card.title
@@ -244,7 +253,10 @@ private sealed interface UnifiedLibraryEntry {
         override val sortUpdatedMs = 0L
     }
 
-    data class PlaylistEntry(val playlist: Playlist) : UnifiedLibraryEntry {
+    data class PlaylistEntry(
+        val playlist: Playlist,
+        override val isFavorite: Boolean = false
+    ) : UnifiedLibraryEntry {
         override val stableKey = "entry_pl_${playlist.id}"
         override val sortTitle = playlist.name
         override val sortCreator = if (playlist.isSpotifySynced) "Spotify" else "You"
@@ -268,7 +280,8 @@ private sealed interface UnifiedLibraryEntry {
         val album: AlbumSummary,
         val activityMs: Long,
         override val isPinned: Boolean = false,
-        override val pinnedAtMs: Long = 0L
+        override val pinnedAtMs: Long = 0L,
+        override val isFavorite: Boolean = false
     ) : UnifiedLibraryEntry {
         override val stableKey = "entry_alb_${com.rexmusic.app.domain.library.LibraryMetadataEngine.normalizeMatchKey(album.album)}_${com.rexmusic.app.domain.library.LibraryMetadataEngine.normalizeMatchKey(album.artist)}"
         override val sortTitle = album.album
@@ -339,6 +352,10 @@ fun LibraryScreen(
     val deviceFolderPinnedAt by libraryViewModel.deviceFolderPinnedAtMs.collectAsStateWithLifecycle()
     val pinnedAlbums by libraryViewModel.pinnedAlbums.collectAsStateWithLifecycle()
     val pinnedArtists by libraryViewModel.pinnedArtists.collectAsStateWithLifecycle()
+    val pinnedYtPlaylists by libraryViewModel.pinnedYtPlaylists.collectAsStateWithLifecycle()
+    val favoriteAlbumKeys by libraryViewModel.favoriteAlbumKeys.collectAsStateWithLifecycle()
+    val favoritePlaylistKeys by libraryViewModel.favoritePlaylistKeys.collectAsStateWithLifecycle()
+    val savedOnlineCollections by libraryViewModel.savedOnlineCollections.collectAsStateWithLifecycle()
     val pendingNavigation by libraryViewModel.pendingNavigation.collectAsStateWithLifecycle()
 
     val onlineModeEnabled by onlineMusicViewModel.onlineModeEnabled.collectAsStateWithLifecycle()
@@ -518,7 +535,10 @@ fun LibraryScreen(
             likedPinned,
             likedPinnedAt,
             deviceFolderPinned,
-            deviceFolderPinnedAt
+            deviceFolderPinnedAt,
+            pinnedYtPlaylists,
+            favoritePlaylistKeys,
+            savedOnlineCollections
         ) {
             val onlineLikedCount = if (onlineModeEnabled && isYtSignedIn) ytLikedCandidates.size else 0
             val onlineLikedDuration = if (onlineModeEnabled && isYtSignedIn) ytLikedCandidates.sumOf { it.durationMs } else 0L
@@ -528,6 +548,29 @@ fun LibraryScreen(
                 isPinned = likedPinned,
                 pinnedAtMs = likedPinnedAt
             )
+            val mergedOnlinePlaylists = buildList {
+                addAll(visibleYtPlaylists)
+                val existingIds = visibleYtPlaylists.map { it.youtubePlaylistId.trim().removePrefix("VL") }.toHashSet()
+                savedOnlineCollections
+                    .filter { it.kind == OnlineCollectionKind.PLAYLIST }
+                    .forEach { saved ->
+                        val rawId = (saved.playlistId ?: saved.browseId).trim().removePrefix("VL")
+                        if (rawId.isNotBlank() && rawId !in existingIds) {
+                            existingIds.add(rawId)
+                            add(
+                                YouTubePlaylist(
+                                    youtubePlaylistId = rawId,
+                                    browseId = saved.browseId,
+                                    title = saved.title,
+                                    artworkUrl = saved.artworkUrl,
+                                    totalTracks = 0,
+                                    isLikedSongs = false,
+                                    lastSyncedAtMs = saved.savedAtMs
+                                )
+                            )
+                        }
+                    }
+            }
             val allPl = buildList {
                 add(likedEntry)
                 if (tracks.isNotEmpty() || folders.isNotEmpty()) {
@@ -552,9 +595,27 @@ fun LibraryScreen(
                             )
                         )
                     }
-                    visibleYtPlaylists.forEach { add(UnifiedLibraryEntry.YouTubePlaylistEntry(it)) }
+                    mergedOnlinePlaylists.forEach { ytPl ->
+                        val cleanId = ytPl.youtubePlaylistId.trim().removePrefix("VL")
+                        val pinAt = pinnedYtPlaylists[cleanId]
+                        add(
+                            UnifiedLibraryEntry.YouTubePlaylistEntry(
+                                ytPlaylist = ytPl,
+                                isPinned = pinAt != null,
+                                pinnedAtMs = pinAt ?: 0L,
+                                isFavorite = libraryViewModel.ytPlaylistFavKey(cleanId) in favoritePlaylistKeys
+                            )
+                        )
+                    }
                 } else {
-                    sortedPlaylists.forEach { add(UnifiedLibraryEntry.PlaylistEntry(it)) }
+                    sortedPlaylists.forEach { pl ->
+                        add(
+                            UnifiedLibraryEntry.PlaylistEntry(
+                                playlist = pl,
+                                isFavorite = libraryViewModel.playlistFavKey(pl.id) in favoritePlaylistKeys
+                            )
+                        )
+                    }
                 }
             }
             val pinnedFirst = allPl.filter { it.isPinned }.sortedBy { it.pinnedAtMs }
@@ -627,7 +688,11 @@ fun LibraryScreen(
             albumAddedSecMap,
             albumLastPlayedMap,
             artistLastPlayedMap,
-            artistAddedSecMap
+            artistAddedSecMap,
+            pinnedYtPlaylists,
+            favoriteAlbumKeys,
+            favoritePlaylistKeys,
+            savedOnlineCollections
         ) {
             val onlineLikedCount = if (onlineModeEnabled && isYtSignedIn) ytLikedCandidates.size else 0
             val onlineLikedDuration = if (onlineModeEnabled && isYtSignedIn) ytLikedCandidates.sumOf { it.durationMs } else 0L
@@ -671,13 +736,97 @@ fun LibraryScreen(
                             )
                         )
                     }
-                    visibleYtPlaylists.forEach { add(UnifiedLibraryEntry.YouTubePlaylistEntry(it)) }
-                    if (isYtSignedIn) {
-                        savedOnlineAlbums.forEach { add(UnifiedLibraryEntry.OnlineAlbumCardEntry(it)) }
-                        savedOnlineArtists.forEach { add(UnifiedLibraryEntry.OnlineArtistCardEntry(it)) }
+                    val mergedYtPl = buildList {
+                        addAll(visibleYtPlaylists)
+                        val seenIds = visibleYtPlaylists.map { it.youtubePlaylistId.trim().removePrefix("VL") }.toHashSet()
+                        savedOnlineCollections
+                            .filter { it.kind == OnlineCollectionKind.PLAYLIST }
+                            .forEach { saved ->
+                                val cleanId = (saved.playlistId ?: saved.browseId).trim().removePrefix("VL")
+                                if (cleanId.isNotBlank() && cleanId !in seenIds) {
+                                    seenIds.add(cleanId)
+                                    add(
+                                        YouTubePlaylist(
+                                            youtubePlaylistId = cleanId,
+                                            browseId = saved.browseId,
+                                            title = saved.title,
+                                            artworkUrl = saved.artworkUrl,
+                                            totalTracks = 0,
+                                            isLikedSongs = false,
+                                            lastSyncedAtMs = saved.savedAtMs
+                                        )
+                                    )
+                                }
+                            }
+                    }
+                    mergedYtPl.forEach { ytPl ->
+                        val cleanId = ytPl.youtubePlaylistId.trim().removePrefix("VL")
+                        val pinAt = pinnedYtPlaylists[cleanId]
+                        add(
+                            UnifiedLibraryEntry.YouTubePlaylistEntry(
+                                ytPlaylist = ytPl,
+                                isPinned = pinAt != null,
+                                pinnedAtMs = pinAt ?: 0L,
+                                isFavorite = libraryViewModel.ytPlaylistFavKey(cleanId) in favoritePlaylistKeys
+                            )
+                        )
+                    }
+                    val mergedAlbums = buildList {
+                        if (isYtSignedIn) addAll(savedOnlineAlbums)
+                        val seenAlb = mapNotNull { it.browseId?.trim() }.toHashSet()
+                        savedOnlineCollections
+                            .filter { it.kind == OnlineCollectionKind.ALBUM }
+                            .forEach { saved ->
+                                if (saved.browseId.isNotBlank() && saved.browseId !in seenAlb) {
+                                    seenAlb.add(saved.browseId)
+                                    add(saved.toCatalogCard())
+                                }
+                            }
+                    }
+                    mergedAlbums.forEach { card ->
+                        val k = "yt_alb_${card.browseId?.trim().orEmpty()}"
+                        val pinAt = pinnedAlbums[k]
+                        add(
+                            UnifiedLibraryEntry.OnlineAlbumCardEntry(
+                                card = card,
+                                isPinned = pinAt != null,
+                                pinnedAtMs = pinAt ?: 0L,
+                                isFavorite = k in favoriteAlbumKeys
+                            )
+                        )
+                    }
+                    val mergedArtists = buildList {
+                        if (isYtSignedIn) addAll(savedOnlineArtists)
+                        val seenArt = mapNotNull { it.browseId?.trim() }.toHashSet()
+                        savedOnlineCollections
+                            .filter { it.kind == OnlineCollectionKind.ARTIST }
+                            .forEach { saved ->
+                                if (saved.browseId.isNotBlank() && saved.browseId !in seenArt) {
+                                    seenArt.add(saved.browseId)
+                                    add(saved.toCatalogCard())
+                                }
+                            }
+                    }
+                    mergedArtists.forEach { card ->
+                        val k = libraryViewModel.artistPinKey(card.title)
+                        val pinAt = pinnedArtists[k]
+                        add(
+                            UnifiedLibraryEntry.OnlineArtistCardEntry(
+                                card = card,
+                                isPinned = pinAt != null,
+                                pinnedAtMs = pinAt ?: 0L
+                            )
+                        )
                     }
                 } else {
-                    sortedPlaylists.forEach { add(UnifiedLibraryEntry.PlaylistEntry(it)) }
+                    sortedPlaylists.forEach { pl ->
+                        add(
+                            UnifiedLibraryEntry.PlaylistEntry(
+                                playlist = pl,
+                                isFavorite = libraryViewModel.playlistFavKey(pl.id) in favoritePlaylistKeys
+                            )
+                        )
+                    }
                     sortedAlbums.forEach { alb ->
                         val k = com.rexmusic.app.domain.library.LibraryMetadataEngine.normalizeMatchKey(alb.album)
                         val stamp = if (sortOption == LibrarySortOption.RECENTS) {
@@ -685,8 +834,17 @@ fun LibraryScreen(
                         } else {
                             (albumAddedSecMap[k] ?: 0L) * 1000L
                         }
-                        val pinAt = pinnedAlbums[libraryViewModel.albumPinKey(alb)]
-                        add(UnifiedLibraryEntry.AlbumEntry(alb, stamp, isPinned = pinAt != null, pinnedAtMs = pinAt ?: 0L))
+                        val albKey = libraryViewModel.albumPinKey(alb)
+                        val pinAt = pinnedAlbums[albKey]
+                        add(
+                            UnifiedLibraryEntry.AlbumEntry(
+                                album = alb,
+                                activityMs = stamp,
+                                isPinned = pinAt != null,
+                                pinnedAtMs = pinAt ?: 0L,
+                                isFavorite = albKey in favoriteAlbumKeys
+                            )
+                        )
                     }
                     sortedArtists.forEach { art ->
                         val k = art.artist.lowercase()
@@ -770,6 +928,7 @@ fun LibraryScreen(
                             LibraryTab.PLAYLISTS,
                             LibraryTab.ALBUMS,
                             LibraryTab.ARTISTS,
+                            LibraryTab.FAVORITES,
                             LibraryTab.DOWNLOADED
                         )
                     } else {
@@ -778,6 +937,7 @@ fun LibraryScreen(
                             LibraryTab.PLAYLISTS,
                             LibraryTab.ALBUMS,
                             LibraryTab.ARTISTS,
+                            LibraryTab.FAVORITES,
                             LibraryTab.DOWNLOADED,
                             LibraryTab.SONGS,
                             LibraryTab.FOLDERS,
@@ -892,7 +1052,16 @@ fun LibraryScreen(
                                                     is UnifiedLibraryEntry.LikedSongsEntry -> detailView = LibraryDetailView.LikedSongs
                                                     is UnifiedLibraryEntry.DeviceFolderEntry -> detailView = LibraryDetailView.DeviceFolders
                                                     is UnifiedLibraryEntry.SpotifyFolderEntry -> detailView = LibraryDetailView.SpotifyFolderDetail
-                                                    is UnifiedLibraryEntry.YouTubePlaylistEntry -> detailView = LibraryDetailView.YouTubePlaylistDetail(entry.ytPlaylist)
+                                                    is UnifiedLibraryEntry.YouTubePlaylistEntry -> {
+                                                        val cleanId = entry.ytPlaylist.youtubePlaylistId
+                                                        val hasLocalCandidates = entry.ytPlaylist.totalTracks > 0 ||
+                                                            ytCandidates.any { it.playlistId == cleanId }
+                                                        if (hasLocalCandidates) {
+                                                            detailView = LibraryDetailView.YouTubePlaylistDetail(entry.ytPlaylist)
+                                                        } else {
+                                                            onlineMusicViewModel.openPlaylistDetail(cleanId, entry.ytPlaylist.artworkUrl)
+                                                        }
+                                                    }
                                                     is UnifiedLibraryEntry.OnlineAlbumCardEntry -> onlineMusicViewModel.openCatalogCard(entry.card)
                                                     is UnifiedLibraryEntry.OnlineArtistCardEntry -> onlineMusicViewModel.openCatalogCard(entry.card)
                                                     is UnifiedLibraryEntry.PlaylistEntry -> detailView = LibraryDetailView.PlaylistDetail(entry.playlist)
@@ -926,6 +1095,12 @@ fun LibraryScreen(
                                                         playlistSheetTarget = PlaylistSheetTarget.CustomPlaylist(entry.playlist)
                                                     }
                                                 }
+                                                is UnifiedLibraryEntry.YouTubePlaylistEntry -> {
+                                                    {
+                                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                        playlistSheetTarget = PlaylistSheetTarget.YouTubePlaylistTarget(entry.ytPlaylist)
+                                                    }
+                                                }
                                                 is UnifiedLibraryEntry.AlbumEntry -> {
                                                     {
                                                         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -938,10 +1113,19 @@ fun LibraryScreen(
                                                         playlistSheetTarget = PlaylistSheetTarget.ArtistTarget(entry.artist)
                                                     }
                                                 }
-                                                is UnifiedLibraryEntry.SpotifyFolderEntry,
-                                                is UnifiedLibraryEntry.YouTubePlaylistEntry,
-                                                is UnifiedLibraryEntry.OnlineAlbumCardEntry,
-                                                is UnifiedLibraryEntry.OnlineArtistCardEntry -> null
+                                                is UnifiedLibraryEntry.OnlineAlbumCardEntry -> {
+                                                    {
+                                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                        playlistSheetTarget = PlaylistSheetTarget.OnlineAlbumTarget(entry.card)
+                                                    }
+                                                }
+                                                is UnifiedLibraryEntry.OnlineArtistCardEntry -> {
+                                                    {
+                                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                        playlistSheetTarget = PlaylistSheetTarget.OnlineArtistTarget(entry.card)
+                                                    }
+                                                }
+                                                is UnifiedLibraryEntry.SpotifyFolderEntry -> null
                                             }
                                         )
                                     }
@@ -960,7 +1144,16 @@ fun LibraryScreen(
                                                     is UnifiedLibraryEntry.LikedSongsEntry -> detailView = LibraryDetailView.LikedSongs
                                                     is UnifiedLibraryEntry.DeviceFolderEntry -> detailView = LibraryDetailView.DeviceFolders
                                                     is UnifiedLibraryEntry.SpotifyFolderEntry -> detailView = LibraryDetailView.SpotifyFolderDetail
-                                                    is UnifiedLibraryEntry.YouTubePlaylistEntry -> detailView = LibraryDetailView.YouTubePlaylistDetail(entry.ytPlaylist)
+                                                    is UnifiedLibraryEntry.YouTubePlaylistEntry -> {
+                                                        val cleanId = entry.ytPlaylist.youtubePlaylistId
+                                                        val hasLocalCandidates = entry.ytPlaylist.totalTracks > 0 ||
+                                                            ytCandidates.any { it.playlistId == cleanId }
+                                                        if (hasLocalCandidates) {
+                                                            detailView = LibraryDetailView.YouTubePlaylistDetail(entry.ytPlaylist)
+                                                        } else {
+                                                            onlineMusicViewModel.openPlaylistDetail(cleanId, entry.ytPlaylist.artworkUrl)
+                                                        }
+                                                    }
                                                     is UnifiedLibraryEntry.OnlineAlbumCardEntry -> onlineMusicViewModel.openCatalogCard(entry.card)
                                                     is UnifiedLibraryEntry.OnlineArtistCardEntry -> onlineMusicViewModel.openCatalogCard(entry.card)
                                                     is UnifiedLibraryEntry.PlaylistEntry -> detailView = LibraryDetailView.PlaylistDetail(entry.playlist)
@@ -994,6 +1187,12 @@ fun LibraryScreen(
                                                         playlistSheetTarget = PlaylistSheetTarget.CustomPlaylist(entry.playlist)
                                                     }
                                                 }
+                                                is UnifiedLibraryEntry.YouTubePlaylistEntry -> {
+                                                    {
+                                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                        playlistSheetTarget = PlaylistSheetTarget.YouTubePlaylistTarget(entry.ytPlaylist)
+                                                    }
+                                                }
                                                 is UnifiedLibraryEntry.AlbumEntry -> {
                                                     {
                                                         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -1006,10 +1205,19 @@ fun LibraryScreen(
                                                         playlistSheetTarget = PlaylistSheetTarget.ArtistTarget(entry.artist)
                                                     }
                                                 }
-                                                is UnifiedLibraryEntry.SpotifyFolderEntry,
-                                                is UnifiedLibraryEntry.YouTubePlaylistEntry,
-                                                is UnifiedLibraryEntry.OnlineAlbumCardEntry,
-                                                is UnifiedLibraryEntry.OnlineArtistCardEntry -> null
+                                                is UnifiedLibraryEntry.OnlineAlbumCardEntry -> {
+                                                    {
+                                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                        playlistSheetTarget = PlaylistSheetTarget.OnlineAlbumTarget(entry.card)
+                                                    }
+                                                }
+                                                is UnifiedLibraryEntry.OnlineArtistCardEntry -> {
+                                                    {
+                                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                        playlistSheetTarget = PlaylistSheetTarget.OnlineArtistTarget(entry.card)
+                                                    }
+                                                }
+                                                is UnifiedLibraryEntry.SpotifyFolderEntry -> null
                                             }
                                         )
                                     }
@@ -1034,7 +1242,16 @@ fun LibraryScreen(
                                                     is UnifiedLibraryEntry.LikedSongsEntry -> detailView = LibraryDetailView.LikedSongs
                                                     is UnifiedLibraryEntry.DeviceFolderEntry -> detailView = LibraryDetailView.DeviceFolders
                                                     is UnifiedLibraryEntry.SpotifyFolderEntry -> detailView = LibraryDetailView.SpotifyFolderDetail
-                                                    is UnifiedLibraryEntry.YouTubePlaylistEntry -> detailView = LibraryDetailView.YouTubePlaylistDetail(entry.ytPlaylist)
+                                                    is UnifiedLibraryEntry.YouTubePlaylistEntry -> {
+                                                        val cleanId = entry.ytPlaylist.youtubePlaylistId
+                                                        val hasLocalCandidates = entry.ytPlaylist.totalTracks > 0 ||
+                                                            ytCandidates.any { it.playlistId == cleanId }
+                                                        if (hasLocalCandidates) {
+                                                            detailView = LibraryDetailView.YouTubePlaylistDetail(entry.ytPlaylist)
+                                                        } else {
+                                                            onlineMusicViewModel.openPlaylistDetail(cleanId, entry.ytPlaylist.artworkUrl)
+                                                        }
+                                                    }
                                                     is UnifiedLibraryEntry.PlaylistEntry -> detailView = LibraryDetailView.PlaylistDetail(entry.playlist)
                                                     else -> Unit
                                                 }
@@ -1056,6 +1273,12 @@ fun LibraryScreen(
                                                     {
                                                         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                                                         playlistSheetTarget = PlaylistSheetTarget.CustomPlaylist(entry.playlist)
+                                                    }
+                                                }
+                                                is UnifiedLibraryEntry.YouTubePlaylistEntry -> {
+                                                    {
+                                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                        playlistSheetTarget = PlaylistSheetTarget.YouTubePlaylistTarget(entry.ytPlaylist)
                                                     }
                                                 }
                                                 else -> null
@@ -1086,7 +1309,16 @@ fun LibraryScreen(
                                                     is UnifiedLibraryEntry.LikedSongsEntry -> detailView = LibraryDetailView.LikedSongs
                                                     is UnifiedLibraryEntry.DeviceFolderEntry -> detailView = LibraryDetailView.DeviceFolders
                                                     is UnifiedLibraryEntry.SpotifyFolderEntry -> detailView = LibraryDetailView.SpotifyFolderDetail
-                                                    is UnifiedLibraryEntry.YouTubePlaylistEntry -> detailView = LibraryDetailView.YouTubePlaylistDetail(entry.ytPlaylist)
+                                                    is UnifiedLibraryEntry.YouTubePlaylistEntry -> {
+                                                        val cleanId = entry.ytPlaylist.youtubePlaylistId
+                                                        val hasLocalCandidates = entry.ytPlaylist.totalTracks > 0 ||
+                                                            ytCandidates.any { it.playlistId == cleanId }
+                                                        if (hasLocalCandidates) {
+                                                            detailView = LibraryDetailView.YouTubePlaylistDetail(entry.ytPlaylist)
+                                                        } else {
+                                                            onlineMusicViewModel.openPlaylistDetail(cleanId, entry.ytPlaylist.artworkUrl)
+                                                        }
+                                                    }
                                                     is UnifiedLibraryEntry.PlaylistEntry -> detailView = LibraryDetailView.PlaylistDetail(entry.playlist)
                                                     else -> Unit
                                                 }
@@ -1110,6 +1342,12 @@ fun LibraryScreen(
                                                         playlistSheetTarget = PlaylistSheetTarget.CustomPlaylist(entry.playlist)
                                                     }
                                                 }
+                                                is UnifiedLibraryEntry.YouTubePlaylistEntry -> {
+                                                    {
+                                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                        playlistSheetTarget = PlaylistSheetTarget.YouTubePlaylistTarget(entry.ytPlaylist)
+                                                    }
+                                                }
                                                 else -> null
                                             }
                                         )
@@ -1120,8 +1358,31 @@ fun LibraryScreen(
 
                         LibraryTab.ALBUMS -> {
                             if (onlineModeEnabled) {
-                                val onlineEntries = remember(savedOnlineAlbums, isYtSignedIn) {
-                                    if (isYtSignedIn) savedOnlineAlbums.map { UnifiedLibraryEntry.OnlineAlbumCardEntry(it) } else emptyList()
+                                val onlineEntries = remember(savedOnlineAlbums, savedOnlineCollections, isYtSignedIn, pinnedAlbums, favoriteAlbumKeys) {
+                                    val base = if (isYtSignedIn) savedOnlineAlbums else emptyList()
+                                    val combined = buildList {
+                                        addAll(base)
+                                        val seen = base.mapNotNull { it.browseId?.trim() }.toHashSet()
+                                        savedOnlineCollections
+                                            .filter { it.kind == OnlineCollectionKind.ALBUM }
+                                            .forEach { saved ->
+                                                if (saved.browseId.isNotBlank() && saved.browseId !in seen) {
+                                                    seen.add(saved.browseId)
+                                                    add(saved.toCatalogCard())
+                                                }
+                                            }
+                                    }
+                                    val mapped = combined.map { card ->
+                                        val k = "yt_alb_${card.browseId?.trim().orEmpty()}"
+                                        val pinAt = pinnedAlbums[k]
+                                        UnifiedLibraryEntry.OnlineAlbumCardEntry(
+                                            card = card,
+                                            isPinned = pinAt != null,
+                                            pinnedAtMs = pinAt ?: 0L,
+                                            isFavorite = k in favoriteAlbumKeys
+                                        )
+                                    }
+                                    mapped.filter { it.isPinned }.sortedBy { it.pinnedAtMs } + mapped.filterNot { it.isPinned }
                                 }
                                 if (isGridView) {
                                     LazyVerticalGrid(
@@ -1135,7 +1396,7 @@ fun LibraryScreen(
                                             item(span = { GridItemSpan(gridColumns) }) {
                                                 RexGlassCard {
                                                     Text(
-                                                        "No saved YouTube Music albums yet. Search albums or save them in YouTube Music.",
+                                                        "No saved YouTube Music albums yet. Search albums or tap the heart icon on any album to save it.",
                                                         style = MaterialTheme.typography.bodyMedium,
                                                         color = RexColors.TextSecondary
                                                     )
@@ -1145,7 +1406,11 @@ fun LibraryScreen(
                                         items(onlineEntries, key = { it.stableKey }) { entry ->
                                             UnifiedGridTile(
                                                 entry = entry,
-                                                onClick = { onlineMusicViewModel.openCatalogCard(entry.card) }
+                                                onClick = { onlineMusicViewModel.openCatalogCard(entry.card) },
+                                                onLongClick = {
+                                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                    playlistSheetTarget = PlaylistSheetTarget.OnlineAlbumTarget(entry.card)
+                                                }
                                             )
                                         }
                                     }
@@ -1158,53 +1423,71 @@ fun LibraryScreen(
                                         items(onlineEntries, key = { it.stableKey }) { entry ->
                                             UnifiedListRow(
                                                 entry = entry,
-                                                onClick = { onlineMusicViewModel.openCatalogCard(entry.card) }
+                                                onClick = { onlineMusicViewModel.openCatalogCard(entry.card) },
+                                                onLongClick = {
+                                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                    playlistSheetTarget = PlaylistSheetTarget.OnlineAlbumTarget(entry.card)
+                                                }
                                             )
                                         }
                                     }
                                 }
-                            } else if (isGridView) {
-                                LazyVerticalGrid(
-                                    columns = GridCells.Fixed(gridColumns),
-                                    modifier = Modifier.fillMaxSize(),
-                                    contentPadding = PaddingValues(start = 12.dp, end = 12.dp, bottom = listBottomPad),
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                    verticalArrangement = Arrangement.spacedBy(14.dp)
-                                ) {
-                                    items(
-                                        sortedAlbums.distinctBy { libraryViewModel.albumPinKey(it) },
-                                        key = { "alb_grid_${libraryViewModel.albumPinKey(it)}" }
-                                    ) { alb ->
-                                        val pinAt = pinnedAlbums[libraryViewModel.albumPinKey(alb)]
-                                        UnifiedGridTile(
-                                            entry = UnifiedLibraryEntry.AlbumEntry(alb, 0L, isPinned = pinAt != null, pinnedAtMs = pinAt ?: 0L),
-                                            onClick = { detailView = LibraryDetailView.AlbumDetail(alb) },
-                                            onLongClick = {
-                                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                                playlistSheetTarget = PlaylistSheetTarget.AlbumTarget(alb)
-                                            }
+                            } else {
+                                val offlineAlbumEntries = remember(sortedAlbums, pinnedAlbums, favoriteAlbumKeys) {
+                                    val entries = sortedAlbums.distinctBy { libraryViewModel.albumPinKey(it) }.map { alb ->
+                                        val key = libraryViewModel.albumPinKey(alb)
+                                        val pinAt = pinnedAlbums[key]
+                                        UnifiedLibraryEntry.AlbumEntry(
+                                            album = alb,
+                                            activityMs = 0L,
+                                            isPinned = pinAt != null,
+                                            pinnedAtMs = pinAt ?: 0L,
+                                            isFavorite = key in favoriteAlbumKeys
                                         )
                                     }
+                                    entries.filter { it.isPinned }.sortedBy { it.pinnedAtMs } + entries.filterNot { it.isPinned }
                                 }
-                            } else {
-                                LazyColumn(
-                                    modifier = Modifier.fillMaxSize(),
-                                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = listBottomPad),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    items(
-                                        sortedAlbums.distinctBy { libraryViewModel.albumPinKey(it) },
-                                        key = { "alb_list_${libraryViewModel.albumPinKey(it)}" }
-                                    ) { alb ->
-                                        val pinAt = pinnedAlbums[libraryViewModel.albumPinKey(alb)]
-                                        UnifiedListRow(
-                                            entry = UnifiedLibraryEntry.AlbumEntry(alb, 0L, isPinned = pinAt != null, pinnedAtMs = pinAt ?: 0L),
-                                            onClick = { detailView = LibraryDetailView.AlbumDetail(alb) },
-                                            onLongClick = {
-                                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                                playlistSheetTarget = PlaylistSheetTarget.AlbumTarget(alb)
-                                            }
-                                        )
+                                if (isGridView) {
+                                    LazyVerticalGrid(
+                                        columns = GridCells.Fixed(gridColumns),
+                                        modifier = Modifier.fillMaxSize(),
+                                        contentPadding = PaddingValues(start = 12.dp, end = 12.dp, bottom = listBottomPad),
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        verticalArrangement = Arrangement.spacedBy(14.dp)
+                                    ) {
+                                        items(
+                                            offlineAlbumEntries,
+                                            key = { "alb_grid_${libraryViewModel.albumPinKey(it.album)}" }
+                                        ) { entry ->
+                                            UnifiedGridTile(
+                                                entry = entry,
+                                                onClick = { detailView = LibraryDetailView.AlbumDetail(entry.album) },
+                                                onLongClick = {
+                                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                    playlistSheetTarget = PlaylistSheetTarget.AlbumTarget(entry.album)
+                                                }
+                                            )
+                                        }
+                                    }
+                                } else {
+                                    LazyColumn(
+                                        modifier = Modifier.fillMaxSize(),
+                                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = listBottomPad),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        items(
+                                            offlineAlbumEntries,
+                                            key = { "alb_list_${libraryViewModel.albumPinKey(it.album)}" }
+                                        ) { entry ->
+                                            UnifiedListRow(
+                                                entry = entry,
+                                                onClick = { detailView = LibraryDetailView.AlbumDetail(entry.album) },
+                                                onLongClick = {
+                                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                    playlistSheetTarget = PlaylistSheetTarget.AlbumTarget(entry.album)
+                                                }
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -1212,8 +1495,30 @@ fun LibraryScreen(
 
                         LibraryTab.ARTISTS -> {
                             if (onlineModeEnabled) {
-                                val onlineEntries = remember(savedOnlineArtists, isYtSignedIn) {
-                                    if (isYtSignedIn) savedOnlineArtists.map { UnifiedLibraryEntry.OnlineArtistCardEntry(it) } else emptyList()
+                                val onlineEntries = remember(savedOnlineArtists, savedOnlineCollections, isYtSignedIn, pinnedArtists) {
+                                    val base = if (isYtSignedIn) savedOnlineArtists else emptyList()
+                                    val combined = buildList {
+                                        addAll(base)
+                                        val seen = base.mapNotNull { it.browseId?.trim() }.toHashSet()
+                                        savedOnlineCollections
+                                            .filter { it.kind == OnlineCollectionKind.ARTIST }
+                                            .forEach { saved ->
+                                                if (saved.browseId.isNotBlank() && saved.browseId !in seen) {
+                                                    seen.add(saved.browseId)
+                                                    add(saved.toCatalogCard())
+                                                }
+                                            }
+                                    }
+                                    val mapped = combined.map { card ->
+                                        val k = libraryViewModel.artistPinKey(card.title)
+                                        val pinAt = pinnedArtists[k]
+                                        UnifiedLibraryEntry.OnlineArtistCardEntry(
+                                            card = card,
+                                            isPinned = pinAt != null,
+                                            pinnedAtMs = pinAt ?: 0L
+                                        )
+                                    }
+                                    mapped.filter { it.isPinned }.sortedBy { it.pinnedAtMs } + mapped.filterNot { it.isPinned }
                                 }
                                 if (isGridView) {
                                     LazyVerticalGrid(
@@ -1227,7 +1532,7 @@ fun LibraryScreen(
                                             item(span = { GridItemSpan(gridColumns) }) {
                                                 RexGlassCard {
                                                     Text(
-                                                        "No YouTube Music artists in library yet. Search artists or sign in under Settings.",
+                                                        "No YouTube Music artists in library yet. Search or open any artist and tap Pin Artist.",
                                                         style = MaterialTheme.typography.bodyMedium,
                                                         color = RexColors.TextSecondary
                                                     )
@@ -1237,7 +1542,11 @@ fun LibraryScreen(
                                         items(onlineEntries, key = { it.stableKey }) { entry ->
                                             UnifiedGridTile(
                                                 entry = entry,
-                                                onClick = { onlineMusicViewModel.openCatalogCard(entry.card) }
+                                                onClick = { onlineMusicViewModel.openCatalogCard(entry.card) },
+                                                onLongClick = {
+                                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                    playlistSheetTarget = PlaylistSheetTarget.OnlineArtistTarget(entry.card)
+                                                }
                                             )
                                         }
                                     }
@@ -1250,53 +1559,69 @@ fun LibraryScreen(
                                         items(onlineEntries, key = { it.stableKey }) { entry ->
                                             UnifiedListRow(
                                                 entry = entry,
-                                                onClick = { onlineMusicViewModel.openCatalogCard(entry.card) }
+                                                onClick = { onlineMusicViewModel.openCatalogCard(entry.card) },
+                                                onLongClick = {
+                                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                    playlistSheetTarget = PlaylistSheetTarget.OnlineArtistTarget(entry.card)
+                                                }
                                             )
                                         }
                                     }
                                 }
-                            } else if (isGridView) {
-                                LazyVerticalGrid(
-                                    columns = GridCells.Fixed(gridColumns),
-                                    modifier = Modifier.fillMaxSize(),
-                                    contentPadding = PaddingValues(start = 12.dp, end = 12.dp, bottom = listBottomPad),
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                    verticalArrangement = Arrangement.spacedBy(16.dp)
-                                ) {
-                                    items(
-                                        sortedArtists.distinctBy { libraryViewModel.artistPinKey(it.artist) },
-                                        key = { "art_grid_${libraryViewModel.artistPinKey(it.artist)}" }
-                                    ) { art ->
+                            } else {
+                                val offlineArtistEntries = remember(sortedArtists, pinnedArtists) {
+                                    val entries = sortedArtists.distinctBy { libraryViewModel.artistPinKey(it.artist) }.map { art ->
                                         val pinAt = pinnedArtists[libraryViewModel.artistPinKey(art.artist)]
-                                        UnifiedGridTile(
-                                            entry = UnifiedLibraryEntry.ArtistEntry(art, 0L, isPinned = pinAt != null, pinnedAtMs = pinAt ?: 0L),
-                                            onClick = { detailView = LibraryDetailView.ArtistDetail(art) },
-                                            onLongClick = {
-                                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                                playlistSheetTarget = PlaylistSheetTarget.ArtistTarget(art)
-                                            }
+                                        UnifiedLibraryEntry.ArtistEntry(
+                                            artist = art,
+                                            activityMs = 0L,
+                                            isPinned = pinAt != null,
+                                            pinnedAtMs = pinAt ?: 0L
                                         )
                                     }
+                                    entries.filter { it.isPinned }.sortedBy { it.pinnedAtMs } + entries.filterNot { it.isPinned }
                                 }
-                            } else {
-                                LazyColumn(
-                                    modifier = Modifier.fillMaxSize(),
-                                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = listBottomPad),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    items(
-                                        sortedArtists.distinctBy { libraryViewModel.artistPinKey(it.artist) },
-                                        key = { "art_list_${libraryViewModel.artistPinKey(it.artist)}" }
-                                    ) { art ->
-                                        val pinAt = pinnedArtists[libraryViewModel.artistPinKey(art.artist)]
-                                        UnifiedListRow(
-                                            entry = UnifiedLibraryEntry.ArtistEntry(art, 0L, isPinned = pinAt != null, pinnedAtMs = pinAt ?: 0L),
-                                            onClick = { detailView = LibraryDetailView.ArtistDetail(art) },
-                                            onLongClick = {
-                                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                                playlistSheetTarget = PlaylistSheetTarget.ArtistTarget(art)
-                                            }
-                                        )
+                                if (isGridView) {
+                                    LazyVerticalGrid(
+                                        columns = GridCells.Fixed(gridColumns),
+                                        modifier = Modifier.fillMaxSize(),
+                                        contentPadding = PaddingValues(start = 12.dp, end = 12.dp, bottom = listBottomPad),
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        verticalArrangement = Arrangement.spacedBy(16.dp)
+                                    ) {
+                                        items(
+                                            offlineArtistEntries,
+                                            key = { "art_grid_${libraryViewModel.artistPinKey(it.artist.artist)}" }
+                                        ) { entry ->
+                                            UnifiedGridTile(
+                                                entry = entry,
+                                                onClick = { detailView = LibraryDetailView.ArtistDetail(entry.artist) },
+                                                onLongClick = {
+                                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                    playlistSheetTarget = PlaylistSheetTarget.ArtistTarget(entry.artist)
+                                                }
+                                            )
+                                        }
+                                    }
+                                } else {
+                                    LazyColumn(
+                                        modifier = Modifier.fillMaxSize(),
+                                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = listBottomPad),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        items(
+                                            offlineArtistEntries,
+                                            key = { "art_list_${libraryViewModel.artistPinKey(it.artist.artist)}" }
+                                        ) { entry ->
+                                            UnifiedListRow(
+                                                entry = entry,
+                                                onClick = { detailView = LibraryDetailView.ArtistDetail(entry.artist) },
+                                                onLongClick = {
+                                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                    playlistSheetTarget = PlaylistSheetTarget.ArtistTarget(entry.artist)
+                                                }
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -1605,8 +1930,173 @@ fun LibraryScreen(
                         }
 
                         LibraryTab.FAVORITES -> {
-                            detailView = LibraryDetailView.LikedSongs
-                            selectedTab = LibraryTab.PLAYLISTS
+                            val favEntries = remember(
+                                favorites,
+                                onlineModeEnabled,
+                                isYtSignedIn,
+                                ytLikedCandidates,
+                                likedPinned,
+                                likedPinnedAt,
+                                playlists,
+                                albums,
+                                visibleYtPlaylists,
+                                pinnedYtPlaylists,
+                                pinnedAlbums,
+                                favoritePlaylistKeys,
+                                favoriteAlbumKeys,
+                                savedOnlineCollections
+                            ) {
+                                buildList {
+                                    val onlineLikedCount = if (onlineModeEnabled && isYtSignedIn) ytLikedCandidates.size else 0
+                                    val onlineLikedDuration = if (onlineModeEnabled && isYtSignedIn) ytLikedCandidates.sumOf { it.durationMs } else 0L
+                                    add(
+                                        UnifiedLibraryEntry.LikedSongsEntry(
+                                            trackCount = favorites.size + onlineLikedCount,
+                                            totalDurationMs = favorites.sumOf { it.durationMs } + onlineLikedDuration,
+                                            isPinned = likedPinned,
+                                            pinnedAtMs = likedPinnedAt
+                                        )
+                                    )
+                                    playlists.filter { libraryViewModel.playlistFavKey(it.id) in favoritePlaylistKeys }
+                                        .forEach { add(UnifiedLibraryEntry.PlaylistEntry(it, isFavorite = true)) }
+                                    visibleYtPlaylists.filter {
+                                        libraryViewModel.ytPlaylistFavKey(it.youtubePlaylistId) in favoritePlaylistKeys
+                                    }.forEach { ytPl ->
+                                        val cleanId = ytPl.youtubePlaylistId.trim().removePrefix("VL")
+                                        val pinAt = pinnedYtPlaylists[cleanId]
+                                        add(
+                                            UnifiedLibraryEntry.YouTubePlaylistEntry(
+                                                ytPlaylist = ytPl,
+                                                isPinned = pinAt != null,
+                                                pinnedAtMs = pinAt ?: 0L,
+                                                isFavorite = true
+                                            )
+                                        )
+                                    }
+                                    savedOnlineCollections
+                                        .filter { it.kind == OnlineCollectionKind.PLAYLIST && it.key in favoritePlaylistKeys }
+                                        .forEach { saved ->
+                                            val cleanId = (saved.playlistId ?: saved.browseId).trim().removePrefix("VL")
+                                            val ytPl = YouTubePlaylist(
+                                                youtubePlaylistId = cleanId,
+                                                browseId = saved.browseId,
+                                                title = saved.title,
+                                                artworkUrl = saved.artworkUrl,
+                                                totalTracks = 0,
+                                                isLikedSongs = false,
+                                                lastSyncedAtMs = saved.savedAtMs
+                                            )
+                                            val pinAt = pinnedYtPlaylists[cleanId]
+                                            add(
+                                                UnifiedLibraryEntry.YouTubePlaylistEntry(
+                                                    ytPlaylist = ytPl,
+                                                    isPinned = pinAt != null,
+                                                    pinnedAtMs = pinAt ?: 0L,
+                                                    isFavorite = true
+                                                )
+                                            )
+                                        }
+                                    albums.filter { libraryViewModel.albumPinKey(it) in favoriteAlbumKeys }
+                                        .forEach { alb ->
+                                            val k = libraryViewModel.albumPinKey(alb)
+                                            val pinAt = pinnedAlbums[k]
+                                            add(
+                                                UnifiedLibraryEntry.AlbumEntry(
+                                                    album = alb,
+                                                    activityMs = 0L,
+                                                    isPinned = pinAt != null,
+                                                    pinnedAtMs = pinAt ?: 0L,
+                                                    isFavorite = true
+                                                )
+                                            )
+                                        }
+                                    savedOnlineCollections
+                                        .filter { it.kind == OnlineCollectionKind.ALBUM && it.key in favoriteAlbumKeys }
+                                        .forEach { saved ->
+                                            val pinAt = pinnedAlbums[saved.key]
+                                            add(
+                                                UnifiedLibraryEntry.OnlineAlbumCardEntry(
+                                                    card = saved.toCatalogCard(),
+                                                    isPinned = pinAt != null,
+                                                    pinnedAtMs = pinAt ?: 0L,
+                                                    isFavorite = true
+                                                )
+                                            )
+                                        }
+                                }.distinctBy { it.stableKey }
+                            }
+                            LazyColumn(
+                                modifier = Modifier.fillMaxSize(),
+                                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = listBottomPad),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                item(key = "fav_hint") {
+                                    RexGlassCard(tint = env.accentColor.copy(alpha = 0.12f)) {
+                                        Text(
+                                            "Saved playlists, albums & liked songs appear here. Long-press any item to pin or manage Favorites.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = RexColors.TextSecondary
+                                        )
+                                    }
+                                }
+                                items(favEntries, key = { "fav_${it.stableKey}" }) { entry ->
+                                    UnifiedListRow(
+                                        entry = entry,
+                                        onClick = {
+                                            when (entry) {
+                                                is UnifiedLibraryEntry.LikedSongsEntry -> detailView = LibraryDetailView.LikedSongs
+                                                is UnifiedLibraryEntry.PlaylistEntry -> detailView = LibraryDetailView.PlaylistDetail(entry.playlist)
+                                                is UnifiedLibraryEntry.YouTubePlaylistEntry -> {
+                                                    val cleanId = entry.ytPlaylist.youtubePlaylistId
+                                                    val hasLocalCandidates = entry.ytPlaylist.totalTracks > 0 ||
+                                                        ytCandidates.any { it.playlistId == cleanId }
+                                                    if (hasLocalCandidates) {
+                                                        detailView = LibraryDetailView.YouTubePlaylistDetail(entry.ytPlaylist)
+                                                    } else {
+                                                        onlineMusicViewModel.openPlaylistDetail(cleanId, entry.ytPlaylist.artworkUrl)
+                                                    }
+                                                }
+                                                is UnifiedLibraryEntry.AlbumEntry -> detailView = LibraryDetailView.AlbumDetail(entry.album)
+                                                is UnifiedLibraryEntry.OnlineAlbumCardEntry -> onlineMusicViewModel.openCatalogCard(entry.card)
+                                                else -> Unit
+                                            }
+                                        },
+                                        onLongClick = when (entry) {
+                                            is UnifiedLibraryEntry.LikedSongsEntry -> {
+                                                {
+                                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                    playlistSheetTarget = PlaylistSheetTarget.LikedSongs
+                                                }
+                                            }
+                                            is UnifiedLibraryEntry.PlaylistEntry -> {
+                                                {
+                                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                    playlistSheetTarget = PlaylistSheetTarget.CustomPlaylist(entry.playlist)
+                                                }
+                                            }
+                                            is UnifiedLibraryEntry.YouTubePlaylistEntry -> {
+                                                {
+                                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                    playlistSheetTarget = PlaylistSheetTarget.YouTubePlaylistTarget(entry.ytPlaylist)
+                                                }
+                                            }
+                                            is UnifiedLibraryEntry.AlbumEntry -> {
+                                                {
+                                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                    playlistSheetTarget = PlaylistSheetTarget.AlbumTarget(entry.album)
+                                                }
+                                            }
+                                            is UnifiedLibraryEntry.OnlineAlbumCardEntry -> {
+                                                {
+                                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                    playlistSheetTarget = PlaylistSheetTarget.OnlineAlbumTarget(entry.card)
+                                                }
+                                            }
+                                            else -> null
+                                        }
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -1890,12 +2380,15 @@ fun LibraryScreen(
 
                                         is PlaylistSheetTarget.CustomPlaylist -> {
                                             val pl = playlists.firstOrNull { it.id == target.playlist.id } ?: target.playlist
+                                            val isFav = libraryViewModel.playlistFavKey(pl.id) in favoritePlaylistKeys
                                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                                 RexArtwork(pl.artworkUri, pl.name, size = 48.dp, cornerRadius = 10.dp)
                                                 Column(Modifier.weight(1f)) {
                                                     Text(pl.name, style = MaterialTheme.typography.titleMedium, color = RexColors.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                                     Text(
-                                                        "${pl.trackCount} songs" + if (pl.isPinned) " • Pinned" else "",
+                                                        "${pl.trackCount} songs" +
+                                                            (if (pl.isPinned) " • Pinned" else "") +
+                                                            (if (isFav) " • Favorite" else ""),
                                                         style = MaterialTheme.typography.labelSmall,
                                                         color = RexColors.TextSecondary
                                                     )
@@ -1908,6 +2401,14 @@ fun LibraryScreen(
                                                 tint = RexColors.EmeraldGlow
                                             ) {
                                                 libraryViewModel.setPlaylistPinned(pl.id, !pl.isPinned)
+                                                playlistSheetTarget = null
+                                            }
+                                            PlaylistSheetActionRow(
+                                                icon = if (isFav) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                                                label = if (isFav) "Remove playlist from Favorites" else "Save playlist to Favorites",
+                                                tint = RexColors.CrimsonRose
+                                            ) {
+                                                libraryViewModel.togglePlaylistFavorite(pl.id)
                                                 playlistSheetTarget = null
                                             }
                                             PlaylistSheetActionRow(
@@ -1939,7 +2440,9 @@ fun LibraryScreen(
 
                                         is PlaylistSheetTarget.AlbumTarget -> {
                                             val alb = target.album
-                                            val isPinned = pinnedAlbums[libraryViewModel.albumPinKey(alb)] != null
+                                            val albKey = libraryViewModel.albumPinKey(alb)
+                                            val isPinned = pinnedAlbums[albKey] != null
+                                            val isFav = albKey in favoriteAlbumKeys
                                             val albumTracks = com.rexmusic.app.domain.library.LibraryMetadataEngine.tracksForAlbum(
                                                 tracks,
                                                 alb.album,
@@ -1950,7 +2453,9 @@ fun LibraryScreen(
                                                 Column(Modifier.weight(1f)) {
                                                     Text(alb.album, style = MaterialTheme.typography.titleMedium, color = RexColors.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                                     Text(
-                                                        "Album • ${alb.artist} • ${alb.trackCount} tracks" + if (isPinned) " • Pinned" else "",
+                                                        "Album • ${alb.artist} • ${alb.trackCount} tracks" +
+                                                            (if (isPinned) " • Pinned" else "") +
+                                                            (if (isFav) " • Favorite" else ""),
                                                         style = MaterialTheme.typography.labelSmall,
                                                         color = RexColors.TextSecondary,
                                                         maxLines = 1,
@@ -1965,6 +2470,14 @@ fun LibraryScreen(
                                                 tint = RexColors.EmeraldGlow
                                             ) {
                                                 libraryViewModel.setAlbumPinned(alb, !isPinned)
+                                                playlistSheetTarget = null
+                                            }
+                                            PlaylistSheetActionRow(
+                                                icon = if (isFav) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                                                label = if (isFav) "Remove album from Favorites" else "Save album to Favorites",
+                                                tint = RexColors.CrimsonRose
+                                            ) {
+                                                libraryViewModel.toggleAlbumFavorite(alb)
                                                 playlistSheetTarget = null
                                             }
                                             if (albumTracks.isNotEmpty()) {
@@ -2030,6 +2543,139 @@ fun LibraryScreen(
                                                     artistTracks.forEach { playbackViewModel.addToQueue(it) }
                                                     playlistSheetTarget = null
                                                 }
+                                            }
+                                        }
+
+                                        is PlaylistSheetTarget.YouTubePlaylistTarget -> {
+                                            val ytPl = target.ytPlaylist
+                                            val cleanId = ytPl.youtubePlaylistId.trim().removePrefix("VL")
+                                            val isPinned = pinnedYtPlaylists[cleanId] != null
+                                            val isFav = libraryViewModel.ytPlaylistFavKey(cleanId) in favoritePlaylistKeys
+                                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                                RexArtwork(ytPl.artworkUrl, ytPl.title, size = 48.dp, cornerRadius = 10.dp)
+                                                Column(Modifier.weight(1f)) {
+                                                    Text(ytPl.title, style = MaterialTheme.typography.titleMedium, color = RexColors.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                    Text(
+                                                        "YT Music Playlist" +
+                                                            (if (isPinned) " • Pinned" else "") +
+                                                            (if (isFav) " • Favorite" else ""),
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = RexColors.TextSecondary
+                                                    )
+                                                }
+                                            }
+                                            Spacer(Modifier.height(6.dp))
+                                            PlaylistSheetActionRow(
+                                                icon = Icons.Rounded.PushPin,
+                                                label = if (isPinned) "Unpin playlist" else "Pin playlist",
+                                                tint = RexColors.EmeraldGlow
+                                            ) {
+                                                libraryViewModel.setYtPlaylistPinned(cleanId, !isPinned)
+                                                playlistSheetTarget = null
+                                            }
+                                            PlaylistSheetActionRow(
+                                                icon = if (isFav) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                                                label = if (isFav) "Remove playlist from Favorites" else "Save playlist to Favorites",
+                                                tint = RexColors.CrimsonRose
+                                            ) {
+                                                libraryViewModel.toggleYtPlaylistFavorite(cleanId)
+                                                playlistSheetTarget = null
+                                            }
+                                            PlaylistSheetActionRow(
+                                                icon = Icons.Rounded.PlayArrow,
+                                                label = "Open Playlist",
+                                                tint = RexColors.TextPrimary
+                                            ) {
+                                                playlistSheetTarget = null
+                                                val hasLocal = ytPl.totalTracks > 0 || ytCandidates.any { it.playlistId == ytPl.youtubePlaylistId }
+                                                if (hasLocal) {
+                                                    detailView = LibraryDetailView.YouTubePlaylistDetail(ytPl)
+                                                } else {
+                                                    onlineMusicViewModel.openPlaylistDetail(ytPl.youtubePlaylistId, ytPl.artworkUrl)
+                                                }
+                                            }
+                                        }
+
+                                        is PlaylistSheetTarget.OnlineAlbumTarget -> {
+                                            val card = target.card
+                                            val bid = card.browseId ?: card.title
+                                            val albKey = "yt_alb_${bid.trim()}"
+                                            val isPinned = pinnedAlbums[albKey] != null
+                                            val isFav = albKey in favoriteAlbumKeys
+                                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                                RexArtwork(card.artworkUrl, card.title, size = 48.dp, cornerRadius = 10.dp)
+                                                Column(Modifier.weight(1f)) {
+                                                    Text(card.title, style = MaterialTheme.typography.titleMedium, color = RexColors.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                    Text(
+                                                        card.subtitle.ifBlank { "YT Music Album" } +
+                                                            (if (isPinned) " • Pinned" else "") +
+                                                            (if (isFav) " • Favorite" else ""),
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = RexColors.TextSecondary,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                            }
+                                            Spacer(Modifier.height(6.dp))
+                                            PlaylistSheetActionRow(
+                                                icon = Icons.Rounded.PushPin,
+                                                label = if (isPinned) "Unpin album" else "Pin album",
+                                                tint = RexColors.EmeraldGlow
+                                            ) {
+                                                libraryViewModel.setOnlineAlbumPinned(bid, card.title, card.subtitle, card.artworkUrl, !isPinned)
+                                                playlistSheetTarget = null
+                                            }
+                                            PlaylistSheetActionRow(
+                                                icon = if (isFav) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                                                label = if (isFav) "Remove album from Favorites" else "Save album to Favorites",
+                                                tint = RexColors.CrimsonRose
+                                            ) {
+                                                libraryViewModel.setOnlineAlbumFavorite(bid, card.title, card.subtitle, card.artworkUrl, !isFav)
+                                                playlistSheetTarget = null
+                                            }
+                                            PlaylistSheetActionRow(
+                                                icon = Icons.Rounded.PlayArrow,
+                                                label = "Open Album",
+                                                tint = RexColors.TextPrimary
+                                            ) {
+                                                playlistSheetTarget = null
+                                                onlineMusicViewModel.openCatalogCard(card)
+                                            }
+                                        }
+
+                                        is PlaylistSheetTarget.OnlineArtistTarget -> {
+                                            val card = target.card
+                                            val artKey = libraryViewModel.artistPinKey(card.title)
+                                            val isPinned = pinnedArtists[artKey] != null
+                                            val chId = card.browseId.orEmpty()
+                                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                                RexArtwork(card.artworkUrl, card.title, size = 48.dp, cornerRadius = 24.dp)
+                                                Column(Modifier.weight(1f)) {
+                                                    Text(card.title, style = MaterialTheme.typography.titleMedium, color = RexColors.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                    Text(
+                                                        "YouTube Music Artist" + if (isPinned) " • Pinned" else "",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = RexColors.TextSecondary
+                                                    )
+                                                }
+                                            }
+                                            Spacer(Modifier.height(6.dp))
+                                            PlaylistSheetActionRow(
+                                                icon = Icons.Rounded.PushPin,
+                                                label = if (isPinned) "Unpin artist" else "Pin artist",
+                                                tint = RexColors.EmeraldGlow
+                                            ) {
+                                                libraryViewModel.setOnlineArtistPinned(chId, card.title, card.subtitle, card.artworkUrl, !isPinned)
+                                                playlistSheetTarget = null
+                                            }
+                                            PlaylistSheetActionRow(
+                                                icon = Icons.Rounded.PlayArrow,
+                                                label = "Open Artist Page",
+                                                tint = RexColors.TextPrimary
+                                            ) {
+                                                playlistSheetTarget = null
+                                                onlineMusicViewModel.openCatalogCard(card)
                                             }
                                         }
                                     }
@@ -2287,6 +2933,10 @@ private fun UnifiedGridTile(
                         Icon(Icons.Rounded.PushPin, null, tint = RexColors.EmeraldGlow, modifier = Modifier.size(12.dp))
                         Spacer(Modifier.width(4.dp))
                     }
+                    if (entry.isFavorite) {
+                        Icon(Icons.Rounded.Favorite, null, tint = RexColors.CrimsonRose, modifier = Modifier.size(12.dp))
+                        Spacer(Modifier.width(4.dp))
+                    }
                     Text(
                         "Playlist • ${entry.playlist.trackCount} songs",
                         style = MaterialTheme.typography.labelSmall,
@@ -2336,38 +2986,70 @@ private fun UnifiedGridTile(
                 )
             }
             is UnifiedLibraryEntry.YouTubePlaylistEntry -> {
-                Text(
-                    "YT Music • ${entry.ytPlaylist.totalTracks} tracks",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = RexColors.IceCyan,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (entry.isPinned) {
+                        Icon(Icons.Rounded.PushPin, null, tint = RexColors.EmeraldGlow, modifier = Modifier.size(12.dp))
+                        Spacer(Modifier.width(4.dp))
+                    }
+                    if (entry.isFavorite) {
+                        Icon(Icons.Rounded.Favorite, null, tint = RexColors.CrimsonRose, modifier = Modifier.size(12.dp))
+                        Spacer(Modifier.width(4.dp))
+                    }
+                    Text(
+                        if (entry.ytPlaylist.totalTracks > 0) "YT Music • ${entry.ytPlaylist.totalTracks} tracks" else "YT Music Playlist",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = RexColors.IceCyan,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
             is UnifiedLibraryEntry.OnlineAlbumCardEntry -> {
-                Text(
-                    entry.card.subtitle.ifBlank { "YT Album" },
-                    style = MaterialTheme.typography.labelSmall,
-                    color = RexColors.TextSecondary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (entry.isPinned) {
+                        Icon(Icons.Rounded.PushPin, null, tint = RexColors.EmeraldGlow, modifier = Modifier.size(12.dp))
+                        Spacer(Modifier.width(4.dp))
+                    }
+                    if (entry.isFavorite) {
+                        Icon(Icons.Rounded.Favorite, null, tint = RexColors.CrimsonRose, modifier = Modifier.size(12.dp))
+                        Spacer(Modifier.width(4.dp))
+                    }
+                    Text(
+                        entry.card.subtitle.ifBlank { "YT Album" },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = RexColors.TextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
             is UnifiedLibraryEntry.OnlineArtistCardEntry -> {
-                Text(
-                    "YT Artist",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = RexColors.TextSecondary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    textAlign = TextAlign.Center,
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center,
                     modifier = Modifier.fillMaxWidth()
-                )
+                ) {
+                    if (entry.isPinned) {
+                        Icon(Icons.Rounded.PushPin, null, tint = RexColors.EmeraldGlow, modifier = Modifier.size(12.dp))
+                        Spacer(Modifier.width(4.dp))
+                    }
+                    Text(
+                        "YT Artist",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = RexColors.TextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
             is UnifiedLibraryEntry.AlbumEntry -> {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     if (entry.isPinned) {
                         Icon(Icons.Rounded.PushPin, null, tint = RexColors.EmeraldGlow, modifier = Modifier.size(12.dp))
+                        Spacer(Modifier.width(4.dp))
+                    }
+                    if (entry.isFavorite) {
+                        Icon(Icons.Rounded.Favorite, null, tint = RexColors.CrimsonRose, modifier = Modifier.size(12.dp))
                         Spacer(Modifier.width(4.dp))
                     }
                     Text(
@@ -2449,6 +3131,10 @@ private fun UnifiedListRow(
                             Icon(Icons.Rounded.PushPin, null, tint = RexColors.EmeraldGlow, modifier = Modifier.size(13.dp))
                             Spacer(Modifier.width(4.dp))
                         }
+                        if (entry.isFavorite) {
+                            Icon(Icons.Rounded.Favorite, null, tint = RexColors.CrimsonRose, modifier = Modifier.size(13.dp))
+                            Spacer(Modifier.width(4.dp))
+                        }
                         Text(
                             "Playlist • ${entry.playlist.trackCount} songs",
                             style = MaterialTheme.typography.bodyMedium,
@@ -2474,24 +3160,54 @@ private fun UnifiedListRow(
                         style = MaterialTheme.typography.bodyMedium,
                         color = RexColors.EmeraldGlow
                     )
-                    is UnifiedLibraryEntry.YouTubePlaylistEntry -> Text(
-                        "YouTube Music • ${entry.ytPlaylist.totalTracks} tracks",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = RexColors.IceCyan
-                    )
-                    is UnifiedLibraryEntry.OnlineAlbumCardEntry -> Text(
-                        entry.card.subtitle.ifBlank { "YT Music Album" },
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = RexColors.TextSecondary
-                    )
-                    is UnifiedLibraryEntry.OnlineArtistCardEntry -> Text(
-                        "YouTube Music Artist",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = RexColors.TextSecondary
-                    )
+                    is UnifiedLibraryEntry.YouTubePlaylistEntry -> Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (entry.isPinned) {
+                            Icon(Icons.Rounded.PushPin, null, tint = RexColors.EmeraldGlow, modifier = Modifier.size(13.dp))
+                            Spacer(Modifier.width(4.dp))
+                        }
+                        if (entry.isFavorite) {
+                            Icon(Icons.Rounded.Favorite, null, tint = RexColors.CrimsonRose, modifier = Modifier.size(13.dp))
+                            Spacer(Modifier.width(4.dp))
+                        }
+                        Text(
+                            if (entry.ytPlaylist.totalTracks > 0) "YouTube Music • ${entry.ytPlaylist.totalTracks} tracks" else "YouTube Music Playlist",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = RexColors.IceCyan
+                        )
+                    }
+                    is UnifiedLibraryEntry.OnlineAlbumCardEntry -> Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (entry.isPinned) {
+                            Icon(Icons.Rounded.PushPin, null, tint = RexColors.EmeraldGlow, modifier = Modifier.size(13.dp))
+                            Spacer(Modifier.width(4.dp))
+                        }
+                        if (entry.isFavorite) {
+                            Icon(Icons.Rounded.Favorite, null, tint = RexColors.CrimsonRose, modifier = Modifier.size(13.dp))
+                            Spacer(Modifier.width(4.dp))
+                        }
+                        Text(
+                            entry.card.subtitle.ifBlank { "YT Music Album" },
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = RexColors.TextSecondary
+                        )
+                    }
+                    is UnifiedLibraryEntry.OnlineArtistCardEntry -> Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (entry.isPinned) {
+                            Icon(Icons.Rounded.PushPin, null, tint = RexColors.EmeraldGlow, modifier = Modifier.size(13.dp))
+                            Spacer(Modifier.width(4.dp))
+                        }
+                        Text(
+                            "YouTube Music Artist",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = RexColors.TextSecondary
+                        )
+                    }
                     is UnifiedLibraryEntry.AlbumEntry -> Row(verticalAlignment = Alignment.CenterVertically) {
                         if (entry.isPinned) {
                             Icon(Icons.Rounded.PushPin, null, tint = RexColors.EmeraldGlow, modifier = Modifier.size(13.dp))
+                            Spacer(Modifier.width(4.dp))
+                        }
+                        if (entry.isFavorite) {
+                            Icon(Icons.Rounded.Favorite, null, tint = RexColors.CrimsonRose, modifier = Modifier.size(13.dp))
                             Spacer(Modifier.width(4.dp))
                         }
                         Text(
@@ -2635,6 +3351,13 @@ private fun LibraryDetailContainer(
         }
     }.collectAsStateWithLifecycle(initialValue = emptyList())
 
+    val pinnedAlbumsDetail by libraryViewModel.pinnedAlbums.collectAsStateWithLifecycle()
+    val pinnedArtistsDetail by libraryViewModel.pinnedArtists.collectAsStateWithLifecycle()
+    val pinnedYtPlaylistsDetail by libraryViewModel.pinnedYtPlaylists.collectAsStateWithLifecycle()
+    val favAlbumKeysDetail by libraryViewModel.favoriteAlbumKeys.collectAsStateWithLifecycle()
+    val favPlaylistKeysDetail by libraryViewModel.favoritePlaylistKeys.collectAsStateWithLifecycle()
+    val likedVideoIdsDetail by onlineMusicViewModel.likedVideoIds.collectAsStateWithLifecycle()
+
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = listBottomPad),
@@ -2667,12 +3390,21 @@ private fun LibraryDetailContainer(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
+
                 if (detailView is LibraryDetailView.DeviceFolders) {
                     IconButton(onClick = onOpenFolders) {
                         Icon(Icons.Rounded.FolderOpen, "Manage Folders", tint = env.accentColor)
                     }
                 } else if (detailView is LibraryDetailView.PlaylistDetail && activePlaylist != null) {
+                    val isFav = libraryViewModel.playlistFavKey(activePlaylist.id) in favPlaylistKeysDetail
                     Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(onClick = { libraryViewModel.togglePlaylistFavorite(activePlaylist.id) }) {
+                            Icon(
+                                if (isFav) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                                if (isFav) "Remove Favorite" else "Save Favorite",
+                                tint = if (isFav) RexColors.CrimsonRose else RexColors.TextSecondary
+                            )
+                        }
                         IconButton(onClick = {
                             libraryViewModel.setPlaylistPinned(activePlaylist.id, !activePlaylist.isPinned)
                         }) {
@@ -2694,6 +3426,56 @@ private fun LibraryDetailContainer(
                         }) {
                             Icon(Icons.Rounded.Delete, "Delete Playlist", tint = RexColors.CrimsonRose)
                         }
+                    }
+                } else if (detailView is LibraryDetailView.YouTubePlaylistDetail) {
+                    val cleanId = detailView.ytPlaylist.youtubePlaylistId.trim().removePrefix("VL")
+                    val isPinned = pinnedYtPlaylistsDetail[cleanId] != null
+                    val isFav = libraryViewModel.ytPlaylistFavKey(cleanId) in favPlaylistKeysDetail
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(onClick = { libraryViewModel.toggleYtPlaylistFavorite(cleanId) }) {
+                            Icon(
+                                if (isFav) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                                if (isFav) "Remove Favorite" else "Save Favorite",
+                                tint = if (isFav) RexColors.CrimsonRose else RexColors.TextSecondary
+                            )
+                        }
+                        IconButton(onClick = { libraryViewModel.setYtPlaylistPinned(cleanId, !isPinned) }) {
+                            Icon(
+                                Icons.Rounded.PushPin,
+                                if (isPinned) "Unpin Playlist" else "Pin Playlist",
+                                tint = if (isPinned) RexColors.EmeraldGlow else RexColors.TextSecondary
+                            )
+                        }
+                    }
+                } else if (detailView is LibraryDetailView.AlbumDetail) {
+                    val albKey = libraryViewModel.albumPinKey(detailView.album)
+                    val isPinned = pinnedAlbumsDetail[albKey] != null
+                    val isFav = albKey in favAlbumKeysDetail
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(onClick = { libraryViewModel.toggleAlbumFavorite(detailView.album) }) {
+                            Icon(
+                                if (isFav) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                                if (isFav) "Remove Favorite" else "Save Favorite",
+                                tint = if (isFav) RexColors.CrimsonRose else RexColors.TextSecondary
+                            )
+                        }
+                        IconButton(onClick = { libraryViewModel.setAlbumPinned(detailView.album, !isPinned) }) {
+                            Icon(
+                                Icons.Rounded.PushPin,
+                                if (isPinned) "Unpin Album" else "Pin Album",
+                                tint = if (isPinned) RexColors.EmeraldGlow else RexColors.TextSecondary
+                            )
+                        }
+                    }
+                } else if (detailView is LibraryDetailView.ArtistDetail) {
+                    val artKey = libraryViewModel.artistPinKey(detailView.artist.artist)
+                    val isPinned = pinnedArtistsDetail[artKey] != null
+                    IconButton(onClick = { libraryViewModel.setArtistPinned(detailView.artist.artist, !isPinned) }) {
+                        Icon(
+                            Icons.Rounded.PushPin,
+                            if (isPinned) "Unpin Artist" else "Pin Artist",
+                            tint = if (isPinned) RexColors.EmeraldGlow else RexColors.TextSecondary
+                        )
                     }
                 }
             }
@@ -3033,7 +3815,12 @@ private fun LibraryDetailContainer(
                             },
                             onPlayNext = { onlineMusicViewModel.enqueueNext(tr) },
                             onAddToQueue = { onlineMusicViewModel.addToQueue(tr) },
-                            onDownload = { onlineMusicViewModel.downloadCatalogTrack(tr) }
+                            onDownload = { onlineMusicViewModel.downloadCatalogTrack(tr) },
+                            onOpenArtist = tr.artistBrowseId?.let { art -> { onlineMusicViewModel.openArtistDetail(art) } }
+                                ?: { onlineMusicViewModel.openArtistByName(tr.artist) },
+                            onOpenAlbum = tr.albumBrowseId?.let { alb -> { onlineMusicViewModel.openAlbumDetail(alb) } },
+                            isLiked = true,
+                            onToggleLike = { onlineMusicViewModel.toggleOnlineTrackFavorite(tr) }
                         )
                     }
                 }
@@ -3084,7 +3871,12 @@ private fun LibraryDetailContainer(
                         onClick = { onlineMusicViewModel.playCatalogTracks(ytPlaylistCatalogTracks, idx) },
                         onPlayNext = { onlineMusicViewModel.enqueueNext(tr) },
                         onAddToQueue = { onlineMusicViewModel.addToQueue(tr) },
-                        onDownload = { onlineMusicViewModel.downloadCatalogTrack(tr) }
+                        onDownload = { onlineMusicViewModel.downloadCatalogTrack(tr) },
+                        onOpenArtist = tr.artistBrowseId?.let { art -> { onlineMusicViewModel.openArtistDetail(art) } }
+                            ?: { onlineMusicViewModel.openArtistByName(tr.artist) },
+                        onOpenAlbum = tr.albumBrowseId?.let { alb -> { onlineMusicViewModel.openAlbumDetail(alb) } },
+                        isLiked = tr.videoId in likedVideoIdsDetail,
+                        onToggleLike = { onlineMusicViewModel.toggleOnlineTrackFavorite(tr) }
                     )
                 }
             }

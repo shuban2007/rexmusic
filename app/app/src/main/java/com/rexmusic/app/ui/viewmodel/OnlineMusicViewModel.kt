@@ -11,17 +11,20 @@ import com.rexmusic.app.data.downloader.DownloadRepository
 import com.rexmusic.app.data.entity.toDomain
 import com.rexmusic.app.data.repository.LibraryRepository
 import com.rexmusic.app.data.youtube.YouTubeMusicOnlineRepository
+import com.rexmusic.app.domain.library.LibraryMetadataEngine
 import com.rexmusic.app.domain.model.MatchStatus
 import com.rexmusic.app.domain.model.OnlineAlbumDetail
 import com.rexmusic.app.domain.model.OnlineArtistDetail
 import com.rexmusic.app.domain.model.OnlineCatalogCard
 import com.rexmusic.app.domain.model.OnlineCatalogTrack
+import com.rexmusic.app.domain.model.OnlineCollectionKind
 import com.rexmusic.app.domain.model.OnlineHomeFeed
 import com.rexmusic.app.domain.model.OnlineItemType
 import com.rexmusic.app.domain.model.OnlinePlaylistDetail
 import com.rexmusic.app.domain.model.OnlineSearchBundle
 import com.rexmusic.app.domain.model.OnlineSearchFilter
 import com.rexmusic.app.domain.model.OnlineStreamQuality
+import com.rexmusic.app.domain.model.SavedOnlineCollection
 import com.rexmusic.app.domain.model.Track
 import com.rexmusic.app.domain.model.YouTubeMusicAccountSession
 import com.rexmusic.app.domain.model.YouTubePlaylist
@@ -118,6 +121,69 @@ class OnlineMusicViewModel @Inject constructor(
     private val _statusMessage = MutableStateFlow<String?>(null)
     val statusMessage: StateFlow<String?> = _statusMessage.asStateFlow()
 
+    val likedVideoIds: StateFlow<Set<String>> = syncedYouTubeCandidates
+        .map { list ->
+            list.asSequence()
+                .filter { it.playlistId == com.rexmusic.app.data.youtube.YouTubeMusicRepository.YTM_LIKED_SONGS_ID }
+                .map { it.videoId }
+                .toCollection(linkedSetOf())
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptySet())
+
+    val pinnedAlbums: StateFlow<Map<String, Long>> = prefsRepo.preferences
+        .map { it.pinnedAlbums }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
+
+    val pinnedArtists: StateFlow<Map<String, Long>> = prefsRepo.preferences
+        .map { it.pinnedArtists }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
+
+    val pinnedYtPlaylists: StateFlow<Map<String, Long>> = prefsRepo.preferences
+        .map { it.pinnedYtPlaylists }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
+
+    val favoriteAlbumKeys: StateFlow<Set<String>> = prefsRepo.preferences
+        .map { it.favoriteAlbumKeys }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptySet())
+
+    val favoritePlaylistKeys: StateFlow<Set<String>> = prefsRepo.preferences
+        .map { it.favoritePlaylistKeys }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptySet())
+
+    val savedOnlineCollections: StateFlow<List<SavedOnlineCollection>> = prefsRepo.preferences
+        .map { it.savedOnlineCollections }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    private val artistBackStack = ArrayDeque<OnlineArtistDetail>()
+    private var lastArtistRequestChannelId: String? = null
+    private var lastArtistRequestName: String? = null
+    private var lastArtistRequestAlbumArtist: String = ""
+    private var lastArtistRequestFallbackArt: String? = null
+
+    private val _artistScreenState = MutableStateFlow<OnlineArtistDetail?>(null)
+    val artistScreenState: StateFlow<OnlineArtistDetail?> = _artistScreenState.asStateFlow()
+
+    private val _isLoadingArtist = MutableStateFlow(false)
+    val isLoadingArtist: StateFlow<Boolean> = _isLoadingArtist.asStateFlow()
+
+    private val _artistError = MutableStateFlow<String?>(null)
+    val artistError: StateFlow<String?> = _artistError.asStateFlow()
+
+    private val _artistAllSongsExpanded = MutableStateFlow(false)
+    val artistAllSongsExpanded: StateFlow<Boolean> = _artistAllSongsExpanded.asStateFlow()
+
+    private val _artistAllSongsList = MutableStateFlow<List<OnlineCatalogTrack>>(emptyList())
+    val artistAllSongsList: StateFlow<List<OnlineCatalogTrack>> = _artistAllSongsList.asStateFlow()
+
+    private val _isLoadingAllArtistSongs = MutableStateFlow(false)
+    val isLoadingAllArtistSongs: StateFlow<Boolean> = _isLoadingAllArtistSongs.asStateFlow()
+
+    private val _canPopArtistHistory = MutableStateFlow(false)
+    val canPopArtistHistory: StateFlow<Boolean> = _canPopArtistHistory.asStateFlow()
+
+    private val _artistNavigationNonce = MutableStateFlow(0L)
+    val artistNavigationNonce: StateFlow<Long> = _artistNavigationNonce.asStateFlow()
+
     init {
         viewModelScope.launch {
             var isFirstEmission = true
@@ -132,6 +198,12 @@ class OnlineMusicViewModel @Inject constructor(
                 _searchSuggestions.value = emptyList()
                 _searchError.value = null
                 _detailModal.value = null
+                artistBackStack.clear()
+                _canPopArtistHistory.value = false
+                _artistScreenState.value = null
+                _artistError.value = null
+                _artistAllSongsExpanded.value = false
+                _artistAllSongsList.value = emptyList()
                 if (onlineModeEnabled.value) {
                     onlineRepo.loadOnlineHome(forceRefresh = true)
                 }
@@ -302,30 +374,139 @@ class OnlineMusicViewModel @Inject constructor(
         }
     }
 
-    fun openArtistDetail(channelId: String, fallbackArtworkUrl: String? = null) {
+    fun openArtistDetail(
+        channelId: String,
+        fallbackArtworkUrl: String? = null,
+        pushHistory: Boolean = false
+    ) {
+        val cleanChannel = channelId.trim()
+        if (cleanChannel.isBlank()) return
+        _detailModal.value = null
+        if (!pushHistory) {
+            artistBackStack.clear()
+        } else {
+            val existing = _artistScreenState.value
+            if (existing != null && existing.channelId != cleanChannel) {
+                artistBackStack.addLast(existing)
+            }
+        }
+        _canPopArtistHistory.value = artistBackStack.isNotEmpty()
+        lastArtistRequestChannelId = cleanChannel
+        lastArtistRequestName = null
+        lastArtistRequestAlbumArtist = ""
+        lastArtistRequestFallbackArt = fallbackArtworkUrl
+        _artistAllSongsExpanded.value = false
+        _artistAllSongsList.value = emptyList()
+        _artistError.value = null
+        _isLoadingArtist.value = true
+        _artistNavigationNonce.value = _artistNavigationNonce.value + 1L
+
         viewModelScope.launch {
-            _isLoadingDetail.value = true
-            onlineRepo.fetchArtistDetail(channelId).onSuccess { detail ->
+            onlineRepo.fetchArtistDetail(cleanChannel).onSuccess { detail ->
                 val resolvedArt = detail.artworkUrl ?: fallbackArtworkUrl
-                _detailModal.value = OnlineDetailModalState.Artist(detail.copy(artworkUrl = resolvedArt))
+                _artistScreenState.value = detail.copy(artworkUrl = resolvedArt)
             }.onFailure { err ->
+                _artistError.value = err.message ?: "Failed to load artist page"
                 _statusMessage.value = err.message ?: "Failed to load artist"
             }
-            _isLoadingDetail.value = false
+            _isLoadingArtist.value = false
         }
     }
 
-    fun openArtistByName(rawArtist: String, rawAlbumArtist: String = "") {
+    fun openArtistByName(
+        rawArtist: String,
+        rawAlbumArtist: String = "",
+        pushHistory: Boolean = false
+    ) {
+        _detailModal.value = null
+        if (!pushHistory) {
+            artistBackStack.clear()
+        } else {
+            val existing = _artistScreenState.value
+            if (existing != null) {
+                artistBackStack.addLast(existing)
+            }
+        }
+        _canPopArtistHistory.value = artistBackStack.isNotEmpty()
+        lastArtistRequestChannelId = null
+        lastArtistRequestName = rawArtist
+        lastArtistRequestAlbumArtist = rawAlbumArtist
+        lastArtistRequestFallbackArt = null
+        _artistAllSongsExpanded.value = false
+        _artistAllSongsList.value = emptyList()
+        _artistError.value = null
+        _isLoadingArtist.value = true
+        _artistNavigationNonce.value = _artistNavigationNonce.value + 1L
+
         viewModelScope.launch {
-            _isLoadingDetail.value = true
             onlineRepo.resolveAndFetchArtistByName(rawArtist, rawAlbumArtist)
                 .onSuccess { detail ->
-                    _detailModal.value = OnlineDetailModalState.Artist(detail)
+                    _artistScreenState.value = detail
                 }
                 .onFailure { err ->
+                    _artistError.value = err.message ?: "Could not open artist page"
                     _statusMessage.value = err.message ?: "Could not open artist page"
                 }
-            _isLoadingDetail.value = false
+            _isLoadingArtist.value = false
+        }
+    }
+
+    fun retryLastArtistLoad() {
+        val ch = lastArtistRequestChannelId
+        if (!ch.isNullOrBlank()) {
+            openArtistDetail(ch, lastArtistRequestFallbackArt, pushHistory = false)
+        } else {
+            val name = lastArtistRequestName ?: _artistScreenState.value?.name ?: return
+            openArtistByName(name, lastArtistRequestAlbumArtist, pushHistory = false)
+        }
+    }
+
+    fun popArtistHistory(): Boolean {
+        val prev = artistBackStack.removeLastOrNull() ?: return false
+        _canPopArtistHistory.value = artistBackStack.isNotEmpty()
+        _artistError.value = null
+        _artistAllSongsExpanded.value = false
+        _artistAllSongsList.value = emptyList()
+        _artistScreenState.value = prev
+        return true
+    }
+
+    fun toggleExpandArtistTopSongs(detail: OnlineArtistDetail) {
+        if (_artistAllSongsExpanded.value) {
+            _artistAllSongsExpanded.value = false
+            return
+        }
+        _artistAllSongsExpanded.value = true
+        val playlistId = detail.songsPlaylistId
+        if (_artistAllSongsList.value.isNotEmpty() || playlistId.isNullOrBlank()) return
+        viewModelScope.launch {
+            _isLoadingAllArtistSongs.value = true
+            onlineRepo.fetchPlaylistDetail(playlistId).onSuccess { pl ->
+                val filled = pl.tracks.ifEmpty { detail.topSongs }
+                _artistAllSongsList.value = filled
+            }.onFailure { err ->
+                _statusMessage.value = err.message ?: "Could not load all artist songs"
+            }
+            _isLoadingAllArtistSongs.value = false
+        }
+    }
+
+    fun startArtistRadio(detail: OnlineArtistDetail) {
+        val seed = detail.topSongs.firstOrNull()
+        if (seed != null) {
+            playSingleTrackWithRadio(seed)
+            _statusMessage.value = "Starting ${detail.name} Radio"
+        } else {
+            val playlistId = detail.songsPlaylistId
+            if (!playlistId.isNullOrBlank()) {
+                viewModelScope.launch {
+                    onlineRepo.fetchPlaylistDetail(playlistId).onSuccess { pl ->
+                        if (pl.tracks.isNotEmpty()) playCatalogTracks(pl.tracks.shuffled(), 0)
+                    }.onFailure { err ->
+                        _statusMessage.value = err.message ?: "Could not start artist radio"
+                    }
+                }
+            }
         }
     }
 
@@ -457,6 +638,179 @@ class OnlineMusicViewModel @Inject constructor(
         }
         if (report.skippedDuplicateCount > 0) {
             append(" (${report.skippedDuplicateCount} already in queue)")
+        }
+    }
+
+    fun toggleOnlineTrackFavorite(track: OnlineCatalogTrack) {
+        val currentlyLiked = track.videoId in likedVideoIds.value
+        val nextLiked = !currentlyLiked
+        viewModelScope.launch {
+            track.matchedLocalTrackId?.let { localId ->
+                runCatching { libraryRepository.toggleFavorite(localId, nextLiked) }
+            }
+            val res = youtubeRepo.rateTrack(
+                videoId = track.videoId,
+                liked = nextLiked,
+                title = track.title,
+                artist = track.artist,
+                album = track.album,
+                durationMs = track.durationMs,
+                artworkUrl = track.artworkUrl
+            )
+            res.onSuccess { syncedRemote ->
+                _statusMessage.value = when {
+                    nextLiked && syncedRemote -> "Liked \"${track.title}\" on YouTube Music"
+                    nextLiked -> "Liked \"${track.title}\" locally"
+                    syncedRemote -> "Removed \"${track.title}\" from Liked Songs"
+                    else -> "Removed \"${track.title}\" from Liked Songs locally"
+                }
+            }.onFailure { err ->
+                _statusMessage.value = err.message ?: "Updated locally; YouTube sync will retry"
+            }
+        }
+    }
+
+    fun onlineArtistPinKey(channelId: String, name: String): String =
+        LibraryMetadataEngine.normalizeMatchKey(name).ifBlank { "yt_art_${channelId.trim()}" }
+
+    fun onlineAlbumKey(browseId: String): String = "yt_alb_${browseId.trim()}"
+
+    fun onlinePlaylistKey(browseId: String): String =
+        "yt_pl_${browseId.trim().removePrefix("VL")}"
+
+    fun toggleOnlineArtistPinned(detail: OnlineArtistDetail) {
+        val pinKey = onlineArtistPinKey(detail.channelId, detail.name)
+        val currentlyPinned = pinnedArtists.value.containsKey(pinKey)
+        val nextPinned = !currentlyPinned
+        val collectionKey = "yt_art_${detail.channelId.ifBlank { pinKey }}"
+        viewModelScope.launch {
+            prefsRepo.setArtistPinned(pinKey, nextPinned, if (nextPinned) System.currentTimeMillis() else 0L)
+            if (nextPinned && detail.channelId.isNotBlank()) {
+                prefsRepo.upsertSavedOnlineCollection(
+                    SavedOnlineCollection(
+                        key = collectionKey,
+                        kind = OnlineCollectionKind.ARTIST,
+                        browseId = detail.channelId,
+                        title = detail.name,
+                        subtitle = detail.subscribersText,
+                        artworkUrl = detail.artworkUrl
+                    )
+                )
+            } else if (!nextPinned) {
+                prefsRepo.removeSavedOnlineCollection(collectionKey)
+            }
+            _statusMessage.value = if (nextPinned) "Pinned ${detail.name} to Library" else "Unpinned ${detail.name}"
+        }
+    }
+
+    fun toggleOnlineAlbumFavorite(detail: OnlineAlbumDetail) {
+        val key = onlineAlbumKey(detail.browseId)
+        val nextFav = key !in favoriteAlbumKeys.value
+        val subtitle = listOf(detail.artist, detail.year).filter { it.isNotBlank() }.joinToString(" • ")
+        viewModelScope.launch {
+            prefsRepo.setAlbumFavorite(key, nextFav)
+            if (nextFav) {
+                prefsRepo.upsertSavedOnlineCollection(
+                    SavedOnlineCollection(
+                        key = key,
+                        kind = OnlineCollectionKind.ALBUM,
+                        browseId = detail.browseId,
+                        title = detail.title,
+                        subtitle = subtitle,
+                        artworkUrl = detail.artworkUrl,
+                        playlistId = detail.audioPlaylistId
+                    )
+                )
+            } else if (!pinnedAlbums.value.containsKey(key)) {
+                prefsRepo.removeSavedOnlineCollection(key)
+            }
+            val remoteId = detail.audioPlaylistId ?: detail.browseId
+            val syncRes = onlineRepo.syncCollectionFavoriteWithYouTube(remoteId, nextFav)
+            _statusMessage.value = when {
+                nextFav && syncRes.getOrNull() == true -> "Saved album to Library & YouTube Music"
+                nextFav -> "Saved \"${detail.title}\" to Library Favorites"
+                else -> "Removed \"${detail.title}\" from Favorites"
+            }
+        }
+    }
+
+    fun toggleOnlineAlbumPinned(detail: OnlineAlbumDetail) {
+        val key = onlineAlbumKey(detail.browseId)
+        val nextPinned = !pinnedAlbums.value.containsKey(key)
+        val subtitle = listOf(detail.artist, detail.year).filter { it.isNotBlank() }.joinToString(" • ")
+        viewModelScope.launch {
+            prefsRepo.setAlbumPinned(key, nextPinned, if (nextPinned) System.currentTimeMillis() else 0L)
+            if (nextPinned) {
+                prefsRepo.upsertSavedOnlineCollection(
+                    SavedOnlineCollection(
+                        key = key,
+                        kind = OnlineCollectionKind.ALBUM,
+                        browseId = detail.browseId,
+                        title = detail.title,
+                        subtitle = subtitle,
+                        artworkUrl = detail.artworkUrl,
+                        playlistId = detail.audioPlaylistId
+                    )
+                )
+            } else if (key !in favoriteAlbumKeys.value) {
+                prefsRepo.removeSavedOnlineCollection(key)
+            }
+            _statusMessage.value = if (nextPinned) "Pinned \"${detail.title}\" to Library" else "Unpinned \"${detail.title}\""
+        }
+    }
+
+    fun toggleOnlinePlaylistFavorite(detail: OnlinePlaylistDetail) {
+        val rawId = detail.browseId.trim().removePrefix("VL")
+        val key = onlinePlaylistKey(rawId)
+        val nextFav = key !in favoritePlaylistKeys.value
+        viewModelScope.launch {
+            prefsRepo.setPlaylistFavorite(key, nextFav)
+            if (nextFav) {
+                prefsRepo.upsertSavedOnlineCollection(
+                    SavedOnlineCollection(
+                        key = key,
+                        kind = OnlineCollectionKind.PLAYLIST,
+                        browseId = detail.browseId,
+                        title = detail.title,
+                        subtitle = detail.subtitle.ifBlank { "${detail.tracks.size} tracks" },
+                        artworkUrl = detail.artworkUrl,
+                        playlistId = rawId
+                    )
+                )
+            } else if (!pinnedYtPlaylists.value.containsKey(rawId)) {
+                prefsRepo.removeSavedOnlineCollection(key)
+            }
+            val syncRes = onlineRepo.syncCollectionFavoriteWithYouTube(rawId, nextFav)
+            _statusMessage.value = when {
+                nextFav && syncRes.getOrNull() == true -> "Saved playlist to Library & YouTube Music"
+                nextFav -> "Saved \"${detail.title}\" to Library Favorites"
+                else -> "Removed \"${detail.title}\" from Favorites"
+            }
+        }
+    }
+
+    fun toggleOnlinePlaylistPinned(detail: OnlinePlaylistDetail) {
+        val rawId = detail.browseId.trim().removePrefix("VL")
+        val key = onlinePlaylistKey(rawId)
+        val nextPinned = !pinnedYtPlaylists.value.containsKey(rawId)
+        viewModelScope.launch {
+            prefsRepo.setYtPlaylistPinned(rawId, nextPinned, if (nextPinned) System.currentTimeMillis() else 0L)
+            if (nextPinned) {
+                prefsRepo.upsertSavedOnlineCollection(
+                    SavedOnlineCollection(
+                        key = key,
+                        kind = OnlineCollectionKind.PLAYLIST,
+                        browseId = detail.browseId,
+                        title = detail.title,
+                        subtitle = detail.subtitle.ifBlank { "${detail.tracks.size} tracks" },
+                        artworkUrl = detail.artworkUrl,
+                        playlistId = rawId
+                    )
+                )
+            } else if (key !in favoritePlaylistKeys.value) {
+                prefsRepo.removeSavedOnlineCollection(key)
+            }
+            _statusMessage.value = if (nextPinned) "Pinned \"${detail.title}\" to Library" else "Unpinned \"${detail.title}\""
         }
     }
 

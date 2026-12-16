@@ -42,8 +42,17 @@ interface YouTubeImportDao {
     @Query("SELECT * FROM ytm_track_candidates WHERE playlistId = :playlistId ORDER BY positionInPlaylist ASC")
     suspend fun getCandidatesForPlaylistSnapshot(playlistId: String): List<YouTubeTrackCandidateEntity>
 
+    @Query("SELECT videoId FROM ytm_track_candidates WHERE playlistId = :playlistId")
+    suspend fun getVideoIdsForPlaylistSnapshot(playlistId: String): List<String>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertCandidates(items: List<YouTubeTrackCandidateEntity>)
+
+    @Query("DELETE FROM ytm_track_candidates WHERE playlistId = :playlistId AND videoId = :videoId")
+    suspend fun deleteCandidateFromPlaylist(playlistId: String, videoId: String)
+
+    @Query("UPDATE ytm_playlists SET totalTracks = :totalTracks, lastSyncedAtMs = :updatedAtMs WHERE youtubePlaylistId = :playlistId")
+    suspend fun updatePlaylistTrackCount(playlistId: String, totalTracks: Int, updatedAtMs: Long)
 
     @Query("UPDATE ytm_track_candidates SET selectedForDownload = :selected WHERE id = :id")
     suspend fun setCandidateSelection(id: String, selected: Boolean)

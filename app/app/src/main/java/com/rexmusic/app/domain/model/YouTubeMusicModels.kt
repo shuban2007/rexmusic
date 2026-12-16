@@ -195,11 +195,15 @@ data class OnlineArtistDetail(
     val channelId: String,
     val name: String,
     val subscribersText: String = "",
+    val description: String = "",
     val artworkUrl: String? = null,
     val topSongs: List<OnlineCatalogTrack> = emptyList(),
     val songsPlaylistId: String? = null,
     val albums: List<OnlineCatalogCard> = emptyList(),
-    val singles: List<OnlineCatalogCard> = emptyList()
+    val singles: List<OnlineCatalogCard> = emptyList(),
+    val featuredOn: List<OnlineCatalogCard> = emptyList(),
+    val videos: List<OnlineCatalogCard> = emptyList(),
+    val relatedArtists: List<OnlineCatalogCard> = emptyList()
 )
 
 data class OnlinePlaylistDetail(

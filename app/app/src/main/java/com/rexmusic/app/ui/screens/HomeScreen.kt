@@ -111,6 +111,7 @@ fun HomeScreen(
     val isLoadingOnlineHome by onlineMusicViewModel.isLoadingHome.collectAsStateWithLifecycle()
     val onlineHomeError by onlineMusicViewModel.homeError.collectAsStateWithLifecycle()
     val ytSession by onlineMusicViewModel.youtubeSession.collectAsStateWithLifecycle()
+    val likedVideoIds by onlineMusicViewModel.likedVideoIds.collectAsStateWithLifecycle()
 
     val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE &&
         LocalConfiguration.current.screenWidthDp >= 540
@@ -350,8 +351,11 @@ fun HomeScreen(
                         onPlayNext = { onlineMusicViewModel.enqueueNext(tr) },
                         onAddToQueue = { onlineMusicViewModel.addToQueue(tr) },
                         onDownload = { onlineMusicViewModel.downloadCatalogTrack(tr) },
-                        onOpenArtist = { onlineMusicViewModel.openArtistDetail(it) },
-                        onOpenAlbum = { onlineMusicViewModel.openAlbumDetail(it) }
+                        onOpenArtist = tr.artistBrowseId?.let { art -> { onlineMusicViewModel.openArtistDetail(art) } }
+                            ?: { onlineMusicViewModel.openArtistByName(tr.artist) },
+                        onOpenAlbum = tr.albumBrowseId?.let { alb -> { onlineMusicViewModel.openAlbumDetail(alb) } },
+                        isLiked = tr.videoId in likedVideoIds,
+                        onToggleLike = { onlineMusicViewModel.toggleOnlineTrackFavorite(tr) }
                     )
                 }
             }
@@ -364,7 +368,10 @@ fun HomeScreen(
                         color = RexColors.TextPrimary
                     )
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        items(shelf.items, key = { card -> "${shelf.id}_${card.videoId ?: card.browseId ?: card.title}" }) { card ->
+                        itemsIndexed(
+                            shelf.items,
+                            key = { idx, card -> "${shelf.id}_${idx}_${card.videoId ?: card.browseId ?: card.title}" }
+                        ) { _, card ->
                             OnlineCatalogCardTile(
                                 card = card,
                                 onClick = { onlineMusicViewModel.openCatalogCard(card) }
@@ -382,7 +389,10 @@ fun HomeScreen(
                         color = RexColors.TextPrimary
                     )
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        items(shelf.items, key = { card -> "exp_${shelf.id}_${card.videoId ?: card.browseId ?: card.title}" }) { card ->
+                        itemsIndexed(
+                            shelf.items,
+                            key = { idx, card -> "exp_${shelf.id}_${idx}_${card.videoId ?: card.browseId ?: card.title}" }
+                        ) { _, card ->
                             OnlineCatalogCardTile(
                                 card = card,
                                 onClick = { onlineMusicViewModel.openCatalogCard(card) }

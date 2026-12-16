@@ -10,6 +10,7 @@ import com.rexmusic.app.audio.autodj.TransitionScorer
 import com.rexmusic.app.audio.engine.DualDeckPcmEngine
 import com.rexmusic.app.core.preferences.UserPreferencesRepository
 import com.rexmusic.app.data.dao.TrackDao
+import com.rexmusic.app.data.downloader.YoutubeDlAudioAcquirer
 import com.rexmusic.app.data.lyrics.LyricsRepository
 import com.rexmusic.app.data.repository.LibraryRepository
 import com.rexmusic.app.data.youtube.YouTubeMusicOnlineRepository
@@ -61,6 +62,7 @@ class RexPlaybackManager @Inject constructor(
     private val trackDao: TrackDao,
     private val analyzer: AudioTrackAnalyzer,
     private val lyricsRepository: LyricsRepository,
+    private val youtubeDlAcquirer: YoutubeDlAudioAcquirer,
     private val bitmapLoader: RexBitmapLoader,
     private val prefsRepo: UserPreferencesRepository
 ) {
@@ -107,6 +109,7 @@ class RexPlaybackManager @Inject constructor(
     private var lyricsAutoFetchEnabled = true
     @Volatile private var currentLyricsProvider: LyricsProviderPreference = LyricsProviderPreference.AUTO
     @Volatile private var isYouTubeSignedIn: Boolean = false
+    @Volatile private var latestYtCookieHeader: String = ""
     @Volatile private var currentOnlineModeEnabled: Boolean? = null
     @Volatile private var currentOnlineQuality: OnlineStreamQuality = OnlineStreamQuality.LOW_DATA
 
@@ -150,7 +153,18 @@ class RexPlaybackManager @Inject constructor(
             runCatching {
                 if (autoPlay) ensurePlaybackServiceAlive()
                 val resolved = unifiedResolver.resolveForPlayback(track)
-                val targetTrack = resolved.track
+                val likedYtIds = if (resolved.track.resolvedYoutubeVideoId != null) {
+                    runCatching { youtubeOnlineRepo.likedVideoIdsSnapshot() }.getOrDefault(emptySet())
+                } else emptySet()
+                val targetTrack = if (
+                    !resolved.track.isFavorite &&
+                    resolved.track.resolvedYoutubeVideoId != null &&
+                    resolved.track.resolvedYoutubeVideoId in likedYtIds
+                ) {
+                    resolved.track.copy(isFavorite = true)
+                } else {
+                    resolved.track
+                }
 
                 _queue.update { list ->
                     val idx = _currentIndex.value
@@ -416,9 +430,20 @@ class RexPlaybackManager @Inject constructor(
             }
         }
 
+        onlineExoPlayer.registerStreamFallbackProviders(
+            innerTubeProvider = { vid -> youtubeOnlineRepo.resolveDirectInnerTubePlayerDescriptors(vid) },
+            ytDlpProvider = { vid -> youtubeDlAcquirer.resolveStreamDescriptorsViaYtDlp(vid, latestYtCookieHeader) }
+        )
+
         scope.launch {
             prefsRepo.youtubeCredentials.collect { creds ->
-                onlineExoPlayer.updateYouTubeSessionCookies(creds.cookieHeader)
+                latestYtCookieHeader = creds.cookieHeader
+                onlineExoPlayer.updateYouTubeSessionCookies(
+                    cookieHeader = creds.cookieHeader,
+                    sapisid = creds.sapisid,
+                    visitorData = creds.visitorData,
+                    authUserIndex = creds.authUserIndex
+                )
             }
         }
 
@@ -720,14 +745,22 @@ class RexPlaybackManager @Inject constructor(
     }
 
     fun setTrackFavorite(trackId: Long, isFavorite: Boolean) {
+        val matchedTrack = _queue.value.firstOrNull { it.id == trackId }
         _queue.update { curQueue ->
             curQueue.map { item ->
                 if (item.id == trackId) item.copy(isFavorite = isFavorite) else item
             }
         }
-        if (trackId > 0L) {
-            scope.launch(Dispatchers.IO) {
+        scope.launch(Dispatchers.IO) {
+            if (trackId > 0L) {
                 libraryRepository.toggleFavorite(trackId, isFavorite)
+            }
+            val targetForYt = matchedTrack ?: _queue.value.firstOrNull { it.id == trackId }
+            if (targetForYt != null && !targetForYt.resolvedYoutubeVideoId.isNullOrBlank() && isYouTubeSignedIn) {
+                val res = youtubeOnlineRepo.syncTrackFavoriteWithYouTube(targetForYt, isFavorite)
+                res.onFailure { err ->
+                    _errorMessage.value = err.message ?: "Could not sync Like with YouTube Music."
+                }
             }
         }
     }
@@ -737,13 +770,29 @@ class RexPlaybackManager @Inject constructor(
         setTrackFavorite(current.id, !current.isFavorite)
     }
 
-    fun dislikeCurrentAndSkip() {
-        val current = _queue.value.getOrNull(_currentIndex.value) ?: return
-        setTrackFavorite(current.id, false)
-        if (_queue.value.size > 1) {
-            skipNext()
-        } else {
-            pause()
+    fun cycleNotificationPlaybackMode() {
+        when {
+            !_shuffleEnabled.value && _repeatMode.value == RepeatMode.OFF -> {
+                toggleShuffle()
+            }
+            _shuffleEnabled.value -> {
+                _shuffleEnabled.value = false
+                _repeatMode.value = RepeatMode.ALL
+                prepareNextForPreload()
+                persistStateAsync()
+            }
+            _repeatMode.value == RepeatMode.ALL -> {
+                _shuffleEnabled.value = false
+                _repeatMode.value = RepeatMode.ONE
+                prepareNextForPreload()
+                persistStateAsync()
+            }
+            else -> {
+                _shuffleEnabled.value = false
+                _repeatMode.value = RepeatMode.OFF
+                prepareNextForPreload()
+                persistStateAsync()
+            }
         }
     }
 

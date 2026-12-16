@@ -8,12 +8,14 @@ import androidx.media3.datasource.BaseDataSource
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.HttpDataSource
+import okhttp3.Dns
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
 import java.io.EOFException
 import java.io.IOException
 import java.io.InputStream
+import java.net.Inet4Address
 import java.util.concurrent.TimeUnit
 
 /**
@@ -40,6 +42,11 @@ class YoutubeChunkedOkHttpDataSource(
             YoutubeChunkedOkHttpDataSource(okHttpClient, userAgent, chunkSizeBytes)
     }
 
+    private val ipv4Dns = Dns { hostname ->
+        val all = Dns.SYSTEM.lookup(hostname)
+        all.filterIsInstance<Inet4Address>().ifEmpty { all }
+    }
+
     private val streamingClient: OkHttpClient = okHttpClient.newBuilder()
         .apply { interceptors().clear() }
         .connectTimeout(6, TimeUnit.SECONDS)
@@ -49,12 +56,17 @@ class YoutubeChunkedOkHttpDataSource(
         .followSslRedirects(true)
         .build()
 
+    private val ipv4StreamingClient: OkHttpClient = streamingClient.newBuilder()
+        .dns(ipv4Dns)
+        .build()
+
     private var dataSpec: DataSpec? = null
     private var currentResponse: Response? = null
     private var currentStream: InputStream? = null
 
     private var opened = false
     private var chunkedRangeMode = false
+    private var preferIpv4Client = false
     private var currentReadPosition = 0L
     private var totalRemainingRequested = C.LENGTH_UNSET.toLong()
     private var remainingInCurrentChunk = C.LENGTH_UNSET.toLong()
@@ -72,9 +84,19 @@ class YoutubeChunkedOkHttpDataSource(
         totalRemainingRequested = dataSpec.length
         knownTotalResourceLength = extractQueryClen(uri) ?: C.LENGTH_UNSET.toLong()
         chunkedRangeMode = shouldUseChunkedRange(uri)
+        preferIpv4Client = false
         lastChunkWasTerminal = false
 
-        val initial = openNextChunk(dataSpec, isInitialOpen = true)
+        val initial = try {
+            openNextChunk(dataSpec, isInitialOpen = true)
+        } catch (initialErr: IOException) {
+            // If strict IPv6/Range CDN edge rejects initial ranged open (e.g. 403/timeout on Wi-Fi or 5G),
+            // cleanly retry over IPv4 single-stream mode before reporting Source error to ExoPlayer.
+            closeActiveChunkOnly()
+            preferIpv4Client = true
+            chunkedRangeMode = false
+            openNextChunk(dataSpec, isInitialOpen = true)
+        }
         opened = true
         transferStarted(dataSpec)
         return initial
@@ -207,11 +229,13 @@ class YoutubeChunkedOkHttpDataSource(
             if (k.equals("User-Agent", ignoreCase = true)) hasUa = true
             reqBuilder.header(k, v)
         }
+        val clientTag = spec.uri.getQueryParameter("c")?.uppercase().orEmpty()
         if (!hasUa) {
-            reqBuilder.header("User-Agent", userAgent)
+            reqBuilder.header("User-Agent", resolveUserAgentForClientTag(clientTag, userAgent))
         }
         reqBuilder.header("Accept-Encoding", "identity")
-        if (isYoutubeMediaHost(spec.uri)) {
+        val isNativeMobileClient = clientTag.startsWith("ANDROID") || clientTag.startsWith("IOS")
+        if (isYoutubeMediaHost(spec.uri) && !isNativeMobileClient) {
             reqBuilder.header("Origin", "https://music.youtube.com")
             reqBuilder.header("Referer", "https://music.youtube.com/")
         }
@@ -242,9 +266,14 @@ class YoutubeChunkedOkHttpDataSource(
             reqBuilder.header("Range", rangeHeader)
         }
 
+        val activeClient = if (preferIpv4Client) ipv4StreamingClient else streamingClient
         val response = try {
-            streamingClient.newCall(reqBuilder.build()).execute()
+            activeClient.newCall(reqBuilder.build()).execute()
         } catch (ioe: IOException) {
+            if (!preferIpv4Client) {
+                preferIpv4Client = true
+                return openNextChunk(spec, isInitialOpen)
+            }
             throw HttpDataSource.HttpDataSourceException.createForIOException(
                 ioe,
                 spec,
@@ -405,6 +434,16 @@ class YoutubeChunkedOkHttpDataSource(
             if (header.isNullOrBlank()) return null
             val match = CONTENT_RANGE_REGEX.find(header) ?: return null
             return match.groupValues.getOrNull(2)?.toLongOrNull()
+        }
+
+        internal fun resolveUserAgentForClientTag(clientTag: String, defaultUserAgent: String): String = when {
+            clientTag.startsWith("IOS") ->
+                "com.google.ios.youtube/19.29.1 (iPhone16,2; U; CPU iOS 17_5_1 like Mac OS X;)"
+            clientTag.startsWith("ANDROID_VR") ->
+                "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1)"
+            clientTag.startsWith("ANDROID") ->
+                "com.google.android.youtube/19.29.37 (Linux; U; Android 14) gzip"
+            else -> defaultUserAgent
         }
 
         internal fun extractQueryClen(uri: Uri): Long? =

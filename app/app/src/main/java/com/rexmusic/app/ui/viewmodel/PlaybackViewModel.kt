@@ -131,9 +131,19 @@ class PlaybackViewModel @Inject constructor(
     fun triggerManualMixNow() = playbackManager.triggerManualMixNow()
     fun clearError() = playbackManager.clearError()
 
-    fun toggleCurrentFavorite() = playbackManager.toggleCurrentFavorite()
+    fun toggleCurrentFavorite() {
+        val cur = uiState.value.currentTrack ?: return
+        val nextFav = !cur.isFavorite
+        playbackManager.toggleCurrentFavorite()
+        val syncNote = if (isYouTubeConnected.value && !cur.resolvedYoutubeVideoId.isNullOrBlank()) {
+            if (nextFav) "Liked & syncing with YouTube Music" else "Removed from Likes"
+        } else {
+            if (nextFav) "Added to Liked Songs" else "Removed from Liked Songs"
+        }
+        emitPlayerNotice(syncNote)
+    }
 
-    fun dislikeCurrentAndSkip() = playbackManager.dislikeCurrentAndSkip()
+    fun cycleNotificationPlaybackMode() = playbackManager.cycleNotificationPlaybackMode()
 
     fun setLyricsProvider(provider: LyricsProviderPreference) =
         playbackManager.setLyricsProviderPreference(provider)

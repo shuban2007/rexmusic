@@ -727,6 +727,103 @@ class YouTubeMusicRepository @Inject constructor(
     internal suspend fun currentCredentialsOrDefault(): YouTubeMusicCredentials =
         prefsRepo.youtubeCredentials.first()
 
+    /**
+     * Synchronizes a Liked / Unliked track cleanly with the user's YouTube Music account (`like/like` or
+     * `like/removelike`, matching `sigma67/ytmusicapi.rate_song`) and updates local `ytm_liked_songs` cache.
+     */
+    suspend fun rateTrack(
+        videoId: String,
+        liked: Boolean,
+        title: String = "",
+        artist: String = "",
+        album: String = "",
+        durationMs: Long = 0L,
+        artworkUrl: String? = null
+    ): Result<Boolean> = withContext(Dispatchers.IO) {
+        val cleanId = videoId.trim()
+        if (cleanId.isBlank()) {
+            return@withContext Result.failure(IllegalArgumentException("Track has no YouTube ID to sync."))
+        }
+        val creds = prefsRepo.youtubeCredentials.first()
+        val session = prefsRepo.preferences.first().youtubeMusicSession
+        if (!session.isConnected || creds.cookieHeader.isBlank() || creds.sapisid.isBlank()) {
+            return@withContext Result.success(false)
+        }
+
+        val endpoint = if (liked) "like/like" else "like/removelike"
+        val body = buildJsonObject {
+            put("context", YouTubeMusicInnerTubeParser.buildInnerTubeContext(creds.clientVersion, creds.visitorData))
+            put("target", buildJsonObject { put("videoId", cleanId) })
+        }
+        val postRes = executeInnerTubePost(endpoint, creds, body, allowPublicFallback = false)
+        if (postRes.isFailure) {
+            return@withContext Result.failure(postRes.exceptionOrNull() ?: IllegalStateException("Failed to sync Like with YouTube Music."))
+        }
+
+        // Mirror immediately inside Room `ytm_liked_songs` so Liked Songs playlist reflects change instantly
+        runCatching {
+            val existingLikedPl = youtubeDao.getPlaylist(YTM_LIKED_SONGS_ID)
+            if (existingLikedPl == null) {
+                youtubeDao.upsertPlaylists(
+                    listOf(
+                        YouTubePlaylistEntity(
+                            youtubePlaylistId = YTM_LIKED_SONGS_ID,
+                            browseId = YouTubeMusicInnerTubeParser.LIKED_SONGS_CANONICAL_BROWSE_ID,
+                            title = "Liked Songs (YT Music)",
+                            subtitle = "Your YouTube Music Likes",
+                            totalTracks = if (liked) 1 else 0,
+                            isLikedSongs = true,
+                            lastSyncedAtMs = System.currentTimeMillis()
+                        )
+                    )
+                )
+            }
+            if (liked) {
+                val existing = youtubeDao.getCandidatesForPlaylistSnapshot(YTM_LIKED_SONGS_ID)
+                if (existing.none { it.videoId == cleanId }) {
+                    val entity = YouTubeTrackCandidate(
+                        id = "${YTM_LIKED_SONGS_ID}_${cleanId}_0",
+                        videoId = cleanId,
+                        playlistId = YTM_LIKED_SONGS_ID,
+                        positionInPlaylist = -existing.size - 1,
+                        title = title.ifBlank { "Liked Track" },
+                        artist = artist.ifBlank { "YouTube Music" },
+                        album = album,
+                        durationMs = durationMs,
+                        artworkUrl = artworkUrl,
+                        matchStatus = MatchStatus.READY_TO_DOWNLOAD
+                    ).toEntity()
+                    youtubeDao.upsertCandidates(listOf(entity))
+                }
+            } else {
+                youtubeDao.deleteCandidateFromPlaylist(YTM_LIKED_SONGS_ID, cleanId)
+            }
+            val updatedCount = youtubeDao.getVideoIdsForPlaylistSnapshot(YTM_LIKED_SONGS_ID).size
+            youtubeDao.updatePlaylistTrackCount(YTM_LIKED_SONGS_ID, updatedCount, System.currentTimeMillis())
+        }
+
+        Result.success(true)
+    }
+
+    suspend fun ratePlaylistOrAlbum(
+        playlistOrAlbumId: String,
+        liked: Boolean
+    ): Result<Boolean> = withContext(Dispatchers.IO) {
+        val cleanId = playlistOrAlbumId.trim().removePrefix("VL")
+        if (cleanId.isBlank()) return@withContext Result.success(false)
+        val creds = prefsRepo.youtubeCredentials.first()
+        val session = prefsRepo.preferences.first().youtubeMusicSession
+        if (!session.isConnected || creds.cookieHeader.isBlank() || creds.sapisid.isBlank()) {
+            return@withContext Result.success(false)
+        }
+        val endpoint = if (liked) "like/like" else "like/removelike"
+        val body = buildJsonObject {
+            put("context", YouTubeMusicInnerTubeParser.buildInnerTubeContext(creds.clientVersion, creds.visitorData))
+            put("target", buildJsonObject { put("playlistId", cleanId) })
+        }
+        executeInnerTubePost(endpoint, creds, body, allowPublicFallback = false).map { true }
+    }
+
     internal suspend fun executeInnerTubePost(
         endpointWithQuery: String,
         creds: YouTubeMusicCredentials,

@@ -47,6 +47,18 @@ class OnlineStreamResolver @Inject constructor(
     private var initialized = false
 
     internal var extractorOverride: (suspend (videoId: String, quality: OnlineStreamQuality) -> ResolvedAudioStream)? = null
+    @Volatile
+    private var innerTubeFallbackProvider: (suspend (videoId: String) -> List<AudioCandidateDescriptor>)? = null
+    @Volatile
+    private var ytDlpFallbackProvider: (suspend (videoId: String) -> List<AudioCandidateDescriptor>)? = null
+
+    fun registerFallbackProviders(
+        innerTubeProvider: suspend (videoId: String) -> List<AudioCandidateDescriptor>,
+        ytDlpProvider: suspend (videoId: String) -> List<AudioCandidateDescriptor>
+    ) {
+        this.innerTubeFallbackProvider = innerTubeProvider
+        this.ytDlpFallbackProvider = ytDlpProvider
+    }
 
     private fun ensureInitialized() {
         if (initialized) return
@@ -60,8 +72,9 @@ class OnlineStreamResolver @Inject constructor(
 
     suspend fun resolveAudioStream(
         videoId: String,
-        quality: OnlineStreamQuality = OnlineStreamQuality.HIGH_OPUS,
-        forceRefresh: Boolean = false
+        quality: OnlineStreamQuality = OnlineStreamQuality.LOW_DATA,
+        forceRefresh: Boolean = false,
+        preferFallbackClients: Boolean = false
     ): Result<ResolvedAudioStream> = withContext(Dispatchers.IO) {
         val cleanId = videoId.trim()
         if (cleanId.isBlank()) {
@@ -69,7 +82,7 @@ class OnlineStreamResolver @Inject constructor(
         }
 
         val cacheKey = "$cleanId|${quality.name}"
-        if (!forceRefresh) {
+        if (!forceRefresh && !preferFallbackClients) {
             synchronized(cache) {
                 val cached = cache.get(cacheKey)
                 if (cached != null && !cached.isExpired()) {
@@ -80,7 +93,7 @@ class OnlineStreamResolver @Inject constructor(
 
         val mutex = perKeyMutexes.computeIfAbsent(cacheKey) { Mutex() }
         mutex.withLock {
-            if (!forceRefresh) {
+            if (!forceRefresh && !preferFallbackClients) {
                 synchronized(cache) {
                     val cached = cache.get(cacheKey)
                     if (cached != null && !cached.isExpired()) {
@@ -91,7 +104,7 @@ class OnlineStreamResolver @Inject constructor(
 
             runCatching {
                 val resolved = extractorOverride?.invoke(cleanId, quality)
-                    ?: extractViaNewPipe(cleanId, quality)
+                    ?: resolveMultiTier(cleanId, quality, preferFallbackClients)
                 synchronized(cache) {
                     cache.put(cacheKey, resolved)
                 }
@@ -109,27 +122,99 @@ class OnlineStreamResolver @Inject constructor(
         }
     }
 
-    fun updateSessionCookies(cookieHeader: String) {
-        downloader.updateSessionCookieHeader(cookieHeader)
+    fun updateSessionCookies(
+        cookieHeader: String,
+        sapisid: String = "",
+        visitorData: String = "",
+        authUserIndex: String = "0"
+    ) {
+        downloader.updateSessionCredentials(
+            cookieHeader = cookieHeader,
+            sapisid = sapisid,
+            visitorData = visitorData,
+            authUserIndex = authUserIndex
+        )
     }
 
     fun clearAll() {
         synchronized(cache) { cache.evictAll() }
     }
 
-    private fun extractViaNewPipe(videoId: String, quality: OnlineStreamQuality): ResolvedAudioStream {
-        ensureInitialized()
-        val info = StreamInfo.getInfo(
-            ServiceList.YouTube,
-            "https://music.youtube.com/watch?v=$videoId"
-        )
-        val audioStreams = info.audioStreams.orEmpty()
-        val descriptors = audioStreams.mapNotNull { it.toDescriptorOrNull() }
-        if (descriptors.isEmpty()) {
-            throw IllegalStateException("No audio-only streams available for this track.")
+    private suspend fun resolveMultiTier(
+        videoId: String,
+        quality: OnlineStreamQuality,
+        preferFallbackClients: Boolean
+    ): ResolvedAudioStream {
+        var lastErr: Throwable? = null
+        var firstSuccessMeta: ResolvedAudioStream? = null
+        val collectedDescriptors = mutableListOf<AudioCandidateDescriptor>()
+
+        // Tier 1: Fast NewPipeExtractor (dual-stack, then IPv4 retry on Wi-Fi verification/network error)
+        if (!preferFallbackClients) {
+            runCatching {
+                downloader.preferIpv4ForExtractor = false
+                extractViaNewPipeDescriptors(videoId)
+            }.onSuccess { (meta, descs) ->
+                firstSuccessMeta = meta
+                collectedDescriptors.addAll(descs)
+            }.onFailure { err ->
+                lastErr = err
+                if (isVerificationOrTransportError(err)) {
+                    runCatching {
+                        downloader.preferIpv4ForExtractor = true
+                        extractViaNewPipeDescriptors(videoId)
+                    }.onSuccess { (meta, descs) ->
+                        firstSuccessMeta = meta
+                        collectedDescriptors.addAll(descs)
+                    }.onFailure { ipv4Err ->
+                        lastErr = ipv4Err
+                    }.also {
+                        downloader.preferIpv4ForExtractor = false
+                    }
+                }
+            }
         }
 
-        val ranked = rankAudioCandidates(descriptors, quality)
+        // Tier 2: Direct Multi-Client InnerTube Player (ANDROID_VR / TVHTML5 / authenticated WEB_REMIX over IPv4)
+        if (collectedDescriptors.isEmpty() || preferFallbackClients) {
+            val innerDescs = runCatching { innerTubeFallbackProvider?.invoke(videoId).orEmpty() }
+                .onFailure { if (lastErr == null) lastErr = it }
+                .getOrDefault(emptyList())
+            if (innerDescs.isNotEmpty()) {
+                // Put resilient fallback descriptors first when recovering from a Tier 1 Source error
+                if (preferFallbackClients) {
+                    collectedDescriptors.addAll(0, innerDescs)
+                } else {
+                    collectedDescriptors.addAll(innerDescs)
+                }
+            }
+        }
+
+        // Tier 3: In-App yt-dlp (--dump-single-json --force-ipv4 + cookies) when network blocks anonymous watch
+        if (collectedDescriptors.isEmpty() || preferFallbackClients) {
+            val ytDlpDescs = runCatching { ytDlpFallbackProvider?.invoke(videoId).orEmpty() }
+                .onFailure { if (lastErr == null) lastErr = it }
+                .getOrDefault(emptyList())
+            if (ytDlpDescs.isNotEmpty()) {
+                if (preferFallbackClients && innerTubeFallbackProvider == null) {
+                    collectedDescriptors.addAll(0, ytDlpDescs)
+                } else {
+                    collectedDescriptors.addAll(ytDlpDescs)
+                }
+            }
+        }
+
+        val uniqueDescriptors = collectedDescriptors.distinctBy { it.url }
+        if (uniqueDescriptors.isEmpty()) {
+            throw (lastErr ?: IllegalStateException("No playable audio streams available for this track."))
+        }
+
+        val ranked = if (preferFallbackClients) {
+            // Preserve fallback order (InnerTube ANDROID_VR / yt-dlp) cleanly while still preferring progressive streams
+            uniqueDescriptors.sortedByDescending { it.isProgressiveHttp }
+        } else {
+            rankAudioCandidates(uniqueDescriptors, quality)
+        }
         val primary = ranked.first()
         val fallbacks = ranked.drop(1).map { it.url to it.mimeType }
         val resolvedAt = System.currentTimeMillis()
@@ -155,11 +240,49 @@ class OnlineStreamResolver @Inject constructor(
             resolvedAtMs = resolvedAt,
             expiresAtMs = cappedExpire,
             fallbackUrls = fallbacks,
+            durationMs = firstSuccessMeta?.durationMs ?: 0L,
+            title = firstSuccessMeta?.title,
+            artist = firstSuccessMeta?.artist,
+            artworkUrl = firstSuccessMeta?.artworkUrl
+        )
+    }
+
+    private fun extractViaNewPipeDescriptors(videoId: String): Pair<ResolvedAudioStream, List<AudioCandidateDescriptor>> {
+        ensureInitialized()
+        val info = StreamInfo.getInfo(
+            ServiceList.YouTube,
+            "https://music.youtube.com/watch?v=$videoId"
+        )
+        val descriptors = info.audioStreams.orEmpty().mapNotNull { it.toDescriptorOrNull() }
+        if (descriptors.isEmpty()) {
+            throw IllegalStateException("No audio-only streams available for this track.")
+        }
+        val dummyMeta = ResolvedAudioStream(
+            videoId = videoId,
+            url = descriptors.first().url,
+            mimeType = descriptors.first().mimeType,
+            bitrateKbps = descriptors.first().bitrateKbps,
+            qualityLabel = "",
+            resolvedAtMs = System.currentTimeMillis(),
+            expiresAtMs = System.currentTimeMillis() + MAX_CACHE_TTL_MS,
             durationMs = info.duration.coerceAtLeast(0L) * 1000L,
             title = info.name?.takeIf { it.isNotBlank() },
             artist = info.uploaderName?.takeIf { it.isNotBlank() },
-            artworkUrl = info.thumbnails?.maxByOrNull { it.width }?.url
+            artworkUrl = info.thumbnails.maxByOrNull { it.width }?.url
         )
+        return dummyMeta to descriptors
+    }
+
+    private fun isVerificationOrTransportError(err: Throwable): Boolean {
+        val msg = (err.message ?: "").lowercase()
+        return "login_required" in msg ||
+            "not a bot" in msg ||
+            "sign in to confirm" in msg ||
+            "403" in msg ||
+            "429" in msg ||
+            "timeout" in msg ||
+            "connect" in msg ||
+            "reset" in msg
     }
 
     private fun AudioStream.toDescriptorOrNull(): AudioCandidateDescriptor? {

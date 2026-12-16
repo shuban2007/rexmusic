@@ -28,9 +28,12 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Cloud
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.DownloadDone
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -77,6 +80,8 @@ fun OnlineCatalogTrackRow(
     onDownload: () -> Unit,
     onOpenArtist: ((String) -> Unit)? = null,
     onOpenAlbum: ((String) -> Unit)? = null,
+    isLiked: Boolean = false,
+    onToggleLike: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val env = LocalRexGlassEnv.current
@@ -154,6 +159,19 @@ fun OnlineCatalogTrackRow(
                 color = if (env.isVinylStudio) RexColors.TextPrimary else originTint,
                 fontWeight = FontWeight.SemiBold
             )
+        }
+        if (onToggleLike != null) {
+            IconButton(
+                onClick = onToggleLike,
+                modifier = Modifier.size(34.dp)
+            ) {
+                Icon(
+                    imageVector = if (isLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                    contentDescription = if (isLiked) "Unlike" else "Like",
+                    tint = if (isLiked) RexColors.CrimsonRose else RexColors.TextSecondary,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
         }
         if (track.durationMs > 0L) {
             Text(
@@ -282,7 +300,13 @@ fun OnlineDetailModalDialog(
     onDownloadPlaylist: (String, List<OnlineCatalogTrack>) -> Unit = { _, _ -> },
     onOpenCard: (OnlineCatalogCard) -> Unit,
     onOpenArtist: (String) -> Unit,
-    onOpenAlbum: (String) -> Unit
+    onOpenAlbum: (String) -> Unit,
+    isCollectionFavorite: Boolean = false,
+    isCollectionPinned: Boolean = false,
+    onToggleCollectionFavorite: (() -> Unit)? = null,
+    onToggleCollectionPin: (() -> Unit)? = null,
+    likedVideoIds: Set<String> = emptySet(),
+    onToggleLikeTrack: ((OnlineCatalogTrack) -> Unit)? = null
 ) {
     if (detailState == null && !isLoading) return
     val env = LocalRexGlassEnv.current
@@ -407,6 +431,24 @@ fun OnlineDetailModalDialog(
                                         )
                                     }
                                 }
+                                if (onToggleCollectionFavorite != null && detailState !is OnlineDetailModalState.Artist) {
+                                    IconButton(onClick = onToggleCollectionFavorite) {
+                                        Icon(
+                                            imageVector = if (isCollectionFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                                            contentDescription = if (isCollectionFavorite) "Remove Favorite" else "Save Favorite",
+                                            tint = if (isCollectionFavorite) RexColors.CrimsonRose else RexColors.TextSecondary
+                                        )
+                                    }
+                                }
+                                if (onToggleCollectionPin != null) {
+                                    IconButton(onClick = onToggleCollectionPin) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.PushPin,
+                                            contentDescription = if (isCollectionPinned) "Unpin" else "Pin to Library",
+                                            tint = if (isCollectionPinned) RexColors.EmeraldGlow else RexColors.TextSecondary
+                                        )
+                                    }
+                                }
                                 IconButton(onClick = onDismiss) {
                                     Icon(Icons.Rounded.Close, "Close", tint = RexColors.TextPrimary)
                                 }
@@ -481,7 +523,9 @@ fun OnlineDetailModalDialog(
                                 onAddToQueue = { onAddToQueue(tr) },
                                 onDownload = { onDownloadTrack(tr) },
                                 onOpenArtist = onOpenArtist,
-                                onOpenAlbum = onOpenAlbum
+                                onOpenAlbum = onOpenAlbum,
+                                isLiked = tr.videoId in likedVideoIds,
+                                onToggleLike = onToggleLikeTrack?.let { toggle -> { toggle(tr) } }
                             )
                         }
 
@@ -495,7 +539,10 @@ fun OnlineDetailModalDialog(
                                 )
                                 Spacer(Modifier.height(8.dp))
                                 LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    items(artistAlbums, key = { it.browseId ?: it.title }) { card ->
+                                    itemsIndexed(
+                                        artistAlbums,
+                                        key = { idx, card -> "mdl_alb_${idx}_${card.browseId ?: card.title}" }
+                                    ) { _, card ->
                                         OnlineCatalogCardTile(card = card, onClick = { onOpenCard(card) })
                                     }
                                 }

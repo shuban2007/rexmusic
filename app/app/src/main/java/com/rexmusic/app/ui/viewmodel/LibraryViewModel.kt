@@ -16,6 +16,7 @@ import com.rexmusic.app.domain.model.LibraryScanMode
 import com.rexmusic.app.domain.model.LibraryScanProgress
 import com.rexmusic.app.domain.model.MusicFolder
 import com.rexmusic.app.domain.model.Playlist
+import com.rexmusic.app.domain.model.SavedOnlineCollection
 import com.rexmusic.app.domain.model.Track
 import com.rexmusic.app.domain.model.TrackSortOrder
 import com.rexmusic.app.service.LibraryScanWorker
@@ -79,6 +80,22 @@ class LibraryViewModel @Inject constructor(
     val pinnedArtists: StateFlow<Map<String, Long>> = prefsRepo.preferences
         .map { it.pinnedArtists }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
+
+    val pinnedYtPlaylists: StateFlow<Map<String, Long>> = prefsRepo.preferences
+        .map { it.pinnedYtPlaylists }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
+
+    val favoriteAlbumKeys: StateFlow<Set<String>> = prefsRepo.preferences
+        .map { it.favoriteAlbumKeys }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptySet())
+
+    val favoritePlaylistKeys: StateFlow<Set<String>> = prefsRepo.preferences
+        .map { it.favoritePlaylistKeys }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptySet())
+
+    val savedOnlineCollections: StateFlow<List<SavedOnlineCollection>> = prefsRepo.preferences
+        .map { it.savedOnlineCollections }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val lastSelectedFolderUri: StateFlow<String?> = prefsRepo.preferences
         .map { it.lastSelectedFolderUri }
@@ -302,6 +319,100 @@ class LibraryViewModel @Inject constructor(
         viewModelScope.launch {
             prefsRepo.setArtistPinned(artistPinKey(artistName), pinned, if (pinned) System.currentTimeMillis() else 0L)
         }
+    }
+
+    fun setOnlineAlbumPinned(browseId: String, title: String, subtitle: String, artworkUrl: String?, pinned: Boolean) {
+        val key = "yt_alb_${browseId.trim()}"
+        viewModelScope.launch {
+            prefsRepo.setAlbumPinned(key, pinned, if (pinned) System.currentTimeMillis() else 0L)
+            if (pinned) {
+                prefsRepo.upsertSavedOnlineCollection(
+                    SavedOnlineCollection(
+                        key = key,
+                        kind = com.rexmusic.app.domain.model.OnlineCollectionKind.ALBUM,
+                        browseId = browseId,
+                        title = title,
+                        subtitle = subtitle,
+                        artworkUrl = artworkUrl
+                    )
+                )
+            } else if (key !in favoriteAlbumKeys.value) {
+                prefsRepo.removeSavedOnlineCollection(key)
+            }
+        }
+    }
+
+    fun setOnlineAlbumFavorite(browseId: String, title: String, subtitle: String, artworkUrl: String?, favorite: Boolean) {
+        val key = "yt_alb_${browseId.trim()}"
+        viewModelScope.launch {
+            prefsRepo.setAlbumFavorite(key, favorite)
+            if (favorite) {
+                prefsRepo.upsertSavedOnlineCollection(
+                    SavedOnlineCollection(
+                        key = key,
+                        kind = com.rexmusic.app.domain.model.OnlineCollectionKind.ALBUM,
+                        browseId = browseId,
+                        title = title,
+                        subtitle = subtitle,
+                        artworkUrl = artworkUrl
+                    )
+                )
+            } else if (!pinnedAlbums.value.containsKey(key)) {
+                prefsRepo.removeSavedOnlineCollection(key)
+            }
+        }
+    }
+
+    fun setOnlineArtistPinned(channelId: String, name: String, subtitle: String, artworkUrl: String?, pinned: Boolean) {
+        val key = artistPinKey(name).ifBlank { "yt_art_${channelId.trim()}" }
+        val colKey = "yt_art_${channelId.ifBlank { key }}"
+        viewModelScope.launch {
+            prefsRepo.setArtistPinned(key, pinned, if (pinned) System.currentTimeMillis() else 0L)
+            if (pinned && channelId.isNotBlank()) {
+                prefsRepo.upsertSavedOnlineCollection(
+                    SavedOnlineCollection(
+                        key = colKey,
+                        kind = com.rexmusic.app.domain.model.OnlineCollectionKind.ARTIST,
+                        browseId = channelId,
+                        title = name,
+                        subtitle = subtitle,
+                        artworkUrl = artworkUrl
+                    )
+                )
+            } else if (!pinned) {
+                prefsRepo.removeSavedOnlineCollection(colKey)
+            }
+        }
+    }
+
+    fun setYtPlaylistPinned(youtubePlaylistId: String, pinned: Boolean) {
+        val cleanId = youtubePlaylistId.trim().removePrefix("VL")
+        viewModelScope.launch {
+            prefsRepo.setYtPlaylistPinned(cleanId, pinned, if (pinned) System.currentTimeMillis() else 0L)
+        }
+    }
+
+    fun playlistFavKey(playlistId: Long): String = "pl_$playlistId"
+
+    fun ytPlaylistFavKey(youtubePlaylistId: String): String =
+        "yt_pl_${youtubePlaylistId.trim().removePrefix("VL")}"
+
+    fun togglePlaylistFavorite(playlistId: Long) {
+        val key = playlistFavKey(playlistId)
+        val next = key !in favoritePlaylistKeys.value
+        viewModelScope.launch { prefsRepo.setPlaylistFavorite(key, next) }
+    }
+
+    fun toggleYtPlaylistFavorite(youtubePlaylistId: String) {
+        val key = ytPlaylistFavKey(youtubePlaylistId)
+        val next = key !in favoritePlaylistKeys.value
+        viewModelScope.launch { prefsRepo.setPlaylistFavorite(key, next) }
+    }
+
+    fun toggleAlbumFavorite(album: AlbumSummary) {
+        val key = albumPinKey(album)
+        val next = key !in favoriteAlbumKeys.value
+        viewModelScope.launch { prefsRepo.setAlbumFavorite(key, next) }
     }
 
     fun deletePlaylist(playlistId: Long) {

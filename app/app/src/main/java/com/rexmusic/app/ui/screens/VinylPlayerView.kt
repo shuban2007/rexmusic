@@ -9,6 +9,8 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -52,7 +54,6 @@ import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -60,8 +61,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
@@ -80,6 +83,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -116,6 +120,36 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import kotlinx.coroutines.flow.StateFlow
+import kotlin.math.abs
+import kotlin.math.atan2
+import kotlin.math.hypot
+
+/**
+ * Wraps the difference between consecutive polar angles around the platter center into `[-180, +180]`.
+ */
+internal fun normalizeAngleDeltaDeg(prevDeg: Float, nextDeg: Float): Float {
+    var diff = nextDeg - prevDeg
+    while (diff > 180f) diff -= 360f
+    while (diff < -180f) diff += 360f
+    return diff
+}
+
+/**
+ * Converts cumulative clockwise (+) or counter-clockwise (-) vinyl platter rotation in degrees into
+ * the scrubbed playback timestamp, clamped safely within `[0, durationMs]`.
+ */
+internal fun computeVinylScrubPositionMs(
+    startPositionMs: Long,
+    accumulatedDeltaDeg: Float,
+    durationMs: Long,
+    msPerFullRevolution: Long = 32_000L
+): Long {
+    if (durationMs <= 1L) return 0L
+    val clampedDuration = durationMs.coerceAtLeast(1L)
+    val effectiveRevMs = minOf(msPerFullRevolution, (clampedDuration / 2L).coerceAtLeast(8_000L))
+    val offsetMs = ((accumulatedDeltaDeg / 360f) * effectiveRevMs.toFloat()).toLong()
+    return (startPositionMs + offsetMs).coerceIn(0L, clampedDuration)
+}
 
 /**
  * Tactile Dieter Rams / Studio Vinyl Turntable Player Theme View.
@@ -151,11 +185,13 @@ fun VinylPlayerContent(
 ) {
     val haptics = LocalHapticFeedback.current
     val durationMs = uiState.durationMs.coerceAtLeast(1L)
+    val positionMs by playbackViewModel.positionMs.collectAsStateWithLifecycle()
 
-    // Smooth continuous turntable rotation preserving exact angle on pause
+    // Smooth continuous turntable rotation preserving exact angle on pause and vinyl scrubbing
     var turntableAngle by remember { mutableFloatStateOf(0f) }
-    LaunchedEffect(uiState.isPlaying, track?.id, reducedMotion) {
-        if (!uiState.isPlaying || reducedMotion) return@LaunchedEffect
+    var isPlatterScrubbing by remember { mutableStateOf(false) }
+    LaunchedEffect(uiState.isPlaying, track?.id, reducedMotion, isPlatterScrubbing) {
+        if (!uiState.isPlaying || reducedMotion || isPlatterScrubbing) return@LaunchedEffect
         var lastNs = 0L
         while (true) {
             withFrameNanos { frameNs ->
@@ -215,11 +251,16 @@ fun VinylPlayerContent(
                             trackTitle = track?.title ?: "RexMusic",
                             isPlaying = uiState.isPlaying,
                             rotationDeg = turntableAngle,
+                            positionMs = positionMs,
+                            durationMs = durationMs,
                             isLightTheme = isLightTheme,
                             reducedMotion = reducedMotion,
                             isLandscape = true,
                             palette = palette,
-                            onTonearmClick = handleTogglePlayPause
+                            onTonearmClick = handleTogglePlayPause,
+                            onScrubStateChange = { isPlatterScrubbing = it },
+                            onApplyVisualSpinDelta = { delta -> turntableAngle = (turntableAngle + delta) % 360f },
+                            onScrubSeekTo = { target -> playbackViewModel.seekTo(target) }
                         )
                     }
 
@@ -279,11 +320,16 @@ fun VinylPlayerContent(
                         trackTitle = track?.title ?: "RexMusic",
                         isPlaying = uiState.isPlaying,
                         rotationDeg = turntableAngle,
+                        positionMs = positionMs,
+                        durationMs = durationMs,
                         isLightTheme = isLightTheme,
                         reducedMotion = reducedMotion,
                         isLandscape = false,
                         palette = palette,
-                        onTonearmClick = handleTogglePlayPause
+                        onTonearmClick = handleTogglePlayPause,
+                        onScrubStateChange = { isPlatterScrubbing = it },
+                        onApplyVisualSpinDelta = { delta -> turntableAngle = (turntableAngle + delta) % 360f },
+                        onScrubSeekTo = { target -> playbackViewModel.seekTo(target) }
                     )
                 }
 
@@ -423,14 +469,26 @@ private fun TurntableStage(
     trackTitle: String,
     isPlaying: Boolean,
     rotationDeg: Float,
+    positionMs: Long,
+    durationMs: Long,
     isLightTheme: Boolean,
     reducedMotion: Boolean,
     isLandscape: Boolean,
     palette: VinylDeckPalette,
-    onTonearmClick: () -> Unit
+    onTonearmClick: () -> Unit,
+    onScrubStateChange: (Boolean) -> Unit,
+    onApplyVisualSpinDelta: (Float) -> Unit,
+    onScrubSeekTo: (Long) -> Unit
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
+    val haptics = LocalHapticFeedback.current
+    val latestPositionMs by rememberUpdatedState(positionMs)
+    val latestDurationMs by rememberUpdatedState(durationMs)
+    val latestOnScrubStateChange by rememberUpdatedState(onScrubStateChange)
+    val latestOnVisualDelta by rememberUpdatedState(onApplyVisualSpinDelta)
+    val latestOnScrubSeekTo by rememberUpdatedState(onScrubSeekTo)
+    var activeScrubPreviewMs by remember { mutableStateOf<Long?>(null) }
 
     // Pivots +21 deg clockwise around gimbal center (0.5609, 0.2377) onto vinyl grooves when playing,
     // rests cleanly outside the record rim (-3.5 deg) when paused
@@ -481,11 +539,77 @@ private fun TurntableStage(
         val restPostX = gimbalPivotX + radiusDp * 0.04f
         val restPostY = gimbalPivotY + radiusDp * 1.18f
 
-        // 1) Spinning Vinyl Platter + Concentric Grooves + Center Artwork Label + Metallic Spindle
+        // 1) Spinning Interactive Vinyl Platter + Concentric Grooves + Center Artwork Label + Metallic Spindle
         Box(
             modifier = Modifier
                 .offset(x = vinylLeftX, y = vinylTopY)
-                .size(platterDp),
+                .size(platterDp)
+                .pointerInput(Unit) {
+                    val minEngageRadiusPx = minOf(size.width, size.height) * 0.06f
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        val cx = size.width / 2f
+                        val cy = size.height / 2f
+                        val startRadius = hypot(down.position.x - cx, down.position.y - cy)
+                        if (startRadius < minEngageRadiusPx) return@awaitEachGesture
+
+                        var prevAngleDeg = Math.toDegrees(
+                            atan2((down.position.y - cy).toDouble(), (down.position.x - cx).toDouble())
+                        ).toFloat()
+                        var accumulatedDeg = 0f
+                        var hapticBucket = 0
+                        var scrubStarted = false
+                        val startPosMs = latestPositionMs
+                        val trackDurMs = latestDurationMs
+                        var latestTargetMs = startPosMs
+
+                        try {
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                val active = event.changes.firstOrNull { it.pressed } ?: break
+                                val dx = active.position.x - cx
+                                val dy = active.position.y - cy
+                                val radiusNow = hypot(dx, dy)
+                                if (radiusNow >= minEngageRadiusPx) {
+                                    val curAngleDeg = Math.toDegrees(atan2(dy.toDouble(), dx.toDouble())).toFloat()
+                                    val stepDelta = normalizeAngleDeltaDeg(prevAngleDeg, curAngleDeg)
+                                    prevAngleDeg = curAngleDeg
+                                    accumulatedDeg += stepDelta
+
+                                    if (!scrubStarted && abs(accumulatedDeg) >= 3.5f) {
+                                        scrubStarted = true
+                                        latestOnScrubStateChange(true)
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    }
+
+                                    if (scrubStarted) {
+                                        latestOnVisualDelta(stepDelta)
+                                        latestTargetMs = computeVinylScrubPositionMs(
+                                            startPositionMs = startPosMs,
+                                            accumulatedDeltaDeg = accumulatedDeg,
+                                            durationMs = trackDurMs
+                                        )
+                                        activeScrubPreviewMs = latestTargetMs
+                                        val nextBucket = (accumulatedDeg / 24f).toInt()
+                                        if (nextBucket != hapticBucket) {
+                                            hapticBucket = nextBucket
+                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        }
+                                        active.consume()
+                                    }
+                                }
+                            }
+                        } finally {
+                            if (scrubStarted) {
+                                if (trackDurMs > 1L) {
+                                    latestOnScrubSeekTo(latestTargetMs)
+                                }
+                                activeScrubPreviewMs = null
+                                latestOnScrubStateChange(false)
+                            }
+                        }
+                    }
+                },
             contentAlignment = Alignment.Center
         ) {
             Canvas(modifier = Modifier.fillMaxSize()) {
@@ -703,6 +827,27 @@ private fun TurntableStage(
                         rotationZ = tonearmSweepDeg
                     }
             )
+        }
+
+        // 4) Live Vinyl Scrub HUD badge while rotating platter with finger
+        val previewMs = activeScrubPreviewMs
+        if (previewMs != null && durationMs > 1L) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 8.dp)
+                    .clip(RoundedCornerShape(50))
+                    .background(Color.Black.copy(alpha = 0.78f))
+                    .border(0.8.dp, Color.White.copy(alpha = 0.26f), RoundedCornerShape(50))
+                    .padding(horizontal = 14.dp, vertical = 6.dp)
+            ) {
+                Text(
+                    text = "${formatDurationMs(previewMs)} / ${formatDurationMs(durationMs)}",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color.White
+                )
+            }
         }
     }
 }

@@ -266,10 +266,17 @@ object YouTubeMusicOnlineParser {
             ?.let { findFirstObject(it, "subscribeButtonRenderer") }
             ?.let { extractRunsText(it["longSubscriberCountText"]).ifBlank { extractRunsText(it["subscriberCountText"]) } }
             .orEmpty()
+        val descriptionText = header?.let { extractRunsText(it["description"]).trim() }
+            ?.takeIf { it.isNotBlank() }
+            ?: collectObjectsByKey(root, "musicDescriptionShelfRenderer")
+                .firstOrNull()
+                ?.let { extractRunsText(it["description"]).trim() }
+            .orEmpty()
 
         val firstShelf = collectObjectsByKey(root, "musicShelfRenderer").firstOrNull()
         val songsBrowseId = firstShelf?.let {
-            findFirstObjectInElement(it["title"] ?: it, "browseEndpoint")?.get("browseId")?.asStringOrNull()
+            findFirstObjectInElement(it["bottomEndpoint"] ?: it["title"] ?: it, "browseEndpoint")
+                ?.get("browseId")?.asStringOrNull()
         }
         val topSongs = firstShelf?.get("contents")?.asArrayOrNull().orEmpty()
             .mapNotNull { el ->
@@ -280,6 +287,10 @@ object YouTubeMusicOnlineParser {
 
         val albumsList = mutableListOf<OnlineCatalogCard>()
         val singlesList = mutableListOf<OnlineCatalogCard>()
+        val featuredOnList = mutableListOf<OnlineCatalogCard>()
+        val videosList = mutableListOf<OnlineCatalogCard>()
+        val relatedList = mutableListOf<OnlineCatalogCard>()
+
         for (carousel in collectObjectsByKey(root, "musicCarouselShelfRenderer")) {
             val sectionTitle = extractRunsText(
                 carousel["header"]?.asObjectOrNull()
@@ -288,27 +299,56 @@ object YouTubeMusicOnlineParser {
             ).trim()
             val cards = carousel["contents"]?.asArrayOrNull().orEmpty().mapNotNull { el ->
                 el.asObjectOrNull()?.get("musicTwoRowItemRenderer")?.asObjectOrNull()?.let { parseTwoRowCard(it) }
+                    ?: el.asObjectOrNull()?.get("musicResponsiveListItemRenderer")?.asObjectOrNull()?.let { row ->
+                        parseRichTrack(row, fallbackArtist = name)?.let { tr ->
+                            OnlineCatalogCard(
+                                itemType = OnlineItemType.SONG,
+                                title = tr.title,
+                                subtitle = buildTrackSubtitle(tr.artist, tr.album, tr.durationMs),
+                                artworkUrl = tr.artworkUrl,
+                                videoId = tr.videoId,
+                                durationMs = tr.durationMs,
+                                track = tr
+                            )
+                        }
+                    }
             }
             when {
                 sectionTitle.contains("single", ignoreCase = true) || sectionTitle.contains("ep", ignoreCase = true) ->
-                    singlesList.addAll(cards.filter { it.itemType == OnlineItemType.ALBUM })
+                    singlesList.addAll(cards.filter { it.itemType == OnlineItemType.ALBUM || it.itemType == OnlineItemType.PLAYLIST })
+                sectionTitle.contains("featured", ignoreCase = true) ||
+                    sectionTitle.contains("appears", ignoreCase = true) ->
+                    featuredOnList.addAll(cards)
+                sectionTitle.contains("video", ignoreCase = true) ->
+                    videosList.addAll(cards)
+                sectionTitle.contains("similar", ignoreCase = true) ||
+                    sectionTitle.contains("fans might", ignoreCase = true) ||
+                    sectionTitle.contains("related", ignoreCase = true) ->
+                    relatedList.addAll(cards.filter { it.itemType == OnlineItemType.ARTIST })
                 sectionTitle.contains("album", ignoreCase = true) ->
                     albumsList.addAll(cards.filter { it.itemType == OnlineItemType.ALBUM })
-                albumsList.isEmpty() ->
+                else -> {
                     albumsList.addAll(cards.filter { it.itemType == OnlineItemType.ALBUM })
+                    featuredOnList.addAll(cards.filter { it.itemType == OnlineItemType.PLAYLIST })
+                    relatedList.addAll(cards.filter { it.itemType == OnlineItemType.ARTIST })
+                }
             }
         }
 
-        if (header == null && topSongs.isEmpty() && albumsList.isEmpty()) return null
+        if (header == null && topSongs.isEmpty() && albumsList.isEmpty() && singlesList.isEmpty() && featuredOnList.isEmpty()) return null
         return OnlineArtistDetail(
             channelId = channelId,
             name = name,
             subscribersText = subsText,
+            description = descriptionText,
             artworkUrl = artUrl,
             topSongs = topSongs,
             songsPlaylistId = songsBrowseId,
             albums = albumsList.distinctBy { it.browseId ?: it.title },
-            singles = singlesList.distinctBy { it.browseId ?: it.title }
+            singles = singlesList.distinctBy { it.browseId ?: it.title },
+            featuredOn = featuredOnList.distinctBy { it.browseId ?: it.playlistId ?: it.title },
+            videos = videosList.distinctBy { it.videoId ?: it.title },
+            relatedArtists = relatedList.distinctBy { it.browseId ?: it.title }
         )
     }
 

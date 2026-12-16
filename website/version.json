@@ -17,23 +17,24 @@
     "Resuming playback from lock screen or notification now restores and heals missing song covers automatically"
   ],
   "beta": {
-    "versionCode": 30,
-    "versionName": "1.0.23-beta.7",
+    "versionCode": 31,
+    "versionName": "1.0.23-beta.8",
     "publishedAt": "2026-12-16",
     "downloadPageUrl": "https://rexmusic.antideploy.app/download#beta-release",
-    "apkUrl": "https://github.com/shuban2007/rexmusic/releases/download/v1.0.23-beta.7/RexMusic-1.0.23-beta.7.apk",
-    "githubReleaseUrl": "https://github.com/shuban2007/rexmusic/releases/tag/v1.0.23-beta.7",
-    "fileName": "RexMusic-1.0.23-beta.7.apk",
-    "fileSizeLabel": "136.2 MB",
+    "apkUrl": "https://github.com/shuban2007/rexmusic/releases/download/v1.0.23-beta.8/RexMusic-1.0.23-beta.8.apk",
+    "githubReleaseUrl": "https://github.com/shuban2007/rexmusic/releases/tag/v1.0.23-beta.8",
+    "fileName": "RexMusic-1.0.23-beta.8.apk",
+    "fileSizeLabel": "136.4 MB",
     "channelLabel": "Side-by-Side Prerelease",
     "minAndroid": "Android 8.0 – 15",
     "targetSdk": 35,
-    "sha256": "dc65e5247afef525ec27cc9f7e8e6d50c86500f4f53df112821ce88ca556e287",
+    "sha256": "150bca459034048a6f2c1c843e1123d7795240678df75dfaf36619719adc63c5",
     "releaseNotes": [
-      "Defaulted Online Streaming to Low Data / Fast Compatibility, labeled High Quality as YT Music Premium only, passed signed-in YouTube cookies during stream resolution, and added sub-2-second (1.8s) fast fallback if High Quality stalls or is unavailable",
-      "Added native Android media notification and lock-screen Like, Dislike, and Shuffle controls synced live across both local and Online Mode tracks",
-      "Added a top-right 3-dot lyrics provider selector on the Karaoke Lyrics screen (YouTube Music vs LRCLIB Open Source), defaulting signed-in Google accounts to YouTube Music with automatic LRCLIB fallback",
-      "Wired Online Mode artist lookup when tapping artist names from either Liquid Glass or Vinyl Turntable players, plus subtle 1-tap Download buttons on both players and full YouTube playlist Download buttons"
+      "Fixed Wi-Fi bot verification (LOGIN_REQUIRED) and mobile-data Source error with IPv4 fallback DNS, signed-in SAPISIDHASH headers, client-matched googlevideo User-Agents, and multi-client InnerTube + in-app yt-dlp recovery",
+      "Fixed playlist menu Add to Queue crash caused by duplicate Media3 queue UIDs and hardened lazy grid/row keys",
+      "Replaced lock-screen notification Dislike action with a Play Mode cycle button (Shuffle -> Repeat All -> Repeat One -> Off) beside the Heart button",
+      "Added a dedicated full-screen Online Artist page (hero photo, expandable bio, Top 5 Songs, Albums, Singles, Featured On, Videos, Related Artists) plus YouTube Music track liking and Pin / Favorite controls for Playlists, Albums, and Artists",
+      "Added interactive circular finger scrubbing on the Turntable vinyl platter and strict Stable vs Beta update channel gating"
     ]
   }
 }

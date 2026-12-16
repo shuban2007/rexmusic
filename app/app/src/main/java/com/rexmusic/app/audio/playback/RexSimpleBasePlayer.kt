@@ -51,14 +51,14 @@ class RexSimpleBasePlayer(
         val loadedActiveArtwork = playbackManager.currentArtwork.value
             ?.takeIf { it.first == activeTrackId }
             ?.second
-        val mediaItems = ui.queue.map { track ->
+        val mediaItems = ui.queue.mapIndexed { slotIdx, track ->
             // Attach embedded artwork bytes ONLY to the active item so large queues never hit Binder IPC limits
             val bytes = if (track.id == activeTrackId) {
                 loadedActiveArtwork ?: playbackManager.artworkBytesForTrack(track.id)
             } else {
                 null
             }
-            track.toMediaItemData(bytes)
+            track.toMediaItemData(bytes, slotIdx)
         }
         val media3Repeat = when (ui.repeatMode) {
             RepeatMode.OFF -> Player.REPEAT_MODE_OFF
@@ -166,7 +166,7 @@ class RexSimpleBasePlayer(
         return Futures.immediateVoidFuture()
     }
 
-    private fun Track.toMediaItemData(artworkBytes: ByteArray?): MediaItemData {
+    private fun Track.toMediaItemData(artworkBytes: ByteArray?, queueSlotIndex: Int): MediaItemData {
         val cleanAlbum = album.trim()
             .takeIf { it.isNotBlank() && !it.startsWith("SpotiDown", ignoreCase = true) }
             ?: folderName.takeUnless { it.startsWith("SpotiDown", ignoreCase = true) }
@@ -204,7 +204,9 @@ class RexSimpleBasePlayer(
             .setMediaMetadata(metadata)
             .build()
 
-        return MediaItemData.Builder(id)
+        // Queue-slot-scoped UID prevents Media3 SimpleBasePlayer from crashing with Duplicate UID
+        // when the user taps "Add to Queue" or "Play Next" on a song already present in the queue.
+        return MediaItemData.Builder("${id}_q_$queueSlotIndex")
             .setMediaItem(mediaItem)
             .setMediaMetadata(metadata)
             .setDurationUs(durationMs.coerceAtLeast(0L) * 1000L)

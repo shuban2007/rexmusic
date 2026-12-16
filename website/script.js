@@ -335,14 +335,22 @@ document.addEventListener('DOMContentLoaded', async () => {
     }, 3000);
   }
 
-  // Hydrate live release manifest from /version.json cleanly
+  // Hydrate live Stable & Beta release manifests strictly per channel cleanly
   let release = { ...DEFAULT_RELEASE };
   try {
-    const res = await fetch(`/version.json?ts=${Date.now()}`, { cache: 'no-store' });
-    if (res.ok) {
-      const parsed = await res.json();
-      if (parsed && typeof parsed === 'object') {
-        release = { ...DEFAULT_RELEASE, ...parsed };
+    const resStable = await fetch(`/version-stable.json?ts=${Date.now()}`, { cache: 'no-store' });
+    if (resStable.ok) {
+      const parsedStable = await resStable.json();
+      if (parsedStable && typeof parsedStable === 'object') {
+        release = { ...DEFAULT_RELEASE, ...parsedStable };
+      }
+    } else {
+      const resRoot = await fetch(`/version.json?ts=${Date.now()}`, { cache: 'no-store' });
+      if (resRoot.ok) {
+        const parsedRoot = await resRoot.json();
+        if (parsedRoot && typeof parsedRoot === 'object') {
+          release = { ...DEFAULT_RELEASE, ...parsedRoot };
+        }
       }
     }
   } catch {
@@ -431,23 +439,37 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
   }
 
-  // Hydrate optional Beta Testing Channel card cleanly without touching Stable card metadata
+  // Hydrate optional Beta Testing Channel card strictly from /version-beta.json cleanly without touching Stable card metadata
   const DEFAULT_BETA_RELEASE = {
-    versionCode: 30,
-    versionName: '1.0.23-beta.7',
+    versionCode: 31,
+    versionName: '1.0.23-beta.8',
     publishedAt: '2026-12-16',
-    apkUrl: 'https://github.com/shuban2007/rexmusic/releases/download/v1.0.23-beta.7/RexMusic-1.0.23-beta.7.apk',
-    githubReleaseUrl: 'https://github.com/shuban2007/rexmusic/releases/tag/v1.0.23-beta.7',
-    fileSizeLabel: '136.2 MB',
+    apkUrl: 'https://github.com/shuban2007/rexmusic/releases/download/v1.0.23-beta.8/RexMusic-1.0.23-beta.8.apk',
+    githubReleaseUrl: 'https://github.com/shuban2007/rexmusic/releases/tag/v1.0.23-beta.8',
+    fileSizeLabel: '136.4 MB',
     channelLabel: 'Side-by-Side Prerelease',
-    sha256: 'dc65e5247afef525ec27cc9f7e8e6d50c86500f4f53df112821ce88ca556e287',
+    sha256: '150bca459034048a6f2c1c843e1123d7795240678df75dfaf36619719adc63c5',
     releaseNotes: [
-      'Defaulted Online Streaming to Low Data / Fast Compatibility, labeled High Quality as YT Music Premium only, passed signed-in YouTube cookies during stream resolution, and added sub-2-second (1.8s) fast fallback if High Quality stalls or is unavailable.',
-      'Added native Android media notification and lock-screen Like, Dislike, and Shuffle controls synced live across both local and Online Mode tracks.',
-      'Added a top-right 3-dot lyrics provider selector on the Karaoke Lyrics screen (YouTube Music vs LRCLIB Open Source), defaulting signed-in Google accounts to YouTube Music with automatic LRCLIB fallback.',
-      'Wired Online Mode artist lookup when tapping artist names from either Liquid Glass or Vinyl Turntable players, plus subtle 1-tap Download buttons on both players and full YouTube playlist Download buttons.',
+      'Fixed Wi-Fi bot verification (LOGIN_REQUIRED) and mobile-data Source error with IPv4 fallback DNS, signed-in SAPISIDHASH headers, client-matched googlevideo User-Agents, and multi-client InnerTube + in-app yt-dlp recovery.',
+      'Fixed playlist menu Add to Queue crash caused by duplicate Media3 queue UIDs and hardened lazy grid/row keys.',
+      'Replaced lock-screen notification Dislike action with a Play Mode cycle button (Shuffle -> Repeat All -> Repeat One -> Off) beside the Heart button.',
+      'Added a dedicated full-screen Online Artist page (hero photo, expandable bio, Top 5 Songs, Albums, Singles, Featured On, Videos, Related Artists) plus YouTube Music track liking and Pin / Favorite controls for Playlists, Albums, and Artists.',
+      'Added interactive circular finger scrubbing on the Turntable vinyl platter and strict Stable vs Beta update channel gating.',
     ],
   };
+
+  let fetchedBetaPayload = null;
+  try {
+    const resBeta = await fetch(`/version-beta.json?ts=${Date.now()}`, { cache: 'no-store' });
+    if (resBeta.ok) {
+      const parsedBeta = await resBeta.json();
+      if (parsedBeta && parsedBeta.versionName) {
+        fetchedBetaPayload = parsedBeta;
+      }
+    }
+  } catch {
+    // Fallback to release.beta / DEFAULT_BETA_RELEASE
+  }
 
   function hydrateBetaReleaseMetadata(betaData) {
     if (!betaData || !betaData.versionName) return;
@@ -502,9 +524,11 @@ document.addEventListener('DOMContentLoaded', async () => {
   }
 
   const activeBetaPayload =
-    release.beta && release.beta.versionName
-      ? { ...DEFAULT_BETA_RELEASE, ...release.beta }
-      : DEFAULT_BETA_RELEASE;
+    fetchedBetaPayload && fetchedBetaPayload.versionName
+      ? { ...DEFAULT_BETA_RELEASE, ...fetchedBetaPayload }
+      : release.beta && release.beta.versionName
+        ? { ...DEFAULT_BETA_RELEASE, ...release.beta }
+        : DEFAULT_BETA_RELEASE;
   hydrateBetaReleaseMetadata(activeBetaPayload);
 
   // Copy SHA-256 button on download page

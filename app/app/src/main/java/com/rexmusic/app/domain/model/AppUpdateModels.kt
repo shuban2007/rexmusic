@@ -40,7 +40,26 @@ data class AppUpdateState(
 object AppUpdateVersionComparator {
     const val WEBSITE_BASE_URL = "https://rexmusic.antideploy.app"
     const val WEBSITE_VERSION_URL = "$WEBSITE_BASE_URL/version.json"
+    const val WEBSITE_STABLE_VERSION_URL = "$WEBSITE_BASE_URL/version-stable.json"
+    const val WEBSITE_BETA_VERSION_URL = "$WEBSITE_BASE_URL/version-beta.json"
     const val WEBSITE_DOWNLOAD_PAGE_URL = "$WEBSITE_BASE_URL/download"
+
+    fun feedUrlsForChannel(baseFeedUrl: String, localName: String): List<String> {
+        val isBeta = isPrerelease(localName)
+        val channel = if (isBeta) "beta" else "stable"
+        val cleanVer = localName.trim().ifBlank { "unknown" }
+        val encodedVer = java.net.URLEncoder.encode(cleanVer, "UTF-8")
+        fun appendParams(url: String): String {
+            val sep = if ('?' in url) '&' else '?'
+            return "${url}${sep}channel=$channel&v=$encodedVer"
+        }
+        return if (baseFeedUrl == WEBSITE_VERSION_URL) {
+            val primary = if (isBeta) WEBSITE_BETA_VERSION_URL else WEBSITE_STABLE_VERSION_URL
+            listOf(appendParams(primary), appendParams(WEBSITE_VERSION_URL))
+        } else {
+            listOf(appendParams(baseFeedUrl))
+        }
+    }
 
     private val numberRegex = Regex("""\d+""")
     private val PRERELEASE_REGEX = Regex("""-(alpha|beta|rc)\.?(\d*)""", RegexOption.IGNORE_CASE)
@@ -103,15 +122,16 @@ object AppUpdateVersionComparator {
     }
 
     /**
-     * Stable builds track stable releases only; beta builds track whichever of beta or stable is newer
-     * so testers receive newer betas AND seamless graduation when Stable exceeds their beta.
+     * Resolves the effective update manifest for the running APK's release channel:
+     * - Stable builds track stable releases only (ignoring any `beta` block).
+     * - Beta / prerelease builds track `rootManifest.beta` when available and newer than `rootManifest`.
      */
     fun resolveTargetManifest(
         rootManifest: RemoteAppVersionManifest,
         localCode: Int,
         localName: String
     ): RemoteAppVersionManifest {
-        if (!isPrerelease(localName)) return rootManifest
+        if (!isPrerelease(localName)) return rootManifest.copy(beta = null)
         val betaManifest = rootManifest.beta ?: return rootManifest
         return if (
             isNewerRelease(
@@ -125,6 +145,25 @@ object AppUpdateVersionComparator {
         } else {
             rootManifest
         }
+    }
+
+    /**
+     * Channel-strict gate: Stable APKs only accept Stable updates and must decline Beta / prerelease updates.
+     */
+    fun isChannelCompatibleUpdate(
+        remoteManifest: RemoteAppVersionManifest,
+        localCode: Int,
+        localName: String
+    ): Boolean {
+        val clientIsBeta = isPrerelease(localName)
+        val remoteIsBeta = isPrerelease(remoteManifest.versionName)
+        if (!clientIsBeta && remoteIsBeta) return false
+        return isNewerRelease(
+            remoteCode = remoteManifest.versionCode,
+            remoteName = remoteManifest.versionName,
+            localCode = localCode,
+            localName = localName
+        )
     }
 
     fun isNewerRelease(

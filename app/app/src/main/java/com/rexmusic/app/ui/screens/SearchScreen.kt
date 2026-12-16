@@ -568,6 +568,7 @@ private fun OnlineSearchContent(
     val suggestions by onlineMusicViewModel.searchSuggestions.collectAsStateWithLifecycle()
     val isSearching by onlineMusicViewModel.isSearching.collectAsStateWithLifecycle()
     val searchError by onlineMusicViewModel.searchError.collectAsStateWithLifecycle()
+    val likedVideoIds by onlineMusicViewModel.likedVideoIds.collectAsStateWithLifecycle()
 
     Column(
         modifier = Modifier
@@ -621,7 +622,7 @@ private fun OnlineSearchContent(
 
         if (suggestions.isNotEmpty() && query.isNotBlank()) {
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(suggestions, key = { "sug_$it" }) { suggestion ->
+                itemsIndexed(suggestions, key = { idx, sug -> "sug_${idx}_$sug" }) { _, suggestion ->
                     SuggestionChip(
                         onClick = {
                             onlineMusicViewModel.updateSearchQuery(suggestion)
@@ -699,8 +700,11 @@ private fun OnlineSearchContent(
                             onPlayNext = { onlineMusicViewModel.enqueueNext(tr) },
                             onAddToQueue = { onlineMusicViewModel.addToQueue(tr) },
                             onDownload = { onlineMusicViewModel.downloadCatalogTrack(tr) },
-                            onOpenArtist = { onlineMusicViewModel.openArtistDetail(it) },
-                            onOpenAlbum = { onlineMusicViewModel.openAlbumDetail(it) }
+                            onOpenArtist = tr.artistBrowseId?.let { art -> { onlineMusicViewModel.openArtistDetail(art) } }
+                                ?: { onlineMusicViewModel.openArtistByName(tr.artist) },
+                            onOpenAlbum = tr.albumBrowseId?.let { alb -> { onlineMusicViewModel.openAlbumDetail(alb) } },
+                            isLiked = tr.videoId in likedVideoIds,
+                            onToggleLike = { onlineMusicViewModel.toggleOnlineTrackFavorite(tr) }
                         )
                     }
                 }
@@ -711,7 +715,7 @@ private fun OnlineSearchContent(
                     }
                     item(key = "os_row_artists") {
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            items(bundle.artists, key = { it.browseId ?: it.title }) { card ->
+                            itemsIndexed(bundle.artists, key = { idx, c -> "os_art_${idx}_${c.browseId ?: c.title}" }) { _, card ->
                                 OnlineCatalogCardTile(card = card, onClick = { onlineMusicViewModel.openCatalogCard(card) })
                             }
                         }
@@ -724,7 +728,7 @@ private fun OnlineSearchContent(
                     }
                     item(key = "os_row_albums") {
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            items(bundle.albums, key = { it.browseId ?: it.title }) { card ->
+                            itemsIndexed(bundle.albums, key = { idx, c -> "os_alb_${idx}_${c.browseId ?: c.title}" }) { _, card ->
                                 OnlineCatalogCardTile(card = card, onClick = { onlineMusicViewModel.openCatalogCard(card) })
                             }
                         }
@@ -737,7 +741,7 @@ private fun OnlineSearchContent(
                     }
                     item(key = "os_row_playlists") {
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            items(bundle.playlists, key = { it.browseId ?: it.title }) { card ->
+                            itemsIndexed(bundle.playlists, key = { idx, c -> "os_pl_${idx}_${c.browseId ?: c.title}" }) { _, card ->
                                 OnlineCatalogCardTile(card = card, onClick = { onlineMusicViewModel.openCatalogCard(card) })
                             }
                         }

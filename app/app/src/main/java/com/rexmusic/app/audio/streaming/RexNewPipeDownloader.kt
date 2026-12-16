@@ -1,5 +1,7 @@
 package com.rexmusic.app.audio.streaming
 
+import com.rexmusic.app.data.youtube.YouTubeMusicInnerTubeParser
+import okhttp3.Dns
 import okhttp3.OkHttpClient
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.schabi.newpipe.extractor.downloader.Downloader
@@ -7,12 +9,15 @@ import org.schabi.newpipe.extractor.downloader.Request
 import org.schabi.newpipe.extractor.downloader.Response
 import org.schabi.newpipe.extractor.exceptions.ReCaptchaException
 import java.io.IOException
+import java.net.Inet4Address
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
 
 /**
  * OkHttp-backed NewPipeExtractor Downloader adapter used cleanly for in-app YouTube audio stream resolution.
+ * Supports authenticated YouTube cookies + SAPISIDHASH authorization and transparent IPv4 fallback for Wi-Fi networks
+ * where residential IPv6 ranges trigger temporary verification challenges.
  */
 @Singleton
 class RexNewPipeDownloader @Inject constructor(
@@ -22,16 +27,49 @@ class RexNewPipeDownloader @Inject constructor(
     @Volatile
     private var youtubeSessionCookieHeader: String = ""
 
+    @Volatile
+    private var youtubeSessionSapisid: String = ""
+
+    @Volatile
+    private var youtubeVisitorData: String = ""
+
+    @Volatile
+    private var youtubeAuthUserIndex: String = "0"
+
+    @Volatile
+    var preferIpv4ForExtractor: Boolean = false
+
     fun updateSessionCookieHeader(cookieHeader: String) {
-        youtubeSessionCookieHeader = cookieHeader.trim()
+        updateSessionCredentials(cookieHeader = cookieHeader)
     }
 
-    private val client: OkHttpClient = okHttpClient.newBuilder()
-        .connectTimeout(10, TimeUnit.SECONDS)
-        .readTimeout(18, TimeUnit.SECONDS)
-        .writeTimeout(15, TimeUnit.SECONDS)
+    fun updateSessionCredentials(
+        cookieHeader: String,
+        sapisid: String = "",
+        visitorData: String = "",
+        authUserIndex: String = "0"
+    ) {
+        youtubeSessionCookieHeader = cookieHeader.trim()
+        youtubeSessionSapisid = sapisid.trim()
+        youtubeVisitorData = visitorData.trim()
+        youtubeAuthUserIndex = authUserIndex.trim().ifBlank { "0" }
+    }
+
+    private val ipv4Dns = Dns { hostname ->
+        val all = Dns.SYSTEM.lookup(hostname)
+        all.filterIsInstance<Inet4Address>().ifEmpty { all }
+    }
+
+    private val dualStackClient: OkHttpClient = okHttpClient.newBuilder()
+        .connectTimeout(9, TimeUnit.SECONDS)
+        .readTimeout(15, TimeUnit.SECONDS)
+        .writeTimeout(12, TimeUnit.SECONDS)
         .followRedirects(true)
         .followSslRedirects(true)
+        .build()
+
+    private val ipv4Client: OkHttpClient = dualStackClient.newBuilder()
+        .dns(ipv4Dns)
         .build()
 
     @Throws(IOException::class, ReCaptchaException::class)
@@ -41,9 +79,11 @@ class RexNewPipeDownloader @Inject constructor(
         val headers = request.headers()
         var hasUserAgent = false
         var hasCookie = false
+        var hasAuth = false
         for ((key, values) in headers) {
             if (key.equals("User-Agent", ignoreCase = true)) hasUserAgent = true
             if (key.equals("Cookie", ignoreCase = true)) hasCookie = true
+            if (key.equals("Authorization", ignoreCase = true)) hasAuth = true
             for (v in values) {
                 builder.addHeader(key, v)
             }
@@ -51,9 +91,31 @@ class RexNewPipeDownloader @Inject constructor(
         if (!hasUserAgent) {
             builder.header("User-Agent", DEFAULT_BROWSER_UA)
         }
-        val cookies = youtubeSessionCookieHeader
-        if (!hasCookie && cookies.isNotBlank() && isYouTubeOriginUrl(request.url())) {
-            builder.header("Cookie", cookies)
+        if (isYouTubeOriginUrl(request.url())) {
+            val cookies = youtubeSessionCookieHeader
+            if (!hasCookie && cookies.isNotBlank()) {
+                builder.header("Cookie", cookies)
+                if (!hasAuth) {
+                    val cookieMap = YouTubeMusicInnerTubeParser.parseCookieInput(cookies)
+                    val sapisid = youtubeSessionSapisid.ifBlank {
+                        YouTubeMusicInnerTubeParser.extractPrimarySapisid(cookieMap).orEmpty()
+                    }
+                    if (sapisid.isNotBlank()) {
+                        YouTubeMusicInnerTubeParser.buildAuthorizationHeader(
+                            cookieMap = cookieMap + ("SAPISID" to sapisid),
+                            origin = YouTubeMusicInnerTubeParser.YTM_ORIGIN
+                        )?.let { auth ->
+                            builder.header("Authorization", auth)
+                            builder.header("Origin", YouTubeMusicInnerTubeParser.YTM_ORIGIN)
+                            builder.header("X-Origin", YouTubeMusicInnerTubeParser.YTM_ORIGIN)
+                            builder.header("X-Goog-AuthUser", youtubeAuthUserIndex)
+                        }
+                    }
+                }
+            }
+            if (youtubeVisitorData.isNotBlank()) {
+                builder.header("X-Goog-Visitor-Id", youtubeVisitorData)
+            }
         }
 
         val method = request.httpMethod().uppercase()
@@ -67,7 +129,8 @@ class RexNewPipeDownloader @Inject constructor(
             else -> builder.method(method, data?.toRequestBody(null))
         }
 
-        client.newCall(builder.build()).execute().use { resp ->
+        val activeClient = if (preferIpv4ForExtractor) ipv4Client else dualStackClient
+        activeClient.newCall(builder.build()).execute().use { resp ->
             val code = resp.code
             val latestUrl = resp.request.url.toString()
             if (code == 429 || latestUrl.contains("/sorry/", ignoreCase = true)) {

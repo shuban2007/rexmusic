@@ -115,6 +115,7 @@ import com.rexmusic.app.ui.screens.FolderPickerScreen
 import com.rexmusic.app.ui.screens.HomeScreen
 import com.rexmusic.app.ui.screens.LibraryScreen
 import com.rexmusic.app.ui.screens.LyricsScreen
+import com.rexmusic.app.ui.screens.OnlineArtistScreen
 import com.rexmusic.app.ui.screens.PlayerScreen
 import com.rexmusic.app.ui.screens.PlaylistsScreen
 import com.rexmusic.app.ui.screens.SearchScreen
@@ -143,11 +144,12 @@ object RexRoutes {
     const val DEVICES = "devices"
     const val PLAYLISTS = "playlists"
     const val SETTINGS = "settings"
+    const val ONLINE_ARTIST = "online_artist"
 }
 
 private fun rexRouteAxisIndex(route: String?): Int = when (route) {
     RexRoutes.HOME -> 0
-    RexRoutes.LIBRARY, RexRoutes.FOLDERS, RexRoutes.PLAYLISTS, RexRoutes.SEARCH -> 1
+    RexRoutes.LIBRARY, RexRoutes.FOLDERS, RexRoutes.PLAYLISTS, RexRoutes.SEARCH, RexRoutes.ONLINE_ARTIST -> 1
     RexRoutes.SPOTIFY, RexRoutes.DOWNLOADS -> 2
     RexRoutes.AUDIOLAB, RexRoutes.AUTODJ, RexRoutes.DEVICES -> 3
     RexRoutes.SETTINGS -> 4
@@ -321,6 +323,15 @@ fun RexAppShell(
     val onlineDetailModal by onlineMusicViewModel.detailModal.collectAsStateWithLifecycle()
     val isLoadingOnlineDetail by onlineMusicViewModel.isLoadingDetail.collectAsStateWithLifecycle()
     val onlineStatusMessage by onlineMusicViewModel.statusMessage.collectAsStateWithLifecycle()
+    val artistNavNonce by onlineMusicViewModel.artistNavigationNonce.collectAsStateWithLifecycle()
+
+    LaunchedEffect(artistNavNonce) {
+        if (artistNavNonce > 0L && currentRoute != RexRoutes.ONLINE_ARTIST) {
+            navController.navigate(RexRoutes.ONLINE_ARTIST) {
+                launchSingleTop = true
+            }
+        }
+    }
 
     LaunchedEffect(onlineStatusMessage) {
         val msg = onlineStatusMessage
@@ -692,6 +703,17 @@ fun RexAppShell(
                                 )
                             }
                         }
+
+                        composable(RexRoutes.ONLINE_ARTIST) {
+                            Box(opaqueScreenModifier) {
+                                RexAmbientBackground(accentColor = dynamicAccent, amoledPureBlack = prefs.amoledPureBlack)
+                                OnlineArtistScreen(
+                                    onlineMusicViewModel = onlineMusicViewModel,
+                                    playbackViewModel = playbackViewModel,
+                                    onBack = { navController.popBackStack() }
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -709,7 +731,7 @@ fun RexAppShell(
                 val isCompactLandscape = maxWidth > maxHeight && maxWidth >= 560.dp && maxHeight < 580.dp
                 val mappedRoute = when (currentRoute) {
                     RexRoutes.SPOTIFY -> RexRoutes.DOWNLOADS
-                    RexRoutes.FOLDERS, RexRoutes.PLAYLISTS, RexRoutes.SEARCH -> RexRoutes.LIBRARY
+                    RexRoutes.FOLDERS, RexRoutes.PLAYLISTS, RexRoutes.SEARCH, RexRoutes.ONLINE_ARTIST -> RexRoutes.LIBRARY
                     RexRoutes.AUTODJ, RexRoutes.DEVICES -> RexRoutes.AUDIOLAB
                     else -> currentRoute
                 }
@@ -837,6 +859,28 @@ fun RexAppShell(
                 }
             }
 
+            val likedVideoIds by onlineMusicViewModel.likedVideoIds.collectAsStateWithLifecycle()
+            val favAlbumKeys by onlineMusicViewModel.favoriteAlbumKeys.collectAsStateWithLifecycle()
+            val favPlaylistKeys by onlineMusicViewModel.favoritePlaylistKeys.collectAsStateWithLifecycle()
+            val pinnedAlbumsMap by onlineMusicViewModel.pinnedAlbums.collectAsStateWithLifecycle()
+            val pinnedArtistsMap by onlineMusicViewModel.pinnedArtists.collectAsStateWithLifecycle()
+            val pinnedYtPlaylistsMap by onlineMusicViewModel.pinnedYtPlaylists.collectAsStateWithLifecycle()
+            val modalFavorite = when (val m = onlineDetailModal) {
+                is com.rexmusic.app.ui.viewmodel.OnlineDetailModalState.Album ->
+                    onlineMusicViewModel.onlineAlbumKey(m.detail.browseId) in favAlbumKeys
+                is com.rexmusic.app.ui.viewmodel.OnlineDetailModalState.Playlist ->
+                    onlineMusicViewModel.onlinePlaylistKey(m.detail.browseId) in favPlaylistKeys
+                else -> false
+            }
+            val modalPinned = when (val m = onlineDetailModal) {
+                is com.rexmusic.app.ui.viewmodel.OnlineDetailModalState.Album ->
+                    pinnedAlbumsMap.containsKey(onlineMusicViewModel.onlineAlbumKey(m.detail.browseId))
+                is com.rexmusic.app.ui.viewmodel.OnlineDetailModalState.Playlist ->
+                    pinnedYtPlaylistsMap.containsKey(m.detail.browseId.trim().removePrefix("VL"))
+                is com.rexmusic.app.ui.viewmodel.OnlineDetailModalState.Artist ->
+                    pinnedArtistsMap.containsKey(onlineMusicViewModel.onlineArtistPinKey(m.detail.channelId, m.detail.name))
+                null -> false
+            }
             OnlineDetailModalDialog(
                 detailState = onlineDetailModal,
                 isLoading = isLoadingOnlineDetail,
@@ -850,8 +894,38 @@ fun RexAppShell(
                 onDownloadTrack = { onlineMusicViewModel.downloadCatalogTrack(it) },
                 onDownloadPlaylist = { title, list -> onlineMusicViewModel.downloadCatalogPlaylist(title, list) },
                 onOpenCard = { onlineMusicViewModel.openCatalogCard(it) },
-                onOpenArtist = { onlineMusicViewModel.openArtistDetail(it) },
-                onOpenAlbum = { onlineMusicViewModel.openAlbumDetail(it) }
+                onOpenArtist = {
+                    onlineMusicViewModel.openArtistDetail(
+                        channelId = it,
+                        pushHistory = currentRoute == RexRoutes.ONLINE_ARTIST
+                    )
+                },
+                onOpenAlbum = { onlineMusicViewModel.openAlbumDetail(it) },
+                isCollectionFavorite = modalFavorite,
+                isCollectionPinned = modalPinned,
+                onToggleCollectionFavorite = when (val m = onlineDetailModal) {
+                    is com.rexmusic.app.ui.viewmodel.OnlineDetailModalState.Album -> {
+                        { onlineMusicViewModel.toggleOnlineAlbumFavorite(m.detail) }
+                    }
+                    is com.rexmusic.app.ui.viewmodel.OnlineDetailModalState.Playlist -> {
+                        { onlineMusicViewModel.toggleOnlinePlaylistFavorite(m.detail) }
+                    }
+                    else -> null
+                },
+                onToggleCollectionPin = when (val m = onlineDetailModal) {
+                    is com.rexmusic.app.ui.viewmodel.OnlineDetailModalState.Album -> {
+                        { onlineMusicViewModel.toggleOnlineAlbumPinned(m.detail) }
+                    }
+                    is com.rexmusic.app.ui.viewmodel.OnlineDetailModalState.Playlist -> {
+                        { onlineMusicViewModel.toggleOnlinePlaylistPinned(m.detail) }
+                    }
+                    is com.rexmusic.app.ui.viewmodel.OnlineDetailModalState.Artist -> {
+                        { onlineMusicViewModel.toggleOnlineArtistPinned(m.detail) }
+                    }
+                    null -> null
+                },
+                likedVideoIds = likedVideoIds,
+                onToggleLikeTrack = { onlineMusicViewModel.toggleOnlineTrackFavorite(it) }
             )
 
             AnimatedVisibility(

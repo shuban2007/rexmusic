@@ -44,11 +44,14 @@ import com.rexmusic.app.domain.model.OnlineItemType
 import com.rexmusic.app.domain.model.OnlineSearchFilter
 import com.rexmusic.app.domain.model.OnlineStreamQuality
 import com.rexmusic.app.domain.model.PlaybackOriginType
+import com.rexmusic.app.domain.model.RepeatMode
 import com.rexmusic.app.domain.model.ResolvedAudioStream
 import com.rexmusic.app.domain.model.Track
 import com.rexmusic.app.domain.model.TrackSource
 import com.rexmusic.app.domain.model.YouTubeTrackCandidate
 import com.rexmusic.app.service.MusicPlaybackService
+import com.rexmusic.app.ui.screens.computeVinylScrubPositionMs
+import com.rexmusic.app.ui.screens.normalizeAngleDeltaDeg
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
@@ -1700,25 +1703,39 @@ class YouTubeMusicOnlineModeTest {
     }
 
     @Test
-    fun notificationCustomLayoutExposesLikeDislikeShuffleActionsAndUpdatesState() {
+    fun notificationCustomLayoutExposesLikeAndCyclePlaybackModeActions() {
         val offLayout = MusicPlaybackService.buildNotificationCustomLayout(
             isFavorite = false,
-            shuffleEnabled = false
+            shuffleEnabled = false,
+            repeatMode = RepeatMode.OFF
         )
-        assertEquals(3, offLayout.size)
+        assertEquals(2, offLayout.size)
         assertEquals(MusicPlaybackService.CMD_TOGGLE_LIKE, offLayout[0].sessionCommand?.customAction)
         assertEquals("Like", offLayout[0].displayName.toString())
-        assertEquals(MusicPlaybackService.CMD_DISLIKE_SKIP, offLayout[1].sessionCommand?.customAction)
-        assertEquals("Dislike", offLayout[1].displayName.toString())
-        assertEquals(MusicPlaybackService.CMD_TOGGLE_SHUFFLE, offLayout[2].sessionCommand?.customAction)
-        assertEquals("Shuffle Off", offLayout[2].displayName.toString())
+        assertEquals(MusicPlaybackService.CMD_CYCLE_PLAYBACK_MODE, offLayout[1].sessionCommand?.customAction)
+        assertEquals("Shuffle", offLayout[1].displayName.toString())
 
-        val activeLayout = MusicPlaybackService.buildNotificationCustomLayout(
+        val shuffleLayout = MusicPlaybackService.buildNotificationCustomLayout(
             isFavorite = true,
-            shuffleEnabled = true
+            shuffleEnabled = true,
+            repeatMode = RepeatMode.OFF
         )
-        assertEquals("Unlike", activeLayout[0].displayName.toString())
-        assertEquals("Shuffle On", activeLayout[2].displayName.toString())
+        assertEquals("Unlike", shuffleLayout[0].displayName.toString())
+        assertEquals("Shuffle On", shuffleLayout[1].displayName.toString())
+
+        val repeatAllLayout = MusicPlaybackService.buildNotificationCustomLayout(
+            isFavorite = false,
+            shuffleEnabled = false,
+            repeatMode = RepeatMode.ALL
+        )
+        assertEquals("Repeat All", repeatAllLayout[1].displayName.toString())
+
+        val repeatOneLayout = MusicPlaybackService.buildNotificationCustomLayout(
+            isFavorite = false,
+            shuffleEnabled = false,
+            repeatMode = RepeatMode.ONE
+        )
+        assertEquals("Repeat One", repeatOneLayout[1].displayName.toString())
     }
 
     @Test
@@ -1925,6 +1942,341 @@ class YouTubeMusicOnlineModeTest {
             runCatching { Thread.sleep(600L) }
             runCatching { database.close() }
         }
+    }
+
+    @Test
+    fun youtubeChunkedSourceMatchesUserAgentPerClientAndOnlineStreamResolverRecoversWithFallbackClients() = runTest {
+        val defaultUa = "RexDefaultUA/1.0"
+        val iosUa = YoutubeChunkedOkHttpDataSource.resolveUserAgentForClientTag("IOS", defaultUa)
+        val androidUa = YoutubeChunkedOkHttpDataSource.resolveUserAgentForClientTag("ANDROID", defaultUa)
+        val vrUa = YoutubeChunkedOkHttpDataSource.resolveUserAgentForClientTag("ANDROID_VR", defaultUa)
+        val webUa = YoutubeChunkedOkHttpDataSource.resolveUserAgentForClientTag("WEB_REMIX", defaultUa)
+
+        assertTrue(iosUa.contains("iOS") && iosUa.contains("com.google.ios.youtube"))
+        assertTrue(androidUa.contains("Android") && androidUa.contains("com.google.android.youtube"))
+        assertTrue(vrUa.contains("vr.oculus"))
+        assertEquals(defaultUa, webUa)
+
+        val downloader = RexNewPipeDownloader(OkHttpClient())
+        val resolver = OnlineStreamResolver(downloader)
+        val innerTubeCalled = AtomicInteger(0)
+        resolver.registerFallbackProviders(
+            innerTubeProvider = { vid ->
+                innerTubeCalled.incrementAndGet()
+                listOf(
+                    AudioCandidateDescriptor(
+                        url = "https://rr3---sn.googlevideo.com/videoplayback?id=$vid&c=ANDROID_VR&expire=9999999999",
+                        formatName = "M4A AAC",
+                        mimeType = "audio/mp4",
+                        bitrateKbps = 128,
+                        isProgressiveHttp = true,
+                        isOpusContainer = false,
+                        isM4aContainer = true
+                    )
+                )
+            },
+            ytDlpProvider = { emptyList() }
+        )
+
+        val recovered = resolver.resolveAudioStream(
+            videoId = "dQw4w9WgXcQ",
+            quality = OnlineStreamQuality.LOW_DATA,
+            forceRefresh = true,
+            preferFallbackClients = true
+        ).getOrThrow()
+
+        assertTrue(innerTubeCalled.get() > 0)
+        assertEquals("dQw4w9WgXcQ", recovered.videoId)
+        assertTrue(recovered.url.contains("c=ANDROID_VR"))
+        assertEquals("audio/mp4", recovered.mimeType)
+    }
+
+    @Test
+    fun youTubeMusicRepositoryRateTrackSyncsAccountAndMirrorsLikedPlaylistInRoom() = runBlocking {
+        val database = Room.inMemoryDatabaseBuilder(context, RexMusicDatabase::class.java)
+            .allowMainThreadQueries()
+            .setQueryExecutor { it.run() }
+            .setTransactionExecutor { it.run() }
+            .build()
+        val recordedCalls = mutableListOf<Pair<String, String?>>()
+        val mockServer = MockWebServer()
+        mockServer.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val path = request.path.orEmpty()
+                recordedCalls.add(path to request.getHeader("Authorization"))
+                return when {
+                    path.startsWith("/youtubei/v1/account/account_menu") -> MockResponse()
+                        .setResponseCode(200)
+                        .setBody(
+                            """
+                            {
+                              "actions": [{
+                                "openPopupAction": {
+                                  "popup": {
+                                    "multiPageMenuRenderer": {
+                                      "header": {
+                                        "activeAccountHeaderRenderer": {
+                                          "accountName": { "runs": [{ "text": "Rex Tester" }] },
+                                          "channelHandle": { "runs": [{ "text": "@rextester" }] }
+                                        }
+                                      }
+                                    }
+                                  }
+                                }
+                              }]
+                            }
+                            """.trimIndent()
+                        )
+                    path.startsWith("/youtubei/v1/browse") -> MockResponse()
+                        .setResponseCode(200)
+                        .setBody("""{"header":{"musicHeaderRenderer":{"title":{"runs":[{"text":"Rex Tester"}]}}}}""")
+                    else -> MockResponse().setResponseCode(200).setBody("""{"status":"STATUS_SUCCEEDED"}""")
+                }
+            }
+        }
+        mockServer.start()
+
+        try {
+            val serverUrl = mockServer.url("/")
+            val okHttp = OkHttpClient.Builder()
+                .addInterceptor { chain ->
+                    val req = chain.request()
+                    val rewritten = req.url.newBuilder()
+                        .scheme(serverUrl.scheme)
+                        .host(serverUrl.host)
+                        .port(serverUrl.port)
+                        .build()
+                    chain.proceed(req.newBuilder().url(rewritten).build())
+                }
+                .build()
+
+            val libraryRepo = mockk<LibraryRepository>(relaxed = true)
+            coEvery { libraryRepo.allTracks } returns flowOf(emptyList())
+
+            val ytRepo = YouTubeMusicRepository(
+                prefsRepo = prefsRepo,
+                youtubeDao = database.youtubeImportDao(),
+                playlistDao = database.playlistDao(),
+                libraryRepository = libraryRepo,
+                okHttpClient = okHttp,
+                json = json
+            )
+
+            val login = ytRepo.completeLoginFromBrowserCapture(
+                rawCookieInput = "SAPISID=like_sap; SID=like_sid; __Secure-3PAPISID=like_3p",
+                authUserIndex = "0"
+            )
+            assertTrue(login.isSuccess)
+            recordedCalls.clear()
+
+            val likedOk = ytRepo.rateTrack(
+                videoId = "vid_liked_1",
+                liked = true,
+                title = "Starboy",
+                artist = "The Weeknd",
+                album = "Starboy",
+                durationMs = 230_000L,
+                artworkUrl = "https://img.test/starboy.jpg"
+            ).getOrThrow()
+            assertTrue(likedOk)
+            assertTrue(recordedCalls.any { (path, auth) -> path.contains("like/like") && !auth.isNullOrBlank() })
+
+            val idsAfterLike = database.youtubeImportDao()
+                .getVideoIdsForPlaylistSnapshot(YouTubeMusicRepository.YTM_LIKED_SONGS_ID)
+            assertTrue("vid_liked_1" in idsAfterLike)
+
+            recordedCalls.clear()
+            val unlikeOk = ytRepo.rateTrack(
+                videoId = "vid_liked_1",
+                liked = false
+            ).getOrThrow()
+            assertTrue(unlikeOk)
+            assertTrue(recordedCalls.any { (path, _) -> path.contains("like/removelike") })
+
+            val idsAfterUnlike = database.youtubeImportDao()
+                .getVideoIdsForPlaylistSnapshot(YouTubeMusicRepository.YTM_LIKED_SONGS_ID)
+            assertFalse("vid_liked_1" in idsAfterUnlike)
+        } finally {
+            runCatching { mockServer.shutdown() }
+            runCatching { Thread.sleep(300L) }
+            runCatching { database.close() }
+        }
+    }
+
+    @Test
+    fun artistDetailParserExtractsBioFeaturedOnVideosAndRelatedArtists() {
+        val root = parseJson(
+            """
+            {
+              "header": {
+                "musicImmersiveHeaderRenderer": {
+                  "title": { "runs": [{"text": "Rae Sremmurd"}] },
+                  "subscriptionButton": {
+                    "subscribeButtonRenderer": {
+                      "longSubscriberCountText": { "runs": [{"text": "8.4M subscribers"}] }
+                    }
+                  },
+                  "description": { "runs": [{"text": "Hip-hop duo from Tupelo, Mississippi."}] },
+                  "thumbnail": { "musicThumbnailRenderer": { "thumbnail": { "thumbnails": [{"url": "https://img.test/rae_big.jpg", "width": 1000, "height": 1000}] } } }
+                }
+              },
+              "contents": {
+                "singleColumnBrowseResultsRenderer": {
+                  "tabs": [{
+                    "tabRenderer": {
+                      "content": {
+                        "sectionListRenderer": {
+                          "contents": [
+                            {
+                              "musicShelfRenderer": {
+                                "title": { "runs": [{"text": "Top songs"}] },
+                                "bottomEndpoint": {
+                                  "browseEndpoint": { "browseId": "VL_RAE_TOP" }
+                                },
+                                "contents": [
+                                  {
+                                    "musicResponsiveListItemRenderer": {
+                                      "playlistItemData": { "videoId": "vid_bb" },
+                                      "flexColumns": [
+                                        { "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": [{"text": "Black Beatles"}] } } },
+                                        { "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": [{"text": "Rae Sremmurd • SremmLife 2 • 4:51"}] } } }
+                                      ]
+                                    }
+                                  }
+                                ]
+                              }
+                            },
+                            {
+                              "musicCarouselShelfRenderer": {
+                                "header": { "musicCarouselShelfBasicHeaderRenderer": { "title": { "runs": [{"text": "Albums"}] } } },
+                                "contents": [
+                                  {
+                                    "musicTwoRowItemRenderer": {
+                                      "title": { "runs": [{"text": "SremmLife 2"}] },
+                                      "subtitle": { "runs": [{"text": "Album • 2016"}] },
+                                      "navigationEndpoint": {
+                                        "browseEndpoint": {
+                                          "browseId": "MPRE_sremm2",
+                                          "browseEndpointContextSupportedConfigs": {
+                                            "browseEndpointContextMusicConfig": { "pageType": "MUSIC_PAGE_TYPE_ALBUM" }
+                                          }
+                                        }
+                                      }
+                                    }
+                                  }
+                                ]
+                              }
+                            },
+                            {
+                              "musicCarouselShelfRenderer": {
+                                "header": { "musicCarouselShelfBasicHeaderRenderer": { "title": { "runs": [{"text": "Featured on"}] } } },
+                                "contents": [
+                                  {
+                                    "musicTwoRowItemRenderer": {
+                                      "title": { "runs": [{"text": "Hip-Hop Workout Essentials"}] },
+                                      "subtitle": { "runs": [{"text": "YouTube Music"}] },
+                                      "navigationEndpoint": {
+                                        "browseEndpoint": {
+                                          "browseId": "VL_feat_mix",
+                                          "browseEndpointContextSupportedConfigs": {
+                                            "browseEndpointContextMusicConfig": { "pageType": "MUSIC_PAGE_TYPE_PLAYLIST" }
+                                          }
+                                        }
+                                      }
+                                    }
+                                  }
+                                ]
+                              }
+                            },
+                            {
+                              "musicCarouselShelfRenderer": {
+                                "header": { "musicCarouselShelfBasicHeaderRenderer": { "title": { "runs": [{"text": "Videos"}] } } },
+                                "contents": [
+                                  {
+                                    "musicTwoRowItemRenderer": {
+                                      "title": { "runs": [{"text": "No Type (Official Video)"}] },
+                                      "subtitle": { "runs": [{"text": "Rae Sremmurd"}] },
+                                      "navigationEndpoint": { "watchEndpoint": { "videoId": "vid_notype" } }
+                                    }
+                                  }
+                                ]
+                              }
+                            },
+                            {
+                              "musicCarouselShelfRenderer": {
+                                "header": { "musicCarouselShelfBasicHeaderRenderer": { "title": { "runs": [{"text": "Fans might also like"}] } } },
+                                "contents": [
+                                  {
+                                    "musicTwoRowItemRenderer": {
+                                      "title": { "runs": [{"text": "Travis Scott"}] },
+                                      "subtitle": { "runs": [{"text": "25M subscribers"}] },
+                                      "navigationEndpoint": {
+                                        "browseEndpoint": {
+                                          "browseId": "UC_travis",
+                                          "browseEndpointContextSupportedConfigs": {
+                                            "browseEndpointContextMusicConfig": { "pageType": "MUSIC_PAGE_TYPE_ARTIST" }
+                                          }
+                                        }
+                                      }
+                                    }
+                                  }
+                                ]
+                              }
+                            }
+                          ]
+                        }
+                      }
+                    }
+                  }]
+                }
+              }
+            }
+            """.trimIndent()
+        )
+
+        val detail = YouTubeMusicOnlineParser.parseArtistDetail(root, "UC_rae")
+        assertNotNull(detail)
+        assertEquals("Rae Sremmurd", detail!!.name)
+        assertEquals("Hip-hop duo from Tupelo, Mississippi.", detail.description)
+        assertEquals("VL_RAE_TOP", detail.songsPlaylistId)
+        assertEquals(1, detail.topSongs.size)
+        assertEquals(1, detail.albums.size)
+        assertEquals("SremmLife 2", detail.albums.first().title)
+        assertEquals(1, detail.featuredOn.size)
+        assertEquals("Hip-Hop Workout Essentials", detail.featuredOn.first().title)
+        assertEquals(1, detail.videos.size)
+        assertEquals("vid_notype", detail.videos.first().videoId)
+        assertEquals(1, detail.relatedArtists.size)
+        assertEquals("Travis Scott", detail.relatedArtists.first().title)
+        assertEquals("UC_travis", detail.relatedArtists.first().browseId)
+    }
+
+    @Test
+    fun vinylPlatterScrubMathSeeksForwardAndBackwardWithinTrackBounds() {
+        // Branch-cut wrap: +175 -> -175 should step +10 deg forward, not -350 deg
+        assertEquals(10f, normalizeAngleDeltaDeg(175f, -175f), 0.01f)
+        assertEquals(-10f, normalizeAngleDeltaDeg(-175f, 175f), 0.01f)
+
+        val durationMs = 200_000L
+        // Clockwise +90 deg advances forward (+8s on 32s/rev)
+        val forwardPos = computeVinylScrubPositionMs(
+            startPositionMs = 50_000L,
+            accumulatedDeltaDeg = 90f,
+            durationMs = durationMs
+        )
+        assertEquals(58_000L, forwardPos)
+
+        // Counter-clockwise -180 deg seeks backward (-16s)
+        val backwardPos = computeVinylScrubPositionMs(
+            startPositionMs = 50_000L,
+            accumulatedDeltaDeg = -180f,
+            durationMs = durationMs
+        )
+        assertEquals(34_000L, backwardPos)
+
+        // Safely clamps to [0, durationMs]
+        assertEquals(0L, computeVinylScrubPositionMs(5_000L, -720f, durationMs))
+        assertEquals(durationMs, computeVinylScrubPositionMs(195_000L, 720f, durationMs))
     }
 
     private fun parseJson(raw: String): JsonObject = json.parseToJsonElement(raw).jsonObject

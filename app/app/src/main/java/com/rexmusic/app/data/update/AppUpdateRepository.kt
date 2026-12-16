@@ -94,8 +94,9 @@ class AppUpdateRepository @Inject constructor(
                 lastError = if (manual) null else _state.value.lastError
             )
 
+            val channelFeedUrls = AppUpdateVersionComparator.feedUrlsForChannel(versionFeedUrl, localVersionName)
             val result = withContext(Dispatchers.IO) {
-                fetchManifestFromWebsite(versionFeedUrl, downloadPageUrl)
+                fetchManifestFromWebsite(channelFeedUrls, downloadPageUrl)
             }
 
             result.onSuccess { manifest ->
@@ -106,9 +107,11 @@ class AppUpdateRepository @Inject constructor(
                     localCode = localVersionCode,
                     localName = localVersionName
                 )
-                val hasNewer = AppUpdateVersionComparator.isNewerRelease(
-                    remoteCode = targetManifest.versionCode,
-                    remoteName = targetManifest.versionName,
+                val isBetaClient = AppUpdateVersionComparator.isPrerelease(localVersionName)
+                val targetIsBeta = AppUpdateVersionComparator.isPrerelease(targetManifest.versionName)
+                val declinedBetaForStable = !isBetaClient && targetIsBeta
+                val hasNewer = AppUpdateVersionComparator.isChannelCompatibleUpdate(
+                    remoteManifest = targetManifest,
                     localCode = localVersionCode,
                     localName = localVersionName
                 )
@@ -123,14 +126,14 @@ class AppUpdateRepository @Inject constructor(
                     isChecking = false,
                     hasCheckedOnce = true,
                     hasUpdate = hasNewer,
-                    latestVersionCode = targetManifest.versionCode.takeIf { it > 0 },
-                    latestVersionName = targetManifest.versionName.takeIf { it.isNotBlank() },
-                    publishedAt = targetManifest.publishedAt.takeIf { it.isNotBlank() },
-                    fileName = targetManifest.fileName.takeIf { it.isNotBlank() },
-                    fileSizeLabel = targetManifest.fileSizeLabel.takeIf { it.isNotBlank() },
+                    latestVersionCode = if (declinedBetaForStable) localVersionCode else targetManifest.versionCode.takeIf { it > 0 },
+                    latestVersionName = if (declinedBetaForStable) localVersionName else targetManifest.versionName.takeIf { it.isNotBlank() },
+                    publishedAt = if (declinedBetaForStable) null else targetManifest.publishedAt.takeIf { it.isNotBlank() },
+                    fileName = if (declinedBetaForStable) null else targetManifest.fileName.takeIf { it.isNotBlank() },
+                    fileSizeLabel = if (declinedBetaForStable) null else targetManifest.fileSizeLabel.takeIf { it.isNotBlank() },
                     downloadPageUrl = effectivePageUrl,
-                    apkUrl = targetManifest.apkUrl.trim(),
-                    releaseNotes = targetManifest.releaseNotes,
+                    apkUrl = if (declinedBetaForStable) "" else targetManifest.apkUrl.trim(),
+                    releaseNotes = if (declinedBetaForStable) emptyList() else targetManifest.releaseNotes,
                     lastCheckedAtMs = now,
                     lastError = null,
                     showPopupPrompt = shouldPromptPopup
@@ -183,29 +186,36 @@ class AppUpdateRepository @Inject constructor(
     }
 
     private fun fetchManifestFromWebsite(
-        versionFeedUrl: String,
+        versionFeedUrls: List<String>,
         downloadPageUrl: String
     ): Result<RemoteAppVersionManifest> {
-        val bustSeparator = if ('?' in versionFeedUrl) '&' else '?'
-        val feedRequest = Request.Builder()
-            .url("${versionFeedUrl}${bustSeparator}ts=${System.currentTimeMillis()}")
-            .header("Cache-Control", "no-cache")
-            .header("Accept", "application/json")
-            .get()
-            .build()
+        var lastError: Throwable? = null
+        for (feedUrl in versionFeedUrls) {
+            val bustSeparator = if ('?' in feedUrl) '&' else '?'
+            val feedRequest = Request.Builder()
+                .url("${feedUrl}${bustSeparator}ts=${System.currentTimeMillis()}")
+                .header("Cache-Control", "no-cache")
+                .header("Accept", "application/json")
+                .get()
+                .build()
 
-        val feedError: Throwable? = runCatching {
-            okHttpClient.newCall(feedRequest).execute().use { resp ->
-                if (resp.isSuccessful) {
-                    val body = resp.body.string()
-                    val parsed = json.decodeFromString<RemoteAppVersionManifest>(body)
-                    if (parsed.versionName.isNotBlank() || parsed.versionCode > 0) {
-                        return Result.success(parsed)
+            val attemptErr = runCatching {
+                okHttpClient.newCall(feedRequest).execute().use { resp ->
+                    if (resp.isSuccessful) {
+                        val body = resp.body.string()
+                        val parsed = json.decodeFromString<RemoteAppVersionManifest>(body)
+                        if (parsed.versionName.isNotBlank() || parsed.versionCode > 0) {
+                            return Result.success(parsed)
+                        }
                     }
+                    error("Website returned HTTP ${resp.code}")
                 }
-                error("Website returned HTTP ${resp.code}")
+            }.exceptionOrNull()
+            if (attemptErr != null) {
+                lastError = attemptErr
             }
-        }.exceptionOrNull()
+        }
+        val feedError: Throwable? = lastError
 
         // Resilient HTML fallback from download.html <meta name="rexmusic-*">
         val htmlRequest = Request.Builder()

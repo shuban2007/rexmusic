@@ -93,8 +93,25 @@ class OnlineExoPlayerController @Inject constructor(
     private var requestedAutoPlay = true
     private val loadGeneration = AtomicLong(0L)
 
-    fun updateYouTubeSessionCookies(cookieHeader: String) {
-        streamResolver.updateSessionCookies(cookieHeader)
+    fun updateYouTubeSessionCookies(
+        cookieHeader: String,
+        sapisid: String = "",
+        visitorData: String = "",
+        authUserIndex: String = "0"
+    ) {
+        streamResolver.updateSessionCookies(
+            cookieHeader = cookieHeader,
+            sapisid = sapisid,
+            visitorData = visitorData,
+            authUserIndex = authUserIndex
+        )
+    }
+
+    fun registerStreamFallbackProviders(
+        innerTubeProvider: suspend (videoId: String) -> List<com.rexmusic.app.audio.streaming.AudioCandidateDescriptor>,
+        ytDlpProvider: suspend (videoId: String) -> List<com.rexmusic.app.audio.streaming.AudioCandidateDescriptor>
+    ) {
+        streamResolver.registerFallbackProviders(innerTubeProvider, ytDlpProvider)
     }
 
     fun isPreparedForTrack(videoId: String): Boolean {
@@ -331,8 +348,12 @@ class OnlineExoPlayerController @Inject constructor(
             } else {
                 currentQuality
             }
-            val refreshed = streamResolver.resolveAudioStream(videoId, fallbackQuality, forceRefresh = true)
-                .getOrNull()
+            val refreshed = streamResolver.resolveAudioStream(
+                videoId = videoId,
+                quality = fallbackQuality,
+                forceRefresh = true,
+                preferFallbackClients = true
+            ).getOrNull()
             if (loadGeneration.get() != expectedGen) return
             if (refreshed != null && activeTrack?.resolvedYoutubeVideoId == videoId) {
                 activeResolved = refreshed

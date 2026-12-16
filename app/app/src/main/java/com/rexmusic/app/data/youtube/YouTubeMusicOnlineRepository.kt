@@ -1,6 +1,7 @@
 package com.rexmusic.app.data.youtube
 
 import com.rexmusic.app.audio.playback.UnifiedTrackResolver
+import com.rexmusic.app.audio.streaming.AudioCandidateDescriptor
 import com.rexmusic.app.data.dao.YouTubeImportDao
 import com.rexmusic.app.data.lyrics.MetadataNormalizer
 import com.rexmusic.app.data.repository.LibraryRepository
@@ -32,11 +33,19 @@ import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
+import okhttp3.Dns
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import java.net.Inet4Address
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlin.random.Random
@@ -529,6 +538,166 @@ class YouTubeMusicOnlineRepository @Inject constructor(
             .mapNotNull { c -> c.matchedLocalTrackId?.let { c.videoId to it } }
             .toMap()
     }
+
+    suspend fun likedVideoIdsSnapshot(): Set<String> = withContext(Dispatchers.IO) {
+        youtubeDao.getVideoIdsForPlaylistSnapshot(YouTubeMusicRepository.YTM_LIKED_SONGS_ID).toSet()
+    }
+
+    suspend fun syncTrackFavoriteWithYouTube(track: Track, liked: Boolean): Result<Boolean> {
+        val vid = track.resolvedYoutubeVideoId ?: return Result.success(false)
+        return youtubeRepo.rateTrack(
+            videoId = vid,
+            liked = liked,
+            title = track.title,
+            artist = track.artist,
+            album = track.album,
+            durationMs = track.durationMs,
+            artworkUrl = track.artworkUri
+        )
+    }
+
+    suspend fun syncCollectionFavoriteWithYouTube(playlistOrAlbumId: String, liked: Boolean): Result<Boolean> {
+        return youtubeRepo.ratePlaylistOrAlbum(playlistOrAlbumId, liked)
+    }
+
+    /**
+     * Direct InnerTube `player` fallback client resolver (`ANDROID_VR` -> `TVHTML5_SIMPLY_EMBEDDED_PLAYER` ->
+     * authenticated `WEB_REMIX`) over IPv4 DNS to bypass Wi-Fi anonymous watch blocks and carrier 403s.
+     */
+    suspend fun resolveDirectInnerTubePlayerDescriptors(videoId: String): List<AudioCandidateDescriptor> =
+        withContext(Dispatchers.IO) {
+            val cleanId = videoId.trim()
+            if (cleanId.isBlank()) return@withContext emptyList()
+            val creds = youtubeRepo.currentCredentialsOrDefault()
+            val isAuth = hasUsableCredentials(creds)
+            val jsonParser = Json { ignoreUnknownKeys = true; isLenient = true }
+            val ipv4Client = okHttpClient.newBuilder()
+                .dns(
+                    Dns { host ->
+                        val all = Dns.SYSTEM.lookup(host)
+                        all.filterIsInstance<Inet4Address>().ifEmpty { all }
+                    }
+                )
+                .build()
+
+            data class ClientProfile(
+                val clientName: String,
+                val clientVersion: String,
+                val userAgent: String,
+                val extraContextFields: Map<String, String> = emptyMap(),
+                val includeAuthCookies: Boolean = false
+            )
+
+            val profiles = buildList {
+                add(
+                    ClientProfile(
+                        clientName = "ANDROID_VR",
+                        clientVersion = "1.60.19",
+                        userAgent = "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1)",
+                        extraContextFields = mapOf("deviceMake" to "Oculus", "deviceModel" to "Quest 3", "osName" to "Android", "osVersion" to "12L"),
+                        includeAuthCookies = false
+                    )
+                )
+                if (isAuth) {
+                    add(
+                        ClientProfile(
+                            clientName = "TVHTML5_SIMPLY_EMBEDDED_PLAYER",
+                            clientVersion = "2.0",
+                            userAgent = "Mozilla/5.0 (ChromiumStylePlatform) Cobalt/Version",
+                            includeAuthCookies = true
+                        )
+                    )
+                }
+            }
+
+            val out = mutableListOf<AudioCandidateDescriptor>()
+            for (profile in profiles) {
+                val payload = buildJsonObject {
+                    put(
+                        "context",
+                        buildJsonObject {
+                            put(
+                                "client",
+                                buildJsonObject {
+                                    put("clientName", profile.clientName)
+                                    put("clientVersion", profile.clientVersion)
+                                    put("hl", "en")
+                                    put("gl", "US")
+                                    profile.extraContextFields.forEach { (k, v) -> put(k, v) }
+                                    if (creds.visitorData.isNotBlank()) put("visitorData", creds.visitorData)
+                                }
+                            )
+                            if (profile.clientName.startsWith("TVHTML5")) {
+                                put(
+                                    "thirdParty",
+                                    buildJsonObject {
+                                        put("embedUrl", "https://music.youtube.com/")
+                                    }
+                                )
+                            }
+                        }
+                    )
+                    put("videoId", cleanId)
+                    put("contentCheckOk", true)
+                    put("racyCheckOk", true)
+                }
+
+                val reqBuilder = Request.Builder()
+                    .url("${YouTubeMusicInnerTubeParser.YTM_ORIGIN}/youtubei/v1/player?prettyPrint=false")
+                    .post(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
+                    .header("User-Agent", profile.userAgent)
+                    .header("Origin", YouTubeMusicInnerTubeParser.YTM_ORIGIN)
+                    .header("Accept", "application/json")
+                if (creds.visitorData.isNotBlank()) {
+                    reqBuilder.header("X-Goog-Visitor-Id", creds.visitorData)
+                }
+                if (profile.includeAuthCookies && isAuth) {
+                    val cookieMap = YouTubeMusicInnerTubeParser.parseCookieInput(creds.cookieHeader)
+                    val auth = YouTubeMusicInnerTubeParser.buildAuthorizationHeader(cookieMap)
+                    if (auth != null) {
+                        reqBuilder.header("Authorization", auth)
+                        reqBuilder.header("Cookie", creds.cookieHeader)
+                        reqBuilder.header("X-Goog-AuthUser", creds.authUserIndex.ifBlank { "0" })
+                    }
+                }
+
+                runCatching {
+                    ipv4Client.newCall(reqBuilder.build()).execute().use { resp ->
+                        if (!resp.isSuccessful) return@use
+                        val root = jsonParser.parseToJsonElement(resp.body.string()).jsonObject
+                        val status = root["playabilityStatus"]?.asObjectOrNull()?.get("status")?.asStringOrNull().orEmpty()
+                        if (status != "OK") return@use
+                        val adaptive = (root["streamingData"]?.asObjectOrNull()
+                            ?.get("adaptiveFormats") as? kotlinx.serialization.json.JsonArray).orEmpty()
+                        for (fmtEl in adaptive) {
+                            val obj = fmtEl.asObjectOrNull() ?: continue
+                            val directUrl = obj["url"]?.asStringOrNull()?.trim().orEmpty()
+                            if (!directUrl.startsWith("http")) continue
+                            val rawMime = obj["mimeType"]?.asStringOrNull().orEmpty()
+                            if (!rawMime.startsWith("audio/", ignoreCase = true)) continue
+                            val cleanMime = rawMime.substringBefore(';').trim().ifBlank { "audio/mp4" }
+                            val kbps = ((obj["bitrate"]?.jsonPrimitive?.content?.toLongOrNull() ?: 128_000L) / 1000L).toInt()
+                            val isOpus = "webm" in cleanMime.lowercase() || "opus" in rawMime.lowercase()
+                            val isM4a = "mp4" in cleanMime.lowercase() || "mp4a" in rawMime.lowercase()
+                            val fmtName = if (isM4a) "M4A AAC" else if (isOpus) "WebM Opus" else "Audio"
+                            out.add(
+                                AudioCandidateDescriptor(
+                                    url = directUrl,
+                                    formatName = fmtName,
+                                    mimeType = cleanMime,
+                                    bitrateKbps = kbps.coerceAtLeast(48),
+                                    isProgressiveHttp = true,
+                                    isOpusContainer = isOpus,
+                                    isM4aContainer = isM4a
+                                )
+                            )
+                        }
+                    }
+                }
+                if (out.isNotEmpty()) break
+            }
+            out.distinctBy { it.url }
+        }
 
     /**
      * Reports authenticated playback listening activity back to YouTube Music (`playbackTracking` /

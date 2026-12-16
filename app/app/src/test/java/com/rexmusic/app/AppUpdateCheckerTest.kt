@@ -260,4 +260,78 @@ class AppUpdateCheckerTest {
         assertTrue(repository.state.value.hasUpdate)
         assertEquals("1.0.23-beta.2", repository.state.value.latestVersionName)
     }
+
+    @Test
+    fun stableClientStrictlyDeclinesBetaUpdateEvenIfVersionIsHigher() = runTest {
+        val dualManifestJson = """
+            {
+              "versionCode": 23,
+              "versionName": "1.0.22",
+              "publishedAt": "2026-12-12",
+              "apkUrl": "https://cdn.example.com/RexMusic-1.0.22.apk",
+              "beta": {
+                "versionCode": 31,
+                "versionName": "1.0.23-beta.8",
+                "publishedAt": "2026-12-16",
+                "apkUrl": "https://cdn.example.com/RexMusic-1.0.23-beta.8.apk"
+              }
+            }
+        """.trimIndent()
+
+        // 1) Stable app 1.0.22 (code 23) checking dual manifest must stay Up to Date (ignore beta)
+        server.enqueue(MockResponse().setResponseCode(200).setBody(dualManifestJson))
+        repository.checkAgainstEndpoints(
+            manual = true,
+            versionFeedUrl = server.url("/version.json").toString(),
+            downloadPageUrl = server.url("/download").toString(),
+            localVersionCode = 23,
+            localVersionName = "1.0.22",
+            onlineOverride = true
+        )
+        assertFalse(repository.state.value.hasUpdate)
+        assertFalse(repository.state.value.showPopupPrompt)
+        assertEquals("1.0.22", repository.state.value.latestVersionName)
+
+        // 2) Even if server accidentally returns a beta-only root manifest to a Stable client, decline it
+        val betaOnlyJson = """
+            {
+              "versionCode": 31,
+              "versionName": "1.0.23-beta.8",
+              "publishedAt": "2026-12-16",
+              "apkUrl": "https://cdn.example.com/RexMusic-1.0.23-beta.8.apk"
+            }
+        """.trimIndent()
+        server.enqueue(MockResponse().setResponseCode(200).setBody(betaOnlyJson))
+        repository.checkAgainstEndpoints(
+            manual = true,
+            versionFeedUrl = server.url("/version.json").toString(),
+            downloadPageUrl = server.url("/download").toString(),
+            localVersionCode = 23,
+            localVersionName = "1.0.22",
+            onlineOverride = true
+        )
+        assertFalse(repository.state.value.hasUpdate)
+        assertFalse(repository.state.value.showPopupPrompt)
+        assertEquals("1.0.22", repository.state.value.latestVersionName)
+        assertEquals("", repository.state.value.apkUrl)
+    }
+
+    @Test
+    fun channelFeedUrlsRouteBetaToVersionBetaAndStableToVersionStable() {
+        val betaUrls = AppUpdateVersionComparator.feedUrlsForChannel(
+            baseFeedUrl = AppUpdateVersionComparator.WEBSITE_VERSION_URL,
+            localName = "1.0.23-beta.8"
+        )
+        assertEquals(2, betaUrls.size)
+        assertTrue(betaUrls[0].startsWith("${AppUpdateVersionComparator.WEBSITE_BETA_VERSION_URL}?channel=beta"))
+        assertTrue(betaUrls[1].startsWith("${AppUpdateVersionComparator.WEBSITE_VERSION_URL}?channel=beta"))
+
+        val stableUrls = AppUpdateVersionComparator.feedUrlsForChannel(
+            baseFeedUrl = AppUpdateVersionComparator.WEBSITE_VERSION_URL,
+            localName = "1.0.22"
+        )
+        assertEquals(2, stableUrls.size)
+        assertTrue(stableUrls[0].startsWith("${AppUpdateVersionComparator.WEBSITE_STABLE_VERSION_URL}?channel=stable"))
+        assertTrue(stableUrls[1].startsWith("${AppUpdateVersionComparator.WEBSITE_VERSION_URL}?channel=stable"))
+    }
 }

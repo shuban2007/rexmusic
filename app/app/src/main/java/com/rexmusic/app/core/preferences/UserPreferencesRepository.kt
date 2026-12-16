@@ -26,11 +26,14 @@ import com.rexmusic.app.domain.model.RexThemeColorMode
 import com.rexmusic.app.domain.model.SpotifyUserSession
 import com.rexmusic.app.domain.model.TrackSortOrder
 import com.rexmusic.app.domain.model.PendingYouTubeAuthState
+import com.rexmusic.app.domain.model.SavedOnlineCollection
 import com.rexmusic.app.domain.model.YouTubeMusicAccountSession
 import com.rexmusic.app.domain.model.YouTubeMusicCredentials
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import kotlinx.serialization.decodeFromString
+import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -90,7 +93,11 @@ data class UserPreferencesSnapshot(
     val lyricsProvider: LyricsProviderPreference = LyricsProviderPreference.AUTO,
     val deviceFolderPinned: Boolean = true,
     val deviceFolderPinnedAtMs: Long = 3L,
-    val shareListeningActivity: Boolean = true
+    val shareListeningActivity: Boolean = true,
+    val pinnedYtPlaylists: Map<String, Long> = emptyMap(),
+    val favoriteAlbumKeys: Set<String> = emptySet(),
+    val favoritePlaylistKeys: Set<String> = emptySet(),
+    val savedOnlineCollections: List<SavedOnlineCollection> = emptyList()
 )
 
 data class SpotifyTokens(
@@ -190,6 +197,10 @@ class UserPreferencesRepository @Inject constructor(
         val DEVICE_FOLDER_PINNED = booleanPreferencesKey("device_folder_pinned")
         val DEVICE_FOLDER_PINNED_AT = longPreferencesKey("device_folder_pinned_at_ms")
         val SHARE_LISTENING_ACTIVITY = booleanPreferencesKey("share_listening_activity")
+        val PINNED_YT_PLAYLISTS = stringSetPreferencesKey("pinned_yt_playlists_set")
+        val FAVORITE_ALBUM_KEYS = stringSetPreferencesKey("favorite_album_keys_set")
+        val FAVORITE_PLAYLIST_KEYS = stringSetPreferencesKey("favorite_playlist_keys_set")
+        val SAVED_ONLINE_COLLECTIONS_JSON = stringPreferencesKey("saved_online_collections_json")
     }
 
     val preferences: Flow<UserPreferencesSnapshot> = context.rexDataStore.data.map { prefs ->
@@ -309,7 +320,11 @@ class UserPreferencesRepository @Inject constructor(
             } ?: LyricsProviderPreference.AUTO,
             deviceFolderPinned = prefs[Keys.DEVICE_FOLDER_PINNED] ?: true,
             deviceFolderPinnedAtMs = prefs[Keys.DEVICE_FOLDER_PINNED_AT] ?: 3L,
-            shareListeningActivity = prefs[Keys.SHARE_LISTENING_ACTIVITY] ?: true
+            shareListeningActivity = prefs[Keys.SHARE_LISTENING_ACTIVITY] ?: true,
+            pinnedYtPlaylists = decodePinnedMap(prefs[Keys.PINNED_YT_PLAYLISTS]),
+            favoriteAlbumKeys = prefs[Keys.FAVORITE_ALBUM_KEYS] ?: emptySet(),
+            favoritePlaylistKeys = prefs[Keys.FAVORITE_PLAYLIST_KEYS] ?: emptySet(),
+            savedOnlineCollections = decodeSavedOnlineCollections(prefs[Keys.SAVED_ONLINE_COLLECTIONS_JSON])
         )
     }
 
@@ -681,6 +696,64 @@ class UserPreferencesRepository @Inject constructor(
 
     suspend fun setArtistPinned(artistKey: String, pinned: Boolean, pinnedAtMs: Long) {
         updatePinnedMap(Keys.PINNED_ARTISTS, artistKey, pinned, pinnedAtMs)
+    }
+
+    suspend fun setYtPlaylistPinned(playlistId: String, pinned: Boolean, pinnedAtMs: Long) {
+        updatePinnedMap(Keys.PINNED_YT_PLAYLISTS, playlistId, pinned, pinnedAtMs)
+    }
+
+    suspend fun setAlbumFavorite(albumKey: String, favorite: Boolean) {
+        updateStringFlagSet(Keys.FAVORITE_ALBUM_KEYS, albumKey, favorite)
+    }
+
+    suspend fun setPlaylistFavorite(playlistKey: String, favorite: Boolean) {
+        updateStringFlagSet(Keys.FAVORITE_PLAYLIST_KEYS, playlistKey, favorite)
+    }
+
+    suspend fun upsertSavedOnlineCollection(item: SavedOnlineCollection) {
+        val cleanKey = item.key.trim()
+        if (cleanKey.isBlank()) return
+        context.rexDataStore.edit { prefs ->
+            val current = decodeSavedOnlineCollections(prefs[Keys.SAVED_ONLINE_COLLECTIONS_JSON]).toMutableList()
+            val idx = current.indexOfFirst { it.key == cleanKey }
+            if (idx >= 0) {
+                current[idx] = item
+            } else {
+                current.add(0, item)
+            }
+            prefs[Keys.SAVED_ONLINE_COLLECTIONS_JSON] = json.encodeToString(current)
+        }
+    }
+
+    suspend fun removeSavedOnlineCollection(key: String) {
+        val cleanKey = key.trim()
+        if (cleanKey.isBlank()) return
+        context.rexDataStore.edit { prefs ->
+            val current = decodeSavedOnlineCollections(prefs[Keys.SAVED_ONLINE_COLLECTIONS_JSON])
+                .filterNot { it.key == cleanKey }
+            prefs[Keys.SAVED_ONLINE_COLLECTIONS_JSON] = json.encodeToString(current)
+        }
+    }
+
+    private suspend fun updateStringFlagSet(
+        key: Preferences.Key<Set<String>>,
+        itemKey: String,
+        enabled: Boolean
+    ) {
+        val cleanKey = itemKey.trim()
+        if (cleanKey.isBlank()) return
+        context.rexDataStore.edit { prefs ->
+            val next = (prefs[key] ?: emptySet()).toMutableSet()
+            if (enabled) next.add(cleanKey) else next.remove(cleanKey)
+            prefs[key] = next
+        }
+    }
+
+    private fun decodeSavedOnlineCollections(raw: String?): List<SavedOnlineCollection> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return runCatching {
+            json.decodeFromString<List<SavedOnlineCollection>>(raw)
+        }.getOrDefault(emptyList())
     }
 
     private suspend fun updatePinnedMap(

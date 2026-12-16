@@ -20,7 +20,9 @@ import com.rexmusic.app.data.repository.LibraryRepository
 import com.rexmusic.app.data.storage.MediaStoreScanner
 import com.rexmusic.app.data.storage.SafMusicScanner
 import com.rexmusic.app.domain.model.PlaybackUiState
+import com.rexmusic.app.domain.model.RepeatMode
 import com.rexmusic.app.domain.model.Track
+import com.rexmusic.app.service.MusicPlaybackService
 import com.rexmusic.app.service.RexBitmapLoader
 import io.mockk.every
 import io.mockk.mockk
@@ -33,6 +35,7 @@ import okhttp3.mockwebserver.MockWebServer
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -52,7 +55,7 @@ import java.util.concurrent.TimeUnit
 class NotificationArtworkLoaderTest {
 
     private lateinit var context: Context
-    private lateinit var db: RexMusicDatabase
+    private var db: RexMusicDatabase? = null
     private lateinit var metadataExtractor: AudioMetadataExtractor
     private lateinit var bitmapLoader: RexBitmapLoader
     private lateinit var tempDir: File
@@ -60,11 +63,6 @@ class NotificationArtworkLoaderTest {
     @Before
     fun setUp() {
         context = ApplicationProvider.getApplicationContext()
-        db = Room.inMemoryDatabaseBuilder(context, RexMusicDatabase::class.java)
-            .allowMainThreadQueries()
-            .setQueryExecutor { it.run() }
-            .setTransactionExecutor { it.run() }
-            .build()
         metadataExtractor = AudioMetadataExtractor(context)
         bitmapLoader = RexBitmapLoader(context, OkHttpClient(), metadataExtractor)
         tempDir = File(context.cacheDir, "notif_art_test_${System.nanoTime()}").apply { mkdirs() }
@@ -73,8 +71,11 @@ class NotificationArtworkLoaderTest {
     @After
     fun tearDown() {
         runCatching { tempDir.deleteRecursively() }
-        runCatching { Thread.sleep(50L) }
-        runCatching { db.close() }
+        if (db != null) {
+            runCatching { Thread.sleep(350L) }
+            runCatching { db?.close() }
+            db = null
+        }
     }
 
     private fun createTestImageBytes(width: Int = 640, height: Int = 640, noisy: Boolean = false): ByteArray {
@@ -202,6 +203,13 @@ class NotificationArtworkLoaderTest {
 
     @Test
     fun repositoryFindsUsableSiblingArtworkAndPersistsHealedUri() = runTest {
+        val localDb = Room.inMemoryDatabaseBuilder(context, RexMusicDatabase::class.java)
+            .allowMainThreadQueries()
+            .setQueryExecutor { it.run() }
+            .setTransactionExecutor { it.run() }
+            .build()
+        db = localDb
+
         val siblingFile = File(tempDir, "album_sibling.png")
         val siblingBytes = createTestImageBytes()
         FileOutputStream(siblingFile).use { it.write(siblingBytes) }
@@ -210,15 +218,15 @@ class NotificationArtworkLoaderTest {
         val json = Json { ignoreUnknownKeys = true }
         val okHttp = OkHttpClient()
         val prefsRepo = mockk<UserPreferencesRepository>(relaxed = true)
-        val safScanner = SafMusicScanner(context, db.trackDao(), db.musicFolderDao(), metadataExtractor)
-        val mediaStoreScanner = MediaStoreScanner(context, db.trackDao())
-        val deezerService = DeezerArtistArtworkService(context, db.artistArtworkDao(), okHttp, json)
+        val safScanner = SafMusicScanner(context, localDb.trackDao(), localDb.musicFolderDao(), metadataExtractor)
+        val mediaStoreScanner = MediaStoreScanner(context, localDb.trackDao())
+        val deezerService = DeezerArtistArtworkService(context, localDb.artistArtworkDao(), okHttp, json)
         val libRepo = LibraryRepository(
-            context, db.trackDao(), db.musicFolderDao(), db.playlistDao(),
-            db.artistArtworkDao(), deezerService, safScanner, mediaStoreScanner, metadataExtractor, prefsRepo
+            context, localDb.trackDao(), localDb.musicFolderDao(), localDb.playlistDao(),
+            localDb.artistArtworkDao(), deezerService, safScanner, mediaStoreScanner, metadataExtractor, prefsRepo
         )
 
-        val brokenId = db.trackDao().upsertTrack(
+        val brokenId = localDb.trackDao().upsertTrack(
             TrackEntity(
                 contentUri = "content://media/external/audio/media/10",
                 title = "Song Without Art",
@@ -234,7 +242,7 @@ class NotificationArtworkLoaderTest {
                 dateAddedSec = 1_700_000_000L
             )
         )
-        db.trackDao().upsertTrack(
+        localDb.trackDao().upsertTrack(
             TrackEntity(
                 contentUri = "content://media/external/audio/media/11",
                 title = "Song With Art",
@@ -258,7 +266,7 @@ class NotificationArtworkLoaderTest {
         val persisted = libRepo.cacheAndPersistHealedArtwork(brokenTrack, siblingBytes, foundFallback)
         assertNotNull(persisted)
         assertTrue(persisted!!.startsWith("file://"))
-        assertEquals(persisted, db.trackDao().getTrackById(brokenId)?.artworkUri)
+        assertEquals(persisted, localDb.trackDao().getTrackById(brokenId)?.artworkUri)
     }
 
     @Test
@@ -302,5 +310,73 @@ class NotificationArtworkLoaderTest {
         } finally {
             player.release()
         }
+    }
+
+    @Test
+    fun simpleBasePlayerDuplicateQueueTracksProduceDistinctUidsWithoutCrash() {
+        val t1 = sampleTrack(42L, artworkUri = "file:///art42.jpg")
+        val t2 = sampleTrack(99L, artworkUri = "file:///art99.jpg")
+
+        val uiStateFlow = MutableStateFlow(
+            PlaybackUiState(
+                currentTrack = t1,
+                queue = listOf(t1, t1, t2, t1),
+                currentIndex = 0,
+                isPlaying = false
+            )
+        )
+        val artworkFlow = MutableStateFlow<Pair<Long, ByteArray?>?>(null)
+        val posFlow = MutableStateFlow(0L)
+
+        val mockManager = mockk<RexPlaybackManager>(relaxed = true)
+        every { mockManager.uiState } returns uiStateFlow
+        every { mockManager.currentArtwork } returns artworkFlow
+        every { mockManager.positionMs } returns posFlow
+
+        val player = RexSimpleBasePlayer(Looper.getMainLooper(), mockManager)
+        try {
+            val state = player.snapshotStateForTest()
+            assertEquals(4, state.playlist.size)
+            val distinctUids = state.playlist.map { it.uid.toString() }.distinct()
+            assertEquals(4, distinctUids.size)
+        } finally {
+            player.release()
+        }
+    }
+
+    @Test
+    fun notificationCustomLayoutContainsTwoActionsWithCycleModeReplacingDislike() {
+        val offLayout = MusicPlaybackService.buildNotificationCustomLayout(
+            isFavorite = false,
+            shuffleEnabled = false,
+            repeatMode = RepeatMode.OFF
+        )
+        assertEquals(2, offLayout.size)
+        assertEquals(MusicPlaybackService.CMD_TOGGLE_LIKE, offLayout[0].sessionCommand?.customAction)
+        assertEquals(MusicPlaybackService.CMD_CYCLE_PLAYBACK_MODE, offLayout[1].sessionCommand?.customAction)
+        assertEquals("Shuffle", offLayout[1].displayName.toString())
+        assertFalse(offLayout.any { it.sessionCommand?.customAction?.contains("DISLIKE") == true })
+
+        val shuffleLayout = MusicPlaybackService.buildNotificationCustomLayout(
+            isFavorite = true,
+            shuffleEnabled = true,
+            repeatMode = RepeatMode.OFF
+        )
+        assertEquals("Unlike", shuffleLayout[0].displayName.toString())
+        assertEquals("Shuffle On", shuffleLayout[1].displayName.toString())
+
+        val repeatAllLayout = MusicPlaybackService.buildNotificationCustomLayout(
+            isFavorite = false,
+            shuffleEnabled = false,
+            repeatMode = RepeatMode.ALL
+        )
+        assertEquals("Repeat All", repeatAllLayout[1].displayName.toString())
+
+        val repeatOneLayout = MusicPlaybackService.buildNotificationCustomLayout(
+            isFavorite = false,
+            shuffleEnabled = false,
+            repeatMode = RepeatMode.ONE
+        )
+        assertEquals("Repeat One", repeatOneLayout[1].displayName.toString())
     }
 }
