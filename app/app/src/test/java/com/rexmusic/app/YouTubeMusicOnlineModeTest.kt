@@ -2378,5 +2378,208 @@ class YouTubeMusicOnlineModeTest {
         assertEquals(durationMs, computeVinylScrubPositionMs(195_000L, 720f, durationMs))
     }
 
+    @Test
+    fun libraryArtistMplaBrowseIdNormalizesAndUpgradesToFullChannelPage() = runTest {
+        val libPage = parseJson(
+            """
+            {
+              "contents": {
+                "singleColumnBrowseResultsRenderer": {
+                  "tabs": [{
+                    "tabRenderer": {
+                      "content": {
+                        "sectionListRenderer": {
+                          "contents": [{
+                            "musicShelfRenderer": {
+                              "contents": [{
+                                "musicResponsiveListItemRenderer": {
+                                  "navigationEndpoint": {
+                                    "browseEndpoint": {
+                                      "browseId": "MPLAUCybEdRVR5u_WFoV-BLTEBiA",
+                                      "browseEndpointContextSupportedConfigs": {
+                                        "browseEndpointContextMusicConfig": { "pageType": "MUSIC_PAGE_TYPE_ARTIST" }
+                                      }
+                                    }
+                                  },
+                                  "flexColumns": [
+                                    { "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": [{"text": "Lil Uzi Vert"}] } } },
+                                    { "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": [{"text": "2 songs in your library"}] } } }
+                                  ]
+                                }
+                              }]
+                            }
+                          }]
+                        }
+                      }
+                    }
+                  }]
+                }
+              }
+            }
+            """.trimIndent()
+        )
+        val (cards, _) = YouTubeMusicOnlineParser.parseLibraryCardsPage(libPage, OnlineItemType.ARTIST)
+        assertEquals(1, cards.size)
+        assertEquals("UCybEdRVR5u_WFoV-BLTEBiA", cards.first().browseId)
+        assertEquals("Lil Uzi Vert", cards.first().title)
+
+        val database = Room.inMemoryDatabaseBuilder(context, RexMusicDatabase::class.java)
+            .allowMainThreadQueries()
+            .setQueryExecutor { it.run() }
+            .setTransactionExecutor { it.run() }
+            .build()
+        val mockServer = MockWebServer()
+        mockServer.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val path = request.path.orEmpty()
+                val reqBody = request.body.readUtf8()
+                return when {
+                    path.startsWith("/youtubei/v1/browse") && reqBody.contains("MPLA_opaque_lib") ->
+                        MockResponse().setResponseCode(200).setBody(
+                            """
+                            {
+                              "header": { "musicDetailHeaderRenderer": { "title": { "runs": [{"text": ""}] } } },
+                              "contents": {
+                                "singleColumnBrowseResultsRenderer": {
+                                  "tabs": [{
+                                    "tabRenderer": {
+                                      "content": {
+                                        "sectionListRenderer": {
+                                          "contents": [{
+                                            "musicShelfRenderer": {
+                                              "contents": [
+                                                { "musicResponsiveListItemRenderer": { "playlistItemData": {"videoId":"v_wt"}, "flexColumns":[{"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"Watch This"}]}}},{"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"Lil Uzi Vert • 2:44"}]}}}] } },
+                                                { "musicResponsiveListItemRenderer": { "playlistItemData": {"videoId":"v_20"}, "flexColumns":[{"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"20 Min"}]}}},{"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"Lil Uzi Vert • Luv Is Rage 2 • 3:41"}]}}}] } }
+                                              ]
+                                            }
+                                          }]
+                                        }
+                                      }
+                                    }
+                                  }]
+                                }
+                              }
+                            }
+                            """.trimIndent()
+                        )
+                    path.startsWith("/youtubei/v1/search") ->
+                        MockResponse().setResponseCode(200).setBody(
+                            """
+                            {
+                              "contents": {
+                                "tabbedSearchResultsRenderer": {
+                                  "tabs": [{
+                                    "tabRenderer": {
+                                      "content": {
+                                        "sectionListRenderer": {
+                                          "contents": [{
+                                            "musicShelfRenderer": {
+                                              "title": { "runs": [{"text": "Artists"}] },
+                                              "contents": [{
+                                                "musicResponsiveListItemRenderer": {
+                                                  "navigationEndpoint": { "browseEndpoint": { "browseId": "UC_uzi_real" } },
+                                                  "flexColumns": [
+                                                    { "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": [{"text": "Lil Uzi Vert"}] } } },
+                                                    { "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": [{"text": "Artist"}] } } }
+                                                  ]
+                                                }
+                                              }]
+                                            }
+                                          }]
+                                        }
+                                      }
+                                    }
+                                  }]
+                                }
+                              }
+                            }
+                            """.trimIndent()
+                        )
+                    path.startsWith("/youtubei/v1/browse") && reqBody.contains("UC_uzi_real") ->
+                        MockResponse().setResponseCode(200).setBody(
+                            """
+                            {
+                              "header": {
+                                "musicImmersiveHeaderRenderer": {
+                                  "title": { "runs": [{"text": "Lil Uzi Vert"}] },
+                                  "monthlyListenerCount": { "runs": [{"text": "45M monthly audience"}] }
+                                }
+                              },
+                              "contents": {
+                                "singleColumnBrowseResultsRenderer": {
+                                  "tabs": [{
+                                    "tabRenderer": {
+                                      "content": {
+                                        "sectionListRenderer": {
+                                          "contents": [
+                                            {
+                                              "musicShelfRenderer": {
+                                                "title": { "runs": [{"text": "Top songs"}] },
+                                                "contents": [
+                                                  { "musicResponsiveListItemRenderer": { "playlistItemData":{"videoId":"u1"}, "flexColumns":[{"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"XO Tour Llif3"}]}}},{"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"Lil Uzi Vert • 3:02"}]}}}] } },
+                                                  { "musicResponsiveListItemRenderer": { "playlistItemData":{"videoId":"u2"}, "flexColumns":[{"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"20 Min"}]}}},{"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"Lil Uzi Vert • 3:41"}]}}}] } },
+                                                  { "musicResponsiveListItemRenderer": { "playlistItemData":{"videoId":"u3"}, "flexColumns":[{"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"Just Wanna Rock"}]}}},{"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"Lil Uzi Vert • 2:03"}]}}}] } }
+                                                ]
+                                              }
+                                            },
+                                            {
+                                              "musicCarouselShelfRenderer": {
+                                                "header": { "musicCarouselShelfBasicHeaderRenderer": { "title": { "runs": [{"text": "Albums"}] } } },
+                                                "contents": [{
+                                                  "musicTwoRowItemRenderer": {
+                                                    "title": { "runs": [{"text": "Luv Is Rage 2"}] },
+                                                    "subtitle": { "runs": [{"text": "Album • 2017"}] },
+                                                    "navigationEndpoint": { "browseEndpoint": { "browseId": "MPREb_lir2" } }
+                                                  }
+                                                }]
+                                              }
+                                            }
+                                          ]
+                                        }
+                                      }
+                                    }
+                                  }]
+                                }
+                              }
+                            }
+                            """.trimIndent()
+                        )
+                    else -> MockResponse().setResponseCode(404)
+                }
+            }
+        }
+        mockServer.start()
+        try {
+            val baseHttp = mockServer.url("/")
+            val okHttp = OkHttpClient.Builder()
+                .addInterceptor { chain ->
+                    val req = chain.request()
+                    val rewritten = req.url.newBuilder()
+                        .scheme(baseHttp.scheme)
+                        .host(baseHttp.host)
+                        .port(baseHttp.port)
+                        .build()
+                    chain.proceed(req.newBuilder().url(rewritten).build())
+                }
+                .build()
+            val libraryRepo = mockk<LibraryRepository>(relaxed = true)
+            coEvery { libraryRepo.allTracks } returns flowOf(emptyList())
+            val ytRepo = YouTubeMusicRepository(prefsRepo, database.youtubeImportDao(), database.playlistDao(), libraryRepo, okHttp, json)
+            val onlineRepo = YouTubeMusicOnlineRepository(ytRepo, database.youtubeImportDao(), libraryRepo, okHttp)
+
+            val upgraded = onlineRepo.fetchArtistDetail("MPLA_opaque_lib", artistNameHint = "Lil Uzi Vert").getOrThrow()
+            assertEquals("UC_uzi_real", upgraded.channelId)
+            assertEquals("Lil Uzi Vert", upgraded.name)
+            assertEquals("45M monthly audience", upgraded.monthlyAudienceText)
+            assertEquals(3, upgraded.topSongs.size)
+            assertEquals(1, upgraded.albums.size)
+            assertEquals("Luv Is Rage 2", upgraded.albums.first().title)
+        } finally {
+            runCatching { mockServer.shutdown() }
+            runCatching { Thread.sleep(300L) }
+            runCatching { database.close() }
+        }
+    }
+
     private fun parseJson(raw: String): JsonObject = json.parseToJsonElement(raw).jsonObject
 }

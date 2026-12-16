@@ -441,19 +441,19 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   // Hydrate optional Beta Testing Channel card strictly from /version-beta.json cleanly without touching Stable card metadata
   const DEFAULT_BETA_RELEASE = {
-    versionCode: 33,
-    versionName: '1.0.23-beta.10',
+    versionCode: 34,
+    versionName: '1.0.23-beta.11',
     publishedAt: '2026-12-16',
-    apkUrl: 'https://github.com/shuban2007/rexmusic/releases/download/v1.0.23-beta.10/RexMusic-1.0.23-beta.10.apk',
-    githubReleaseUrl: 'https://github.com/shuban2007/rexmusic/releases/tag/v1.0.23-beta.10',
+    apkUrl: 'https://github.com/shuban2007/rexmusic/releases/download/v1.0.23-beta.11/RexMusic-1.0.23-beta.11.apk',
+    githubReleaseUrl: 'https://github.com/shuban2007/rexmusic/releases/tag/v1.0.23-beta.11',
     fileSizeLabel: '136.5 MB',
     channelLabel: 'Side-by-Side Prerelease',
-    sha256: '41281202495e3f5334e5d8a22fa8dfea55f802ca118848277f8b969c000435de',
+    sha256: '1bb6cae93127d3d635f92606146041db09bbd16b104d615252f31a742f02b8ce',
     releaseNotes: [
-      'Cut online song start delay from 16–20s down to instant playback (~250–450ms) by racing modern InnerTube clients in parallel and deferring NewPipe fallback only when direct streams fail.',
-      'Eliminated 32 KB/s edge throttling and infinite Medium/High buffering stalls with 2 MB chunked range streaming, proper Android Music / VR / TV / iOS client headers, and ~2s fast fallback recovery.',
-      'Removed all legacy artist overlays and rewrote the Online Artist page to match the native YouTube Music app (monthly audience hero, Shuffle/Radio/Save, Top songs, Albums, Singles & EPs, Videos, Live performances, Featured on, Playlists, and Fans might also like).',
-      'Cleanly separated Local Session artist views from Online Session artist pages so offline library stubs never overwrite live YouTube Music artist details, while batching radio queue loading to keep startup smooth.',
+      'Fixed Library artist links opening YouTube Music library-only stubs (MPLAUC...) instead of the full public artist channel with Albums, Singles & EPs, Videos, and Related Artists.',
+      'Added automatic full-channel resolution and name/microformat fallbacks so artist pages never show a generic "Artist" header or partial track list.',
+      'Removed the duplicate second heart icon on Top Songs rows on the YouTube Music Artist page.',
+      'Includes all beta.10 fast streaming improvements (~250-450ms InnerTube client race and 2 MB chunked playback without edge throttling).',
     ],
   };
 

@@ -430,7 +430,8 @@ class OnlineMusicViewModel @Inject constructor(
         pushHistory: Boolean = false,
         artistNameHint: String = ""
     ) {
-        val cleanChannel = channelId.trim()
+        val cleanChannel = com.rexmusic.app.data.youtube.YouTubeMusicOnlineParser.canonicalArtistBrowseId(channelId)
+            ?: channelId.trim()
         if (cleanChannel.isBlank()) {
             if (artistNameHint.isNotBlank()) {
                 openArtistByName(artistNameHint, fallbackArtworkUrl = fallbackArtworkUrl, pushHistory = pushHistory)
@@ -488,10 +489,12 @@ class OnlineMusicViewModel @Inject constructor(
         _artistNavigationNonce.value = _artistNavigationNonce.value + 1L
 
         viewModelScope.launch {
-            onlineRepo.fetchArtistDetail(cleanChannel).onSuccess { detail ->
+            onlineRepo.fetchArtistDetail(cleanChannel, artistNameHint = artistNameHint).onSuccess { detail ->
                 val resolvedArt = detail.artworkUrl ?: fallbackArtworkUrl ?: matchedLocalArtist?.artworkUri
+                val resolvedName = detail.name.takeIf { it.isNotBlank() && !it.equals("Artist", ignoreCase = true) }
+                    ?: artistNameHint.trim().ifBlank { "Artist" }
                 _artistLoadingHint.value = null
-                _artistScreenState.value = detail.copy(artworkUrl = resolvedArt)
+                _artistScreenState.value = detail.copy(name = resolvedName, artworkUrl = resolvedArt)
             }.onFailure { err ->
                 _artistLoadingHint.value = null
                 if (_artistScreenState.value == null) {
@@ -570,17 +573,21 @@ class OnlineMusicViewModel @Inject constructor(
         _artistNavigationNonce.value = _artistNavigationNonce.value + 1L
 
         viewModelScope.launch {
-            val knownBrowseId = knownOnlineArtist?.browseId?.takeIf { it.isNotBlank() }
+            val knownBrowseId = com.rexmusic.app.data.youtube.YouTubeMusicOnlineParser
+                .canonicalArtistBrowseId(knownOnlineArtist?.browseId)
+                ?.takeIf { it.isNotBlank() }
             val result = if (knownBrowseId != null) {
-                onlineRepo.fetchArtistDetail(knownBrowseId)
+                onlineRepo.fetchArtistDetail(knownBrowseId, artistNameHint = cleanName)
             } else {
                 onlineRepo.resolveAndFetchArtistByName(cleanName, rawAlbumArtist)
             }
             result.onSuccess { detail ->
                 val resolvedArt = detail.artworkUrl ?: knownPortrait
+                val resolvedName = detail.name.takeIf { it.isNotBlank() && !it.equals("Artist", ignoreCase = true) }
+                    ?: cleanName
                 lastArtistRequestChannelId = detail.channelId.takeIf { it.isNotBlank() }
                 _artistLoadingHint.value = null
-                _artistScreenState.value = detail.copy(artworkUrl = resolvedArt)
+                _artistScreenState.value = detail.copy(name = resolvedName, artworkUrl = resolvedArt)
             }.onFailure { err ->
                 _artistLoadingHint.value = null
                 if (onlineModeEnabled.value) {

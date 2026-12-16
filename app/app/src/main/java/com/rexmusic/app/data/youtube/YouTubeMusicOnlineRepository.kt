@@ -272,23 +272,95 @@ class YouTubeMusicOnlineRepository @Inject constructor(
         )
     }
 
-    suspend fun fetchArtistDetail(channelId: String): Result<OnlineArtistDetail> = withContext(Dispatchers.IO) {
+    suspend fun fetchArtistDetail(
+        channelId: String,
+        artistNameHint: String = ""
+    ): Result<OnlineArtistDetail> = withContext(Dispatchers.IO) {
+        fetchArtistDetailInternal(channelId = channelId, artistNameHint = artistNameHint, allowSearchUpgrade = true)
+    }
+
+    private suspend fun fetchArtistDetailInternal(
+        channelId: String,
+        artistNameHint: String,
+        allowSearchUpgrade: Boolean
+    ): Result<OnlineArtistDetail> = withContext(Dispatchers.IO) {
+        val rawId = channelId.trim()
+        val canonicalId = YouTubeMusicOnlineParser.canonicalArtistBrowseId(rawId) ?: rawId
         val creds = youtubeRepo.currentCredentialsOrDefault()
+
+        // If library returned an opaque MPLA* ID that could not be stripped cleanly to a UC* channel,
+        // resolve the canonical public YouTube Music artist channel directly by name first.
+        if (allowSearchUpgrade && !canonicalId.startsWith("UC") && artistNameHint.isNotBlank()) {
+            val upgraded = resolveAndFetchArtistByName(artistNameHint).getOrNull()
+            if (upgraded != null) {
+                return@withContext Result.success(upgraded)
+            }
+        }
+
         val body = buildJsonObject {
             put("context", YouTubeMusicInnerTubeParser.buildInnerTubeContext(creds.clientVersion, creds.visitorData))
-            put("browseId", channelId)
+            put("browseId", canonicalId)
         }
-        val root = youtubeRepo.executeInnerTubePost("browse", creds, body, allowPublicFallback = true)
-            .getOrElse { return@withContext Result.failure(it) }
-        val detail = YouTubeMusicOnlineParser.parseArtistDetail(root, channelId)
-            ?: return@withContext Result.failure(IllegalStateException("Artist page unavailable."))
+        val browseResult = youtubeRepo.executeInnerTubePost("browse", creds, body, allowPublicFallback = true)
+        val root = browseResult.getOrNull()
+        var detail = root?.let { YouTubeMusicOnlineParser.parseArtistDetail(it, canonicalId, nameHint = artistNameHint) }
+
+        val looksLikeLibraryStubOrIncomplete = detail == null ||
+            rawId.startsWith("MPLA") ||
+            detail.name.isBlank() ||
+            detail.name.equals("Artist", ignoreCase = true) ||
+            (detail.monthlyAudienceText.isBlank() &&
+                detail.subscribersText.isBlank() &&
+                detail.albums.isEmpty() &&
+                detail.singles.isEmpty() &&
+                detail.videos.isEmpty() &&
+                detail.livePerformances.isEmpty() &&
+                detail.relatedArtists.isEmpty())
+
+        if (allowSearchUpgrade && looksLikeLibraryStubOrIncomplete) {
+            val lookupName = artistNameHint.trim()
+                .takeIf { it.isNotBlank() && !it.equals("Artist", ignoreCase = true) }
+                ?: detail?.name?.trim()?.takeIf { it.isNotBlank() && !it.equals("Artist", ignoreCase = true) }
+                ?: detail?.topSongs?.firstOrNull()?.artist?.let {
+                    LibraryMetadataEngine.extractPrimaryArtist(it).ifBlank { it }
+                }?.takeIf { it.isNotBlank() && !it.equals("Unknown Artist", ignoreCase = true) }
+            if (!lookupName.isNullOrBlank()) {
+                val resolvedFull = resolveAndFetchArtistByName(lookupName).getOrNull()
+                if (resolvedFull != null) {
+                    val isFullRicher = detail == null ||
+                        resolvedFull.albums.isNotEmpty() ||
+                        resolvedFull.singles.isNotEmpty() ||
+                        resolvedFull.videos.isNotEmpty() ||
+                        resolvedFull.relatedArtists.isNotEmpty() ||
+                        resolvedFull.topSongs.size > detail.topSongs.size ||
+                        (detail.name.equals("Artist", ignoreCase = true) && !resolvedFull.name.equals("Artist", ignoreCase = true))
+                    if (isFullRicher) {
+                        val mergedTopSongs = if (resolvedFull.topSongs.isNotEmpty()) resolvedFull.topSongs else detail?.topSongs.orEmpty()
+                        return@withContext Result.success(
+                            resolvedFull.copy(
+                                artworkUrl = resolvedFull.artworkUrl ?: detail?.artworkUrl,
+                                topSongs = mergedTopSongs
+                            )
+                        )
+                    }
+                }
+            }
+        }
+
+        val resolvedDetail = detail
+            ?: return@withContext Result.failure(browseResult.exceptionOrNull() ?: IllegalStateException("Artist page unavailable."))
+        val safeName = resolvedDetail.name.takeIf { it.isNotBlank() && !it.equals("Artist", ignoreCase = true) }
+            ?: artistNameHint.trim().ifBlank { "Artist" }
         val localTracks = libraryRepository.allTracks.first()
         val matchedMap = candidateVideoMatchMap()
-        val dedupedTopSongs = detail.topSongs
+        val dedupedTopSongs = resolvedDetail.topSongs
             .distinctBy { it.videoId.ifBlank { "${it.title.lowercase()}|${it.artist.lowercase()}" } }
             .map { enrichTrackWithLocalMatch(it, localTracks, matchedMap) }
         Result.success(
-            detail.copy(topSongs = dedupedTopSongs)
+            resolvedDetail.copy(
+                name = safeName,
+                topSongs = dedupedTopSongs
+            )
         )
     }
 
@@ -320,13 +392,13 @@ class YouTubeMusicOnlineRepository @Inject constructor(
                 ?: artistSearch?.topResult?.takeIf {
                     it.itemType == OnlineItemType.ARTIST && !it.browseId.isNullOrBlank()
                 }
-            val channelId = candidateCard?.browseId
+            val channelId = YouTubeMusicOnlineParser.canonicalArtistBrowseId(candidateCard?.browseId) ?: candidateCard?.browseId
             if (!channelId.isNullOrBlank()) {
-                val fetched = fetchArtistDetail(channelId).getOrNull()
+                val fetched = fetchArtistDetailInternal(channelId, artistNameHint = q, allowSearchUpgrade = false).getOrNull()
                 if (fetched != null) {
                     return@withContext Result.success(
-                        if (fetched.artworkUrl.isNullOrBlank() && !candidateCard.artworkUrl.isNullOrBlank()) {
-                            fetched.copy(artworkUrl = candidateCard.artworkUrl)
+                        if (fetched.artworkUrl.isNullOrBlank() && !candidateCard?.artworkUrl.isNullOrBlank()) {
+                            fetched.copy(artworkUrl = candidateCard?.artworkUrl)
                         } else fetched
                     )
                 }
@@ -338,9 +410,9 @@ class YouTubeMusicOnlineRepository @Inject constructor(
                 ?: allBundle?.topResult?.takeIf {
                     it.itemType == OnlineItemType.ARTIST && !it.browseId.isNullOrBlank()
                 }
-            val browseFallback = cardFromAll?.browseId
+            val browseFallback = YouTubeMusicOnlineParser.canonicalArtistBrowseId(cardFromAll?.browseId) ?: cardFromAll?.browseId
             if (!browseFallback.isNullOrBlank()) {
-                val fetched = fetchArtistDetail(browseFallback).getOrNull()
+                val fetched = fetchArtistDetailInternal(browseFallback, artistNameHint = q, allowSearchUpgrade = false).getOrNull()
                 if (fetched != null) return@withContext Result.success(fetched)
             }
 
@@ -506,10 +578,16 @@ class YouTubeMusicOnlineRepository @Inject constructor(
                     }
                     youtubeRepo.executeInnerTubePost("browse", creds, body, allowPublicFallback = false)
                         .getOrNull()?.let {
-                            list.addAll(YouTubeMusicOnlineParser.parseLibraryCardsPage(it, OnlineItemType.ARTIST).first)
+                            list.addAll(
+                                YouTubeMusicOnlineParser.parseLibraryCardsPage(it, OnlineItemType.ARTIST).first
+                                    .map { card ->
+                                        val normId = YouTubeMusicOnlineParser.canonicalArtistBrowseId(card.browseId)
+                                        if (normId != null && normId != card.browseId) card.copy(browseId = normId) else card
+                                    }
+                            )
                         }
                 }
-                list.distinctBy { it.browseId ?: it.title }
+                list.distinctBy { YouTubeMusicOnlineParser.canonicalArtistBrowseId(it.browseId) ?: it.title.lowercase() }
             }
             albumsDef.await()?.let { _savedAlbums.value = it }
             artistsDef.await().takeIf { it.isNotEmpty() }?.let { _savedArtists.value = it }

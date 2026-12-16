@@ -704,14 +704,6 @@ private fun YouTubeMusicArtistPageContent(
                         onToggleLike = { onToggleLikeTrack(track) },
                         modifier = Modifier.weight(1f)
                     )
-                    IconButton(onClick = { onToggleLikeTrack(track) }) {
-                        Icon(
-                            imageVector = if (isLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                            contentDescription = if (isLiked) "Unlike" else "Like",
-                            tint = if (isLiked) RexColors.CrimsonRose else RexColors.TextSecondary,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
                 }
             }
         }

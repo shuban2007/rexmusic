@@ -254,13 +254,38 @@ object YouTubeMusicOnlineParser {
         )
     }
 
-    fun parseArtistDetail(root: JsonObject, channelId: String): OnlineArtistDetail? {
+    internal fun canonicalArtistBrowseId(rawBrowseId: String?): String? {
+        val clean = rawBrowseId?.trim()?.takeIf { it.isNotBlank() } ?: return null
+        if (clean.startsWith("MPLA")) {
+            val stripped = clean.removePrefix("MPLA")
+            if (stripped.startsWith("UC")) return stripped
+        }
+        return clean
+    }
+
+    fun parseArtistDetail(
+        root: JsonObject,
+        channelId: String,
+        nameHint: String = ""
+    ): OnlineArtistDetail? {
+        val canonicalId = canonicalArtistBrowseId(channelId) ?: channelId.trim()
         val header = findFirstObject(root, "musicImmersiveHeaderRenderer")
             ?: findFirstObject(root, "musicVisualHeaderRenderer")
             ?: findFirstObject(root, "musicResponsiveHeaderRenderer")
             ?: findFirstObject(root, "musicDetailHeaderRenderer")
 
-        val name = header?.let { extractRunsText(it["title"]).trim() }.orEmpty().ifBlank { "Artist" }
+        val microformatTitle = root["microformat"]?.asObjectOrNull()
+            ?.get("microformatDataRenderer")?.asObjectOrNull()
+            ?.get("title")?.asStringOrNull()?.trim()
+            ?.removeSuffix(" - YouTube Music")
+            ?.removeSuffix(" - Topic")
+            ?.trim()
+            .orEmpty()
+        val name = header?.let { extractRunsText(it["title"]).trim() }.orEmpty()
+            .takeIf { it.isNotBlank() && !it.equals("Artist", ignoreCase = true) }
+            ?: microformatTitle.takeIf { it.isNotBlank() && !it.equals("Artist", ignoreCase = true) }
+            ?: nameHint.trim().takeIf { it.isNotBlank() && !it.equals("Artist", ignoreCase = true) }
+            ?: "Artist"
         val artUrl = extractBestArtworkUrl(header, root["background"], root["microformat"])
         val monthlyAudienceText = header?.let { extractRunsText(it["monthlyListenerCount"]).trim() }.orEmpty()
         val subsText = header?.get("subscriptionButton")?.asObjectOrNull()
@@ -371,7 +396,7 @@ object YouTubeMusicOnlineParser {
 
         if (header == null && topSongs.isEmpty() && albumsList.isEmpty() && singlesList.isEmpty() && featuredOnList.isEmpty()) return null
         return OnlineArtistDetail(
-            channelId = channelId,
+            channelId = canonicalId,
             name = name,
             subscribersText = subsText,
             monthlyAudienceText = monthlyAudienceText,
@@ -502,7 +527,8 @@ object YouTubeMusicOnlineParser {
                     ?.get("navigationEndpoint")?.asObjectOrNull()
                     ?.get("browseEndpoint")?.asObjectOrNull()
                     ?.get("browseId")?.asStringOrNull() ?: continue
-                if (bid.startsWith("UC") && artistBrowseId == null) artistBrowseId = bid
+                val canonicalBid = canonicalArtistBrowseId(bid) ?: bid
+                if (canonicalBid.startsWith("UC") && artistBrowseId == null) artistBrowseId = canonicalBid
                 if (bid.startsWith("MPRE") && albumBrowseId == null) albumBrowseId = bid
             }
         }
@@ -532,7 +558,7 @@ object YouTubeMusicOnlineParser {
                 ?.get("thumbnails")?.asArrayOrNull()
         )
         val navBrowse = item["navigationEndpoint"]?.asObjectOrNull()?.get("browseEndpoint")?.asObjectOrNull()
-        val browseId = navBrowse?.get("browseId")?.asStringOrNull()
+        val rawBid = navBrowse?.get("browseId")?.asStringOrNull()
         val pageType = navBrowse?.get("browseEndpointContextSupportedConfigs")?.asObjectOrNull()
             ?.get("browseEndpointContextMusicConfig")?.asObjectOrNull()
             ?.get("pageType")?.asStringOrNull().orEmpty()
@@ -545,15 +571,20 @@ object YouTubeMusicOnlineParser {
                 ?.get("playlistId")?.asStringOrNull()
 
         val itemType = when {
-            pageType == "MUSIC_PAGE_TYPE_ALBUM" || browseId?.startsWith("MPRE") == true -> OnlineItemType.ALBUM
+            pageType == "MUSIC_PAGE_TYPE_ALBUM" || rawBid?.startsWith("MPRE") == true -> OnlineItemType.ALBUM
             pageType == "MUSIC_PAGE_TYPE_ARTIST" || pageType == "MUSIC_PAGE_TYPE_USER_CHANNEL" ||
-                browseId?.startsWith("UC") == true -> OnlineItemType.ARTIST
+                rawBid?.startsWith("UC") == true || rawBid?.startsWith("MPLA") == true -> OnlineItemType.ARTIST
             pageType == "MUSIC_PAGE_TYPE_PLAYLIST" ||
-                browseId?.startsWith("VL") == true ||
-                browseId == "LM" -> OnlineItemType.PLAYLIST
+                rawBid?.startsWith("VL") == true ||
+                rawBid == "LM" -> OnlineItemType.PLAYLIST
             !videoId.isNullOrBlank() -> OnlineItemType.SONG
             !playlistId.isNullOrBlank() -> OnlineItemType.PLAYLIST
             else -> return null
+        }
+        val browseId = if (itemType == OnlineItemType.ARTIST) {
+            canonicalArtistBrowseId(rawBid) ?: rawBid
+        } else {
+            rawBid
         }
 
         val trackObj = if (itemType == OnlineItemType.SONG && !videoId.isNullOrBlank()) {
@@ -678,8 +709,16 @@ object YouTubeMusicOnlineParser {
         val cols = row["flexColumns"]?.asArrayOrNull().orEmpty()
         val title = extractFlexColText(cols, 0).ifBlank { return null }
         val subtitle = extractFlexColText(cols, 1)
-        val bid = row["navigationEndpoint"]?.asObjectOrNull()?.get("browseEndpoint")?.asObjectOrNull()
-            ?.get("browseId")?.asStringOrNull() ?: return null
+        val rawBid = row["navigationEndpoint"]?.asObjectOrNull()?.get("browseEndpoint")?.asObjectOrNull()
+            ?.get("browseId")?.asStringOrNull()
+            ?: cols.firstOrNull()?.let { findFirstObjectInElement(it, "browseEndpoint") }?.get("browseId")?.asStringOrNull()
+            ?: return null
+        val menuChannelBid = row["menu"]?.let { menuEl ->
+            collectObjectsByKey(menuEl, "browseEndpoint")
+                .mapNotNull { it["browseId"]?.asStringOrNull() }
+                .firstOrNull { it.startsWith("UC") }
+        }
+        val bid = menuChannelBid ?: canonicalArtistBrowseId(rawBid) ?: rawBid
         val art = bestThumbnailUrl(
             row["thumbnail"]?.asObjectOrNull()?.get("musicThumbnailRenderer")?.asObjectOrNull()
                 ?.get("thumbnail")?.asObjectOrNull()?.get("thumbnails")?.asArrayOrNull()

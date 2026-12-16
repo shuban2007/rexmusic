@@ -814,14 +814,19 @@ fun LibraryScreen(
                         )
                     }
                     val mergedArtists = buildList {
+                        val normId = { id: String? ->
+                            com.rexmusic.app.data.youtube.YouTubeMusicOnlineParser.canonicalArtistBrowseId(id) ?: id?.trim().orEmpty()
+                        }
                         if (isYtSignedIn) addAll(savedOnlineArtists)
-                        val seenArt = mapNotNull { it.browseId?.trim() }.toHashSet()
+                        val seenArt = mapNotNull { normId(it.browseId).takeIf { s -> s.isNotBlank() } }.toHashSet()
                         savedOnlineCollections
                             .filter { it.kind == OnlineCollectionKind.ARTIST }
                             .forEach { saved ->
-                                if (saved.browseId.isNotBlank() && saved.browseId !in seenArt) {
-                                    seenArt.add(saved.browseId)
-                                    add(saved.toCatalogCard())
+                                val cid = normId(saved.browseId)
+                                if (cid.isNotBlank() && cid !in seenArt) {
+                                    seenArt.add(cid)
+                                    val c = saved.toCatalogCard()
+                                    add(if (c.browseId != cid) c.copy(browseId = cid) else c)
                                 }
                             }
                     }
@@ -1530,16 +1535,21 @@ fun LibraryScreen(
                                 val list = mutableListOf<UnifiedLibraryEntry>()
                                 val seenKeys = HashSet<String>()
                                 if (onlineModeEnabled) {
+                                    val normId = { id: String? ->
+                                        com.rexmusic.app.data.youtube.YouTubeMusicOnlineParser.canonicalArtistBrowseId(id) ?: id?.trim().orEmpty()
+                                    }
                                     val base = if (isYtSignedIn) savedOnlineArtists else emptyList()
                                     val combined = buildList {
                                         addAll(base)
-                                        val seen = base.mapNotNull { it.browseId?.trim() }.toHashSet()
+                                        val seen = base.mapNotNull { normId(it.browseId).takeIf { s -> s.isNotBlank() } }.toHashSet()
                                         savedOnlineCollections
                                             .filter { it.kind == OnlineCollectionKind.ARTIST }
                                             .forEach { saved ->
-                                                if (saved.browseId.isNotBlank() && saved.browseId !in seen) {
-                                                    seen.add(saved.browseId)
-                                                    add(saved.toCatalogCard())
+                                                val cid = normId(saved.browseId)
+                                                if (cid.isNotBlank() && cid !in seen) {
+                                                    seen.add(cid)
+                                                    val c = saved.toCatalogCard()
+                                                    add(if (c.browseId != cid) c.copy(browseId = cid) else c)
                                                 }
                                             }
                                     }
