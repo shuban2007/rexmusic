@@ -88,6 +88,7 @@ import com.rexmusic.app.data.youtube.YouTubeMusicRepository
 import com.rexmusic.app.domain.model.DownloadAudioQuality
 import com.rexmusic.app.domain.model.DownloadJobStatus
 import com.rexmusic.app.domain.model.MatchStatus
+import com.rexmusic.app.domain.model.PendingYouTubeAuthState
 import com.rexmusic.app.ui.components.RexArtwork
 import com.rexmusic.app.ui.components.RexGlassCard
 import com.rexmusic.app.ui.components.RexLiquidButton
@@ -129,17 +130,26 @@ fun DownloadsScreen(
     val showYtLoginDialog by viewModel.showYouTubeLoginDialog.collectAsStateWithLifecycle()
     val ytAuthInFlight by viewModel.youtubeAuthInFlight.collectAsStateWithLifecycle()
     val ytAuthError by viewModel.youtubeAuthError.collectAsStateWithLifecycle()
+    val pendingYtAuth by viewModel.pendingYouTubeAuth.collectAsStateWithLifecycle()
 
     val listState = rememberLazyListState()
     val coroutineScope = rememberCoroutineScope()
 
     // 0 = Paste Link (Default), 1 = Spotify Account, 2 = YouTube Music
-    var selectedMode by remember(initialMode) { mutableIntStateOf(initialMode.coerceIn(0, 2)) }
+    var selectedMode by rememberSaveable(initialMode) { mutableIntStateOf(initialMode.coerceIn(0, 2)) }
     var spotifyShareUrl by remember { mutableStateOf("") }
     var clientIdInput by remember { mutableStateOf("") }
     var filterPlaylistId by remember { mutableStateOf<String?>(null) }
     var ytFilterPlaylistId by remember { mutableStateOf<String?>(null) }
-    var ytClearCookiesOnLogin by remember { mutableStateOf(false) }
+    var ytClearCookiesOnLogin by rememberSaveable { mutableStateOf(false) }
+
+    LaunchedEffect(pendingYtAuth.active, pendingYtAuth.sourceScreen) {
+        if (pendingYtAuth.active && pendingYtAuth.sourceScreen == PendingYouTubeAuthState.SOURCE_DOWNLOADS) {
+            selectedMode = 2
+            ytClearCookiesOnLogin = pendingYtAuth.clearCookies
+            viewModel.restorePendingYouTubeLoginDialog()
+        }
+    }
 
     var playlistsExpanded by rememberSaveable { mutableStateOf(false) }
     var songsExpanded by rememberSaveable { mutableStateOf(false) }
@@ -554,7 +564,7 @@ fun DownloadsScreen(
                                 RexLiquidButton(
                                     onClick = {
                                         ytClearCookiesOnLogin = false
-                                        viewModel.openYouTubeLoginDialog()
+                                        viewModel.openYouTubeLoginDialog(clearCookies = false)
                                     },
                                     tint = RexColors.EmeraldGlow,
                                     modifier = Modifier.fillMaxWidth()
@@ -646,7 +656,7 @@ fun DownloadsScreen(
                                     OutlinedButton(
                                         onClick = {
                                             ytClearCookiesOnLogin = true
-                                            viewModel.openYouTubeLoginDialog()
+                                            viewModel.openYouTubeLoginDialog(clearCookies = true)
                                         }
                                     ) {
                                         Icon(Icons.Rounded.SwapHoriz, null, modifier = Modifier.size(16.dp))
@@ -721,7 +731,7 @@ fun DownloadsScreen(
                                         OutlinedButton(
                                             onClick = {
                                                 ytClearCookiesOnLogin = false
-                                                viewModel.openYouTubeLoginDialog()
+                                                viewModel.openYouTubeLoginDialog(clearCookies = false)
                                             }
                                         ) {
                                             Text("Reconnect Google Account")
@@ -2092,6 +2102,12 @@ fun DownloadsScreen(
             isVerifying = ytAuthInFlight,
             errorMessage = ytAuthError,
             clearSessionCookiesOnStart = ytClearCookiesOnLogin,
+            initialSavedUrl = pendingYtAuth.lastUrl,
+            onAuthUrlChanged = viewModel::updatePendingYouTubeAuthUrl,
+            onCookiesClearedOnce = {
+                ytClearCookiesOnLogin = false
+                viewModel.markPendingYouTubeCookiesCleared()
+            },
             onDismiss = { viewModel.closeYouTubeLoginDialog() },
             onCapturedSession = { payload -> viewModel.completeYouTubeBrowserLogin(payload) }
         )

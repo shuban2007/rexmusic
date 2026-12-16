@@ -73,6 +73,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.delay
@@ -95,6 +96,7 @@ import coil3.request.ImageRequest
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.rexmusic.app.R
 import com.rexmusic.app.domain.model.LiquidGlassQuality
+import com.rexmusic.app.domain.model.PendingYouTubeAuthState
 import com.rexmusic.app.domain.model.RexAppThemeStyle
 import com.rexmusic.app.domain.model.TransitionPhase
 import com.rexmusic.app.ui.theme.LocalRexGlassEnv
@@ -207,6 +209,30 @@ fun RexAppShell(
     var liveGlassReady by remember { mutableStateOf(false) }
     var showStartupSplash by remember { mutableStateOf(!StartupSplashTracker.completedOnce) }
     val splashProgress = remember { Animatable(0f) }
+    var restoredPendingAuthTs by rememberSaveable { mutableStateOf(0L) }
+    val latestPendingAuth by rememberUpdatedState(prefs.pendingYouTubeAuth)
+
+    LaunchedEffect(prefs.pendingYouTubeAuth.active, prefs.pendingYouTubeAuth.sourceScreen, prefs.pendingYouTubeAuth.updatedAtMs) {
+        val pending = prefs.pendingYouTubeAuth
+        if (pending.active) {
+            StartupSplashTracker.completedOnce = true
+            showStartupSplash = false
+            if (restoredPendingAuthTs != pending.updatedAtMs) {
+                restoredPendingAuthTs = pending.updatedAtMs
+                val target = if (pending.sourceScreen == PendingYouTubeAuthState.SOURCE_SETTINGS) {
+                    RexRoutes.SETTINGS
+                } else {
+                    RexRoutes.DOWNLOADS
+                }
+                if (currentRoute != target) {
+                    navController.navigate(target) {
+                        popUpTo(RexRoutes.HOME) { saveState = true }
+                        launchSingleTop = true
+                    }
+                }
+            }
+        }
+    }
 
     LaunchedEffect(Unit) {
         delay(650)
@@ -225,7 +251,9 @@ fun RexAppShell(
                 Lifecycle.Event.ON_START -> {
                     if (wasBackgrounded) {
                         wasBackgrounded = false
-                        settingsViewModel.checkUpdatesOnForegroundRelaunch()
+                        if (!latestPendingAuth.active) {
+                            settingsViewModel.checkUpdatesOnForegroundRelaunch()
+                        }
                     }
                 }
                 else -> Unit

@@ -4,14 +4,18 @@ import android.annotation.SuppressLint
 import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
+import android.os.Bundle
+import android.os.Message
 import android.view.ViewGroup
 import android.webkit.CookieManager
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.activity.compose.BackHandler
 import androidx.browser.customtabs.CustomTabsIntent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -51,9 +55,11 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -67,6 +73,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.rexmusic.app.data.youtube.YouTubeMusicInnerTubeParser
 import com.rexmusic.app.ui.theme.RexColors
 import kotlinx.serialization.json.Json
@@ -101,20 +110,40 @@ fun YouTubeMusicLoginDialog(
     isVerifying: Boolean,
     errorMessage: String?,
     clearSessionCookiesOnStart: Boolean = false,
+    initialSavedUrl: String = "",
+    onAuthUrlChanged: (String) -> Unit = {},
+    onCookiesClearedOnce: () -> Unit = {},
     onDismiss: () -> Unit,
     onCapturedSession: (YouTubeBrowserCapturePayload) -> Unit
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val clipboard = LocalClipboardManager.current
 
-    var currentUrl by remember { mutableStateOf(YTM_SIGN_IN_URL) }
+    var currentUrl by rememberSaveable {
+        mutableStateOf(
+            initialSavedUrl.takeIf { it.startsWith("https://") } ?: YTM_SIGN_IN_URL
+        )
+    }
     var loadProgress by remember { mutableIntStateOf(15) }
     var hasCapturedOnce by remember { mutableStateOf(false) }
     var hasDetectedSession by remember { mutableStateOf(false) }
     var webLoadError by remember { mutableStateOf<String?>(null) }
-    var showCookieFallback by remember { mutableStateOf(false) }
-    var manualCookieInput by remember { mutableStateOf("") }
+    var showCookieFallback by rememberSaveable { mutableStateOf(false) }
+    var manualCookieInput by rememberSaveable { mutableStateOf("") }
+    var didClearCookiesOnce by rememberSaveable { mutableStateOf(false) }
+    var webViewRebuildNonce by remember { mutableIntStateOf(0) }
+    val savedWebViewState = rememberSaveable { Bundle() }
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
+
+    BackHandler {
+        val wv = webViewRef
+        if (wv != null && wv.canGoBack()) {
+            wv.goBack()
+        } else {
+            onDismiss()
+        }
+    }
 
     fun captureFromWebView(view: WebView?) {
         val cm = CookieManager.getInstance()
@@ -413,125 +442,248 @@ fun YouTubeMusicLoginDialog(
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(topStart = 0.dp, topEnd = 0.dp))
                 ) {
-                    AndroidView(
-                        modifier = Modifier.fillMaxSize(),
-                        factory = { ctx ->
-                            WebView(ctx).apply {
-                                layoutParams = ViewGroup.LayoutParams(
-                                    ViewGroup.LayoutParams.MATCH_PARENT,
-                                    ViewGroup.LayoutParams.MATCH_PARENT
-                                )
+                    key(webViewRebuildNonce) {
+                        AndroidView(
+                            modifier = Modifier.fillMaxSize(),
+                            factory = { ctx ->
+                                WebView(ctx).apply {
+                                    layoutParams = ViewGroup.LayoutParams(
+                                        ViewGroup.LayoutParams.MATCH_PARENT,
+                                        ViewGroup.LayoutParams.MATCH_PARENT
+                                    )
 
-                                val cookieManager = CookieManager.getInstance()
-                                cookieManager.setAcceptCookie(true)
-                                cookieManager.setAcceptThirdPartyCookies(this, true)
-                                if (clearSessionCookiesOnStart) {
-                                    cookieManager.removeAllCookies(null)
-                                    cookieManager.flush()
-                                }
-
-                                val defaultUa = WebSettings.getDefaultUserAgent(ctx)
-                                // Strip only WebView token "; wv" so Google uses the genuine Android Chromium identity without 403 disallowed_useragent
-                                val authenticBrowserUa = defaultUa
-                                    .replace("; wv)", ")")
-                                    .replace("; wv;", ";")
-                                    .replace("; wv ", " ")
-
-                                settings.apply {
-                                    javaScriptEnabled = true
-                                    domStorageEnabled = true
-                                    databaseEnabled = true
-                                    useWideViewPort = true
-                                    loadWithOverviewMode = true
-                                    builtInZoomControls = true
-                                    displayZoomControls = false
-                                    userAgentString = authenticBrowserUa
-                                    mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
-                                }
-
-                                webChromeClient = object : WebChromeClient() {
-                                    override fun onProgressChanged(view: WebView?, newProgress: Int) {
-                                        loadProgress = newProgress
+                                    val cookieManager = CookieManager.getInstance()
+                                    cookieManager.setAcceptCookie(true)
+                                    cookieManager.setAcceptThirdPartyCookies(this, true)
+                                    if (clearSessionCookiesOnStart && !didClearCookiesOnce && initialSavedUrl.isBlank()) {
+                                        didClearCookiesOnce = true
+                                        cookieManager.removeAllCookies(null)
+                                        cookieManager.flush()
+                                        onCookiesClearedOnce()
                                     }
-                                }
 
-                                webViewClient = object : WebViewClient() {
-                                    override fun shouldOverrideUrlLoading(
-                                        view: WebView?,
-                                        request: WebResourceRequest?
-                                    ): Boolean {
-                                        val targetUri = request?.url ?: return false
-                                        val host = targetUri.host?.lowercase().orEmpty()
-                                        val scheme = targetUri.scheme?.lowercase().orEmpty()
-                                        if (scheme != "http" && scheme != "https") {
-                                            return true
+                                    val defaultUa = WebSettings.getDefaultUserAgent(ctx)
+                                    // Strip only WebView token "; wv" so Google uses the genuine Android Chromium identity without 403 disallowed_useragent
+                                    val authenticBrowserUa = defaultUa
+                                        .replace("; wv)", ")")
+                                        .replace("; wv;", ";")
+                                        .replace("; wv ", " ")
+
+                                    settings.apply {
+                                        javaScriptEnabled = true
+                                        domStorageEnabled = true
+                                        databaseEnabled = true
+                                        useWideViewPort = true
+                                        loadWithOverviewMode = true
+                                        builtInZoomControls = true
+                                        displayZoomControls = false
+                                        setSupportMultipleWindows(true)
+                                        javaScriptCanOpenWindowsAutomatically = true
+                                        userAgentString = authenticBrowserUa
+                                        mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+                                    }
+
+                                    webChromeClient = object : WebChromeClient() {
+                                        override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                                            loadProgress = newProgress
                                         }
-                                        val isGoogleEcosystem = ALLOWED_GOOGLE_HOSTS.any { allowed ->
-                                            host == allowed || host.endsWith(".$allowed")
-                                        }
-                                        if (!isGoogleEcosystem) {
-                                            runCatching {
-                                                ctx.startActivity(Intent(Intent.ACTION_VIEW, targetUri))
+
+                                        override fun onCreateWindow(
+                                            view: WebView?,
+                                            isDialog: Boolean,
+                                            isUserGesture: Boolean,
+                                            resultMsg: Message?
+                                        ): Boolean {
+                                            val hitUrl = view?.hitTestResult?.extra
+                                            if (!hitUrl.isNullOrBlank() && hitUrl.startsWith("http")) {
+                                                view.loadUrl(hitUrl)
+                                                return false
                                             }
+                                            val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
+                                            val tempWeb = WebView(ctx).apply {
+                                                webViewClient = object : WebViewClient() {
+                                                    override fun shouldOverrideUrlLoading(
+                                                        childView: WebView?,
+                                                        request: WebResourceRequest?
+                                                    ): Boolean {
+                                                        val target = request?.url?.toString()
+                                                        if (!target.isNullOrBlank()) {
+                                                            view?.loadUrl(target)
+                                                        }
+                                                        runCatching { childView?.destroy() }
+                                                        return true
+                                                    }
+                                                }
+                                            }
+                                            transport.webView = tempWeb
+                                            resultMsg.sendToTarget()
                                             return true
                                         }
-                                        return false
                                     }
 
-                                    override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
-                                        if (!url.isNullOrBlank()) {
-                                            currentUrl = url
-                                            webLoadError = null
+                                    webViewClient = object : WebViewClient() {
+                                        override fun shouldOverrideUrlLoading(
+                                            view: WebView?,
+                                            request: WebResourceRequest?
+                                        ): Boolean {
+                                            val targetUri = request?.url ?: return false
+                                            val rawUrl = targetUri.toString()
+                                            val host = targetUri.host?.lowercase().orEmpty()
+                                            val scheme = targetUri.scheme?.lowercase().orEmpty()
+                                            if (scheme == "intent") {
+                                                runCatching {
+                                                    val parsed = Intent.parseUri(rawUrl, Intent.URI_INTENT_SCHEME)
+                                                    val fallbackUrl = parsed.getStringExtra("browser_fallback_url")
+                                                    if (!fallbackUrl.isNullOrBlank() && fallbackUrl.startsWith("https://")) {
+                                                        view?.loadUrl(fallbackUrl)
+                                                    } else if (parsed.resolveActivity(ctx.packageManager) != null) {
+                                                        parsed.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                                        ctx.startActivity(parsed)
+                                                    }
+                                                }
+                                                return true
+                                            }
+                                            if (scheme != "http" && scheme != "https") {
+                                                return true
+                                            }
+                                            val isGoogleEcosystem = ALLOWED_GOOGLE_HOSTS.any { allowed ->
+                                                host == allowed || host.endsWith(".$allowed")
+                                            }
+                                            if (!isGoogleEcosystem) {
+                                                runCatching {
+                                                    ctx.startActivity(Intent(Intent.ACTION_VIEW, targetUri))
+                                                }
+                                                return true
+                                            }
+                                            return false
+                                        }
+
+                                        override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                                            if (!url.isNullOrBlank()) {
+                                                currentUrl = url
+                                                onAuthUrlChanged(url)
+                                                webLoadError = null
+                                            }
+                                        }
+
+                                        override fun onPageFinished(view: WebView?, url: String?) {
+                                            if (!url.isNullOrBlank()) {
+                                                currentUrl = url
+                                                onAuthUrlChanged(url)
+                                            }
+                                            val uri = url?.let { runCatching { Uri.parse(it) }.getOrNull() }
+                                            val host = uri?.host?.lowercase().orEmpty()
+                                            val cm = CookieManager.getInstance()
+                                            cm.flush()
+                                            val ytmCookies = cm.getCookie("https://music.youtube.com").orEmpty()
+                                            val hasAuth = YouTubeMusicInnerTubeParser.hasAuthenticatedSessionCookies(
+                                                YouTubeMusicInnerTubeParser.parseCookieInput(ytmCookies)
+                                            )
+                                            hasDetectedSession = hasAuth
+
+                                            val isOnMusicHome = host == "music.youtube.com"
+                                            if (isOnMusicHome && hasAuth && !hasCapturedOnce) {
+                                                hasCapturedOnce = true
+                                                captureFromWebView(view)
+                                            }
+                                        }
+
+                                        override fun onReceivedError(
+                                            view: WebView?,
+                                            request: WebResourceRequest?,
+                                            error: WebResourceError?
+                                        ) {
+                                            if (request?.isForMainFrame == true) {
+                                                val desc = error?.description?.toString()?.takeIf { it.isNotBlank() }
+                                                    ?: "Network error while loading Google sign-in."
+                                                webLoadError = "$desc You can retry or tap Open in Chrome."
+                                            }
+                                        }
+
+                                        override fun onRenderProcessGone(
+                                            view: WebView?,
+                                            detail: RenderProcessGoneDetail?
+                                        ): Boolean {
+                                            // Prevent OS/Vivo background WebView renderer reclamation from crashing or restarting MainActivity
+                                            runCatching { CookieManager.getInstance().flush() }
+                                            webViewRef = null
+                                            webViewRebuildNonce++
+                                            return true
                                         }
                                     }
 
-                                    override fun onPageFinished(view: WebView?, url: String?) {
-                                        if (!url.isNullOrBlank()) {
-                                            currentUrl = url
-                                        }
-                                        val uri = url?.let { runCatching { Uri.parse(it) }.getOrNull() }
-                                        val host = uri?.host?.lowercase().orEmpty()
-                                        val cm = CookieManager.getInstance()
-                                        cm.flush()
-                                        val ytmCookies = cm.getCookie("https://music.youtube.com").orEmpty()
-                                        val hasAuth = YouTubeMusicInnerTubeParser.hasAuthenticatedSessionCookies(
-                                            YouTubeMusicInnerTubeParser.parseCookieInput(ytmCookies)
-                                        )
-                                        hasDetectedSession = hasAuth
-
-                                        val isOnMusicHome = host == "music.youtube.com"
-                                        if (isOnMusicHome && hasAuth && !hasCapturedOnce) {
-                                            hasCapturedOnce = true
-                                            captureFromWebView(view)
-                                        }
+                                    webViewRef = this
+                                    val restored = if (!savedWebViewState.isEmpty) {
+                                        runCatching { restoreState(savedWebViewState) }.getOrNull() != null
+                                    } else {
+                                        false
                                     }
-
-                                    override fun onReceivedError(
-                                        view: WebView?,
-                                        request: WebResourceRequest?,
-                                        error: WebResourceError?
-                                    ) {
-                                        if (request?.isForMainFrame == true) {
-                                            val desc = error?.description?.toString()?.takeIf { it.isNotBlank() }
-                                                ?: "Network error while loading Google sign-in."
-                                            webLoadError = "$desc You can retry or tap Open in Chrome."
-                                        }
+                                    if (!restored) {
+                                        loadUrl(currentUrl.ifBlank { YTM_SIGN_IN_URL })
                                     }
                                 }
-
-                                webViewRef = this
-                                loadUrl(YTM_SIGN_IN_URL)
                             }
-                        }
-                    )
+                        )
+                    }
                 }
             }
+        }
+    }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> {
+                    runCatching {
+                        CookieManager.getInstance().flush()
+                        webViewRef?.let { wv ->
+                            wv.url?.takeIf { it.startsWith("https://") }?.let { latest ->
+                                currentUrl = latest
+                                onAuthUrlChanged(latest)
+                            }
+                            wv.saveState(savedWebViewState)
+                        }
+                    }
+                }
+                Lifecycle.Event.ON_RESUME -> {
+                    runCatching {
+                        webViewRef?.let { wv ->
+                            wv.onResume()
+                            wv.resumeTimers()
+                        }
+                        val cm = CookieManager.getInstance()
+                        cm.flush()
+                        val merged = buildString {
+                            cm.getCookie("https://www.youtube.com")?.let { append(it) }
+                            cm.getCookie("https://music.youtube.com")?.let {
+                                if (isNotEmpty()) append("; ")
+                                append(it)
+                            }
+                        }
+                        val hasAuth = YouTubeMusicInnerTubeParser.hasAuthenticatedSessionCookies(
+                            YouTubeMusicInnerTubeParser.parseCookieInput(merged)
+                        )
+                        hasDetectedSession = hasAuth
+                        val host = runCatching { Uri.parse(currentUrl).host?.lowercase() }.getOrNull()
+                        if (host == "music.youtube.com" && hasAuth && !hasCapturedOnce) {
+                            hasCapturedOnce = true
+                            captureFromWebView(webViewRef)
+                        }
+                    }
+                }
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
         }
     }
 
     DisposableEffect(Unit) {
         onDispose {
             runCatching {
+                CookieManager.getInstance().flush()
                 webViewRef?.stopLoading()
                 webViewRef?.destroy()
             }

@@ -23,6 +23,7 @@ import com.rexmusic.app.domain.model.RexAppThemeStyle
 import com.rexmusic.app.domain.model.RexThemeColorMode
 import com.rexmusic.app.domain.model.SpotifyUserSession
 import com.rexmusic.app.domain.model.TrackSortOrder
+import com.rexmusic.app.domain.model.PendingYouTubeAuthState
 import com.rexmusic.app.domain.model.YouTubeMusicAccountSession
 import com.rexmusic.app.domain.model.YouTubeMusicCredentials
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -71,6 +72,7 @@ data class UserPreferencesSnapshot(
     val spotifyClientId: String = "",
     val spotifySession: SpotifyUserSession = SpotifyUserSession(),
     val youtubeMusicSession: YouTubeMusicAccountSession = YouTubeMusicAccountSession(),
+    val pendingYouTubeAuth: PendingYouTubeAuthState = PendingYouTubeAuthState(),
     val downloaderConfig: DownloaderServerConfig = DownloaderServerConfig(),
     val fallbackDspSettings: DspSettings = DspSettings(),
     val likedSongsPinned: Boolean = true,
@@ -150,6 +152,12 @@ class UserPreferencesRepository @Inject constructor(
         val YTM_HANDLE = stringPreferencesKey("ytm_handle")
         val YTM_AVATAR_URL = stringPreferencesKey("ytm_avatar_url")
         val YTM_LAST_SYNC = longPreferencesKey("ytm_last_sync")
+
+        val YTM_PENDING_ACTIVE = booleanPreferencesKey("ytm_pending_auth_active")
+        val YTM_PENDING_SOURCE = stringPreferencesKey("ytm_pending_auth_source")
+        val YTM_PENDING_URL = stringPreferencesKey("ytm_pending_auth_url")
+        val YTM_PENDING_CLEAR = booleanPreferencesKey("ytm_pending_auth_clear")
+        val YTM_PENDING_AT = longPreferencesKey("ytm_pending_auth_at_ms")
 
         val DOWNLOADER_URL = stringPreferencesKey("downloader_url")
         val DOWNLOADER_TOKEN = stringPreferencesKey("downloader_token")
@@ -242,6 +250,19 @@ class UserPreferencesRepository @Inject constructor(
                 pageId = prefs[Keys.YTM_PAGE_ID] ?: "",
                 lastSyncedAtMs = prefs[Keys.YTM_LAST_SYNC] ?: 0L
             ),
+            pendingYouTubeAuth = run {
+                val activeRaw = prefs[Keys.YTM_PENDING_ACTIVE] ?: false
+                val updatedAt = prefs[Keys.YTM_PENDING_AT] ?: 0L
+                val ageMs = System.currentTimeMillis() - updatedAt
+                val stillFresh = activeRaw && updatedAt > 0L && ageMs in 0L..1_800_000L
+                PendingYouTubeAuthState(
+                    active = stillFresh,
+                    sourceScreen = prefs[Keys.YTM_PENDING_SOURCE] ?: PendingYouTubeAuthState.SOURCE_DOWNLOADS,
+                    lastUrl = prefs[Keys.YTM_PENDING_URL] ?: "",
+                    clearCookies = prefs[Keys.YTM_PENDING_CLEAR] ?: false,
+                    updatedAtMs = updatedAt
+                )
+            },
             downloaderConfig = DownloaderServerConfig(
                 baseUrl = prefs[Keys.DOWNLOADER_URL] ?: "http://10.0.2.2:8765",
                 apiToken = prefs[Keys.DOWNLOADER_TOKEN] ?: "",
@@ -429,6 +450,10 @@ class UserPreferencesRepository @Inject constructor(
             if (account.lastSyncedAtMs > 0L) {
                 it[Keys.YTM_LAST_SYNC] = account.lastSyncedAtMs
             }
+            it.remove(Keys.YTM_PENDING_ACTIVE)
+            it.remove(Keys.YTM_PENDING_URL)
+            it.remove(Keys.YTM_PENDING_CLEAR)
+            it.remove(Keys.YTM_PENDING_AT)
         }
     }
 
@@ -449,6 +474,50 @@ class UserPreferencesRepository @Inject constructor(
             it.remove(Keys.YTM_HANDLE)
             it.remove(Keys.YTM_AVATAR_URL)
             it.remove(Keys.YTM_LAST_SYNC)
+            it.remove(Keys.YTM_PENDING_ACTIVE)
+            it.remove(Keys.YTM_PENDING_URL)
+            it.remove(Keys.YTM_PENDING_CLEAR)
+            it.remove(Keys.YTM_PENDING_AT)
+        }
+    }
+
+    suspend fun startPendingYouTubeAuth(
+        sourceScreen: String,
+        clearCookies: Boolean,
+        initialUrl: String = ""
+    ) {
+        context.rexDataStore.edit {
+            it[Keys.YTM_PENDING_ACTIVE] = true
+            it[Keys.YTM_PENDING_SOURCE] = sourceScreen
+            it[Keys.YTM_PENDING_CLEAR] = clearCookies
+            if (initialUrl.isNotBlank()) it[Keys.YTM_PENDING_URL] = initialUrl else it.remove(Keys.YTM_PENDING_URL)
+            it[Keys.YTM_PENDING_AT] = System.currentTimeMillis()
+        }
+    }
+
+    suspend fun updatePendingYouTubeAuthUrl(url: String) {
+        val trimmed = url.trim()
+        if (!trimmed.startsWith("https://")) return
+        context.rexDataStore.edit {
+            if (it[Keys.YTM_PENDING_ACTIVE] == true) {
+                it[Keys.YTM_PENDING_URL] = trimmed
+                it[Keys.YTM_PENDING_AT] = System.currentTimeMillis()
+            }
+        }
+    }
+
+    suspend fun clearPendingYouTubeCookiesFlag() {
+        context.rexDataStore.edit {
+            it[Keys.YTM_PENDING_CLEAR] = false
+        }
+    }
+
+    suspend fun clearPendingYouTubeAuth() {
+        context.rexDataStore.edit {
+            it.remove(Keys.YTM_PENDING_ACTIVE)
+            it.remove(Keys.YTM_PENDING_URL)
+            it.remove(Keys.YTM_PENDING_CLEAR)
+            it.remove(Keys.YTM_PENDING_AT)
         }
     }
 

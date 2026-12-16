@@ -22,6 +22,19 @@ data class YouTubeMusicCredentials(
     val authUserIndex: String = "0"
 )
 
+data class PendingYouTubeAuthState(
+    val active: Boolean = false,
+    val sourceScreen: String = SOURCE_DOWNLOADS,
+    val lastUrl: String = "",
+    val clearCookies: Boolean = false,
+    val updatedAtMs: Long = 0L
+) {
+    companion object {
+        const val SOURCE_DOWNLOADS = "downloads_ytm"
+        const val SOURCE_SETTINGS = "settings_ytm"
+    }
+}
+
 data class YouTubePlaylist(
     val youtubePlaylistId: String,
     val browseId: String,

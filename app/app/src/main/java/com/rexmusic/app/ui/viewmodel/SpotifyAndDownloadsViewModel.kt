@@ -24,11 +24,13 @@ import com.rexmusic.app.domain.model.SpotifyPlaylist
 import com.rexmusic.app.domain.model.SpotifyTrackCandidate
 import com.rexmusic.app.domain.model.Track
 import com.rexmusic.app.domain.model.SpotifyUserSession
+import com.rexmusic.app.domain.model.PendingYouTubeAuthState
 import com.rexmusic.app.domain.model.YouTubeImportProgress
 import com.rexmusic.app.domain.model.YouTubeMusicAccountSession
 import com.rexmusic.app.domain.model.YouTubePlaylist
 import com.rexmusic.app.domain.model.YouTubeTrackCandidate
 import com.rexmusic.app.service.DownloadWorker
+import com.rexmusic.app.service.YouTubeAuthKeepAliveService
 import com.rexmusic.app.ui.components.YouTubeBrowserCapturePayload
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -75,6 +77,10 @@ class SpotifyAndDownloadsViewModel @Inject constructor(
     val youtubeSession: StateFlow<YouTubeMusicAccountSession> = prefsRepo.preferences
         .map { it.youtubeMusicSession }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), YouTubeMusicAccountSession())
+
+    val pendingYouTubeAuth: StateFlow<PendingYouTubeAuthState> = prefsRepo.preferences
+        .map { it.pendingYouTubeAuth }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), PendingYouTubeAuthState())
 
     val youtubePlaylists: StateFlow<List<YouTubePlaylist>> = youtubeRepo.playlists
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -589,15 +595,43 @@ class SpotifyAndDownloadsViewModel @Inject constructor(
         viewModelScope.launch { downloadRepo.clearFinished() }
     }
 
-    fun openYouTubeLoginDialog() {
+    fun openYouTubeLoginDialog(clearCookies: Boolean = false) {
         _youtubeAuthError.value = null
         _showYouTubeLoginDialog.value = true
+        YouTubeAuthKeepAliveService.start(appContext)
+        viewModelScope.launch {
+            prefsRepo.startPendingYouTubeAuth(
+                sourceScreen = PendingYouTubeAuthState.SOURCE_DOWNLOADS,
+                clearCookies = clearCookies
+            )
+        }
+    }
+
+    fun restorePendingYouTubeLoginDialog() {
+        _showYouTubeLoginDialog.value = true
+        YouTubeAuthKeepAliveService.start(appContext)
+    }
+
+    fun updatePendingYouTubeAuthUrl(url: String) {
+        viewModelScope.launch {
+            prefsRepo.updatePendingYouTubeAuthUrl(url)
+        }
+    }
+
+    fun markPendingYouTubeCookiesCleared() {
+        viewModelScope.launch {
+            prefsRepo.clearPendingYouTubeCookiesFlag()
+        }
     }
 
     fun closeYouTubeLoginDialog() {
         _youtubeAuthInFlight.value = false
         _youtubeAuthError.value = null
         _showYouTubeLoginDialog.value = false
+        YouTubeAuthKeepAliveService.stop(appContext)
+        viewModelScope.launch {
+            prefsRepo.clearPendingYouTubeAuth()
+        }
     }
 
     fun completeYouTubeBrowserLogin(payload: YouTubeBrowserCapturePayload) {
@@ -616,12 +650,18 @@ class SpotifyAndDownloadsViewModel @Inject constructor(
             res.onSuccess { acct ->
                 _showYouTubeLoginDialog.value = false
                 _youtubeAuthError.value = null
+                YouTubeAuthKeepAliveService.stop(appContext)
                 _statusBanner.value = "Signed into YouTube Music: ${acct.displayName}"
                 syncYouTubeLibrary()
             }.onFailure { err ->
                 _youtubeAuthError.value = err.message ?: "Could not verify your YouTube Music Google session."
             }
         }
+    }
+
+    override fun onCleared() {
+        YouTubeAuthKeepAliveService.stop(appContext)
+        super.onCleared()
     }
 
     fun syncYouTubeLibrary() {

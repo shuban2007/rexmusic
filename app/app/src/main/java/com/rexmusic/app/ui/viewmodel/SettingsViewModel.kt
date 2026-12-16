@@ -14,11 +14,13 @@ import com.rexmusic.app.domain.model.AppUpdateState
 import com.rexmusic.app.domain.model.AutoDjSettings
 import com.rexmusic.app.domain.model.DownloadAudioQuality
 import com.rexmusic.app.domain.model.LiquidGlassQuality
+import com.rexmusic.app.domain.model.PendingYouTubeAuthState
 import com.rexmusic.app.domain.model.RexAppThemeStyle
 import com.rexmusic.app.domain.model.RexThemeColorMode
 import com.rexmusic.app.domain.model.YouTubeImportProgress
 import com.rexmusic.app.domain.model.YouTubeMusicAccountSession
 import com.rexmusic.app.domain.model.YouTubePlaylist
+import com.rexmusic.app.service.YouTubeAuthKeepAliveService
 import com.rexmusic.app.ui.components.YouTubeBrowserCapturePayload
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -171,6 +173,10 @@ class SettingsViewModel @Inject constructor(
         .map { it.youtubeMusicSession }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), YouTubeMusicAccountSession())
 
+    val pendingYouTubeAuth: StateFlow<PendingYouTubeAuthState> = preferences
+        .map { it.pendingYouTubeAuth }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), PendingYouTubeAuthState())
+
     val youtubePlaylists: StateFlow<List<YouTubePlaylist>> = youtubeRepo.playlists
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
@@ -193,6 +199,42 @@ class SettingsViewModel @Inject constructor(
         _youtubeAuthError.value = null
     }
 
+    fun startYouTubeAuthSession(clearCookies: Boolean = false) {
+        _youtubeAuthError.value = null
+        YouTubeAuthKeepAliveService.start(context)
+        viewModelScope.launch {
+            prefsRepo.startPendingYouTubeAuth(
+                sourceScreen = PendingYouTubeAuthState.SOURCE_SETTINGS,
+                clearCookies = clearCookies
+            )
+        }
+    }
+
+    fun restoreYouTubeAuthKeepAlive() {
+        YouTubeAuthKeepAliveService.start(context)
+    }
+
+    fun updatePendingYouTubeAuthUrl(url: String) {
+        viewModelScope.launch {
+            prefsRepo.updatePendingYouTubeAuthUrl(url)
+        }
+    }
+
+    fun markPendingYouTubeCookiesCleared() {
+        viewModelScope.launch {
+            prefsRepo.clearPendingYouTubeCookiesFlag()
+        }
+    }
+
+    fun stopYouTubeAuthSession() {
+        _youtubeAuthInFlight.value = false
+        _youtubeAuthError.value = null
+        YouTubeAuthKeepAliveService.stop(context)
+        viewModelScope.launch {
+            prefsRepo.clearPendingYouTubeAuth()
+        }
+    }
+
     fun completeYouTubeBrowserLogin(
         payload: YouTubeBrowserCapturePayload,
         onAuthenticated: () -> Unit
@@ -210,6 +252,7 @@ class SettingsViewModel @Inject constructor(
             )
             _youtubeAuthInFlight.value = false
             res.onSuccess { acct ->
+                YouTubeAuthKeepAliveService.stop(context)
                 _youtubeStatusBanner.value = "Saved in YouTube Login: ${acct.displayName}"
                 onAuthenticated()
                 youtubeRepo.syncYouTubeMusicLibrary()
@@ -217,6 +260,11 @@ class SettingsViewModel @Inject constructor(
                 _youtubeAuthError.value = err.message ?: "Google verification failed. Please retry."
             }
         }
+    }
+
+    override fun onCleared() {
+        YouTubeAuthKeepAliveService.stop(context)
+        super.onCleared()
     }
 
     fun syncYouTubeLibrary() {

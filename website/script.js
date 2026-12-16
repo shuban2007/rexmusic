@@ -433,19 +433,19 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   // Hydrate optional Beta Testing Channel card cleanly without touching Stable card metadata
   const DEFAULT_BETA_RELEASE = {
-    versionCode: 24,
-    versionName: '1.0.23-beta.1',
+    versionCode: 25,
+    versionName: '1.0.23-beta.2',
     publishedAt: '2026-12-16',
-    apkUrl: 'https://github.com/shuban2007/rexmusic/releases/download/v1.0.23-beta.1/RexMusic-1.0.23-beta.1.apk',
-    githubReleaseUrl: 'https://github.com/shuban2007/rexmusic/releases/tag/v1.0.23-beta.1',
+    apkUrl: 'https://github.com/shuban2007/rexmusic/releases/download/v1.0.23-beta.2/RexMusic-1.0.23-beta.2.apk',
+    githubReleaseUrl: 'https://github.com/shuban2007/rexmusic/releases/tag/v1.0.23-beta.2',
     fileSizeLabel: '134.2 MB',
     channelLabel: 'Side-by-Side Prerelease',
-    sha256: 'ce6de2f895843432fe697e05e2ace181dc804f900b0eeed836a6acedfec425cc',
+    sha256: 'f192ab7e2d484f1e10f1bbb528f58f9e63b3d59478541f915757daf5e723246f',
     releaseNotes: [
-      'Browser-based Google Account sign-in for YouTube Music using authentic Chromium sessions to fetch Liked Songs and Library Playlists cleanly.',
-      'Saved YouTube Login account cards inside Settings and Downloads with Re-sync, Switch Account, and Sign Out controls.',
-      'Selective or batch YouTube Music playlist and track downloads saved directly into organized offline folders and RexMusic playlists.',
-      'Independent Stable and Beta release channels so testers receive Beta builds and graduate cleanly when promoted to Stable.',
+      'Fixed app restart & login loop during Google 2-Step Verification when switching to Google Security Prompts, Gmail, or Authenticator.',
+      'Added transient YouTubeAuthKeepAliveService foreground service and WebView renderer crash recovery so Vivo / OEM memory cleaners keep login sessions alive.',
+      'Persisted active YouTube sign-in URL, WebView state, and flushed cookies across background switches to return directly to the active verification step.',
+      'Includes browser-based YouTube Music sign-in, saved YouTube Login account cards, Liked Songs, and playlist batch downloading.',
     ],
   };
 

@@ -83,6 +83,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -103,6 +104,7 @@ import com.rexmusic.app.domain.model.AlbumVisualizerStyle
 import com.rexmusic.app.domain.model.AppUpdateVersionComparator
 import com.rexmusic.app.domain.model.DownloadAudioQuality
 import com.rexmusic.app.domain.model.LiquidGlassQuality
+import com.rexmusic.app.domain.model.PendingYouTubeAuthState
 import com.rexmusic.app.domain.model.RexAppThemeStyle
 import com.rexmusic.app.domain.model.RexThemeColorMode
 import com.rexmusic.app.ui.components.RexGlassCard
@@ -158,12 +160,23 @@ fun SettingsScreen(
     val ytAuthInFlight by viewModel.youtubeAuthInFlight.collectAsStateWithLifecycle()
     val ytAuthError by viewModel.youtubeAuthError.collectAsStateWithLifecycle()
     val ytBanner by viewModel.youtubeStatusBanner.collectAsStateWithLifecycle()
-    var showYtLoginDialog by remember { mutableStateOf(false) }
-    var ytClearCookiesOnLogin by remember { mutableStateOf(false) }
-    var activePearl by remember { mutableStateOf<SettingsPearlCategory?>(null) }
+    val pendingYtAuth by viewModel.pendingYouTubeAuth.collectAsStateWithLifecycle()
+    var showYtLoginDialog by rememberSaveable { mutableStateOf(false) }
+    var ytClearCookiesOnLogin by rememberSaveable { mutableStateOf(false) }
+    var activePearlName by rememberSaveable { mutableStateOf<String?>(null) }
+    val activePearl = activePearlName?.let { n -> SettingsPearlCategory.entries.firstOrNull { it.name == n } }
+
+    LaunchedEffect(pendingYtAuth.active, pendingYtAuth.sourceScreen) {
+        if (pendingYtAuth.active && pendingYtAuth.sourceScreen == PendingYouTubeAuthState.SOURCE_SETTINGS) {
+            activePearlName = SettingsPearlCategory.YOUTUBE_LOGIN.name
+            ytClearCookiesOnLogin = pendingYtAuth.clearCookies
+            showYtLoginDialog = true
+            viewModel.restoreYouTubeAuthKeepAlive()
+        }
+    }
 
     BackHandler(enabled = activePearl != null) {
-        activePearl = null
+        activePearlName = null
     }
 
     LaunchedEffect(activePearl) {
@@ -313,7 +326,7 @@ fun SettingsScreen(
                     shape = pearlShape,
                     tint = env.accentColor.copy(alpha = 0.16f),
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-                    onClick = { activePearl = SettingsPearlCategory.ABOUT }
+                    onClick = { activePearlName = SettingsPearlCategory.ABOUT.name }
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -352,7 +365,7 @@ fun SettingsScreen(
                 SettingsPearlTab(
                     spec = spec,
                     isActive = activePearl == spec.category,
-                    onClick = { activePearl = spec.category }
+                    onClick = { activePearlName = spec.category.name }
                 )
             }
 
@@ -437,7 +450,7 @@ fun SettingsScreen(
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
-                        onClick = { activePearl = null }
+                        onClick = { activePearlName = null }
                     )
                     .padding(start = 16.dp, end = 16.dp, top = 24.dp, bottom = 104.dp),
                 contentAlignment = Alignment.Center
@@ -519,7 +532,7 @@ fun SettingsScreen(
                                         )
                                     }
                                     val monochromeCloseTint = if (env.isLightTheme) Color.Black else Color.White
-                                    IconButton(onClick = { activePearl = null }) {
+                                    IconButton(onClick = { activePearlName = null }) {
                                         Icon(Icons.Rounded.Close, "Close", tint = monochromeCloseTint)
                                     }
                                 }
@@ -780,7 +793,7 @@ fun SettingsScreen(
                                                 "Full deck monitor, Camelot key & energy matching controls",
                                                 Icons.Rounded.AutoAwesome
                                             ) {
-                                                activePearl = null
+                                                activePearlName = null
                                                 onOpenAutoDj()
                                             }
                                         }
@@ -810,7 +823,7 @@ fun SettingsScreen(
                                                         RexLiquidButton(
                                                             onClick = {
                                                                 ytClearCookiesOnLogin = false
-                                                                viewModel.clearYouTubeAuthError()
+                                                                viewModel.startYouTubeAuthSession(clearCookies = false)
                                                                 showYtLoginDialog = true
                                                             },
                                                             tint = RexColors.EmeraldGlow,
@@ -889,7 +902,7 @@ fun SettingsScreen(
                                                             OutlinedButton(
                                                                 onClick = {
                                                                     ytClearCookiesOnLogin = true
-                                                                    viewModel.clearYouTubeAuthError()
+                                                                    viewModel.startYouTubeAuthSession(clearCookies = true)
                                                                     showYtLoginDialog = true
                                                                 }
                                                             ) {
@@ -916,7 +929,7 @@ fun SettingsScreen(
                                                 subtitle = "Open Downloads Hub to queue Liked Songs or YouTube Music playlists",
                                                 icon = Icons.Rounded.Download,
                                                 onClick = {
-                                                    activePearl = null
+                                                    activePearlName = null
                                                     onOpenDownloads()
                                                 }
                                             )
@@ -924,7 +937,7 @@ fun SettingsScreen(
 
                                         SettingsPearlCategory.SOURCES -> {
                                             SettingsLinkRow("Library Folders (SAF)", "Manage music folders & scan scope", Icons.Rounded.FolderOpen) {
-                                                activePearl = null
+                                                activePearlName = null
                                                 onOpenFolders()
                                             }
                                             SettingsLinkRow(
@@ -932,7 +945,7 @@ fun SettingsScreen(
                                                 "${prefs.downloaderConfig.preferredFormat.uppercase()} • ${prefs.downloaderConfig.preferredQuality.label}",
                                                 Icons.Rounded.Download
                                             ) {
-                                                activePearl = null
+                                                activePearlName = null
                                                 onOpenDownloads()
                                             }
                                             Text(
@@ -966,7 +979,7 @@ fun SettingsScreen(
                                                 if (prefs.spotifySession.isConnected) "Connected as ${prefs.spotifySession.displayName}" else "Optional — sync personal playlists",
                                                 Icons.Rounded.AutoAwesome
                                             ) {
-                                                activePearl = null
+                                                activePearlName = null
                                                 onOpenSpotify()
                                             }
                                             SettingsLinkRow(
@@ -974,7 +987,7 @@ fun SettingsScreen(
                                                 if (prefs.autoDjSettings.autoDjEnabled) "Enabled (${prefs.autoDjSettings.crossfadeDurationSec}s)" else "Manual queue",
                                                 Icons.Rounded.AutoAwesome
                                             ) {
-                                                activePearl = null
+                                                activePearlName = null
                                                 onOpenAutoDj()
                                             }
                                             SettingsLinkRow(
@@ -982,7 +995,7 @@ fun SettingsScreen(
                                                 if (prefs.autoApplyDeviceProfile) "Auto-apply active" else "Manual",
                                                 Icons.Rounded.Headphones
                                             ) {
-                                                activePearl = null
+                                                activePearlName = null
                                                 onOpenDeviceProfiles()
                                             }
                                         }
@@ -1230,7 +1243,7 @@ fun SettingsScreen(
 
                                 // Dismiss Pearl Toast Pill
                                 RexLiquidButton(
-                                    onClick = { activePearl = null },
+                                    onClick = { activePearlName = null },
                                     tint = activeSpec.tint,
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
@@ -1249,8 +1262,14 @@ fun SettingsScreen(
             isVerifying = ytAuthInFlight,
             errorMessage = ytAuthError,
             clearSessionCookiesOnStart = ytClearCookiesOnLogin,
+            initialSavedUrl = pendingYtAuth.lastUrl,
+            onAuthUrlChanged = viewModel::updatePendingYouTubeAuthUrl,
+            onCookiesClearedOnce = {
+                ytClearCookiesOnLogin = false
+                viewModel.markPendingYouTubeCookiesCleared()
+            },
             onDismiss = {
-                viewModel.clearYouTubeAuthError()
+                viewModel.stopYouTubeAuthSession()
                 showYtLoginDialog = false
             },
             onCapturedSession = { payload ->

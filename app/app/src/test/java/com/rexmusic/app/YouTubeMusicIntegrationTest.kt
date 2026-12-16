@@ -8,10 +8,12 @@ import com.rexmusic.app.data.database.RexMusicDatabase
 import com.rexmusic.app.data.repository.LibraryRepository
 import com.rexmusic.app.data.youtube.YouTubeMusicInnerTubeParser
 import com.rexmusic.app.data.youtube.YouTubeMusicRepository
+import com.rexmusic.app.domain.model.PendingYouTubeAuthState
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
@@ -47,6 +49,8 @@ class YouTubeMusicIntegrationTest {
         context = ApplicationProvider.getApplicationContext()
         database = Room.inMemoryDatabaseBuilder(context, RexMusicDatabase::class.java)
             .allowMainThreadQueries()
+            .setQueryExecutor { it.run() }
+            .setTransactionExecutor { it.run() }
             .build()
         prefsRepo = UserPreferencesRepository(context)
         libraryRepo = mockk(relaxed = true)
@@ -68,10 +72,11 @@ class YouTubeMusicIntegrationTest {
     }
 
     @After
-    fun tearDown() = runTest {
-        prefsRepo.clearYouTubeMusicSession()
-        database.close()
-        server.shutdown()
+    fun tearDown() {
+        runCatching { runBlocking { prefsRepo.clearYouTubeMusicSession() } }
+        runCatching { Thread.sleep(300L) }
+        runCatching { database.close() }
+        runCatching { server.shutdown() }
     }
 
     @Test
@@ -204,6 +209,28 @@ class YouTubeMusicIntegrationTest {
         val root = json.parseToJsonElement(LOGGED_OUT_ACCOUNT_MENU_JSON).jsonObject
         assertNull(YouTubeMusicInnerTubeParser.parseAccountMenu(root))
         assertTrue(YouTubeMusicInnerTubeParser.isSignInChallengeResponse(root))
+    }
+
+    @Test
+    fun pendingYouTubeAuthStateSurvivesReloadAndClearsOnLogin() = runTest {
+        prefsRepo.startPendingYouTubeAuth(
+            sourceScreen = PendingYouTubeAuthState.SOURCE_DOWNLOADS,
+            clearCookies = true
+        )
+        prefsRepo.updatePendingYouTubeAuthUrl("https://accounts.google.com/v3/signin/challenge/dp?TL=abc123")
+        prefsRepo.clearPendingYouTubeCookiesFlag()
+
+        val saved = prefsRepo.preferences.first().pendingYouTubeAuth
+        assertTrue(saved.active)
+        assertEquals(PendingYouTubeAuthState.SOURCE_DOWNLOADS, saved.sourceScreen)
+        assertEquals("https://accounts.google.com/v3/signin/challenge/dp?TL=abc123", saved.lastUrl)
+        assertFalse(saved.clearCookies)
+
+        // Completing login clears pending 2SV recovery state cleanly
+        server.enqueue(MockResponse().setResponseCode(200).setBody(ACCOUNT_MENU_JSON))
+        val loginRes = repository.completeLoginFromBrowserCapture("SID=sidOk; SAPISID=sapiOk")
+        assertTrue(loginRes.isSuccess)
+        assertFalse(prefsRepo.preferences.first().pendingYouTubeAuth.active)
     }
 
     companion object {
