@@ -2,6 +2,7 @@ package com.rexmusic.app.ui.screens
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -17,11 +18,14 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Favorite
@@ -73,12 +77,20 @@ import com.rexmusic.app.ui.components.OnlineCatalogCardTile
 import com.rexmusic.app.ui.components.OnlineCatalogTrackRow
 import com.rexmusic.app.ui.components.RexArtwork
 import com.rexmusic.app.ui.components.RexGlassCard
+import com.rexmusic.app.ui.components.TrackRowItem
 import com.rexmusic.app.ui.components.rexChromeBottomPadding
 import com.rexmusic.app.ui.theme.LocalRexGlassEnv
 import com.rexmusic.app.ui.theme.RexColors
 import com.rexmusic.app.ui.viewmodel.OnlineMusicViewModel
 import com.rexmusic.app.ui.viewmodel.PlaybackViewModel
 
+/**
+ * Cleanly separates the Artist experience by session mode:
+ * - Online Session: Authentic YouTube Music App Artist Page (edge-to-edge hero, monthly audience
+ *   & subscribers, Shuffle/Radio/Pin controls, Top Songs with See All, Albums, Singles & EPs,
+ *   widescreen Videos, Live Performances, Featured On, Playlists, Fans Might Also Like, and About).
+ * - Local Session: Clean offline-first Artist Library view showing on-device Albums & Collaborations.
+ */
 @Composable
 fun OnlineArtistScreen(
     onlineMusicViewModel: OnlineMusicViewModel,
@@ -91,6 +103,7 @@ fun OnlineArtistScreen(
     val localArtistAlbums by onlineMusicViewModel.artistLocalAlbums.collectAsStateWithLifecycle()
     val onlineModeEnabled by onlineMusicViewModel.onlineModeEnabled.collectAsStateWithLifecycle()
     val isLoading by onlineMusicViewModel.isLoadingArtist.collectAsStateWithLifecycle()
+    val loadingHint by onlineMusicViewModel.artistLoadingHint.collectAsStateWithLifecycle()
     val errorMsg by onlineMusicViewModel.artistError.collectAsStateWithLifecycle()
     val allSongsExpanded by onlineMusicViewModel.artistAllSongsExpanded.collectAsStateWithLifecycle()
     val allSongsList by onlineMusicViewModel.artistAllSongsList.collectAsStateWithLifecycle()
@@ -118,22 +131,13 @@ fun OnlineArtistScreen(
         val currentArtist = artist
         when {
             isLoading && currentArtist == null -> {
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(horizontal = 24.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center
-                ) {
-                    CircularProgressIndicator(color = env.accentColor)
-                    Spacer(Modifier.height(14.dp))
-                    Text(
-                        text = "Loading artist from YouTube Music...",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = RexColors.TextSecondary,
-                        textAlign = TextAlign.Center
-                    )
-                }
+                YouTubeMusicArtistLoadingView(
+                    hintName = loadingHint?.first ?: "Artist",
+                    hintArtwork = loadingHint?.second,
+                    isLandscape = isLandscape,
+                    context = context,
+                    accentColor = env.accentColor
+                )
             }
 
             currentArtist == null -> {
@@ -178,12 +182,10 @@ fun OnlineArtistScreen(
                 }
             }
 
-            else -> {
-                ArtistLoadedContent(
+            onlineModeEnabled || currentArtist.topSongs.isNotEmpty() || currentArtist.albums.isNotEmpty() || currentArtist.singles.isNotEmpty() -> {
+                YouTubeMusicArtistPageContent(
                     artist = currentArtist,
                     localTracks = localArtistTracks,
-                    localAlbums = localArtistAlbums,
-                    onlineModeEnabled = onlineModeEnabled,
                     isLoadingRefresh = isLoading,
                     allSongsExpanded = allSongsExpanded,
                     allSongsList = allSongsList,
@@ -194,7 +196,7 @@ fun OnlineArtistScreen(
                         onlineMusicViewModel.onlineArtistPinKey(currentArtist.channelId, currentArtist.name)
                     ),
                     isLandscape = isLandscape,
-                    onPlayTopSongs = { tracks, idx ->
+                    onPlayTracks = { tracks, idx ->
                         onlineMusicViewModel.playCatalogTracks(tracks, idx)
                     },
                     onShuffleArtist = { tracks ->
@@ -203,23 +205,13 @@ fun OnlineArtistScreen(
                         }
                     },
                     onStartRadio = { onlineMusicViewModel.startArtistRadio(currentArtist) },
-                    onExploreOnline = { onlineMusicViewModel.exploreCurrentArtistOnline() },
                     onTogglePin = { onlineMusicViewModel.toggleOnlineArtistPinned(currentArtist) },
                     onToggleExpandAllSongs = { onlineMusicViewModel.toggleExpandArtistTopSongs(currentArtist) },
                     onPlayNext = { onlineMusicViewModel.playNextUnifiedTrack(it) },
                     onAddToQueue = { onlineMusicViewModel.addToQueueUnifiedTrack(it) },
                     onDownloadTrack = { onlineMusicViewModel.downloadCatalogTrack(it) },
-                    onToggleLikeTrack = { tr ->
-                        val localId = tr.matchedLocalTrackId
-                        if (localId != null && tr.videoId.startsWith("local_")) {
-                            val match = localArtistTracks.firstOrNull { it.id == localId }
-                            if (match != null) playbackViewModel.toggleTrackFavorite(match)
-                        } else {
-                            onlineMusicViewModel.toggleOnlineTrackFavorite(tr)
-                        }
-                    },
+                    onToggleLikeTrack = { onlineMusicViewModel.toggleOnlineTrackFavorite(it) },
                     onOpenAlbum = { browseId -> onlineMusicViewModel.openAlbumDetail(browseId) },
-                    onOpenLocalAlbum = onOpenLocalAlbum,
                     onOpenCard = { card -> onlineMusicViewModel.openCatalogCard(card) },
                     onOpenRelatedArtist = { card ->
                         val ch = card.browseId
@@ -241,9 +233,31 @@ fun OnlineArtistScreen(
                     context = context
                 )
             }
+
+            else -> {
+                LocalLibraryArtistContent(
+                    artist = currentArtist,
+                    localTracks = localArtistTracks,
+                    localAlbums = localArtistAlbums,
+                    currentTrack = playbackState.currentTrack,
+                    isPlaying = playbackState.isPlaying,
+                    isPinned = pinnedArtists.containsKey(
+                        onlineMusicViewModel.onlineArtistPinKey(currentArtist.channelId, currentArtist.name)
+                    ),
+                    isLandscape = isLandscape,
+                    onPlayLocal = { tracks, idx -> playbackViewModel.playTracks(tracks, idx) },
+                    onShuffleLocal = { tracks -> if (tracks.isNotEmpty()) playbackViewModel.playTracks(tracks.shuffled(), 0) },
+                    onTogglePin = { onlineMusicViewModel.toggleOnlineArtistPinned(currentArtist) },
+                    onExploreOnline = { onlineMusicViewModel.exploreCurrentArtistOnline() },
+                    onOpenLocalAlbum = onOpenLocalAlbum,
+                    onPlayNext = { playbackViewModel.playNext(it) },
+                    onAddToQueue = { playbackViewModel.addToQueue(it) },
+                    context = context
+                )
+            }
         }
 
-        // Top floating navigation overlay (Back + Pin quick button)
+        // Floating top navigation overlay (Back + Pin quick action)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -255,7 +269,7 @@ fun OnlineArtistScreen(
                 modifier = Modifier
                     .size(42.dp)
                     .clip(CircleShape)
-                    .background(Color.Black.copy(alpha = 0.45f))
+                    .background(Color.Black.copy(alpha = 0.48f))
                     .clickable(onClick = handleBack),
                 contentAlignment = Alignment.Center
             ) {
@@ -274,8 +288,8 @@ fun OnlineArtistScreen(
                         .size(42.dp)
                         .clip(CircleShape)
                         .background(
-                            if (pinned) RexColors.EmeraldGlow.copy(alpha = 0.88f)
-                            else Color.Black.copy(alpha = 0.45f)
+                            if (pinned) RexColors.EmeraldGlow.copy(alpha = 0.90f)
+                            else Color.Black.copy(alpha = 0.48f)
                         )
                         .clickable { onlineMusicViewModel.toggleOnlineArtistPinned(loaded) },
                     contentAlignment = Alignment.Center
@@ -293,11 +307,98 @@ fun OnlineArtistScreen(
 }
 
 @Composable
-private fun ArtistLoadedContent(
+private fun YouTubeMusicArtistLoadingView(
+    hintName: String,
+    hintArtwork: String?,
+    isLandscape: Boolean,
+    context: android.content.Context,
+    accentColor: Color
+) {
+    Column(modifier = Modifier.fillMaxSize()) {
+        val heroHeight = if (isLandscape) 210.dp else 320.dp
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(heroHeight)
+        ) {
+            if (!hintArtwork.isNullOrBlank()) {
+                AsyncImage(
+                    model = ImageRequest.Builder(context)
+                        .data(hintArtwork)
+                        .crossfade(true)
+                        .build(),
+                    contentDescription = hintName,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.linearGradient(
+                                listOf(accentColor.copy(alpha = 0.42f), Color(0xFF060B16))
+                            )
+                        )
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            colorStops = arrayOf(
+                                0.0f to Color.Black.copy(alpha = 0.35f),
+                                0.55f to Color.Transparent,
+                                1.0f to Color(0xFF060B16)
+                            )
+                        )
+                    )
+            )
+            Column(
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(horizontal = 18.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Text(
+                    text = hintName,
+                    style = MaterialTheme.typography.headlineLarge,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = Color.White,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = "Loading YouTube Music artist...",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = Color.White.copy(alpha = 0.72f)
+                )
+            }
+        }
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            CircularProgressIndicator(color = RexColors.EmeraldGlow)
+            Text(
+                text = "Fetching Top Songs, Albums, Singles, Videos & Related Artists...",
+                style = MaterialTheme.typography.bodySmall,
+                color = RexColors.TextSecondary,
+                textAlign = TextAlign.Center
+            )
+        }
+    }
+}
+
+@Composable
+private fun YouTubeMusicArtistPageContent(
     artist: OnlineArtistDetail,
     localTracks: List<Track>,
-    localAlbums: List<AlbumSummary>,
-    onlineModeEnabled: Boolean,
     isLoadingRefresh: Boolean,
     allSongsExpanded: Boolean,
     allSongsList: List<OnlineCatalogTrack>,
@@ -306,10 +407,9 @@ private fun ArtistLoadedContent(
     likedVideoIds: Set<String>,
     isPinned: Boolean,
     isLandscape: Boolean,
-    onPlayTopSongs: (List<OnlineCatalogTrack>, Int) -> Unit,
+    onPlayTracks: (List<OnlineCatalogTrack>, Int) -> Unit,
     onShuffleArtist: (List<OnlineCatalogTrack>) -> Unit,
     onStartRadio: () -> Unit,
-    onExploreOnline: () -> Unit,
     onTogglePin: () -> Unit,
     onToggleExpandAllSongs: () -> Unit,
     onPlayNext: (OnlineCatalogTrack) -> Unit,
@@ -317,7 +417,6 @@ private fun ArtistLoadedContent(
     onDownloadTrack: (OnlineCatalogTrack) -> Unit,
     onToggleLikeTrack: (OnlineCatalogTrack) -> Unit,
     onOpenAlbum: (String) -> Unit,
-    onOpenLocalAlbum: (AlbumSummary) -> Unit,
     onOpenCard: (OnlineCatalogCard) -> Unit,
     onOpenRelatedArtist: (OnlineCatalogCard) -> Unit,
     context: android.content.Context
@@ -328,37 +427,45 @@ private fun ArtistLoadedContent(
     val heroArtwork = artist.artworkUrl
         ?: artist.topSongs.firstOrNull { !it.artworkUrl.isNullOrBlank() }?.artworkUrl
         ?: artist.albums.firstOrNull { !it.artworkUrl.isNullOrBlank() }?.artworkUrl
-        ?: localTracks.firstOrNull { !it.artworkUri.isNullOrBlank() }?.artworkUri
 
-    val mergedSongsPool = remember(allSongsExpanded, allSongsList, artist.topSongs, localTracks, heroArtwork) {
-        val onlineSource = if (allSongsExpanded && allSongsList.isNotEmpty()) allSongsList else artist.topSongs
-        mergeUnifiedArtistTracks(
-            localTracks = localTracks,
-            onlineTracks = onlineSource,
-            fallbackArtworkUrl = heroArtwork
-        )
+    // Enrich online catalog rows with subtle offline-availability badges only (never appending separate local library shelves)
+    val localByVideoId = remember(localTracks) {
+        localTracks.mapNotNull { t -> t.resolvedYoutubeVideoId?.let { it to t } }.toMap()
     }
-    val visibleTopSongs = remember(allSongsExpanded, mergedSongsPool, onlineModeEnabled) {
-        if (allSongsExpanded || artist.topSongs.isEmpty()) mergedSongsPool else mergedSongsPool.take(5)
+    val rawTopSongs = remember(allSongsExpanded, allSongsList, artist.topSongs) {
+        if (allSongsExpanded && allSongsList.isNotEmpty()) allSongsList else artist.topSongs
     }
-    val unmergedLocalAlbums = remember(localAlbums, artist.albums, artist.singles) {
-        val onlineAlbumKeys = (artist.albums + artist.singles)
-            .map { LibraryMetadataEngine.normalizeMatchKey(it.title) }
-            .filter { it.isNotBlank() }
-            .toSet()
-        localAlbums.filter { alb ->
-            LibraryMetadataEngine.normalizeMatchKey(alb.album) !in onlineAlbumKeys
-        }
+    val decoratedTopSongs = remember(rawTopSongs, localByVideoId, heroArtwork) {
+        rawTopSongs
+            .distinctBy { it.videoId.ifBlank { "${LibraryMetadataEngine.normalizeMatchKey(it.title)}|${it.durationMs / 1000L}" } }
+            .map { tr ->
+                val matched = localByVideoId[tr.videoId]
+                tr.copy(
+                    artworkUrl = tr.artworkUrl ?: matched?.artworkUri ?: heroArtwork,
+                    matchedLocalTrackId = matched?.id ?: tr.matchedLocalTrackId,
+                    isLocalDownloaded = matched?.isDownloadedFile == true || tr.isLocalDownloaded
+                )
+            }
     }
+    val visibleTopSongs = remember(allSongsExpanded, decoratedTopSongs) {
+        if (allSongsExpanded) decoratedTopSongs else decoratedTopSongs.take(5)
+    }
+
     val currentVideoId = currentTrack?.resolvedYoutubeVideoId
-    val currentLocalTrackId = currentTrack?.id
+    val statsLine = remember(artist.monthlyAudienceText, artist.subscribersText) {
+        listOf(artist.monthlyAudienceText, artist.subscribersText)
+            .filter { it.isNotBlank() }
+            .distinct()
+            .joinToString(" • ")
+    }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(bottom = rexChromeBottomPadding())
     ) {
-        item(key = "artist_hero") {
-            val heroHeight = if (isLandscape) 220.dp else 300.dp
+        // 1. Official YouTube Music Edge-to-Edge Immersive Hero
+        item(key = "ytm_hero") {
+            val heroHeight = if (isLandscape) 230.dp else 340.dp
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -380,7 +487,7 @@ private fun ArtistLoadedContent(
                             .fillMaxSize()
                             .background(
                                 Brush.linearGradient(
-                                    colors = listOf(env.accentColor.copy(alpha = 0.5f), Color(0xFF0A1020))
+                                    listOf(env.accentColor.copy(alpha = 0.52f), Color(0xFF090F1D))
                                 )
                             )
                     )
@@ -392,10 +499,10 @@ private fun ArtistLoadedContent(
                         .background(
                             Brush.verticalGradient(
                                 colorStops = arrayOf(
-                                    0.0f to Color.Black.copy(alpha = 0.35f),
-                                    0.45f to Color.Transparent,
-                                    0.78f to Color(0xFF070C16).copy(alpha = 0.72f),
-                                    1.0f to Color(0xFF060B16).copy(alpha = 0.96f)
+                                    0.0f to Color.Black.copy(alpha = 0.34f),
+                                    0.42f to Color.Transparent,
+                                    0.72f to Color(0xFF060B16).copy(alpha = 0.72f),
+                                    1.0f to Color(0xFF060B16)
                                 )
                             )
                         )
@@ -406,7 +513,7 @@ private fun ArtistLoadedContent(
                         .align(Alignment.BottomStart)
                         .fillMaxWidth()
                         .padding(horizontal = 18.dp, vertical = 14.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                    verticalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
                     if (isLoadingRefresh) {
                         LinearProgressIndicator(
@@ -417,6 +524,23 @@ private fun ArtistLoadedContent(
                                 .clip(CircleShape)
                         )
                     }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.CheckCircle,
+                            contentDescription = null,
+                            tint = Color.White.copy(alpha = 0.85f),
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Text(
+                            text = "ARTIST",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White.copy(alpha = 0.82f)
+                        )
+                    }
                     Text(
                         text = artist.name,
                         style = MaterialTheme.typography.headlineLarge,
@@ -425,11 +549,11 @@ private fun ArtistLoadedContent(
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
-                    if (artist.subscribersText.isNotBlank()) {
+                    if (statsLine.isNotBlank()) {
                         Text(
-                            text = artist.subscribersText,
+                            text = statsLine,
                             style = MaterialTheme.typography.bodyMedium,
-                            color = Color.White.copy(alpha = 0.82f),
+                            color = Color.White.copy(alpha = 0.84f),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -438,118 +562,68 @@ private fun ArtistLoadedContent(
             }
         }
 
-        item(key = "artist_actions") {
-            Column(
+        // 2. YouTube Music App Signature Action Row: Shuffle (White Primary), Radio, Subscribe/Pin
+        item(key = "ytm_actions") {
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                Button(
+                    onClick = { onShuffleArtist(decoratedTopSongs) },
+                    enabled = decoratedTopSongs.isNotEmpty(),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Color.White,
+                        contentColor = Color.Black
+                    ),
+                    shape = Capsule(),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                    modifier = Modifier.weight(1f)
                 ) {
-                    Button(
-                        onClick = { onPlayTopSongs(mergedSongsPool, 0) },
-                        enabled = mergedSongsPool.isNotEmpty(),
-                        colors = ButtonDefaults.buttonColors(containerColor = RexColors.EmeraldGlow),
-                        shape = Capsule(),
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Icon(Icons.Rounded.PlayArrow, null, tint = Color.Black, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("Play", color = Color.Black, fontWeight = FontWeight.SemiBold, maxLines = 1)
-                    }
-
-                    OutlinedButton(
-                        onClick = { onShuffleArtist(mergedSongsPool) },
-                        enabled = mergedSongsPool.isNotEmpty(),
-                        shape = Capsule(),
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Icon(Icons.Rounded.Shuffle, null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("Shuffle", maxLines = 1)
-                    }
-
-                    OutlinedButton(
-                        onClick = onStartRadio,
-                        enabled = mergedSongsPool.isNotEmpty() || !artist.songsPlaylistId.isNullOrBlank(),
-                        shape = Capsule()
-                    ) {
-                        Icon(Icons.Rounded.Radio, null, tint = RexColors.IceCyan, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("Radio", maxLines = 1)
-                    }
+                    Icon(Icons.Rounded.Shuffle, null, tint = Color.Black, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Shuffle", color = Color.Black, fontWeight = FontWeight.Bold, maxLines = 1)
                 }
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                OutlinedButton(
+                    onClick = onStartRadio,
+                    enabled = decoratedTopSongs.isNotEmpty() || !artist.radioPlaylistId.isNullOrBlank() || !artist.songsPlaylistId.isNullOrBlank(),
+                    shape = Capsule(),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                    modifier = Modifier.weight(1f)
                 ) {
-                    OutlinedButton(
-                        onClick = onTogglePin,
-                        shape = Capsule()
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.PushPin,
-                            contentDescription = null,
-                            tint = if (isPinned) RexColors.EmeraldGlow else RexColors.TextSecondary,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            text = if (isPinned) "Pinned in Library" else "Pin Artist",
-                            color = if (isPinned) RexColors.EmeraldGlow else RexColors.TextPrimary
-                        )
-                    }
-                    if (!onlineModeEnabled && artist.channelId.isBlank() && !isLoadingRefresh) {
-                        OutlinedButton(
-                            onClick = onExploreOnline,
-                            shape = Capsule()
-                        ) {
-                            Icon(Icons.Rounded.Refresh, null, tint = RexColors.IceCyan, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Load YT Discography", color = RexColors.IceCyan, maxLines = 1)
-                        }
-                    }
+                    Icon(Icons.Rounded.Radio, null, tint = RexColors.TextPrimary, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Radio", color = RexColors.TextPrimary, fontWeight = FontWeight.SemiBold, maxLines = 1)
                 }
 
-                if (artist.description.isNotBlank()) {
-                    RexGlassCard(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(18.dp),
-                        contentPadding = PaddingValues(14.dp),
-                        onClick = { bioExpanded = !bioExpanded }
-                    ) {
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text(
-                                text = "About ${artist.name}",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = RexColors.TextPrimary
-                            )
-                            Text(
-                                text = artist.description,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = RexColors.TextSecondary,
-                                maxLines = if (bioExpanded) Int.MAX_VALUE else 3,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = if (bioExpanded) "Show less" else "Read more",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = RexColors.IceCyan
-                            )
-                        }
-                    }
+                OutlinedButton(
+                    onClick = onTogglePin,
+                    shape = Capsule(),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.PushPin,
+                        contentDescription = if (isPinned) "Pinned" else "Save",
+                        tint = if (isPinned) RexColors.EmeraldGlow else RexColors.TextPrimary,
+                        modifier = Modifier.size(17.dp)
+                    )
+                    Spacer(Modifier.width(5.dp))
+                    Text(
+                        text = if (isPinned) "Saved" else "Save",
+                        color = if (isPinned) RexColors.EmeraldGlow else RexColors.TextPrimary,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1
+                    )
                 }
             }
         }
 
+        // 3. Top Songs Section
         if (visibleTopSongs.isNotEmpty()) {
-            item(key = "artist_songs_hdr") {
+            item(key = "ytm_top_songs_hdr") {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -558,34 +632,37 @@ private fun ArtistLoadedContent(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = when {
-                            allSongsExpanded -> "All Songs (${mergedSongsPool.size})"
-                            artist.topSongs.isEmpty() -> "Songs in Your Library (${mergedSongsPool.size})"
-                            else -> "Top Songs"
-                        },
+                        text = "Top songs",
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold,
                         color = RexColors.TextPrimary
                     )
-                    if (mergedSongsPool.size > 5 && artist.topSongs.isNotEmpty() || !artist.songsPlaylistId.isNullOrBlank()) {
-                        TextButton(onClick = onToggleExpandAllSongs) {
-                            Text(
-                                text = if (allSongsExpanded) "Top 5" else "Show all",
-                                color = RexColors.IceCyan
-                            )
-                            Icon(
-                                imageVector = if (allSongsExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                                contentDescription = null,
-                                tint = RexColors.IceCyan,
-                                modifier = Modifier.size(18.dp)
-                            )
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        TextButton(onClick = { onPlayTracks(decoratedTopSongs, 0) }) {
+                            Icon(Icons.Rounded.PlayArrow, null, tint = RexColors.EmeraldGlow, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(3.dp))
+                            Text("Play all", color = RexColors.EmeraldGlow, fontWeight = FontWeight.SemiBold)
+                        }
+                        if (decoratedTopSongs.size > 5 || !artist.songsPlaylistId.isNullOrBlank()) {
+                            TextButton(onClick = onToggleExpandAllSongs) {
+                                Text(
+                                    text = if (allSongsExpanded) "Top 5" else "See all",
+                                    color = RexColors.TextPrimary
+                                )
+                                Icon(
+                                    imageVector = if (allSongsExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                    contentDescription = null,
+                                    tint = RexColors.TextPrimary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
                         }
                     }
                 }
             }
 
             if (isLoadingAllSongs) {
-                item(key = "artist_songs_loading") {
+                item(key = "ytm_all_songs_progress") {
                     LinearProgressIndicator(
                         color = RexColors.EmeraldGlow,
                         modifier = Modifier
@@ -597,14 +674,14 @@ private fun ArtistLoadedContent(
 
             itemsIndexed(
                 items = visibleTopSongs,
-                key = { idx, tr -> "artist_song_${tr.videoId}_$idx" }
+                key = { idx, tr -> "ytm_song_${tr.videoId}_$idx" }
             ) { idx, track ->
-                val isPlayingThis = (currentVideoId != null && currentVideoId == track.videoId) ||
-                    (track.matchedLocalTrackId != null && track.matchedLocalTrackId == currentLocalTrackId)
+                val isPlayingThis = currentVideoId != null && currentVideoId == track.videoId
+                val isLiked = track.videoId in likedVideoIds
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 2.dp),
+                        .padding(horizontal = 10.dp, vertical = 1.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
@@ -615,16 +692,16 @@ private fun ArtistLoadedContent(
                         textAlign = TextAlign.Center,
                         modifier = Modifier.width(26.dp)
                     )
-                    val isLiked = track.videoId in likedVideoIds ||
-                        (track.matchedLocalTrackId != null && localTracks.any { it.id == track.matchedLocalTrackId && it.isFavorite })
                     OnlineCatalogTrackRow(
                         track = track,
                         isCurrent = isPlayingThis,
-                        onClick = { onPlayTopSongs(mergedSongsPool, idx) },
+                        onClick = { onPlayTracks(decoratedTopSongs, idx) },
                         onPlayNext = { onPlayNext(track) },
                         onAddToQueue = { onAddToQueue(track) },
                         onDownload = { onDownloadTrack(track) },
                         onOpenAlbum = track.albumBrowseId?.let { alb -> { onOpenAlbum(alb) } },
+                        isLiked = isLiked,
+                        onToggleLike = { onToggleLikeTrack(track) },
                         modifier = Modifier.weight(1f)
                     )
                     IconButton(onClick = { onToggleLikeTrack(track) }) {
@@ -639,47 +716,9 @@ private fun ArtistLoadedContent(
             }
         }
 
-        if (unmergedLocalAlbums.isNotEmpty()) {
-            item(key = "artist_local_albums") {
-                Column(
-                    modifier = Modifier.padding(top = 14.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text(
-                        text = "Albums in Your Library",
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold,
-                        color = RexColors.TextPrimary,
-                        modifier = Modifier.padding(horizontal = 16.dp)
-                    )
-                    LazyRow(
-                        contentPadding = PaddingValues(horizontal = 16.dp),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        itemsIndexed(
-                            items = unmergedLocalAlbums,
-                            key = { idx, alb -> "art_loc_alb_${idx}_${alb.album}_${alb.artist}" }
-                        ) { _, alb ->
-                            RexGlassCard(
-                                modifier = Modifier.width(148.dp),
-                                shape = RoundedCornerShape(20.dp),
-                                contentPadding = PaddingValues(10.dp),
-                                onClick = { onOpenLocalAlbum(alb) }
-                            ) {
-                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    RexArtwork(alb.artworkUri, alb.album, size = 128.dp, cornerRadius = 14.dp)
-                                    Text(alb.album, style = MaterialTheme.typography.titleMedium, color = RexColors.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Text("${alb.trackCount} local tracks", style = MaterialTheme.typography.labelSmall, color = RexColors.TextSecondary, maxLines = 1)
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
+        // 4. Albums
         if (artist.albums.isNotEmpty()) {
-            item(key = "artist_albums") {
+            item(key = "ytm_albums") {
                 ArtistCardCarousel(
                     title = "Albums",
                     keyPrefix = "alb",
@@ -689,8 +728,9 @@ private fun ArtistLoadedContent(
             }
         }
 
+        // 5. Singles & EPs
         if (artist.singles.isNotEmpty()) {
-            item(key = "artist_singles") {
+            item(key = "ytm_singles") {
                 ArtistCardCarousel(
                     title = "Singles & EPs",
                     keyPrefix = "sgl",
@@ -700,10 +740,34 @@ private fun ArtistLoadedContent(
             }
         }
 
-        if (artist.featuredOn.isNotEmpty()) {
-            item(key = "artist_featured") {
+        // 6. Videos (16:9 YouTube Music Widescreen Carousel)
+        if (artist.videos.isNotEmpty()) {
+            item(key = "ytm_videos") {
+                ArtistVideoCarousel(
+                    videos = artist.videos,
+                    onClickVideo = onOpenCard,
+                    context = context
+                )
+            }
+        }
+
+        // 7. Live Performances
+        if (artist.livePerformances.isNotEmpty()) {
+            item(key = "ytm_live") {
                 ArtistCardCarousel(
-                    title = "Featured On",
+                    title = "Live performances",
+                    keyPrefix = "live",
+                    cards = artist.livePerformances,
+                    onClickCard = onOpenCard
+                )
+            }
+        }
+
+        // 8. Featured On
+        if (artist.featuredOn.isNotEmpty()) {
+            item(key = "ytm_featured") {
+                ArtistCardCarousel(
+                    title = "Featured on",
                     keyPrefix = "feat",
                     cards = artist.featuredOn,
                     onClickCard = onOpenCard
@@ -711,23 +775,25 @@ private fun ArtistLoadedContent(
             }
         }
 
-        if (artist.videos.isNotEmpty()) {
-            item(key = "artist_videos") {
+        // 9. Playlists by Artist
+        if (artist.playlistsByArtist.isNotEmpty()) {
+            item(key = "ytm_playlists") {
                 ArtistCardCarousel(
-                    title = "Videos",
-                    keyPrefix = "vid",
-                    cards = artist.videos,
+                    title = "Playlists by ${artist.name}",
+                    keyPrefix = "pl",
+                    cards = artist.playlistsByArtist,
                     onClickCard = onOpenCard
                 )
             }
         }
 
+        // 10. Fans might also like
         if (artist.relatedArtists.isNotEmpty()) {
-            item(key = "artist_related") {
+            item(key = "ytm_related") {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(top = 14.dp),
+                        .padding(top = 18.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Text(
@@ -754,6 +820,138 @@ private fun ArtistLoadedContent(
                 }
             }
         }
+
+        // 11. About Artist (Expandable at bottom like YouTube Music app)
+        if (artist.description.isNotBlank()) {
+            item(key = "ytm_about") {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 18.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "About",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = RexColors.TextPrimary
+                    )
+                    RexGlassCard(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(18.dp),
+                        contentPadding = PaddingValues(14.dp),
+                        onClick = { bioExpanded = !bioExpanded }
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                text = artist.description,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = RexColors.TextSecondary,
+                                maxLines = if (bioExpanded) Int.MAX_VALUE else 4,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = if (bioExpanded) "Show less" else "Read more",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = RexColors.IceCyan,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ArtistVideoCarousel(
+    videos: List<OnlineCatalogCard>,
+    onClickVideo: (OnlineCatalogCard) -> Unit,
+    context: android.content.Context
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 18.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Text(
+            text = "Videos",
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.Bold,
+            color = RexColors.TextPrimary,
+            modifier = Modifier.padding(horizontal = 16.dp)
+        )
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            itemsIndexed(
+                items = videos,
+                key = { idx, card -> "ytm_vid_${idx}_${card.videoId ?: card.title}" }
+            ) { _, card ->
+                Column(
+                    modifier = Modifier
+                        .width(204.dp)
+                        .clickable { onClickVideo(card) },
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(114.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(Color(0xFF141B29))
+                            .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(14.dp))
+                    ) {
+                        if (!card.artworkUrl.isNullOrBlank()) {
+                            AsyncImage(
+                                model = ImageRequest.Builder(context)
+                                    .data(card.artworkUrl)
+                                    .crossfade(true)
+                                    .build(),
+                                contentDescription = card.title,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.Center)
+                                .size(38.dp)
+                                .clip(CircleShape)
+                                .background(Color.Black.copy(alpha = 0.62f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.PlayArrow,
+                                contentDescription = "Play Video",
+                                tint = Color.White,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                    }
+                    Text(
+                        text = card.title,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = RexColors.TextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (card.subtitle.isNotBlank()) {
+                        Text(
+                            text = card.subtitle,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = RexColors.TextSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -767,7 +965,7 @@ private fun ArtistCardCarousel(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(top = 14.dp),
+            .padding(top = 18.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         Text(
@@ -788,6 +986,152 @@ private fun ArtistCardCarousel(
                 OnlineCatalogCardTile(
                     card = card,
                     onClick = { onClickCard(card) }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun LocalLibraryArtistContent(
+    artist: OnlineArtistDetail,
+    localTracks: List<Track>,
+    localAlbums: List<AlbumSummary>,
+    currentTrack: Track?,
+    isPlaying: Boolean,
+    isPinned: Boolean,
+    isLandscape: Boolean,
+    onPlayLocal: (List<Track>, Int) -> Unit,
+    onShuffleLocal: (List<Track>) -> Unit,
+    onTogglePin: () -> Unit,
+    onExploreOnline: () -> Unit,
+    onOpenLocalAlbum: (AlbumSummary) -> Unit,
+    onPlayNext: (Track) -> Unit,
+    onAddToQueue: (Track) -> Unit,
+    context: android.content.Context
+) {
+    val env = LocalRexGlassEnv.current
+    val heroArtwork = artist.artworkUrl
+        ?: localTracks.firstOrNull { !it.artworkUri.isNullOrBlank() }?.artworkUri
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 58.dp, bottom = rexChromeBottomPadding()),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        item(key = "loc_art_hdr") {
+            RexGlassCard(tint = env.accentColor.copy(alpha = 0.16f)) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        RexArtwork(
+                            artworkUri = heroArtwork,
+                            title = artist.name,
+                            size = if (isLandscape) 68.dp else 92.dp,
+                            cornerRadius = 46.dp
+                        )
+                        Spacer(Modifier.width(14.dp))
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(
+                                text = artist.name,
+                                style = MaterialTheme.typography.headlineSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = RexColors.TextPrimary,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "Local Library • ${localTracks.size} songs • ${localAlbums.size} albums",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = RexColors.TextSecondary
+                            )
+                        }
+                    }
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = { onPlayLocal(localTracks, 0) },
+                            enabled = localTracks.isNotEmpty(),
+                            colors = ButtonDefaults.buttonColors(containerColor = RexColors.EmeraldGlow),
+                            shape = Capsule(),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Rounded.PlayArrow, null, tint = Color.Black, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Play All", color = Color.Black, fontWeight = FontWeight.SemiBold)
+                        }
+                        OutlinedButton(
+                            onClick = { onShuffleLocal(localTracks) },
+                            enabled = localTracks.isNotEmpty(),
+                            shape = Capsule(),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Rounded.Shuffle, null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Shuffle")
+                        }
+                        OutlinedButton(onClick = onTogglePin, shape = Capsule()) {
+                            Icon(
+                                imageVector = Icons.Rounded.PushPin,
+                                contentDescription = if (isPinned) "Unpin" else "Pin",
+                                tint = if (isPinned) RexColors.EmeraldGlow else RexColors.TextSecondary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+
+                    OutlinedButton(onClick = onExploreOnline, shape = Capsule(), modifier = Modifier.fillMaxWidth()) {
+                        Icon(Icons.Rounded.Refresh, null, tint = RexColors.IceCyan, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Load YouTube Music Artist Page", color = RexColors.IceCyan)
+                    }
+                }
+            }
+        }
+
+        if (localAlbums.isNotEmpty()) {
+            item(key = "loc_art_albums") {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Albums & Releases",
+                        style = MaterialTheme.typography.titleLarge,
+                        color = RexColors.TextPrimary
+                    )
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        itemsIndexed(localAlbums, key = { idx, alb -> "la_${idx}_${alb.album}" }) { _, alb ->
+                            RexGlassCard(
+                                modifier = Modifier.width(142.dp),
+                                contentPadding = PaddingValues(10.dp),
+                                onClick = { onOpenLocalAlbum(alb) }
+                            ) {
+                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    RexArtwork(alb.artworkUri, alb.album, size = 122.dp, cornerRadius = 12.dp)
+                                    Text(alb.album, style = MaterialTheme.typography.labelLarge, color = RexColors.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text("${alb.trackCount} tracks", style = MaterialTheme.typography.labelSmall, color = RexColors.TextSecondary)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (localTracks.isNotEmpty()) {
+            item(key = "loc_art_songs_hdr") {
+                Text(
+                    text = "Songs & Collaborations (${localTracks.size})",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = RexColors.TextPrimary
+                )
+            }
+            itemsIndexed(localTracks, key = { _, tr -> "loc_tr_${tr.id}" }) { idx, tr ->
+                TrackRowItem(
+                    track = tr,
+                    isCurrent = currentTrack?.id == tr.id,
+                    isPlaying = isPlaying,
+                    onClick = { onPlayLocal(localTracks, idx) },
+                    onToggleFavorite = null,
+                    onPlayNext = { onPlayNext(tr) },
+                    onAddToQueue = { onAddToQueue(tr) }
                 )
             }
         }

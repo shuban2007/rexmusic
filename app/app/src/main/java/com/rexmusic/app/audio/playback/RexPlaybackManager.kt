@@ -908,6 +908,28 @@ class RexPlaybackManager @Inject constructor(
         persistStateAsync()
     }
 
+    fun addAllToQueue(tracks: List<Track>, markAsPriority: Boolean = false) {
+        if (tracks.isEmpty()) return
+        val currentQueue = _queue.value.toMutableList()
+        if (currentQueue.isEmpty()) {
+            playTracks(tracks, 0)
+            return
+        }
+        val existingVids = currentQueue.mapNotNull { it.resolvedYoutubeVideoId }.toHashSet()
+        val deduped = tracks.filter { t ->
+            val vid = t.resolvedYoutubeVideoId
+            vid == null || vid !in existingVids
+        }
+        if (deduped.isEmpty()) return
+        if (markAsPriority) {
+            deduped.forEach { userPriorityTrackIds.add(it.id) }
+        }
+        currentQueue.addAll(deduped)
+        _queue.value = currentQueue
+        prepareNextForPreload()
+        persistStateAsync()
+    }
+
     fun moveQueueItem(fromIndex: Int, toIndex: Int) {
         val list = _queue.value.toMutableList()
         if (fromIndex !in list.indices || toIndex !in list.indices || fromIndex == toIndex) return
@@ -1254,17 +1276,10 @@ class RexPlaybackManager @Inject constructor(
             val resolvedNext = unifiedResolver.resolveForPlayback(nextTrack)
             if (resolvedNext.useOnlineExoEngine || _activeEngineOnline.value) {
                 engine.preloadNextTrack(null)
-                // Warm up the next 2 upcoming online queue tracks in the background so track switches play near-instantly
-                val prefetchTargets = buildList {
-                    if (resolvedNext.useOnlineExoEngine) add(resolvedNext.track)
-                    val secondIdx = nextIdx + 1
-                    val secondTrack = queue.getOrNull(secondIdx)
-                    if (secondTrack != null && secondTrack.id != resolvedNext.track.id && secondTrack.isOnlineStream) {
-                        add(secondTrack)
-                    }
-                }
-                prefetchTargets.forEach { upcoming ->
-                    onlineExoPlayer.prefetchTrackStream(upcoming, currentOnlineQuality)
+                // Let the active song reach STATE_READY first before warming up the single next track URL
+                if (resolvedNext.useOnlineExoEngine) {
+                    delay(650L)
+                    onlineExoPlayer.prefetchTrackStream(resolvedNext.track, currentOnlineQuality)
                 }
             } else {
                 analyzeTrackIfNeeded(resolvedNext.track)

@@ -17,23 +17,23 @@
     "Resuming playback from lock screen or notification now restores and heals missing song covers automatically"
   ],
   "beta": {
-    "versionCode": 32,
-    "versionName": "1.0.23-beta.9",
+    "versionCode": 33,
+    "versionName": "1.0.23-beta.10",
     "publishedAt": "2026-12-16",
     "downloadPageUrl": "https://rexmusic.antideploy.app/download#beta-release",
-    "apkUrl": "https://github.com/shuban2007/rexmusic/releases/download/v1.0.23-beta.9/RexMusic-1.0.23-beta.9.apk",
-    "githubReleaseUrl": "https://github.com/shuban2007/rexmusic/releases/tag/v1.0.23-beta.9",
-    "fileName": "RexMusic-1.0.23-beta.9.apk",
+    "apkUrl": "https://github.com/shuban2007/rexmusic/releases/download/v1.0.23-beta.10/RexMusic-1.0.23-beta.10.apk",
+    "githubReleaseUrl": "https://github.com/shuban2007/rexmusic/releases/tag/v1.0.23-beta.10",
+    "fileName": "RexMusic-1.0.23-beta.10.apk",
     "fileSizeLabel": "136.5 MB",
     "channelLabel": "Side-by-Side Prerelease",
     "minAndroid": "Android 8.0 – 15",
     "targetSdk": 35,
-    "sha256": "90076c6da3cc87649aefba902fd807df2d67b1fbb47191a3b4189ee752617f59",
+    "sha256": "41281202495e3f5334e5d8a22fa8dfea55f802ca118848277f8b969c000435de",
     "releaseNotes": [
-      "Unified Artist and Playlist engines across Library, Search, Album detail, Home, and Player so every artist tap opens the full artist page merging offline tracks and YouTube Music discography cleanly without duplicates",
-      "Added 4 streaming quality presets in Settings (Low - 66 kbps, Medium - 129 kbps, High Opus - 256 kbps YT Premium, High AAC - 256 kbps YT Premium default) with automatic fast fallback",
-      "Accelerated online stream resolution with parallel IPv4-first InnerTube extraction, shared connection pooling, 256 KB startup buffering, background queue pre-fetch, and 35-minute URL refresh with WakeLock/WifiLock endurance",
-      "Enabled in-lyrics Karaoke Word-by-Word toggle with automatic blurred karaoke movement for unsynced YouTube Music lyrics and LRCLIB open-source fallback"
+      "Cut online song start delay from 16–20s down to instant playback (~250–450ms) by racing modern InnerTube clients in parallel and deferring NewPipe fallback only when direct streams fail",
+      "Eliminated 32 KB/s edge throttling and infinite Medium/High buffering stalls with 2 MB chunked range streaming, proper Android Music / VR / TV / iOS client headers, and ~2s fast fallback recovery",
+      "Removed all legacy artist overlays and rewrote the Online Artist page to match the native YouTube Music app (monthly audience hero, Shuffle/Radio/Save, Top songs, Albums, Singles & EPs, Videos, Live performances, Featured on, Playlists, and Fans might also like)",
+      "Cleanly separated Local Session artist views from Online Session artist pages so offline library stubs never overwrite live YouTube Music artist details, while batching radio queue loading to keep startup smooth"
     ]
   }
 }

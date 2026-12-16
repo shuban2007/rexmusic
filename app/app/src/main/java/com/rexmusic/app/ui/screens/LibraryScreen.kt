@@ -154,7 +154,6 @@ private sealed interface LibraryDetailView {
     data class YouTubePlaylistDetail(val ytPlaylist: YouTubePlaylist) : LibraryDetailView
     data class PlaylistDetail(val playlist: Playlist) : LibraryDetailView
     data class AlbumDetail(val album: AlbumSummary) : LibraryDetailView
-    data class ArtistDetail(val artist: ArtistSummary) : LibraryDetailView
     data class FolderDetail(val folder: MusicFolder) : LibraryDetailView
 }
 
@@ -1556,19 +1555,20 @@ fun LibraryScreen(
                                             )
                                         )
                                     }
-                                }
-                                sortedArtists.distinctBy { libraryViewModel.artistPinKey(it.artist) }.forEach { art ->
-                                    val k = libraryViewModel.artistPinKey(art.artist)
-                                    if (k.isBlank() || seenKeys.add(k)) {
-                                        val pinAt = pinnedArtists[k]
-                                        list.add(
-                                            UnifiedLibraryEntry.ArtistEntry(
-                                                artist = art,
-                                                activityMs = 0L,
-                                                isPinned = pinAt != null,
-                                                pinnedAtMs = pinAt ?: 0L
+                                } else {
+                                    sortedArtists.distinctBy { libraryViewModel.artistPinKey(it.artist) }.forEach { art ->
+                                        val k = libraryViewModel.artistPinKey(art.artist)
+                                        if (k.isBlank() || seenKeys.add(k)) {
+                                            val pinAt = pinnedArtists[k]
+                                            list.add(
+                                                UnifiedLibraryEntry.ArtistEntry(
+                                                    artist = art,
+                                                    activityMs = 0L,
+                                                    isPinned = pinAt != null,
+                                                    pinnedAtMs = pinAt ?: 0L
+                                                )
                                             )
-                                        )
+                                        }
                                     }
                                 }
                                 list.filter { it.isPinned }.sortedBy { it.pinnedAtMs } + list.filterNot { it.isPinned }
@@ -3352,17 +3352,6 @@ private fun LibraryDetailContainer(
         } else emptyList()
     }
 
-    LaunchedEffect(detailView) {
-        if (detailView is LibraryDetailView.ArtistDetail) {
-            libraryViewModel.ensureArtistPortrait(detailView.artist.artist)
-        }
-    }
-
-    val liveArtistArt = if (detailView is LibraryDetailView.ArtistDetail) {
-        artists.firstOrNull { it.artist.equals(detailView.artist.artist, ignoreCase = true) }?.artworkUri
-            ?: detailView.artist.artworkUri
-    } else null
-
     val detailTracks by remember(detailView, favorites, tracks) {
         when (detailView) {
             is LibraryDetailView.LikedSongs -> flowOf(favorites)
@@ -3374,7 +3363,6 @@ private fun LibraryDetailContainer(
                 detailView.album.album,
                 detailView.album.artist
             )
-            is LibraryDetailView.ArtistDetail -> libraryViewModel.observeTracksForArtist(detailView.artist.artist)
             is LibraryDetailView.FolderDetail -> libraryViewModel.observeFolderTracks(detailView.folder.uri)
         }
     }.collectAsStateWithLifecycle(initialValue = emptyList())
@@ -3384,14 +3372,6 @@ private fun LibraryDetailContainer(
             ytLikedCatalogTracks.map { it.toPlayableStreamTrack() } + detailTracks
         } else emptyList()
     }
-
-    val artistAlbums by remember(detailView) {
-        if (detailView is LibraryDetailView.ArtistDetail) {
-            libraryViewModel.observeAlbumsForArtist(detailView.artist.artist)
-        } else {
-            flowOf(emptyList())
-        }
-    }.collectAsStateWithLifecycle(initialValue = emptyList())
 
     val pinnedAlbumsDetail by libraryViewModel.pinnedAlbums.collectAsStateWithLifecycle()
     val pinnedArtistsDetail by libraryViewModel.pinnedArtists.collectAsStateWithLifecycle()
@@ -3423,7 +3403,6 @@ private fun LibraryDetailContainer(
                             is LibraryDetailView.YouTubePlaylistDetail -> detailView.ytPlaylist.title
                             is LibraryDetailView.PlaylistDetail -> activePlaylist?.name ?: detailView.playlist.name
                             is LibraryDetailView.AlbumDetail -> detailView.album.album
-                            is LibraryDetailView.ArtistDetail -> detailView.artist.artist
                             is LibraryDetailView.FolderDetail -> detailView.folder.displayName
                         },
                         style = MaterialTheme.typography.headlineSmall,
@@ -3509,16 +3488,6 @@ private fun LibraryDetailContainer(
                             )
                         }
                     }
-                } else if (detailView is LibraryDetailView.ArtistDetail) {
-                    val artKey = libraryViewModel.artistPinKey(detailView.artist.artist)
-                    val isPinned = pinnedArtistsDetail[artKey] != null
-                    IconButton(onClick = { libraryViewModel.setArtistPinned(detailView.artist.artist, !isPinned) }) {
-                        Icon(
-                            Icons.Rounded.PushPin,
-                            if (isPinned) "Unpin Artist" else "Pin Artist",
-                            tint = if (isPinned) RexColors.EmeraldGlow else RexColors.TextSecondary
-                        )
-                    }
                 }
             }
         }
@@ -3555,12 +3524,6 @@ private fun LibraryDetailContainer(
                                 size = heroArtSize,
                                 cornerRadius = 16.dp
                             )
-                            is LibraryDetailView.ArtistDetail -> RexArtwork(
-                                liveArtistArt,
-                                detailView.artist.artist,
-                                size = heroArtSize,
-                                cornerRadius = heroArtSize / 2
-                            )
                             is LibraryDetailView.FolderDetail -> Box(
                                 modifier = Modifier
                                     .size(heroArtSize)
@@ -3581,7 +3544,6 @@ private fun LibraryDetailContainer(
                                     is LibraryDetailView.YouTubePlaylistDetail -> detailView.ytPlaylist.title
                                     is LibraryDetailView.PlaylistDetail -> activePlaylist?.name ?: detailView.playlist.name
                                     is LibraryDetailView.AlbumDetail -> detailView.album.album
-                                    is LibraryDetailView.ArtistDetail -> detailView.artist.artist
                                     is LibraryDetailView.FolderDetail -> detailView.folder.displayName
                                 },
                                 style = MaterialTheme.typography.titleLarge,
@@ -3606,7 +3568,6 @@ private fun LibraryDetailContainer(
                                     append("Album • ${detailView.album.artist}")
                                     if (detailView.album.year > 0) append(" • ${detailView.album.year}")
                                 }
-                                is LibraryDetailView.ArtistDetail -> "Artist • ${detailTracks.size} songs (incl. features) • ${artistAlbums.size} albums"
                                 is LibraryDetailView.FolderDetail -> "${detailTracks.size} songs in folder"
                             }
                             Text(metaLine, style = MaterialTheme.typography.bodyMedium, color = RexColors.TextSecondary)
@@ -3766,43 +3727,6 @@ private fun LibraryDetailContainer(
             }
         }
 
-        // For Artist Detail, display Albums horizontal carousel above tracklist
-        if (detailView is LibraryDetailView.ArtistDetail && artistAlbums.isNotEmpty()) {
-            item {
-                Text(
-                    "Albums & Releases",
-                    style = MaterialTheme.typography.titleLarge,
-                    color = RexColors.TextPrimary,
-                    modifier = Modifier.padding(top = 4.dp)
-                )
-            }
-            item {
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    items(artistAlbums, key = { "art_alb_${it.album}_${it.artist}" }) { alb ->
-                        RexGlassCard(
-                            modifier = Modifier.width(140.dp),
-                            contentPadding = PaddingValues(10.dp),
-                            onClick = { onNavigateAlbum(alb) }
-                        ) {
-                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                RexArtwork(alb.artworkUri, alb.album, size = 120.dp, cornerRadius = 12.dp)
-                                Text(alb.album, style = MaterialTheme.typography.labelLarge, color = RexColors.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text("${alb.trackCount} tracks", style = MaterialTheme.typography.labelSmall, color = RexColors.TextSecondary)
-                            }
-                        }
-                    }
-                }
-            }
-            item {
-                Text(
-                    "Songs & Collaborations (${detailTracks.size})",
-                    style = MaterialTheme.typography.titleLarge,
-                    color = RexColors.TextPrimary,
-                    modifier = Modifier.padding(top = 6.dp)
-                )
-            }
-        }
-
         if (detailView is LibraryDetailView.SpotifyFolderDetail) {
             if (spotifyFolderPlaylists.isEmpty()) {
                 item {
@@ -3858,8 +3782,9 @@ private fun LibraryDetailContainer(
                             onPlayNext = { onlineMusicViewModel.enqueueNext(tr) },
                             onAddToQueue = { onlineMusicViewModel.addToQueue(tr) },
                             onDownload = { onlineMusicViewModel.downloadCatalogTrack(tr) },
-                            onOpenArtist = tr.artistBrowseId?.let { art -> { onlineMusicViewModel.openArtistDetail(art) } }
-                                ?: { onlineMusicViewModel.openArtistByName(tr.artist) },
+                            onOpenArtist = tr.artistBrowseId?.let { art ->
+                                { onlineMusicViewModel.openArtistDetail(art, fallbackArtworkUrl = tr.artworkUrl, artistNameHint = tr.artist) }
+                            } ?: { onlineMusicViewModel.openArtistByName(tr.artist, fallbackArtworkUrl = tr.artworkUrl) },
                             onOpenAlbum = tr.albumBrowseId?.let { alb -> { onlineMusicViewModel.openAlbumDetail(alb) } },
                             isLiked = true,
                             onToggleLike = { onlineMusicViewModel.toggleOnlineTrackFavorite(tr) }
@@ -3914,8 +3839,9 @@ private fun LibraryDetailContainer(
                         onPlayNext = { onlineMusicViewModel.enqueueNext(tr) },
                         onAddToQueue = { onlineMusicViewModel.addToQueue(tr) },
                         onDownload = { onlineMusicViewModel.downloadCatalogTrack(tr) },
-                        onOpenArtist = tr.artistBrowseId?.let { art -> { onlineMusicViewModel.openArtistDetail(art) } }
-                            ?: { onlineMusicViewModel.openArtistByName(tr.artist) },
+                        onOpenArtist = tr.artistBrowseId?.let { art ->
+                            { onlineMusicViewModel.openArtistDetail(art, fallbackArtworkUrl = tr.artworkUrl, artistNameHint = tr.artist) }
+                        } ?: { onlineMusicViewModel.openArtistByName(tr.artist, fallbackArtworkUrl = tr.artworkUrl) },
                         onOpenAlbum = tr.albumBrowseId?.let { alb -> { onlineMusicViewModel.openAlbumDetail(alb) } },
                         isLiked = tr.videoId in likedVideoIdsDetail,
                         onToggleLike = { onlineMusicViewModel.toggleOnlineTrackFavorite(tr) }

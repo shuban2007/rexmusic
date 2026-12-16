@@ -69,9 +69,10 @@ class RexNewPipeDownloader @Inject constructor(
     private val dualStackClient: OkHttpClient = okHttpClient.newBuilder()
         .apply { interceptors().clear() }
         .dns(ipv4FirstDns)
-        .connectTimeout(5, TimeUnit.SECONDS)
-        .readTimeout(8, TimeUnit.SECONDS)
-        .writeTimeout(6, TimeUnit.SECONDS)
+        .connectTimeout(3, TimeUnit.SECONDS)
+        .readTimeout(4, TimeUnit.SECONDS)
+        .writeTimeout(3, TimeUnit.SECONDS)
+        .callTimeout(6, TimeUnit.SECONDS)
         .retryOnConnectionFailure(true)
         .followRedirects(true)
         .followSslRedirects(true)

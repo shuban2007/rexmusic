@@ -326,9 +326,12 @@ fun RexAppShell(
     val artistNavNonce by onlineMusicViewModel.artistNavigationNonce.collectAsStateWithLifecycle()
 
     LaunchedEffect(artistNavNonce) {
-        if (artistNavNonce > 0L && currentRoute != RexRoutes.ONLINE_ARTIST) {
-            navController.navigate(RexRoutes.ONLINE_ARTIST) {
-                launchSingleTop = true
+        if (artistNavNonce > 0L) {
+            val poppedToExisting = navController.popBackStack(RexRoutes.ONLINE_ARTIST, inclusive = false)
+            if (!poppedToExisting && currentRoute != RexRoutes.ONLINE_ARTIST) {
+                navController.navigate(RexRoutes.ONLINE_ARTIST) {
+                    launchSingleTop = true
+                }
             }
         }
     }
@@ -887,8 +890,6 @@ fun RexAppShell(
                     pinnedAlbumsMap.containsKey(onlineMusicViewModel.onlineAlbumKey(m.detail.browseId))
                 is com.rexmusic.app.ui.viewmodel.OnlineDetailModalState.Playlist ->
                     pinnedYtPlaylistsMap.containsKey(m.detail.browseId.trim().removePrefix("VL"))
-                is com.rexmusic.app.ui.viewmodel.OnlineDetailModalState.Artist ->
-                    pinnedArtistsMap.containsKey(onlineMusicViewModel.onlineArtistPinKey(m.detail.channelId, m.detail.name))
                 null -> false
             }
             OnlineDetailModalDialog(
@@ -928,9 +929,6 @@ fun RexAppShell(
                     }
                     is com.rexmusic.app.ui.viewmodel.OnlineDetailModalState.Playlist -> {
                         { onlineMusicViewModel.toggleOnlinePlaylistPinned(m.detail) }
-                    }
-                    is com.rexmusic.app.ui.viewmodel.OnlineDetailModalState.Artist -> {
-                        { onlineMusicViewModel.toggleOnlineArtistPinned(m.detail) }
                     }
                     null -> null
                 },

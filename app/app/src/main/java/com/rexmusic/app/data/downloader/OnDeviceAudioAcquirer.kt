@@ -581,8 +581,8 @@ class YoutubeDlAudioAcquirer @Inject constructor(
                 addOption("--skip-download")
                 addOption("--force-ipv4")
                 addOption("--cache-dir", cacheDir.absolutePath)
-                addOption("--remote-components", "ejs:github")
-                addOption("--socket-timeout", "18")
+                addOption("--extractor-args", "youtube:player_client=tv,web,android_vr")
+                addOption("--socket-timeout", "8")
                 addOption("-f", "bestaudio/best")
                 if (cookieFile != null) {
                     addOption("--cookies", cookieFile.absolutePath)

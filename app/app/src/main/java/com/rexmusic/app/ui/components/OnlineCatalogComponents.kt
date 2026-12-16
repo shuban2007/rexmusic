@@ -367,13 +367,6 @@ fun OnlineDetailModalDialog(
                             tracks = detailState.detail.tracks
                             artistAlbums = emptyList()
                         }
-                        is OnlineDetailModalState.Artist -> {
-                            headerTitle = detailState.detail.name
-                            headerSubtitle = detailState.detail.subscribersText.ifBlank { "YouTube Music Artist" }
-                            headerArt = detailState.detail.artworkUrl
-                            tracks = detailState.detail.topSongs
-                            artistAlbums = (detailState.detail.albums + detailState.detail.singles).distinctBy { it.browseId ?: it.title }
-                        }
                         is OnlineDetailModalState.Playlist -> {
                             headerTitle = detailState.detail.title
                             headerSubtitle = detailState.detail.subtitle.ifBlank { "${detailState.detail.tracks.size} tracks" }
@@ -410,7 +403,7 @@ fun OnlineDetailModalDialog(
                                         artworkUri = headerArt,
                                         title = headerTitle,
                                         size = 64.dp,
-                                        cornerRadius = if (detailState is OnlineDetailModalState.Artist) 32.dp else 14.dp
+                                        cornerRadius = 14.dp
                                     )
                                     Spacer(Modifier.width(12.dp))
                                     Column(Modifier.weight(1f)) {
@@ -431,7 +424,7 @@ fun OnlineDetailModalDialog(
                                         )
                                     }
                                 }
-                                if (onToggleCollectionFavorite != null && detailState !is OnlineDetailModalState.Artist) {
+                                if (onToggleCollectionFavorite != null) {
                                     IconButton(onClick = onToggleCollectionFavorite) {
                                         Icon(
                                             imageVector = if (isCollectionFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,

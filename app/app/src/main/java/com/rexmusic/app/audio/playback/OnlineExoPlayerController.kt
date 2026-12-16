@@ -149,8 +149,8 @@ class OnlineExoPlayerController @Inject constructor(
             .setBufferDurationsMs(
                 /* minBufferMs = */ 15_000,
                 /* maxBufferMs = */ 45_000,
-                /* bufferForPlaybackMs = */ 500,
-                /* bufferForPlaybackAfterRebufferMs = */ 1_200
+                /* bufferForPlaybackMs = */ 350,
+                /* bufferForPlaybackAfterRebufferMs = */ 900
             )
             .build()
 
@@ -377,7 +377,8 @@ class OnlineExoPlayerController @Inject constructor(
                 videoId = videoId,
                 quality = fallbackQuality,
                 forceRefresh = true,
-                preferFallbackClients = attemptIdx > 0 || forceFreshDueToExpiry
+                preferFallbackClients = attemptIdx > 0 || forceFreshDueToExpiry,
+                skipInnerTubePrimary = attemptIdx > 0
             ).getOrNull()
             if (loadGeneration.get() != expectedGen) return
             if (refreshed != null && activeTrack?.resolvedYoutubeVideoId == videoId) {
@@ -534,9 +535,9 @@ class OnlineExoPlayerController @Inject constructor(
 
     companion object {
         internal const val HIGH_QUALITY_FAST_FALLBACK_MS = 1_800L
-        internal const val INITIAL_BUFFER_TIMEOUT_MS = 5_000L
-        private const val BUFFER_STALL_TIMEOUT_MS = 10_000L
-        private const val MAX_IN_BUNDLE_FALLBACKS = 3
+        internal const val INITIAL_BUFFER_TIMEOUT_MS = 2_500L
+        private const val BUFFER_STALL_TIMEOUT_MS = 6_000L
+        private const val MAX_IN_BUNDLE_FALLBACKS = 2
         private const val MAX_FRESH_REEXTRACT_ATTEMPTS = 2
         private const val STREAM_USER_AGENT =
             "Mozilla/5.0 (Linux; Android 14; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"

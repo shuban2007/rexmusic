@@ -78,7 +78,8 @@ class OnlineStreamResolver @Inject constructor(
         videoId: String,
         quality: OnlineStreamQuality = OnlineStreamQuality.HIGH_AAC,
         forceRefresh: Boolean = false,
-        preferFallbackClients: Boolean = false
+        preferFallbackClients: Boolean = false,
+        skipInnerTubePrimary: Boolean = false
     ): Result<ResolvedAudioStream> = withContext(Dispatchers.IO) {
         val cleanId = videoId.trim()
         if (cleanId.isBlank()) {
@@ -86,7 +87,7 @@ class OnlineStreamResolver @Inject constructor(
         }
 
         val cacheKey = "$cleanId|${quality.name}"
-        if (!forceRefresh && !preferFallbackClients) {
+        if (!forceRefresh && !preferFallbackClients && !skipInnerTubePrimary) {
             synchronized(cache) {
                 val cached = cache.get(cacheKey)
                 if (cached != null && !cached.isExpired()) {
@@ -97,7 +98,7 @@ class OnlineStreamResolver @Inject constructor(
 
         val mutex = perKeyMutexes.computeIfAbsent(cacheKey) { Mutex() }
         mutex.withLock {
-            if (!forceRefresh && !preferFallbackClients) {
+            if (!forceRefresh && !preferFallbackClients && !skipInnerTubePrimary) {
                 synchronized(cache) {
                     val cached = cache.get(cacheKey)
                     if (cached != null && !cached.isExpired()) {
@@ -108,7 +109,7 @@ class OnlineStreamResolver @Inject constructor(
 
             runCatching {
                 val resolved = extractorOverride?.invoke(cleanId, quality)
-                    ?: resolveMultiTier(cleanId, quality, preferFallbackClients)
+                    ?: resolveMultiTier(cleanId, quality, preferFallbackClients, skipInnerTubePrimary)
                 synchronized(cache) {
                     cache.put(cacheKey, resolved)
                 }
@@ -147,7 +148,8 @@ class OnlineStreamResolver @Inject constructor(
     private suspend fun resolveMultiTier(
         videoId: String,
         quality: OnlineStreamQuality,
-        preferFallbackClients: Boolean
+        preferFallbackClients: Boolean,
+        skipInnerTubePrimary: Boolean
     ): ResolvedAudioStream = coroutineScope {
         var lastErr: Throwable? = null
         var firstSuccessMeta: ResolvedAudioStream? = null
@@ -174,64 +176,45 @@ class OnlineStreamResolver @Inject constructor(
             }.getOrNull()
         }
 
-        // Tier 1 (Fastest path, ~200-450ms): Direct parallel InnerTube player clients (ANDROID_VR / IOS / authenticated ANDROID_MUSIC & TVHTML5).
-        // When requesting YT Premium 256k while InnerTube runs, race NewPipe for up to 1.1s so Premium cookies can contribute itag 141/774 without stalling.
-        val innerDeferred = innerTubeFallbackProvider?.let { provider ->
-            async(Dispatchers.IO) {
+        // Tier 1 (Fastest path, ~200-450ms): Direct racing InnerTube player clients (ANDROID_MUSIC, TVHTML5, ANDROID_VR, IOS).
+        // Do NOT launch heavy NewPipe HTML+JS watch scraping unless InnerTube returns empty or explicit deep fallback is requested!
+        if (!skipInnerTubePrimary) {
+            val innerDescs = innerTubeFallbackProvider?.let { provider ->
                 runCatching { provider.invoke(videoId) }
                     .onFailure { if (lastErr == null) lastErr = it }
                     .getOrDefault(emptyList())
-            }
-        }
-        val newPipeDeferred = if (!preferFallbackClients || innerTubeFallbackProvider == null) {
-            async(Dispatchers.IO) { extractNewPipeWithOptionalIpv4() }
-        } else {
-            null
-        }
-
-        val innerDescs = innerDeferred?.await().orEmpty()
-        if (innerDescs.isNotEmpty()) {
-            collectedDescriptors.addAll(innerDescs)
-        }
-
-        if (newPipeDeferred != null) {
-            val npPair = if (collectedDescriptors.isEmpty()) {
-                newPipeDeferred.await()
-            } else if (quality.isHighTier && !preferFallbackClients) {
-                // Coalesce up to 1.1s for authenticated 256kbps codecs only if not already present in InnerTube
-                val alreadyHas256 = collectedDescriptors.any { it.bitrateKbps >= 200 || it.itag == 141 || it.itag == 774 }
-                if (alreadyHas256) {
-                    newPipeDeferred.cancel()
-                    null
-                } else {
-                    withTimeoutOrNull(HIGH_TIER_NEWPIPE_COALESCE_MS) { newPipeDeferred.await() }
-                        .also { if (it == null) newPipeDeferred.cancel() }
-                }
-            } else {
-                newPipeDeferred.cancel()
-                null
-            }
-            if (npPair != null) {
-                firstSuccessMeta = npPair.first
-                collectedDescriptors.addAll(npPair.second)
+            }.orEmpty()
+            if (innerDescs.isNotEmpty()) {
+                collectedDescriptors.addAll(innerDescs)
             }
         }
 
-        // Final emergency recovery if both InnerTube & NewPipe returned empty (or when recovering from a 403 block)
+        // Tier 2 (Fallback path): Run NewPipeExtractor only if Direct InnerTube yielded no streams or caller bypassed InnerTube primary
         if (collectedDescriptors.isEmpty()) {
-            if (preferFallbackClients && newPipeDeferred == null) {
-                extractNewPipeWithOptionalIpv4()?.let { (meta, descs) ->
-                    firstSuccessMeta = meta
-                    collectedDescriptors.addAll(descs)
-                }
+            extractNewPipeWithOptionalIpv4()?.let { (meta, descs) ->
+                firstSuccessMeta = meta
+                collectedDescriptors.addAll(descs)
             }
-            if (collectedDescriptors.isEmpty()) {
-                val ytDlpDescs = runCatching { ytDlpFallbackProvider?.invoke(videoId).orEmpty() }
+        }
+
+        // Tier 3 (Emergency recovery): If NewPipe also failed on bot/403 challenge, try Direct InnerTube once if skipped above, then yt-dlp
+        if (collectedDescriptors.isEmpty() && skipInnerTubePrimary) {
+            val innerDescs = innerTubeFallbackProvider?.let { provider ->
+                runCatching { provider.invoke(videoId) }
                     .onFailure { if (lastErr == null) lastErr = it }
                     .getOrDefault(emptyList())
-                if (ytDlpDescs.isNotEmpty()) {
-                    collectedDescriptors.addAll(ytDlpDescs)
-                }
+            }.orEmpty()
+            if (innerDescs.isNotEmpty()) {
+                collectedDescriptors.addAll(innerDescs)
+            }
+        }
+
+        if (collectedDescriptors.isEmpty()) {
+            val ytDlpDescs = runCatching { ytDlpFallbackProvider?.invoke(videoId).orEmpty() }
+                .onFailure { if (lastErr == null) lastErr = it }
+                .getOrDefault(emptyList())
+            if (ytDlpDescs.isNotEmpty()) {
+                collectedDescriptors.addAll(ytDlpDescs)
             }
         }
 
@@ -240,11 +223,7 @@ class OnlineStreamResolver @Inject constructor(
             throw (lastErr ?: IllegalStateException("No playable audio streams available for this track."))
         }
 
-        val ranked = if (preferFallbackClients && collectedDescriptors.none { it.url == uniqueDescriptors.first().url && it.itag != null }) {
-            rankAudioCandidates(uniqueDescriptors, quality)
-        } else {
-            rankAudioCandidates(uniqueDescriptors, quality)
-        }
+        val ranked = rankAudioCandidates(uniqueDescriptors, quality)
         val primary = ranked.first()
         val fallbacks = ranked.drop(1).map { it.url to it.mimeType }
         val resolvedAt = System.currentTimeMillis()
@@ -361,10 +340,16 @@ class OnlineStreamResolver @Inject constructor(
             candidates: List<AudioCandidateDescriptor>,
             quality: OnlineStreamQuality
         ): List<AudioCandidateDescriptor> {
+            // Prioritize full-song unrestricted clients (ANDROID_MUSIC, ANDROID_VR, TVHTML5, VISIONOS, WEB)
+            // over iOS URLs (which YouTube caps at 1 MB without a PO token), keeping iOS as rapid fallback.
+            fun isUnrestrictedFullSongCandidate(desc: AudioCandidateDescriptor): Boolean =
+                !desc.url.contains("c=IOS", ignoreCase = true)
+
             return when (quality) {
                 OnlineStreamQuality.HIGH_AAC -> {
                     val primaryOrdered = candidates.sortedWith(
                         compareByDescending<AudioCandidateDescriptor> { it.isProgressiveHttp }
+                            .thenByDescending { isUnrestrictedFullSongCandidate(it) }
                             .thenByDescending { it.isM4aContainer && (it.itag == 141 || it.bitrateKbps >= 200) }
                             .thenByDescending { it.bitrateKbps >= 200 }
                             .thenByDescending { it.isM4aContainer }
@@ -375,6 +360,7 @@ class OnlineStreamResolver @Inject constructor(
                 OnlineStreamQuality.HIGH_OPUS -> {
                     val primaryOrdered = candidates.sortedWith(
                         compareByDescending<AudioCandidateDescriptor> { it.isProgressiveHttp }
+                            .thenByDescending { isUnrestrictedFullSongCandidate(it) }
                             .thenByDescending { it.isOpusContainer && (it.itag == 774 || it.bitrateKbps >= 200) }
                             .thenByDescending { it.bitrateKbps >= 200 }
                             .thenByDescending { it.isOpusContainer }
@@ -386,6 +372,7 @@ class OnlineStreamResolver @Inject constructor(
                 OnlineStreamQuality.MEDIUM -> {
                     val primaryOrdered = candidates.sortedWith(
                         compareByDescending<AudioCandidateDescriptor> { it.isProgressiveHttp }
+                            .thenByDescending { isUnrestrictedFullSongCandidate(it) }
                             .thenByDescending { it.bitrateKbps in 96..170 }
                             .thenByDescending { it.isM4aContainer && it.bitrateKbps in 96..160 }
                             .thenBy { kotlin.math.abs(it.bitrateKbps - 129) }
@@ -394,12 +381,14 @@ class OnlineStreamResolver @Inject constructor(
                     interleaveImmediateFallback(primaryOrdered)
                 }
                 OnlineStreamQuality.LOW -> {
-                    candidates.sortedWith(
+                    val primaryOrdered = candidates.sortedWith(
                         compareByDescending<AudioCandidateDescriptor> { it.isProgressiveHttp }
+                            .thenByDescending { isUnrestrictedFullSongCandidate(it) }
                             .thenByDescending { it.bitrateKbps in 36..85 }
                             .thenBy { kotlin.math.abs(it.bitrateKbps.coerceAtLeast(1) - 66) }
                             .thenBy { it.bitrateKbps.coerceAtLeast(1) }
                     )
+                    interleaveImmediateFallback(primaryOrdered)
                 }
             }
         }
@@ -407,9 +396,14 @@ class OnlineStreamResolver @Inject constructor(
         private fun interleaveImmediateFallback(primaryOrdered: List<AudioCandidateDescriptor>): List<AudioCandidateDescriptor> {
             if (primaryOrdered.size <= 2) return primaryOrdered
             val best = primaryOrdered.first()
+            val bestClient = runCatching { Uri.parse(best.url).getQueryParameter("c")?.uppercase() }.getOrNull().orEmpty()
             val remaining = primaryOrdered.drop(1)
             val fallback = remaining.sortedWith(
                 compareByDescending<AudioCandidateDescriptor> { it.isProgressiveHttp }
+                    .thenByDescending {
+                        val c = runCatching { Uri.parse(it.url).getQueryParameter("c")?.uppercase() }.getOrNull().orEmpty()
+                        bestClient.isNotBlank() && c.isNotBlank() && c != bestClient
+                    }
                     .thenByDescending { it.bitrateKbps in 96..160 }
                     .thenBy { it.bitrateKbps.coerceAtLeast(1) }
             ).firstOrNull { it.url != best.url }

@@ -239,10 +239,13 @@ class YoutubeChunkedOkHttpDataSource(
             reqBuilder.header("User-Agent", resolveUserAgentForClientTag(clientTag, userAgent))
         }
         reqBuilder.header("Accept-Encoding", "identity")
-        val isNativeMobileClient = clientTag.startsWith("ANDROID") || clientTag.startsWith("IOS")
+        val isNativeMobileClient = clientTag.startsWith("ANDROID") ||
+            clientTag.startsWith("IOS") ||
+            clientTag.startsWith("VISIONOS")
         if (isYoutubeMediaHost(spec.uri) && !isNativeMobileClient) {
-            reqBuilder.header("Origin", "https://music.youtube.com")
-            reqBuilder.header("Referer", "https://music.youtube.com/")
+            val webOrigin = if (clientTag == "WEB_REMIX") "https://music.youtube.com" else "https://www.youtube.com"
+            reqBuilder.header("Origin", webOrigin)
+            reqBuilder.header("Referer", "$webOrigin/")
         }
 
         var expectedChunkCap = C.LENGTH_UNSET.toLong()
@@ -419,7 +422,7 @@ class YoutubeChunkedOkHttpDataSource(
 
     companion object {
         const val INITIAL_CHUNK_BYTES = 256L * 1024L // 256 KB first read starts audio playback immediately
-        const val DEFAULT_CHUNK_BYTES = 512L * 1024L // 512 KB steady-state sustains full CDN throughput
+        const val DEFAULT_CHUNK_BYTES = 2L * 1024L * 1024L // 2 MB steady-state minimizes HTTP roundtrips & sustains CDN speed
         private const val MAX_CHUNK_RETRIES = 2
         private val NON_RETRYABLE_HTTP_CODES = setOf(401, 403, 404, 410)
 
@@ -436,9 +439,9 @@ class YoutubeChunkedOkHttpDataSource(
                 .dns(ipv4FirstDns)
                 .connectionPool(ConnectionPool(12, 2, TimeUnit.MINUTES))
                 .retryOnConnectionFailure(true)
-                .connectTimeout(5, TimeUnit.SECONDS)
-                .readTimeout(8, TimeUnit.SECONDS)
-                .callTimeout(16, TimeUnit.SECONDS)
+                .connectTimeout(3, TimeUnit.SECONDS)
+                .readTimeout(4, TimeUnit.SECONDS)
+                .callTimeout(7, TimeUnit.SECONDS)
                 .followRedirects(true)
                 .followSslRedirects(true)
                 .build()
@@ -453,6 +456,9 @@ class YoutubeChunkedOkHttpDataSource(
                 .apply { interceptors().clear() }
                 .dns(strictV4Dns)
                 .retryOnConnectionFailure(true)
+                .connectTimeout(3, TimeUnit.SECONDS)
+                .readTimeout(4, TimeUnit.SECONDS)
+                .callTimeout(7, TimeUnit.SECONDS)
                 .build()
         }
 
@@ -481,11 +487,17 @@ class YoutubeChunkedOkHttpDataSource(
 
         internal fun resolveUserAgentForClientTag(clientTag: String, defaultUserAgent: String): String = when {
             clientTag.startsWith("IOS") ->
-                "com.google.ios.youtube/19.29.1 (iPhone16,2; U; CPU iOS 17_5_1 like Mac OS X;)"
+                "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)"
+            clientTag.startsWith("ANDROID_MUSIC") ->
+                "com.google.android.apps.youtube.music/7.16.53 (Linux; U; Android 14) gzip"
             clientTag.startsWith("ANDROID_VR") ->
-                "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1)"
+                "com.google.android.apps.youtube.vr.oculus/1.61.48 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1)"
             clientTag.startsWith("ANDROID") ->
-                "com.google.android.youtube/19.29.37 (Linux; U; Android 14) gzip"
+                "com.google.android.youtube/20.10.38 (Linux; U; Android 14; en_US) gzip"
+            clientTag.startsWith("VISIONOS") ->
+                "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.6 Safari/605.1.15"
+            clientTag.startsWith("TVHTML5") ->
+                "Mozilla/5.0 (ChromiumStylePlatform) Cobalt/Version"
             else -> defaultUserAgent
         }
 
