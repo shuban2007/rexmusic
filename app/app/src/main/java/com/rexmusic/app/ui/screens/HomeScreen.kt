@@ -336,7 +336,7 @@ fun HomeScreen(
                 }
             }
 
-            if (onlineFeed.historyTracks.isNotEmpty()) {
+            if (onlineFeed.isAuthenticatedFeed && onlineFeed.historyTracks.isNotEmpty()) {
                 item(key = "online_history_hdr") {
                     SectionHeader(title = "Listen Again (YT History)", actionText = "Play All") {
                         onlineMusicViewModel.playCatalogTracks(onlineFeed.historyTracks, 0)

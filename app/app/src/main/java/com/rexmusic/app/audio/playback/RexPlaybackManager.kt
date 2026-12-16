@@ -110,6 +110,8 @@ class RexPlaybackManager @Inject constructor(
     @Volatile
     var killMusicOnExitEnabled: Boolean = false
         private set
+    private var listeningReportJob: Job? = null
+    private val sessionReportedKeys = HashSet<String>()
 
     private var restoredOnce = false
     private var knownTrackIdsSnapshot: Set<Long> = emptySet()
@@ -890,14 +892,50 @@ class RexPlaybackManager @Inject constructor(
 
     fun stopPlaybackOnAppExit() {
         loadJob?.cancel()
+        listeningReportJob?.cancel()
         engine.stop()
         onlineExoPlayer.stop()
         persistStateAsync()
     }
 
+    /**
+     * Clears active online playback, queue items, and listening-history state when the
+     * Google account session logs out or switches to another user.
+     */
+    fun clearOnlineSessionPlayback() {
+        loadJob?.cancel()
+        silenceAnalysisJob?.cancel()
+        listeningReportJob?.cancel()
+        synchronized(sessionReportedKeys) { sessionReportedKeys.clear() }
+        val cur = _queue.value.getOrNull(_currentIndex.value)
+        val hasOnlineQueue = _queue.value.any { it.isOnlineStream }
+        if (_activeEngineOnline.value || cur?.isOnlineStream == true || hasOnlineQueue) {
+            onlineExoPlayer.stop()
+            val remainingLocal = _queue.value.filter { !it.isOnlineStream }
+            if (cur?.isOnlineStream == true || _activeEngineOnline.value) {
+                engine.stop()
+                _queue.value = emptyList()
+                _currentIndex.value = -1
+                _currentArtwork.value = null
+                _currentLyrics.value = null
+                _playbackOrigin.value = PlaybackOriginType.DEVICE_FOLDER
+                _streamSourceLabel.value = ""
+                persistStateAsync()
+            } else {
+                _queue.value = remainingLocal
+                if (cur != null) {
+                    _currentIndex.value = remainingLocal.indexOfFirst { it.id == cur.id }.coerceAtLeast(0)
+                }
+                prepareNextForPreload()
+                persistStateAsync()
+            }
+        }
+    }
+
     private fun stopPlaybackForOnlineModeSwitch(goingOnline: Boolean) {
         loadJob?.cancel()
         silenceAnalysisJob?.cancel()
+        listeningReportJob?.cancel()
         val cur = _queue.value.getOrNull(_currentIndex.value) ?: return
         val shouldStop = if (goingOnline) !cur.isOnlineStream else cur.isOnlineStream
         if (shouldStop || goingOnline) {
@@ -1007,9 +1045,29 @@ class RexPlaybackManager @Inject constructor(
     }
 
     private fun onTrackStarted(track: Track, completedPrevious: Track?) {
+        listeningReportJob?.cancel()
         if (track.id > 0L) {
             recentlyPlayedIds.addLast(track.id)
             while (recentlyPlayedIds.size > 20) recentlyPlayedIds.removeFirst()
+        }
+
+        val onlineVid = track.resolvedYoutubeVideoId
+        if (track.isOnlineStream && !onlineVid.isNullOrBlank()) {
+            listeningReportJob = scope.launch(Dispatchers.IO) {
+                delay(8_000L)
+                val prefs = prefsRepo.preferences.first()
+                if (!prefs.onlineModeEnabled || !prefs.shareListeningActivity) return@launch
+                if (!prefs.youtubeMusicSession.isConnected || prefs.youtubeMusicSession.needsReauth) return@launch
+                val cur = _queue.value.getOrNull(_currentIndex.value)
+                if (cur?.resolvedYoutubeVideoId != onlineVid) return@launch
+                if (!_uiState.value.isPlaying) return@launch
+                val session = prefs.youtubeMusicSession
+                val reportKey = "${session.authUserIndex}|${session.handleOrEmail}|${session.displayName}|$onlineVid"
+                val shouldReport = synchronized(sessionReportedKeys) { sessionReportedKeys.add(reportKey) }
+                if (shouldReport) {
+                    youtubeOnlineRepo.reportPlaybackHistory(onlineVid)
+                }
+            }
         }
 
         scope.launch(Dispatchers.IO) {

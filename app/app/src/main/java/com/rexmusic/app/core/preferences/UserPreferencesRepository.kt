@@ -87,7 +87,8 @@ data class UserPreferencesSnapshot(
     val onlineModeEnabled: Boolean = false,
     val onlineStreamQuality: OnlineStreamQuality = OnlineStreamQuality.HIGH_OPUS,
     val deviceFolderPinned: Boolean = true,
-    val deviceFolderPinnedAtMs: Long = 3L
+    val deviceFolderPinnedAtMs: Long = 3L,
+    val shareListeningActivity: Boolean = true
 )
 
 data class SpotifyTokens(
@@ -185,6 +186,7 @@ class UserPreferencesRepository @Inject constructor(
         val ONLINE_STREAM_QUALITY = stringPreferencesKey("online_stream_quality")
         val DEVICE_FOLDER_PINNED = booleanPreferencesKey("device_folder_pinned")
         val DEVICE_FOLDER_PINNED_AT = longPreferencesKey("device_folder_pinned_at_ms")
+        val SHARE_LISTENING_ACTIVITY = booleanPreferencesKey("share_listening_activity")
     }
 
     val preferences: Flow<UserPreferencesSnapshot> = context.rexDataStore.data.map { prefs ->
@@ -300,7 +302,8 @@ class UserPreferencesRepository @Inject constructor(
                 runCatching { OnlineStreamQuality.valueOf(q) }.getOrNull()
             } ?: OnlineStreamQuality.HIGH_OPUS,
             deviceFolderPinned = prefs[Keys.DEVICE_FOLDER_PINNED] ?: true,
-            deviceFolderPinnedAtMs = prefs[Keys.DEVICE_FOLDER_PINNED_AT] ?: 3L
+            deviceFolderPinnedAtMs = prefs[Keys.DEVICE_FOLDER_PINNED_AT] ?: 3L,
+            shareListeningActivity = prefs[Keys.SHARE_LISTENING_ACTIVITY] ?: true
         )
     }
 
@@ -651,6 +654,12 @@ class UserPreferencesRepository @Inject constructor(
         context.rexDataStore.edit {
             it[Keys.DEVICE_FOLDER_PINNED] = pinned
             it[Keys.DEVICE_FOLDER_PINNED_AT] = if (pinned) pinnedAtMs else 0L
+        }
+    }
+
+    suspend fun setShareListeningActivity(enabled: Boolean) {
+        context.rexDataStore.edit {
+            it[Keys.SHARE_LISTENING_ACTIVITY] = enabled
         }
     }
 

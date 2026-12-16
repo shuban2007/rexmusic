@@ -2158,7 +2158,8 @@ fun DownloadsScreen(
                 viewModel.markPendingYouTubeCookiesCleared()
             },
             onDismiss = { viewModel.closeYouTubeLoginDialog() },
-            onCapturedSession = { payload -> viewModel.completeYouTubeBrowserLogin(payload) }
+            onCapturedSession = { payload -> viewModel.completeYouTubeBrowserLogin(payload) },
+            onAutoProbeSession = { payload -> viewModel.tryAutoVerifyYouTubeBrowserSession(payload) }
         )
     }
 }

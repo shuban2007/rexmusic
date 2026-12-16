@@ -13,6 +13,7 @@ import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
+import android.webkit.WebStorage
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
@@ -52,11 +53,14 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import kotlinx.coroutines.delay
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -112,7 +116,8 @@ fun YouTubeMusicLoginDialog(
     onAuthUrlChanged: (String) -> Unit = {},
     onCookiesClearedOnce: () -> Unit = {},
     onDismiss: () -> Unit,
-    onCapturedSession: (YouTubeBrowserCapturePayload) -> Unit
+    onCapturedSession: (YouTubeBrowserCapturePayload) -> Unit,
+    onAutoProbeSession: ((YouTubeBrowserCapturePayload) -> Unit)? = null
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -145,6 +150,41 @@ fun YouTubeMusicLoginDialog(
             if (ytmCookie.isNotBlank()) {
                 if (isNotEmpty()) append("; ")
                 append(ytmCookie)
+            }
+        }
+    }
+
+    val latestAutoProbe by rememberUpdatedState(onAutoProbeSession)
+    val latestIsVerifying by rememberUpdatedState(isVerifying)
+    val latestHasCaptured by rememberUpdatedState(hasCapturedOnce)
+    val latestCompleting by rememberUpdatedState(isCompletingAuthHandoff)
+    val latestCurrentUrl by rememberUpdatedState(currentUrl)
+    val latestClearCookiesOnStart by rememberUpdatedState(clearSessionCookiesOnStart)
+    val latestDidClearOnce by rememberUpdatedState(didClearCookiesOnce)
+
+    LaunchedEffect(latestAutoProbe != null) {
+        val probeCallback = latestAutoProbe ?: return@LaunchedEffect
+        while (true) {
+            delay(4_000L)
+            if (latestClearCookiesOnStart && !latestDidClearOnce) continue
+            if (latestIsVerifying || latestHasCaptured || latestCompleting) continue
+            val merged = collectMergedYouTubeCookies()
+            val cookieMap = YouTubeMusicInnerTubeParser.parseCookieInput(merged)
+            val hasAuth = YouTubeMusicInnerTubeParser.hasAuthenticatedSessionCookies(cookieMap)
+            hasDetectedSession = hasAuth
+            if (hasAuth) {
+                val urlStr = latestCurrentUrl.ifBlank { "https://music.youtube.com/" }
+                val authIdx = runCatching {
+                    Regex("[?&]authuser=(\\d+)").find(urlStr)?.groupValues?.getOrNull(1)
+                        ?: Regex("/u/(\\d+)/").find(urlStr)?.groupValues?.getOrNull(1)
+                        ?: "0"
+                }.getOrDefault("0")
+                probeCallback(
+                    YouTubeBrowserCapturePayload(
+                        cookieHeader = YouTubeMusicInnerTubeParser.serializeCookieHeader(cookieMap),
+                        authUserIndex = authIdx
+                    )
+                )
             }
         }
     }
@@ -460,8 +500,10 @@ fun YouTubeMusicLoginDialog(
                                     cookieManager.setAcceptThirdPartyCookies(this, true)
                                     if (clearSessionCookiesOnStart && !didClearCookiesOnce && initialSavedUrl.isBlank()) {
                                         didClearCookiesOnce = true
+                                        cookieManager.removeSessionCookies(null)
                                         cookieManager.removeAllCookies(null)
                                         cookieManager.flush()
+                                        runCatching { WebStorage.getInstance().deleteAllData() }
                                         onCookiesClearedOnce()
                                     }
 

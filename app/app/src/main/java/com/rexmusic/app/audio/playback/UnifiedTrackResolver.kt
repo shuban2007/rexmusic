@@ -3,10 +3,10 @@ package com.rexmusic.app.audio.playback
 import android.content.Context
 import android.net.Uri
 import com.rexmusic.app.data.dao.YouTubeImportDao
+import com.rexmusic.app.data.lyrics.MetadataNormalizer
 import com.rexmusic.app.data.repository.LibraryRepository
 import com.rexmusic.app.data.spotify.SpotifyTrackMatcher
 import com.rexmusic.app.domain.model.PlaybackOriginType
-import com.rexmusic.app.domain.model.SpotifyTrackCandidate
 import com.rexmusic.app.domain.model.Track
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
@@ -108,21 +108,48 @@ class UnifiedTrackResolver @Inject constructor(
         } else null
 
         val directMatch = directIdCandidate?.let { id -> localLibrary.firstOrNull { it.id == id } }
-        if (directMatch != null && isUriReadable(directMatch.contentUri)) {
+        if (directMatch != null && isStrictVersionAndTitleMatch(requested.title, requested.artist, requested.durationMs, directMatch) && isUriReadable(directMatch.contentUri)) {
             return directMatch
         }
 
-        val probe = SpotifyTrackCandidate(
-            spotifyTrackId = videoId ?: requested.title,
-            playlistSpotifyId = "online_unify",
-            positionInPlaylist = 0,
-            title = requested.title,
-            artist = requested.artist,
-            album = requested.album,
-            durationMs = requested.durationMs
-        )
-        val evaluated = SpotifyTrackMatcher.evaluateAgainstLocalLibrary(probe, localLibrary).matchedTrack
-        return evaluated?.takeIf { isUriReadable(it.contentUri) }
+        // Only substitute a local file when exact title + version modifiers + primary artist + duration match cleanly,
+        // preventing e.g. "(Slowed)" or "(Ultra Slowed)" online tracks from playing a different normal local version.
+        return localLibrary.firstOrNull { cand ->
+            isStrictVersionAndTitleMatch(requested.title, requested.artist, requested.durationMs, cand) && isUriReadable(cand.contentUri)
+        }
+    }
+
+    companion object {
+        fun isStrictVersionAndTitleMatch(
+            title: String,
+            artist: String,
+            durationMs: Long,
+            candidate: Track
+        ): Boolean {
+            val reqTitle = normalizeVariantPreserving(title)
+            val candTitle = normalizeVariantPreserving(candidate.title)
+            if (reqTitle.isBlank() || reqTitle != candTitle) return false
+
+            val reqArtist = SpotifyTrackMatcher.normalizeForMatch(MetadataNormalizer.normalizeArtist(artist))
+            val candArtist = SpotifyTrackMatcher.normalizeForMatch(MetadataNormalizer.normalizeArtist(candidate.artist))
+            if (reqArtist.isNotBlank() && candArtist.isNotBlank()) {
+                val sim = SpotifyTrackMatcher.tokenAndEditSimilarity(reqArtist, candArtist)
+                if (sim < 0.85f && reqArtist !in candArtist && candArtist !in reqArtist) return false
+            }
+
+            if (durationMs > 0L && candidate.durationMs > 0L) {
+                if (kotlin.math.abs(durationMs - candidate.durationMs) > 4_000L) return false
+            }
+            return true
+        }
+
+        private fun normalizeVariantPreserving(raw: String): String {
+            return raw.lowercase()
+                .replace(Regex("""\s+(?:feat\.?|ft\.?|featuring)\s+.*""", RegexOption.IGNORE_CASE), "")
+                .replace(Regex("""[^a-z0-9\s]"""), " ")
+                .replace(Regex("""\s+"""), " ")
+                .trim()
+        }
     }
 
     private fun isUriReadable(rawUri: String): Boolean {

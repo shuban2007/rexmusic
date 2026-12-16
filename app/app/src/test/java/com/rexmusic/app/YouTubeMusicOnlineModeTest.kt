@@ -18,9 +18,14 @@ import com.rexmusic.app.audio.streaming.YoutubeChunkedOkHttpDataSource
 import com.rexmusic.app.core.preferences.UserPreferencesRepository
 import com.rexmusic.app.data.database.RexMusicDatabase
 import com.rexmusic.app.data.entity.PlayHistoryEntity
+import com.rexmusic.app.data.entity.PlaylistEntity
 import com.rexmusic.app.data.entity.TrackEntity
+import com.rexmusic.app.data.entity.YouTubePlaylistEntity
+import com.rexmusic.app.data.entity.YouTubeTrackCandidateEntity
 import com.rexmusic.app.data.repository.LibraryRepository
 import com.rexmusic.app.data.youtube.YouTubeMusicOnlineParser
+import com.rexmusic.app.data.youtube.YouTubeMusicOnlineRepository
+import com.rexmusic.app.data.youtube.YouTubeMusicRepository
 import com.rexmusic.app.domain.model.OnlineCatalogTrack
 import com.rexmusic.app.domain.model.OnlineItemType
 import com.rexmusic.app.domain.model.OnlineSearchFilter
@@ -29,8 +34,10 @@ import com.rexmusic.app.domain.model.PlaybackOriginType
 import com.rexmusic.app.domain.model.ResolvedAudioStream
 import com.rexmusic.app.domain.model.Track
 import com.rexmusic.app.domain.model.TrackSource
+import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
@@ -82,6 +89,7 @@ class YouTubeMusicOnlineModeTest {
                 prefsRepo.setOnlineModeEnabled(false)
                 prefsRepo.setOnlineStreamQuality(OnlineStreamQuality.HIGH_OPUS)
                 prefsRepo.setDeviceFolderPinned(false, 0L)
+                prefsRepo.setShareListeningActivity(true)
             }
         }
         tempFiles.forEach { runCatching { it.delete() } }
@@ -1037,6 +1045,432 @@ class YouTubeMusicOnlineModeTest {
         val renderedMono = processor.getOutput()
         assertEquals(4 * 4, renderedMono.remaining())
         processor.reset()
+    }
+
+    @Test
+    fun strictVersionAndTitleMatchPreservesSlowedAndRemixVariants() {
+        val localUltraSlowed = Track(
+            id = 101L,
+            contentUri = "content://local/101",
+            title = "HUSS HUSS FUNK (Ultra Slowed)",
+            artist = "yatashi",
+            album = "HUSS HUSS FUNK",
+            durationMs = 94_000L,
+            mimeType = "audio/flac",
+            folderName = "Music",
+            sourceType = TrackSource.LOCAL_SAF
+        )
+        val localNormal = Track(
+            id = 102L,
+            contentUri = "content://local/102",
+            title = "HUSS HUSS FUNK",
+            artist = "yatashi",
+            album = "HUSS HUSS FUNK",
+            durationMs = 70_000L,
+            mimeType = "audio/flac",
+            folderName = "Music",
+            sourceType = TrackSource.LOCAL_SAF
+        )
+        val localSlowed = localNormal.copy(
+            id = 103L,
+            title = "HUSS HUSS FUNK (Slowed)",
+            durationMs = 77_000L
+        )
+
+        // Variant tokens ("Ultra Slowed" vs normal vs "Slowed") must NEVER cross-match to the wrong track!
+        assertFalse(
+            UnifiedTrackResolver.isStrictVersionAndTitleMatch(
+                title = "HUSS HUSS FUNK (Ultra Slowed)",
+                artist = "yatashi",
+                durationMs = 94_000L,
+                candidate = localNormal
+            )
+        )
+        assertFalse(
+            UnifiedTrackResolver.isStrictVersionAndTitleMatch(
+                title = "HUSS HUSS FUNK (Ultra Slowed)",
+                artist = "yatashi",
+                durationMs = 94_000L,
+                candidate = localSlowed
+            )
+        )
+        assertTrue(
+            UnifiedTrackResolver.isStrictVersionAndTitleMatch(
+                title = "HUSS HUSS FUNK (Ultra Slowed)",
+                artist = "yatashi",
+                durationMs = 95_000L,
+                candidate = localUltraSlowed
+            )
+        )
+        // Duration tolerance > 4000ms must reject mismatched edits
+        assertFalse(
+            UnifiedTrackResolver.isStrictVersionAndTitleMatch(
+                title = "HUSS HUSS FUNK (Ultra Slowed)",
+                artist = "yatashi",
+                durationMs = 110_000L,
+                candidate = localUltraSlowed
+            )
+        )
+    }
+
+    @Test
+    fun stableOnlineTrackIdAvoidsCollisionAndPositiveLocalIdAliasing() {
+        val sampleIds = listOf(
+            "abc123def01",
+            "abc123def02",
+            "dQw4w9WgXcQ",
+            "5WulAOx9ilW",
+            "5TRPicyLGbA"
+        )
+        val generated = sampleIds.map { OnlineCatalogTrack.stableOnlineTrackId(it) }
+        assertTrue(generated.all { it < 0L })
+        assertEquals(sampleIds.size, generated.toSet().size)
+
+        val matchedOnline = OnlineCatalogTrack(
+            videoId = "abc123def01",
+            title = "Track One",
+            artist = "Artist One",
+            matchedLocalTrackId = 42L,
+            isLocalDownloaded = true
+        ).toPlayableStreamTrack()
+        assertEquals(OnlineCatalogTrack.stableOnlineTrackId("abc123def01"), matchedOnline.id)
+        assertTrue(matchedOnline.id < 0L)
+        assertTrue(matchedOnline.isOnlineStream)
+        assertEquals("abc123def01", matchedOnline.resolvedYoutubeVideoId)
+    }
+
+    @Test
+    fun sessionWipeAndAccountSwitchIsolatesYouTubePlaylistsLikesAndPreservesSpotifyAndLocal() = runTest {
+        val database = Room.inMemoryDatabaseBuilder(context, RexMusicDatabase::class.java)
+            .allowMainThreadQueries()
+            .setQueryExecutor { it.run() }
+            .setTransactionExecutor { it.run() }
+            .build()
+
+        val mockServer = MockWebServer()
+        mockServer.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val path = request.path.orEmpty()
+                val cookie = request.getHeader("Cookie").orEmpty()
+                val accountTag = when {
+                    cookie.contains("accA") -> "Account Alpha"
+                    cookie.contains("accB") -> "Account Beta"
+                    else -> "Guest"
+                }
+                return when {
+                    path.startsWith("/youtubei/v1/account/account_menu") -> {
+                        val menuPayload = """
+                            {
+                              "actions": [{
+                                "openPopupAction": {
+                                  "popup": {
+                                    "multiPageMenuRenderer": {
+                                      "header": {
+                                        "activeAccountHeaderRenderer": {
+                                          "accountName": { "runs": [{ "text": "$accountTag" }] },
+                                          "channelHandle": { "runs": [{ "text": "@${accountTag.lowercase().replace(" ", "")}" }] }
+                                        }
+                                      }
+                                    }
+                                  }
+                                }
+                              }]
+                            }
+                        """.trimIndent()
+                        MockResponse().setResponseCode(200).setBody(menuPayload)
+                    }
+                    path.startsWith("/youtubei/v1/browse") -> {
+                        val browsePayload = """
+                            {
+                              "header": {
+                                "musicHeaderRenderer": {
+                                  "title": { "runs": [{ "text": "$accountTag" }] }
+                                }
+                              },
+                              "contents": {
+                                "singleColumnBrowseResultsRenderer": {
+                                  "tabs": [{
+                                    "tabRenderer": {
+                                      "content": {
+                                        "sectionListRenderer": { "contents": [] }
+                                      }
+                                    }
+                                  }]
+                                }
+                              }
+                            }
+                        """.trimIndent()
+                        MockResponse().setResponseCode(200).setBody(browsePayload)
+                    }
+                    else -> MockResponse().setResponseCode(200).setBody("<html></html>")
+                }
+            }
+        }
+        mockServer.start()
+
+        try {
+            val serverUrl = mockServer.url("/")
+            val okHttp = OkHttpClient.Builder()
+                .addInterceptor { chain ->
+                    val req = chain.request()
+                    val rewritten = req.url.newBuilder()
+                        .scheme(serverUrl.scheme)
+                        .host(serverUrl.host)
+                        .port(serverUrl.port)
+                        .build()
+                    chain.proceed(req.newBuilder().url(rewritten).build())
+                }
+                .build()
+
+            val libraryRepo = mockk<LibraryRepository>(relaxed = true)
+            coEvery { libraryRepo.removeYouTubeSyncedPlaylists() } coAnswers {
+                database.playlistDao().getAllPlaylistsSnapshot()
+                    .filter { it.spotifyPlaylistId?.startsWith("ytm_") == true }
+                    .forEach { database.playlistDao().deletePlaylist(it.id) }
+            }
+
+            val ytRepo = YouTubeMusicRepository(
+                prefsRepo = prefsRepo,
+                youtubeDao = database.youtubeImportDao(),
+                playlistDao = database.playlistDao(),
+                libraryRepository = libraryRepo,
+                okHttpClient = okHttp,
+                json = json
+            )
+
+            // Seed local favorite track + downloaded Spotify playlist that MUST survive account switch/logout
+            val localFavId = database.trackDao().upsertTrack(
+                TrackEntity(
+                    contentUri = "content://local/fav_song",
+                    title = "Local Favorite",
+                    artist = "Local Artist",
+                    album = "Local Album",
+                    isFavorite = true
+                )
+            )
+            val spotifyPlaylistId = database.playlistDao().upsertPlaylist(
+                PlaylistEntity(
+                    name = "My Spotify Gym Mix",
+                    spotifyPlaylistId = "sp_gym_01",
+                    isSpotifySynced = true
+                )
+            )
+
+            // Sign into Account A and insert Account A's YT playlists + YT Liked Songs + local ytm_ playlist
+            val initialEpoch = ytRepo.sessionEpoch.value
+            val loginA = ytRepo.completeLoginFromBrowserCapture(
+                rawCookieInput = "SAPISID=accA_sap; SID=accA_sid; __Secure-3PAPISID=accA_3p",
+                authUserIndex = "0"
+            )
+            assertTrue(loginA.isSuccess)
+            val epochAfterA = ytRepo.sessionEpoch.value
+            assertTrue(epochAfterA > initialEpoch)
+
+            database.youtubeImportDao().upsertPlaylists(
+                listOf(
+                    YouTubePlaylistEntity(
+                        youtubePlaylistId = "ytm_liked_songs",
+                        browseId = "FEmusic_liked_videos",
+                        title = "Your Likes",
+                        isLikedSongs = true,
+                        totalTracks = 1
+                    ),
+                    YouTubePlaylistEntity(
+                        youtubePlaylistId = "ytm_pl_alpha",
+                        browseId = "VLPL_ALPHA",
+                        title = "Alpha Private Playlist",
+                        totalTracks = 1
+                    )
+                )
+            )
+            database.youtubeImportDao().upsertCandidates(
+                listOf(
+                    YouTubeTrackCandidateEntity(
+                        id = "ytm_liked_songs_vA1",
+                        videoId = "vA1",
+                        playlistId = "ytm_liked_songs",
+                        positionInPlaylist = 0,
+                        title = "Alpha Liked Song",
+                        artist = "Alpha Artist",
+                        matchStatus = "UNMATCHED"
+                    ),
+                    YouTubeTrackCandidateEntity(
+                        id = "ytm_pl_alpha_vA2",
+                        videoId = "vA2",
+                        playlistId = "ytm_pl_alpha",
+                        positionInPlaylist = 0,
+                        title = "Alpha Track",
+                        artist = "Alpha Artist",
+                        matchStatus = "UNMATCHED"
+                    )
+                )
+            )
+            database.playlistDao().upsertPlaylist(
+                PlaylistEntity(
+                    name = "Alpha Private Playlist",
+                    spotifyPlaylistId = "ytm_pl_alpha",
+                    isSpotifySynced = false
+                )
+            )
+
+            // Switch to Account B -> Account A's YT data MUST be wiped before Account B session activates
+            val loginB = ytRepo.completeLoginFromBrowserCapture(
+                rawCookieInput = "SAPISID=accB_sap; SID=accB_sid; __Secure-3PAPISID=accB_3p",
+                authUserIndex = "0"
+            )
+            assertTrue(loginB.isSuccess)
+            assertTrue(ytRepo.sessionEpoch.value > epochAfterA)
+            assertTrue(database.youtubeImportDao().observePlaylists().first().isEmpty())
+            assertTrue(database.youtubeImportDao().observeCandidates().first().isEmpty())
+            assertTrue(
+                database.playlistDao().getAllPlaylistsSnapshot().none {
+                    it.spotifyPlaylistId?.startsWith("ytm_") == true
+                }
+            )
+            // Spotify downloaded playlist and local favorite MUST still exist untouched
+            assertTrue(database.playlistDao().getPlaylistById(spotifyPlaylistId) != null)
+            assertTrue(database.trackDao().getTrackById(localFavId)?.isFavorite == true)
+
+            // Populate Account B's YT playlist and then Disconnect -> ALL YT data disappears immediately
+            database.youtubeImportDao().upsertPlaylists(
+                listOf(
+                    YouTubePlaylistEntity(
+                        youtubePlaylistId = "ytm_pl_beta",
+                        browseId = "VLPL_BETA",
+                        title = "Beta Roadtrip",
+                        totalTracks = 1
+                    )
+                )
+            )
+            val epochBeforeLogout = ytRepo.sessionEpoch.value
+            ytRepo.disconnect()
+            assertTrue(ytRepo.sessionEpoch.value > epochBeforeLogout)
+            assertTrue(database.youtubeImportDao().observePlaylists().first().isEmpty())
+            assertTrue(database.youtubeImportDao().observeCandidates().first().isEmpty())
+            assertFalse(prefsRepo.preferences.first().youtubeMusicSession.isConnected)
+            assertTrue(database.playlistDao().getPlaylistById(spotifyPlaylistId) != null)
+            assertTrue(database.trackDao().getTrackById(localFavId)?.isFavorite == true)
+        } finally {
+            runCatching { mockServer.shutdown() }
+            runCatching { Thread.sleep(600L) }
+            runCatching { database.close() }
+        }
+    }
+
+    @Test
+    fun reportPlaybackHistorySendsVideostatsAndRespectsPreference() = runTest {
+        assertTrue(prefsRepo.preferences.first().shareListeningActivity)
+        prefsRepo.setShareListeningActivity(false)
+        assertFalse(prefsRepo.preferences.first().shareListeningActivity)
+        prefsRepo.setShareListeningActivity(true)
+        assertTrue(prefsRepo.preferences.first().shareListeningActivity)
+
+        val database = Room.inMemoryDatabaseBuilder(context, RexMusicDatabase::class.java)
+            .allowMainThreadQueries()
+            .setQueryExecutor { it.run() }
+            .setTransactionExecutor { it.run() }
+            .build()
+
+        val recordedPaths = mutableListOf<String>()
+        val mockServer = MockWebServer()
+        mockServer.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val path = request.path.orEmpty()
+                synchronized(recordedPaths) { recordedPaths.add("${request.method} $path") }
+                return when {
+                    path.startsWith("/youtubei/v1/account/account_menu") -> {
+                        val menuPayload = """
+                            {
+                              "actions": [{
+                                "openPopupAction": {
+                                  "popup": {
+                                    "multiPageMenuRenderer": {
+                                      "header": {
+                                        "activeAccountHeaderRenderer": {
+                                          "accountName": { "runs": [{ "text": "History User" }] },
+                                          "channelHandle": { "runs": [{ "text": "@historyuser" }] }
+                                        }
+                                      }
+                                    }
+                                  }
+                                }
+                              }]
+                            }
+                        """.trimIndent()
+                        MockResponse().setResponseCode(200).setBody(menuPayload)
+                    }
+                    path.startsWith("/youtubei/v1/player") -> {
+                        val body = """
+                            {
+                              "playbackTracking": {
+                                "videostatsPlaybackUrl": {
+                                  "baseUrl": "https://s.youtube.com/api/stats/playback?cl=999&docid=vid_hist_123"
+                                }
+                              }
+                            }
+                        """.trimIndent()
+                        MockResponse().setResponseCode(200).setBody(body)
+                    }
+                    path.startsWith("/api/stats/playback") -> MockResponse().setResponseCode(204)
+                    else -> MockResponse().setResponseCode(200).setBody("{}")
+                }
+            }
+        }
+        mockServer.start()
+
+        try {
+            val serverUrl = mockServer.url("/")
+            val okHttp = OkHttpClient.Builder()
+                .addInterceptor { chain ->
+                    val req = chain.request()
+                    val rewritten = req.url.newBuilder()
+                        .scheme(serverUrl.scheme)
+                        .host(serverUrl.host)
+                        .port(serverUrl.port)
+                        .build()
+                    chain.proceed(req.newBuilder().url(rewritten).build())
+                }
+                .build()
+
+            val libraryRepo = mockk<LibraryRepository>(relaxed = true)
+            val ytRepo = YouTubeMusicRepository(
+                prefsRepo = prefsRepo,
+                youtubeDao = database.youtubeImportDao(),
+                playlistDao = database.playlistDao(),
+                libraryRepository = libraryRepo,
+                okHttpClient = okHttp,
+                json = json
+            )
+            // Seed authenticated session first
+            assertTrue(
+                ytRepo.completeLoginFromBrowserCapture(
+                    rawCookieInput = "SAPISID=hist_sap; SID=hist_sid; __Secure-3PAPISID=hist_3p",
+                    authUserIndex = "0"
+                ).isSuccess
+            )
+            recordedPaths.clear()
+
+            val onlineRepo = YouTubeMusicOnlineRepository(
+                youtubeRepo = ytRepo,
+                youtubeDao = database.youtubeImportDao(),
+                libraryRepository = libraryRepo,
+                okHttpClient = okHttp
+            )
+
+            val reported = onlineRepo.reportPlaybackHistory("vid_hist_123").getOrThrow()
+            assertTrue(reported)
+            assertTrue(recordedPaths.any { it.startsWith("POST /youtubei/v1/player") })
+            val statsReq = recordedPaths.firstOrNull { it.startsWith("GET /api/stats/playback") }
+            assertNotNull(statsReq)
+            assertTrue(statsReq!!.contains("ver=2"))
+            assertTrue(statsReq.contains("c=WEB_REMIX"))
+            assertTrue(statsReq.contains("cpn="))
+            assertTrue(statsReq.contains("docid=vid_hist_123"))
+        } finally {
+            runCatching { mockServer.shutdown() }
+            runCatching { Thread.sleep(600L) }
+            runCatching { database.close() }
+        }
     }
 
     private fun parseJson(raw: String): JsonObject = json.parseToJsonElement(raw).jsonObject

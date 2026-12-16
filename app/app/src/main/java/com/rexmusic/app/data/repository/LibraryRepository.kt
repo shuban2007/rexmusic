@@ -552,6 +552,18 @@ class LibraryRepository @Inject constructor(
         playlistDao.removeTrackFromPlaylist(playlistId, trackId)
     }
 
+    suspend fun removeYouTubeSyncedPlaylists() = withContext(Dispatchers.IO) {
+        val all = playlistDao.getAllPlaylistsSnapshot()
+        for (pl in all) {
+            if (pl.spotifyPlaylistId?.startsWith("ytm_") == true) {
+                runCatching {
+                    playlistDao.clearPlaylistTracks(pl.id)
+                    playlistDao.deletePlaylist(pl.id)
+                }
+            }
+        }
+    }
+
     /**
      * Non-destructive startup healing pass: restores deleted local cached artwork files
      * from original audio tags read-only and deduplicates playlist cross-references & playlist rows.

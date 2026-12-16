@@ -634,6 +634,39 @@ class SpotifyAndDownloadsViewModel @Inject constructor(
         }
     }
 
+    @Volatile
+    private var youtubeAutoProbeInFlight = false
+
+    fun tryAutoVerifyYouTubeBrowserSession(
+        payload: YouTubeBrowserCapturePayload,
+        onAuthenticated: () -> Unit = {}
+    ) {
+        if (_youtubeAuthInFlight.value || youtubeAutoProbeInFlight) return
+        youtubeAutoProbeInFlight = true
+        viewModelScope.launch {
+            try {
+                val res = youtubeRepo.completeLoginFromBrowserCapture(
+                    rawCookieInput = payload.cookieHeader,
+                    visitorData = payload.visitorData,
+                    clientVersion = payload.clientVersion,
+                    dataSyncId = payload.dataSyncId,
+                    authUserIndex = payload.authUserIndex
+                )
+                if (res.isSuccess) {
+                    _youtubeAuthError.value = null
+                    YouTubeAuthKeepAliveService.stop(appContext)
+                    _showYouTubeLoginDialog.value = false
+                    val session = res.getOrNull()
+                    _statusBanner.value = "Verified & saved: ${session?.displayName ?: "YouTube Music"} — auto-syncing library..."
+                    onAuthenticated()
+                    ensureYouTubeAutoSync(forceRefresh = true)
+                }
+            } finally {
+                youtubeAutoProbeInFlight = false
+            }
+        }
+    }
+
     fun completeYouTubeBrowserLogin(payload: YouTubeBrowserCapturePayload) {
         if (_youtubeAuthInFlight.value) return
         viewModelScope.launch {

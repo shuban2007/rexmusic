@@ -37,6 +37,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
+import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -89,6 +90,7 @@ class OnlineExoPlayerController @Inject constructor(
     private var didFreshReextract = false
     private var pendingVolume = 1.0f
     private var requestedAutoPlay = true
+    private val loadGeneration = AtomicLong(0L)
 
     fun isPreparedForTrack(videoId: String): Boolean {
         val exo = player ?: return false
@@ -184,8 +186,11 @@ class OnlineExoPlayerController @Inject constructor(
         override fun onPlayerError(error: PlaybackException) {
             cancelBufferingWatchdog()
             val track = activeTrack ?: return
+            val gen = loadGeneration.get()
             scope.launch {
-                tryRecoverFromStreamError(track, error.localizedMessage ?: "Audio stream failed")
+                if (loadGeneration.get() == gen) {
+                    tryRecoverFromStreamError(track, gen, error.localizedMessage ?: "Audio stream failed")
+                }
             }
         }
     }
@@ -194,10 +199,12 @@ class OnlineExoPlayerController @Inject constructor(
         if (bufferingWatchdogJob?.isActive == true) return
         val startPos = exo.currentPosition.coerceAtLeast(0L)
         val watchedTrack = activeTrack ?: return
+        val watchedGen = loadGeneration.get()
         bufferingWatchdogJob = scope.launch(Dispatchers.Main.immediate) {
             delay(BUFFER_STALL_TIMEOUT_MS)
             val currentExo = player ?: return@launch
             if (isActive &&
+                loadGeneration.get() == watchedGen &&
                 currentExo.playbackState == Player.STATE_BUFFERING &&
                 currentExo.playWhenReady &&
                 activeTrack?.resolvedYoutubeVideoId == watchedTrack.resolvedYoutubeVideoId &&
@@ -205,6 +212,7 @@ class OnlineExoPlayerController @Inject constructor(
             ) {
                 tryRecoverFromStreamError(
                     watchedTrack,
+                    watchedGen,
                     "Stream timed out while buffering (${currentQuality.label})"
                 )
             }
@@ -222,16 +230,29 @@ class OnlineExoPlayerController @Inject constructor(
         startPositionMs: Long = 0L,
         autoPlay: Boolean = true
     ) {
+        val myGen = loadGeneration.incrementAndGet()
         activeLoadJob?.cancel()
         cancelBufferingWatchdog()
+        stopTicker()
         currentQuality = quality
         activeTrack = track
+        activeResolved = null
         requestedAutoPlay = autoPlay
         fallbackCursor = 0
         didFreshReextract = false
         _positionMs.value = startPositionMs.coerceAtLeast(0L)
         _durationMs.value = track.durationMs
+        _isPlaying.value = false
         _isBuffering.value = true
+
+        // Stop and clear any previous track audio IMMEDIATELY so Song A never bleeds while resolving Song B
+        withContext(Dispatchers.Main.immediate) {
+            player?.let { exo ->
+                exo.playWhenReady = false
+                exo.stop()
+                exo.clearMediaItems()
+            }
+        }
 
         val videoId = track.resolvedYoutubeVideoId
         if (videoId.isNullOrBlank()) {
@@ -242,6 +263,7 @@ class OnlineExoPlayerController @Inject constructor(
 
         activeLoadJob = scope.launch {
             val resolvedRes = streamResolver.resolveAudioStream(videoId, quality, forceRefresh = false)
+            if (loadGeneration.get() != myGen) return@launch
             val resolved = resolvedRes.getOrElse { err ->
                 _isBuffering.value = false
                 _isPlaying.value = false
@@ -253,18 +275,19 @@ class OnlineExoPlayerController @Inject constructor(
                 )
                 return@launch
             }
-            if (activeTrack?.resolvedYoutubeVideoId != videoId) return@launch
+            if (loadGeneration.get() != myGen || activeTrack?.resolvedYoutubeVideoId != videoId) return@launch
 
             activeResolved = resolved
             if (resolved.durationMs > 0L) {
                 _durationMs.value = resolved.durationMs
             }
             _events.tryEmit(Event.StreamInfoReady(track, resolved))
-            playUrlOnExo(resolved.url, resolved.mimeType, startPositionMs, autoPlay)
+            playUrlOnExo(resolved.url, resolved.mimeType, startPositionMs, autoPlay, myGen)
         }
     }
 
-    private suspend fun tryRecoverFromStreamError(track: Track, reason: String) {
+    private suspend fun tryRecoverFromStreamError(track: Track, expectedGen: Long, reason: String) {
+        if (loadGeneration.get() != expectedGen) return
         cancelBufferingWatchdog()
         val exo = player
         val resumePos = exo?.currentPosition?.coerceAtLeast(0L) ?: _positionMs.value
@@ -282,7 +305,7 @@ class OnlineExoPlayerController @Inject constructor(
                     resolved.copy(url = nextUrl, mimeType = nextMime, qualityLabel = fallbackLabel)
                 )
             )
-            playUrlOnExo(nextUrl, nextMime, resumePos, shouldPlay)
+            playUrlOnExo(nextUrl, nextMime, resumePos, shouldPlay, expectedGen)
             return
         }
 
@@ -297,15 +320,17 @@ class OnlineExoPlayerController @Inject constructor(
             }
             val refreshed = streamResolver.resolveAudioStream(videoId, fallbackQuality, forceRefresh = true)
                 .getOrNull()
+            if (loadGeneration.get() != expectedGen) return
             if (refreshed != null && activeTrack?.resolvedYoutubeVideoId == videoId) {
                 activeResolved = refreshed
                 fallbackCursor = 0
                 _events.tryEmit(Event.StreamInfoReady(track, refreshed))
-                playUrlOnExo(refreshed.url, refreshed.mimeType, resumePos, shouldPlay)
+                playUrlOnExo(refreshed.url, refreshed.mimeType, resumePos, shouldPlay, expectedGen)
                 return
             }
         }
 
+        if (loadGeneration.get() != expectedGen) return
         _isBuffering.value = false
         syncPlayingState(false)
         _events.tryEmit(
@@ -320,8 +345,10 @@ class OnlineExoPlayerController @Inject constructor(
         url: String,
         mimeType: String,
         startPositionMs: Long,
-        autoPlay: Boolean
+        autoPlay: Boolean,
+        expectedGen: Long
     ) = withContext(Dispatchers.Main.immediate) {
+        if (loadGeneration.get() != expectedGen) return@withContext
         val exo = ensurePlayerOnMain()
         val mediaItem = MediaItem.Builder()
             .setUri(url)
@@ -354,6 +381,7 @@ class OnlineExoPlayerController @Inject constructor(
     }
 
     fun stop() {
+        loadGeneration.incrementAndGet()
         activeLoadJob?.cancel()
         cancelBufferingWatchdog()
         activeTrack = null

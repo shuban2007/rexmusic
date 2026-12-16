@@ -151,6 +151,12 @@ class SettingsViewModel @Inject constructor(
         }
     }
 
+    fun setShareListeningActivity(enabled: Boolean) {
+        viewModelScope.launch {
+            prefsRepo.setShareListeningActivity(enabled)
+        }
+    }
+
     fun setAutoCheckUpdates(enabled: Boolean) {
         viewModelScope.launch {
             prefsRepo.setAutoCheckUpdates(enabled)
@@ -245,6 +251,42 @@ class SettingsViewModel @Inject constructor(
         YouTubeAuthKeepAliveService.stop(context)
         viewModelScope.launch {
             prefsRepo.clearPendingYouTubeAuth()
+        }
+    }
+
+    @Volatile
+    private var youtubeAutoProbeInFlight = false
+
+    fun tryAutoVerifyYouTubeBrowserSession(
+        payload: YouTubeBrowserCapturePayload,
+        onAuthenticated: () -> Unit = {}
+    ) {
+        if (_youtubeAuthInFlight.value || youtubeAutoProbeInFlight) return
+        youtubeAutoProbeInFlight = true
+        viewModelScope.launch {
+            try {
+                val res = youtubeRepo.completeLoginFromBrowserCapture(
+                    rawCookieInput = payload.cookieHeader,
+                    visitorData = payload.visitorData,
+                    clientVersion = payload.clientVersion,
+                    dataSyncId = payload.dataSyncId,
+                    authUserIndex = payload.authUserIndex
+                )
+                if (res.isSuccess) {
+                    _youtubeAuthError.value = null
+                    YouTubeAuthKeepAliveService.stop(context)
+                    val session = res.getOrNull()
+                    _youtubeStatusBanner.value = "Verified & saved: ${session?.displayName ?: "YouTube Music"} • Syncing library..."
+                    onAuthenticated()
+                    val syncRes = youtubeRepo.ensureVerifiedAndAutoSync(forceRefresh = true)
+                    _youtubeStatusBanner.value = syncRes.fold(
+                        onSuccess = { count -> "Auto-synced $count tracks from YouTube Music" },
+                        onFailure = { "Signed in, awaiting next sync" }
+                    )
+                }
+            } finally {
+                youtubeAutoProbeInFlight = false
+            }
         }
     }
 

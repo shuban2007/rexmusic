@@ -121,13 +121,10 @@ import com.rexmusic.app.ui.viewmodel.SettingsViewModel
 
 private enum class SettingsPearlCategory {
     ONLINE_MODE,
-    LIQUID_GLASS,
-    VISUALIZER,
-    AUTOMIX,
-    SOURCES,
     YOUTUBE_LOGIN,
-    LYRICS_STORAGE,
-    PRIVACY,
+    APPEARANCE,
+    PLAYBACK,
+    LYRICS_PRIVACY,
     UPDATES,
     ABOUT
 }
@@ -183,7 +180,7 @@ fun SettingsScreen(
     }
 
     LaunchedEffect(activePearl) {
-        if (activePearl != SettingsPearlCategory.LYRICS_STORAGE && lyricsClearedFeedback) {
+        if (activePearl != SettingsPearlCategory.LYRICS_PRIVACY && lyricsClearedFeedback) {
             viewModel.consumeLyricsClearedFeedback()
         }
     }
@@ -198,120 +195,28 @@ fun SettingsScreen(
         listOf(
             SettingsPearlSpec(
                 category = SettingsPearlCategory.ONLINE_MODE,
-                title = "Online Playback Mode",
+                title = "Online Playback",
                 summary = if (prefs.onlineModeEnabled) {
-                    "Live YouTube Music streaming • ${prefs.onlineStreamQuality.label}"
+                    "YouTube Music • ${prefs.onlineStreamQuality.label}"
                 } else {
-                    "Offline local folders only • Tap to switch to Online Mode"
+                    "Offline local mode"
                 },
                 badge = if (prefs.onlineModeEnabled) "Online" else "Offline",
                 icon = Icons.Rounded.Cloud,
                 tint = if (prefs.onlineModeEnabled) RexColors.EmeraldGlow else RexColors.IceCyan
             ),
             SettingsPearlSpec(
-                category = SettingsPearlCategory.LIQUID_GLASS,
-                title = "Theme",
-                summary = if (prefs.appThemeStyle == RexAppThemeStyle.VINYL_STUDIO) {
-                    "Vinyl Turntable • ${prefs.themeColorMode.label}"
-                } else {
-                    buildString {
-                        append("Liquid Glass • ${prefs.liquidGlassQuality.label}")
-                        if (prefs.amoledPureBlack) append(" • AMOLED")
-                    }
-                },
-                badge = if (prefs.appThemeStyle == RexAppThemeStyle.VINYL_STUDIO) {
-                    when (prefs.themeColorMode) {
-                        RexThemeColorMode.SYSTEM -> "Auto"
-                        RexThemeColorMode.LIGHT -> "Cream"
-                        RexThemeColorMode.DARK -> "Dark"
-                    }
-                } else {
-                    prefs.liquidGlassQuality.label.substringBefore(' ')
-                },
-                icon = Icons.Rounded.Palette,
-                tint = env.accentColor
-            ),
-            SettingsPearlSpec(
-                category = SettingsPearlCategory.VISUALIZER,
-                title = "Now Playing Beat Visualizer",
-                summary = "${prefs.albumVisualizerStyle.label} • ${(prefs.visualizerIntensity * 100).toInt()}% glow",
-                badge = "${(prefs.visualizerIntensity * 100).toInt()}%",
-                icon = Icons.Rounded.GraphicEq,
-                tint = RexColors.NeonViolet
-            ),
-            SettingsPearlSpec(
-                category = SettingsPearlCategory.AUTOMIX,
-                title = "Mixing & Crossfade",
-                summary = buildString {
-                    append(if (prefs.autoDjSettings.autoDjEnabled) "Auto Mix ON" else "Auto Mix OFF")
-                    append(" • ")
-                    append(if (prefs.autoDjSettings.crossfadeEnabled) "${"%.1f".format(prefs.autoDjSettings.crossfadeDurationSec)}s Crossfade" else "Crossfade OFF")
-                },
-                badge = if (prefs.autoDjSettings.crossfadeEnabled) "${"%.0f".format(prefs.autoDjSettings.crossfadeDurationSec)}s Mix" else "Off",
-                icon = Icons.Rounded.SwapHoriz,
-                tint = RexColors.EmeraldGlow
-            ),
-            SettingsPearlSpec(
-                category = SettingsPearlCategory.SOURCES,
-                title = "Ecosystem & Sources",
-                summary = "SAF folders, Spotify import, standalone spotDL & Auto DJ",
-                badge = if (prefs.autoDjSettings.autoDjEnabled) "Auto DJ On" else "Manage",
-                icon = Icons.Rounded.Tune,
-                tint = RexColors.EmeraldGlow
-            ),
-            SettingsPearlSpec(
-                category = SettingsPearlCategory.LYRICS_STORAGE,
-                title = "Karaoke & Lyrics",
-                summary = buildString {
-                    append(if (prefs.karaokeModeEnabled) "Karaoke ON" else "Static lyrics")
-                    append(" • ")
-                    append(if (!prefs.reducedMotion) "Animations ON" else "Animations OFF")
-                    append(" • $cachedLyricsCount cached")
-                },
-                badge = if (cachedLyricsCount > 0) "$cachedLyricsCount cached" else if (prefs.karaokeModeEnabled) "Karaoke" else "Static",
-                icon = Icons.Rounded.Lyrics,
-                tint = RexColors.IceCyan
-            ),
-            SettingsPearlSpec(
-                category = SettingsPearlCategory.PRIVACY,
-                title = "Privacy & Audio Architecture",
-                summary = "SHA-256 device IDs • Read-only SAF • Local PKCE tokens",
-                badge = "On-Device",
-                icon = Icons.Rounded.Shield,
-                tint = RexColors.EmeraldGlow
-            ),
-            SettingsPearlSpec(
-                category = SettingsPearlCategory.UPDATES,
-                title = "App Updates",
-                summary = when {
-                    updateState.isChecking -> "Checking rexmusic.antideploy.app..."
-                    updateState.hasUpdate && !updateState.latestVersionName.isNullOrBlank() ->
-                        "Update v${updateState.latestVersionName} available on website"
-                    updateState.hasCheckedOnce && updateState.lastError == null ->
-                        "Up to date • Synced with rexmusic.antideploy.app"
-                    else -> "v${BuildConfig.VERSION_NAME} • Check website for new releases"
-                },
-                badge = when {
-                    updateState.isChecking -> "Checking"
-                    updateState.hasUpdate -> "New v${updateState.latestVersionName ?: ""}"
-                    else -> "v${BuildConfig.VERSION_NAME}"
-                },
-                icon = Icons.Rounded.SystemUpdate,
-                tint = if (updateState.hasUpdate) RexColors.EmeraldGlow else RexColors.IceCyan
-            ),
-            SettingsPearlSpec(
                 category = SettingsPearlCategory.YOUTUBE_LOGIN,
-                title = "YouTube Login",
+                title = "Google & YouTube Account",
                 summary = if (ytSession.isConnected) {
-                    val handle = ytSession.handleOrEmail.takeIf { it.isNotBlank() }?.let { " • $it" }.orEmpty()
                     val statusTag = when {
-                        ytSession.needsReauth || !ytSession.isVerified -> "Reconnect required"
-                        ytImportProgress.isSyncing -> "Auto-syncing..."
-                        else -> "${ytPlaylists.size} playlists auto-synced"
+                        ytSession.needsReauth || !ytSession.isVerified -> "Reconnect needed"
+                        ytImportProgress.isSyncing -> "Syncing..."
+                        else -> "${ytPlaylists.size} playlists"
                     }
-                    "${ytSession.displayName}$handle • $statusTag"
+                    "${ytSession.displayName} • $statusTag"
                 } else {
-                    "Sign in with Google to auto-save & sync Liked Songs & playlists"
+                    "Sign in for Liked Songs & playlists"
                 },
                 badge = when {
                     !ytSession.isConnected -> "Sign In"
@@ -326,9 +231,69 @@ fun SettingsScreen(
                 }
             ),
             SettingsPearlSpec(
+                category = SettingsPearlCategory.APPEARANCE,
+                title = "Appearance & Visualizer",
+                summary = if (prefs.appThemeStyle == RexAppThemeStyle.VINYL_STUDIO) {
+                    "Vinyl • ${prefs.themeColorMode.label} • ${prefs.albumVisualizerStyle.label}"
+                } else {
+                    "Liquid Glass • ${prefs.liquidGlassQuality.label.substringBefore(' ')} • ${prefs.albumVisualizerStyle.label}"
+                },
+                badge = if (prefs.appThemeStyle == RexAppThemeStyle.VINYL_STUDIO) "Vinyl" else "Glass",
+                icon = Icons.Rounded.Palette,
+                tint = env.accentColor
+            ),
+            SettingsPearlSpec(
+                category = SettingsPearlCategory.PLAYBACK,
+                title = "Playback, DJ & Folders",
+                summary = buildString {
+                    append(if (prefs.autoDjSettings.automixEnabled && prefs.autoDjSettings.crossfadeEnabled) {
+                        "${"%.0f".format(prefs.autoDjSettings.crossfadeDurationSec)}s Crossfade"
+                    } else {
+                        "No overlap"
+                    })
+                    append(" • ")
+                    append(if (prefs.killMusicOnExit) "Stop on exit" else "Background")
+                    append(" • SAF & Quality")
+                },
+                badge = if (prefs.autoDjSettings.autoDjEnabled) "Auto DJ" else "Audio",
+                icon = Icons.Rounded.Tune,
+                tint = RexColors.EmeraldGlow
+            ),
+            SettingsPearlSpec(
+                category = SettingsPearlCategory.LYRICS_PRIVACY,
+                title = "Lyrics & Privacy",
+                summary = buildString {
+                    append(if (prefs.karaokeModeEnabled) "Karaoke ON" else "Static lyrics")
+                    append(" • Activity ")
+                    append(if (prefs.shareListeningActivity) "ON" else "OFF")
+                },
+                badge = if (cachedLyricsCount > 0) "$cachedLyricsCount cached" else "On-Device",
+                icon = Icons.Rounded.Lyrics,
+                tint = RexColors.IceCyan
+            ),
+            SettingsPearlSpec(
+                category = SettingsPearlCategory.UPDATES,
+                title = "App Updates",
+                summary = when {
+                    updateState.isChecking -> "Checking rexmusic.antideploy.app..."
+                    updateState.hasUpdate && !updateState.latestVersionName.isNullOrBlank() ->
+                        "Update v${updateState.latestVersionName} ready"
+                    updateState.hasCheckedOnce && updateState.lastError == null ->
+                        "Up to date"
+                    else -> "v${BuildConfig.VERSION_NAME} • Check website"
+                },
+                badge = when {
+                    updateState.isChecking -> "Checking"
+                    updateState.hasUpdate -> "New"
+                    else -> "v${BuildConfig.VERSION_NAME}"
+                },
+                icon = Icons.Rounded.SystemUpdate,
+                tint = if (updateState.hasUpdate) RexColors.EmeraldGlow else RexColors.IceCyan
+            ),
+            SettingsPearlSpec(
                 category = SettingsPearlCategory.ABOUT,
                 title = "About RexMusic & Licenses",
-                summary = "Version ${BuildConfig.VERSION_NAME} • Open-source notices & engine stack",
+                summary = "v${BuildConfig.VERSION_NAME} • Open-source licenses",
                 badge = "v${BuildConfig.VERSION_NAME}",
                 icon = Icons.Rounded.Info,
                 tint = env.accentColor
@@ -343,23 +308,16 @@ fun SettingsScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             item {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("Settings", style = MaterialTheme.typography.headlineMedium, color = RexColors.TextPrimary)
-                    Text(
-                        "Tap any pearl pill to open controls & toggles",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = RexColors.TextSecondary
-                    )
-                }
+                Text("Settings", style = MaterialTheme.typography.headlineMedium, color = RexColors.TextPrimary)
             }
 
-            // Signature Hero Pearl Pill
+            // Compact Brand & About Pearl
             item {
                 val pearlShape = remember { Capsule() }
                 RexGlassCard(
                     shape = pearlShape,
-                    tint = env.accentColor.copy(alpha = 0.16f),
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                    tint = env.accentColor.copy(alpha = 0.14f),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
                     onClick = { activePearlName = SettingsPearlCategory.ABOUT.name }
                 ) {
                     Row(
@@ -370,20 +328,20 @@ fun SettingsScreen(
                             painter = painterResource(R.drawable.rex_brand_logo),
                             contentDescription = "RexMusic Logo",
                             modifier = Modifier
-                                .size(48.dp)
+                                .size(42.dp)
                                 .clip(CircleShape)
                         )
                         Spacer(Modifier.width(12.dp))
                         Column(Modifier.weight(1f)) {
                             Text(
                                 "RexMusic",
-                                style = MaterialTheme.typography.titleLarge,
+                                style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.SemiBold,
                                 color = RexColors.TextPrimary
                             )
                             Text(
-                                "Version ${BuildConfig.VERSION_NAME} • Audiophile Offline Ecosystem",
-                                style = MaterialTheme.typography.bodyMedium,
+                                "v${BuildConfig.VERSION_NAME} • Licenses & info",
+                                style = MaterialTheme.typography.bodySmall,
                                 color = RexColors.TextSecondary,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
@@ -394,7 +352,7 @@ fun SettingsScreen(
                 }
             }
 
-            // Prominent Quick Online / Offline Switch Pearl at the very top
+            // Prominent Quick Online / Offline Switch Pearl
             item(key = "online_mode_quick_pearl") {
                 val pearlShape = remember { Capsule() }
                 val onlineAccent = if (prefs.onlineModeEnabled) RexColors.EmeraldGlow else RexColors.IceCyan
@@ -435,9 +393,9 @@ fun SettingsScreen(
                             )
                             Text(
                                 text = if (prefs.onlineModeEnabled) {
-                                    "Online playback active • Offline feed hidden"
+                                    "Online streaming active • Tap for quality & activity"
                                 } else {
-                                    "Switch to ad-free streaming & live search"
+                                    "Offline mode • Tap to configure online streaming"
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = RexColors.TextSecondary,
@@ -456,74 +414,19 @@ fun SettingsScreen(
                 }
             }
 
-            // Pearl-Shaped Category Tabs
-            items(pearlSpecs.filter { it.category != SettingsPearlCategory.ONLINE_MODE }, key = { it.category.name }) { spec ->
+            // Streamlined Pearl-Shaped Category Tabs (5 core groups — zero clutter)
+            items(
+                pearlSpecs.filter {
+                    it.category != SettingsPearlCategory.ONLINE_MODE &&
+                        it.category != SettingsPearlCategory.ABOUT
+                },
+                key = { it.category.name }
+            ) { spec ->
                 SettingsPearlTab(
                     spec = spec,
                     isActive = activePearl == spec.category,
                     onClick = { activePearlName = spec.category.name }
                 )
-            }
-
-            // Kill Music after app exit Toggle Pearl
-            item(key = "kill_music_on_exit_pearl") {
-                val pearlShape = remember { Capsule() }
-                val monochromeIconTint = if (env.isLightTheme) Color.Black else Color.White
-                RexGlassCard(
-                    shape = pearlShape,
-                    tint = monochromeIconTint.copy(alpha = 0.08f),
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
-                    onClick = { viewModel.setKillMusicOnExit(!prefs.killMusicOnExit) }
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(40.dp)
-                                .clip(CircleShape)
-                                .background(monochromeIconTint.copy(alpha = 0.12f)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.PowerSettingsNew,
-                                contentDescription = "Kill Music after app exit",
-                                tint = monochromeIconTint,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                        Spacer(Modifier.width(12.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Kill Music after app exit",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                color = RexColors.TextPrimary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = if (prefs.killMusicOnExit) {
-                                    "Stops playback & clears notification when app closes"
-                                } else {
-                                    "Playback continues in background after closing app"
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = RexColors.TextSecondary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        Spacer(Modifier.width(8.dp))
-                        RexLiquidToggle(
-                            checked = prefs.killMusicOnExit,
-                            onCheckedChange = viewModel::setKillMusicOnExit,
-                            activeColor = RexColors.EmeraldGlow,
-                            isOverlaySurface = false
-                        )
-                    }
-                }
             }
         }
 
@@ -645,9 +548,15 @@ fun SettingsScreen(
                                         SettingsPearlCategory.ONLINE_MODE -> {
                                             ToggleRow(
                                                 title = "Go Online (Streaming Mode)",
-                                                subtitle = "Turns off offline local clutter and switches Home, Search & playback to YouTube Music streaming while keeping your saved folder unified in a pinned Folder Playlist.",
+                                                subtitle = "Stream via YouTube Music with local folders & Spotify playlists organized cleanly",
                                                 checked = prefs.onlineModeEnabled,
                                                 onCheckedChange = viewModel::setOnlineModeEnabled
+                                            )
+                                            ToggleRow(
+                                                title = "Share Listening Activity with Google",
+                                                subtitle = "Reports online plays to YouTube Music for better Home & Radio recommendations",
+                                                checked = prefs.shareListeningActivity,
+                                                onCheckedChange = viewModel::setShareListeningActivity
                                             )
                                             Text(
                                                 "Streaming Audio Quality",
@@ -676,18 +585,18 @@ fun SettingsScreen(
                                                 }
                                             }
                                             SettingsLinkRow(
-                                                title = if (ytSession.isConnected) "YouTube Login: ${ytSession.displayName}" else "Connect YouTube / Google Account",
+                                                title = if (ytSession.isConnected) "Google Account: ${ytSession.displayName}" else "Sign In to Google / YouTube",
                                                 subtitle = if (ytSession.isConnected) {
-                                                    "Signed in • Powers personalized Home, History & playlists"
+                                                    "Manage signed-in session, switch account or sign out"
                                                 } else {
-                                                    "Sign in to fetch your personal YouTube Music Home & library"
+                                                    "Connect Google to sync Liked Songs & playlists"
                                                 },
                                                 icon = Icons.Rounded.AccountCircle,
                                                 onClick = { activePearlName = SettingsPearlCategory.YOUTUBE_LOGIN.name }
                                             )
                                         }
 
-                                        SettingsPearlCategory.LIQUID_GLASS -> {
+                                        SettingsPearlCategory.APPEARANCE -> {
                                             Text(
                                                 "App Theme Style",
                                                 style = MaterialTheme.typography.titleMedium,
@@ -745,8 +654,6 @@ fun SettingsScreen(
                                                 }
                                             }
 
-                                            Spacer(Modifier.height(4.dp))
-
                                             if (prefs.appThemeStyle == RexAppThemeStyle.VINYL_STUDIO) {
                                                 Text(
                                                     "Vinyl Theme Appearance",
@@ -785,11 +692,6 @@ fun SettingsScreen(
                                                         }
                                                     }
                                                 }
-                                                Text(
-                                                    text = prefs.themeColorMode.subtitle,
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = RexColors.TextSecondary
-                                                )
                                             } else {
                                                 Text(
                                                     "Liquid Glass Optical Quality",
@@ -826,13 +728,17 @@ fun SettingsScreen(
 
                                             ToggleRow(
                                                 title = "Reduced Motion",
-                                                subtitle = "Minimizes spring float, tonearm sweep & scroll transitions",
+                                                subtitle = "Minimizes spring float, tonearm sweep & transitions",
                                                 checked = prefs.reducedMotion,
                                                 onCheckedChange = viewModel::setReducedMotion
                                             )
-                                        }
 
-                                        SettingsPearlCategory.VISUALIZER -> {
+                                            Spacer(Modifier.height(4.dp))
+                                            Text(
+                                                "Now Playing Beat Visualizer",
+                                                style = MaterialTheme.typography.titleMedium,
+                                                color = RexColors.TextPrimary
+                                            )
                                             AlbumVisualizerStyle.entries.forEach { style ->
                                                 Row(
                                                     modifier = Modifier
@@ -870,32 +776,38 @@ fun SettingsScreen(
                                             )
                                         }
 
-                                        SettingsPearlCategory.AUTOMIX -> {
+                                        SettingsPearlCategory.PLAYBACK -> {
                                             val dj = prefs.autoDjSettings
                                             ToggleRow(
+                                                title = "Kill Music after app exit",
+                                                subtitle = "Stops playback & removes notification when app closes",
+                                                checked = prefs.killMusicOnExit,
+                                                onCheckedChange = viewModel::setKillMusicOnExit
+                                            )
+                                            ToggleRow(
                                                 title = "Automix (Crossfade & Gapless)",
-                                                subtitle = "Turn off for standard song-by-song playback with zero overlap",
+                                                subtitle = "Turn off for standard song-by-song playback",
                                                 checked = dj.automixEnabled
                                             ) {
                                                 viewModel.updateAutoDjSettings(dj.copy(automixEnabled = it))
                                             }
                                             ToggleRow(
                                                 title = "Auto-Skip Silent Parts",
-                                                subtitle = "Skip silent intros, dead air & outros with synced lyrics",
+                                                subtitle = "Skip silent intros & outros with synced lyrics",
                                                 checked = dj.autoSkipSilenceEnabled
                                             ) {
                                                 viewModel.updateAutoDjSettings(dj.copy(autoSkipSilenceEnabled = it))
                                             }
                                             ToggleRow(
                                                 title = "Auto Mixing (Auto DJ)",
-                                                subtitle = "Seamless DJ song transitions & smart track matching",
+                                                subtitle = "Smart track matching & transitions",
                                                 checked = dj.autoDjEnabled
                                             ) {
                                                 viewModel.updateAutoDjSettings(dj.copy(autoDjEnabled = it))
                                             }
                                             ToggleRow(
                                                 title = "Equal-Power Crossfade",
-                                                subtitle = "Blend outgoing and incoming songs continuously",
+                                                subtitle = "Blend outgoing & incoming songs smoothly",
                                                 checked = dj.crossfadeEnabled
                                             ) {
                                                 viewModel.updateAutoDjSettings(dj.copy(crossfadeEnabled = it))
@@ -917,25 +829,79 @@ fun SettingsScreen(
                                             )
                                             ToggleRow(
                                                 title = "Beat Matching",
-                                                subtitle = "Align transition timing & BPM compatibility",
+                                                subtitle = "Align transition timing & BPM",
                                                 checked = dj.beatMatchingEnabled
                                             ) {
                                                 viewModel.updateAutoDjSettings(dj.copy(beatMatchingEnabled = it))
                                             }
                                             ToggleRow(
                                                 title = "DJ Bass Swap (<180Hz)",
-                                                subtitle = "Swap sub-bass cleanly so drum kicks stay punchy",
+                                                subtitle = "Swap sub-bass cleanly on transitions",
                                                 checked = dj.bassSwapEnabled
                                             ) {
                                                 viewModel.updateAutoDjSettings(dj.copy(bassSwapEnabled = it))
                                             }
+                                            SettingsLinkRow("Library Folders (SAF)", "Manage music folders & scan scope", Icons.Rounded.FolderOpen) {
+                                                activePearlName = null
+                                                onOpenFolders()
+                                            }
                                             SettingsLinkRow(
-                                                "Open Auto DJ & Dual-Deck Console",
-                                                "Full deck monitor, Camelot key & energy matching controls",
+                                                "Downloads & Spotify",
+                                                "${prefs.downloaderConfig.preferredFormat.uppercase()} • ${prefs.downloaderConfig.preferredQuality.label}",
+                                                Icons.Rounded.Download
+                                            ) {
+                                                activePearlName = null
+                                                onOpenDownloads()
+                                            }
+                                            Text(
+                                                "Download Music Quality",
+                                                style = MaterialTheme.typography.titleMedium,
+                                                color = RexColors.TextPrimary
+                                            )
+                                            DownloadAudioQuality.entries.forEach { qual ->
+                                                val selected = prefs.downloaderConfig.preferredQuality == qual
+                                                Row(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .clip(RoundedCornerShape(14.dp))
+                                                        .clickable { viewModel.setDownloaderQuality(qual) }
+                                                        .padding(vertical = 6.dp),
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    RadioButton(
+                                                        selected = selected,
+                                                        onClick = { viewModel.setDownloaderQuality(qual) }
+                                                    )
+                                                    Spacer(Modifier.width(8.dp))
+                                                    Column {
+                                                        Text(qual.label, style = MaterialTheme.typography.titleSmall, color = RexColors.TextPrimary)
+                                                        Text(qual.subtitle, style = MaterialTheme.typography.labelSmall, color = RexColors.TextSecondary)
+                                                    }
+                                                }
+                                            }
+                                            SettingsLinkRow(
+                                                "Spotify Account Sync",
+                                                if (prefs.spotifySession.isConnected) "Connected as ${prefs.spotifySession.displayName}" else "Optional — sync personal playlists",
+                                                Icons.Rounded.AutoAwesome
+                                            ) {
+                                                activePearlName = null
+                                                onOpenSpotify()
+                                            }
+                                            SettingsLinkRow(
+                                                "Auto DJ Deck",
+                                                if (dj.autoDjEnabled) "Enabled (${dj.crossfadeDurationSec}s)" else "Manual queue",
                                                 Icons.Rounded.AutoAwesome
                                             ) {
                                                 activePearlName = null
                                                 onOpenAutoDj()
+                                            }
+                                            SettingsLinkRow(
+                                                "Per-Device Sound Profiles",
+                                                if (prefs.autoApplyDeviceProfile) "Auto-apply active" else "Manual",
+                                                Icons.Rounded.Headphones
+                                            ) {
+                                                activePearlName = null
+                                                onOpenDeviceProfiles()
                                             }
                                         }
 
@@ -1089,93 +1055,34 @@ fun SettingsScreen(
                                             )
                                         }
 
-                                        SettingsPearlCategory.SOURCES -> {
-                                            SettingsLinkRow("Library Folders (SAF)", "Manage music folders & scan scope", Icons.Rounded.FolderOpen) {
-                                                activePearlName = null
-                                                onOpenFolders()
-                                            }
-                                            SettingsLinkRow(
-                                                "Downloads & Spotify Account",
-                                                "${prefs.downloaderConfig.preferredFormat.uppercase()} • ${prefs.downloaderConfig.preferredQuality.label}",
-                                                Icons.Rounded.Download
-                                            ) {
-                                                activePearlName = null
-                                                onOpenDownloads()
-                                            }
-                                            Text(
-                                                "Download Music Quality",
-                                                style = MaterialTheme.typography.titleMedium,
-                                                color = RexColors.TextPrimary
+                                        SettingsPearlCategory.LYRICS_PRIVACY -> {
+                                            ToggleRow(
+                                                title = "Share Listening Activity with Google",
+                                                subtitle = "Reports online plays to YouTube Music for better Home & Radio recommendations",
+                                                checked = prefs.shareListeningActivity,
+                                                onCheckedChange = viewModel::setShareListeningActivity
                                             )
-                                            DownloadAudioQuality.entries.forEach { qual ->
-                                                val selected = prefs.downloaderConfig.preferredQuality == qual
-                                                Row(
-                                                    modifier = Modifier
-                                                        .fillMaxWidth()
-                                                        .clip(RoundedCornerShape(14.dp))
-                                                        .clickable { viewModel.setDownloaderQuality(qual) }
-                                                        .padding(vertical = 8.dp),
-                                                    verticalAlignment = Alignment.CenterVertically
-                                                ) {
-                                                    RadioButton(
-                                                        selected = selected,
-                                                        onClick = { viewModel.setDownloaderQuality(qual) }
-                                                    )
-                                                    Spacer(Modifier.width(8.dp))
-                                                    Column {
-                                                        Text(qual.label, style = MaterialTheme.typography.titleSmall, color = RexColors.TextPrimary)
-                                                        Text(qual.subtitle, style = MaterialTheme.typography.labelSmall, color = RexColors.TextSecondary)
-                                                    }
-                                                }
-                                            }
-                                            SettingsLinkRow(
-                                                "Spotify Account Sync",
-                                                if (prefs.spotifySession.isConnected) "Connected as ${prefs.spotifySession.displayName}" else "Optional — sync personal playlists",
-                                                Icons.Rounded.AutoAwesome
-                                            ) {
-                                                activePearlName = null
-                                                onOpenSpotify()
-                                            }
-                                            SettingsLinkRow(
-                                                "Auto DJ & Crossfade",
-                                                if (prefs.autoDjSettings.autoDjEnabled) "Enabled (${prefs.autoDjSettings.crossfadeDurationSec}s)" else "Manual queue",
-                                                Icons.Rounded.AutoAwesome
-                                            ) {
-                                                activePearlName = null
-                                                onOpenAutoDj()
-                                            }
-                                            SettingsLinkRow(
-                                                "Per-Device Sound Profiles",
-                                                if (prefs.autoApplyDeviceProfile) "Auto-apply active" else "Manual",
-                                                Icons.Rounded.Headphones
-                                            ) {
-                                                activePearlName = null
-                                                onOpenDeviceProfiles()
-                                            }
-                                        }
-
-                                        SettingsPearlCategory.LYRICS_STORAGE -> {
                                             ToggleRow(
                                                 title = "Karaoke Mode",
-                                                subtitle = "Word-by-word glow highlight, horizontal sweep & focus blur",
+                                                subtitle = "Word-by-word glow highlight & focus blur",
                                                 checked = prefs.karaokeModeEnabled,
                                                 onCheckedChange = viewModel::setKaraokeModeEnabled
                                             )
                                             ToggleRow(
                                                 title = "Karaoke & UI Animations",
-                                                subtitle = "Smooth 60fps floating lyrics, spring feedback & screen transitions",
+                                                subtitle = "Smooth 60fps floating lyrics & screen transitions",
                                                 checked = !prefs.reducedMotion,
                                                 onCheckedChange = viewModel::setAnimationsEnabled
                                             )
                                             ToggleRow(
                                                 title = "Large Karaoke Typography",
-                                                subtitle = "Increases word-by-word lyric size",
+                                                subtitle = "Increases word-by-word lyric text size",
                                                 checked = prefs.lyricsLargeFont,
                                                 onCheckedChange = viewModel::setLyricsLargeFont
                                             )
                                             ToggleRow(
                                                 title = "Auto-Fetch Missing Lyrics (LRCLIB)",
-                                                subtitle = "Saves synced lyrics offline without altering audio files",
+                                                subtitle = "Caches synced lyrics locally without altering files",
                                                 checked = prefs.lyricsAutoFetch,
                                                 onCheckedChange = viewModel::setLyricsAutoFetch
                                             )
@@ -1211,15 +1118,17 @@ fun SettingsScreen(
                                                     Text("Clear Lyrics")
                                                 }
                                             }
-                                        }
-
-                                        SettingsPearlCategory.PRIVACY -> {
+                                            Spacer(Modifier.height(4.dp))
                                             Text(
-                                                "• Hardware audio device identifiers are hashed with SHA-256 locally and never logged or transmitted.\n\n" +
-                                                    "• User music folders are accessed read-only via Android Storage Access Framework (SAF).\n\n" +
-                                                    "• Spotify OAuth 2.0 PKCE tokens and browser YouTube Login sessions stay strictly on-device to fetch your library metadata & playlists.\n\n" +
-                                                    "• Playlist downloading runs natively on your phone hardware using your internet connection.",
-                                                style = MaterialTheme.typography.bodyMedium,
+                                                "Privacy & Security",
+                                                style = MaterialTheme.typography.titleMedium,
+                                                color = RexColors.TextPrimary
+                                            )
+                                            Text(
+                                                "• Hardware device IDs are hashed locally (SHA-256) and never transmitted.\n" +
+                                                    "• Music folders are accessed read-only via Storage Access Framework.\n" +
+                                                    "• Google & Spotify tokens stay on-device and wipe cleanly on Sign Out.",
+                                                style = MaterialTheme.typography.bodySmall,
                                                 color = RexColors.TextSecondary
                                             )
                                         }
@@ -1430,6 +1339,11 @@ fun SettingsScreen(
             },
             onCapturedSession = { payload ->
                 viewModel.completeYouTubeBrowserLogin(payload) {
+                    showYtLoginDialog = false
+                }
+            },
+            onAutoProbeSession = { payload ->
+                viewModel.tryAutoVerifyYouTubeBrowserSession(payload) {
                     showYtLoginDialog = false
                 }
             }

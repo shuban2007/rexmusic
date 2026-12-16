@@ -111,9 +111,9 @@ data class OnlineCatalogTrack(
     val localFolderName: String? = null
 ) {
     fun toPlayableStreamTrack(): Track {
-        val stableSyntheticId = -(videoId.hashCode().toLong() and 0x7FFFFFFFL).coerceAtLeast(1L)
+        val stableSyntheticId = stableOnlineTrackId(videoId)
         return Track(
-            id = matchedLocalTrackId ?: stableSyntheticId,
+            id = stableSyntheticId,
             contentUri = "rexstream://yt/$videoId",
             title = title,
             artist = artist,
@@ -127,6 +127,18 @@ data class OnlineCatalogTrack(
             youtubeVideoId = videoId,
             streamOriginNote = if (isLocalDownloaded) "Downloaded" else if (matchedLocalTrackId != null) "Saved Folder" else "Streaming Online"
         )
+    }
+
+    companion object {
+        fun stableOnlineTrackId(videoId: String): Long {
+            var hash = -3750763034362895579L // FNV-1a 64-bit offset basis
+            for (ch in videoId) {
+                hash = hash xor ch.code.toLong()
+                hash *= 1099511628211L
+            }
+            val positive = (hash ushr 1).coerceAtLeast(1L)
+            return -positive
+        }
     }
 }
 

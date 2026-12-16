@@ -17,23 +17,23 @@
     "Resuming playback from lock screen or notification now restores and heals missing song covers automatically"
   ],
   "beta": {
-    "versionCode": 28,
-    "versionName": "1.0.23-beta.5",
+    "versionCode": 29,
+    "versionName": "1.0.23-beta.6",
     "publishedAt": "2026-12-16",
     "downloadPageUrl": "https://rexmusic.antideploy.app/download#beta-release",
-    "apkUrl": "https://github.com/shuban2007/rexmusic/releases/download/v1.0.23-beta.5/RexMusic-1.0.23-beta.5.apk",
-    "githubReleaseUrl": "https://github.com/shuban2007/rexmusic/releases/tag/v1.0.23-beta.5",
-    "fileName": "RexMusic-1.0.23-beta.5.apk",
+    "apkUrl": "https://github.com/shuban2007/rexmusic/releases/download/v1.0.23-beta.6/RexMusic-1.0.23-beta.6.apk",
+    "githubReleaseUrl": "https://github.com/shuban2007/rexmusic/releases/tag/v1.0.23-beta.6",
+    "fileName": "RexMusic-1.0.23-beta.6.apk",
     "fileSizeLabel": "136.2 MB",
     "channelLabel": "Side-by-Side Prerelease",
     "minAndroid": "Android 8.0 – 15",
     "targetSdk": 35,
-    "sha256": "64f1f47f7a15301283a70508665c23be84c5703eccbfa42379afb2cf2f106a54",
+    "sha256": "fb7562f7acd04f8eda79beb5cdc75c3ac999303b8d4245469281f805af07ca1d",
     "releaseNotes": [
-      "Fixed infinite buffering on Online Mode streams across both High Quality (WebM Opus) and Low Data modes via 512 KB chunked OkHttp HTTP 206 streaming, fast-start buffering, and a 14 s stall watchdog",
-      "Switched Media3 RexDspAudioProcessor output to universal 16-bit stereo PCM (with mono upmixing) for reliable AudioTrack playback across Android devices, DACs, and Bluetooth codecs",
-      "Stopped online playback errors from auto-skipping or deleting the selected song from the queue; tapping Play now cleanly retries the selected track",
-      "Fixed missing cover artwork inside online Album and Playlist modals (and their track rows) by reading InnerTube background and microformat thumbnails alongside card artwork fallback"
+      "Added strict per-Google-account Online Mode session isolation: signing out or switching Google accounts immediately wipes previous YT Music playlists, YT Liked Songs, Home/History caches, and online queue while keeping local favorites intact",
+      "Fixed track-mismatch playback bugs by eliminating loose fuzzy swaps across Slowed/Remix edits, using collision-free 64-bit FNV-1a online track IDs, and halting previous ExoPlayer audio before loading the selected track",
+      "Grouped downloaded Spotify playlists into a clean dedicated Spotify Playlists folder alongside unified Device Music (Folders) and removed automated playlist clutter in Online Mode",
+      "Added 4-second automatic session verification polling during Google 2-Step Verification login, a Share Listening Activity with Google setting for YT Music recommendations, and a cleaner streamlined Settings layout"
     ]
   }
 }

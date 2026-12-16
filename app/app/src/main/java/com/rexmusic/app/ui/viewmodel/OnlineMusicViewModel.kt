@@ -46,6 +46,8 @@ sealed interface OnlineDetailModalState {
 @HiltViewModel
 class OnlineMusicViewModel @Inject constructor(
     private val onlineRepo: YouTubeMusicOnlineRepository,
+    private val youtubeRepo: com.rexmusic.app.data.youtube.YouTubeMusicRepository,
+    private val streamResolver: com.rexmusic.app.audio.streaming.OnlineStreamResolver,
     private val youtubeDao: YouTubeImportDao,
     private val libraryRepository: LibraryRepository,
     private val downloadRepository: DownloadRepository,
@@ -111,6 +113,25 @@ class OnlineMusicViewModel @Inject constructor(
     val statusMessage: StateFlow<String?> = _statusMessage.asStateFlow()
 
     init {
+        viewModelScope.launch {
+            var isFirstEmission = true
+            youtubeRepo.sessionEpoch.collect {
+                if (isFirstEmission) {
+                    isFirstEmission = false
+                    return@collect
+                }
+                streamResolver.clearAll()
+                playbackManager.clearOnlineSessionPlayback()
+                _searchBundle.value = com.rexmusic.app.domain.model.OnlineSearchBundle()
+                _searchSuggestions.value = emptyList()
+                _searchError.value = null
+                _detailModal.value = null
+                if (onlineModeEnabled.value) {
+                    onlineRepo.loadOnlineHome(forceRefresh = true)
+                }
+            }
+        }
+
         viewModelScope.launch {
             onlineModeEnabled.collect { online ->
                 if (online) {

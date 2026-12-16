@@ -55,6 +55,7 @@ import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.FolderSpecial
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PushPin
@@ -82,6 +83,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalConfiguration
@@ -143,6 +145,7 @@ private enum class LibrarySortOption(val label: String) {
 private sealed interface LibraryDetailView {
     data object LikedSongs : LibraryDetailView
     data object DeviceFolders : LibraryDetailView
+    data object SpotifyFolderDetail : LibraryDetailView
     data class YouTubePlaylistDetail(val ytPlaylist: YouTubePlaylist) : LibraryDetailView
     data class PlaylistDetail(val playlist: Playlist) : LibraryDetailView
     data class AlbumDetail(val album: AlbumSummary) : LibraryDetailView
@@ -190,6 +193,20 @@ private sealed interface UnifiedLibraryEntry {
         override val sortTitle = "Device Music (Folders)"
         override val sortCreator = "Local Folders"
         override val sortUpdatedMs = Long.MAX_VALUE - 2L
+    }
+
+    data class SpotifyFolderEntry(
+        val playlistCount: Int,
+        val trackCount: Int,
+        val playlists: List<Playlist>,
+        val coverArtworkUri: String?,
+        override val isPinned: Boolean = true,
+        override val pinnedAtMs: Long = 2L
+    ) : UnifiedLibraryEntry {
+        override val stableKey = "entry_spotify_playlists_folder"
+        override val sortTitle = "Spotify Playlists"
+        override val sortCreator = "Spotify Import"
+        override val sortUpdatedMs = playlists.maxOfOrNull { it.updatedAtMs } ?: 0L
     }
 
     data class YouTubePlaylistEntry(
@@ -323,10 +340,27 @@ fun LibraryScreen(
     val pendingNavigation by libraryViewModel.pendingNavigation.collectAsStateWithLifecycle()
 
     val onlineModeEnabled by onlineMusicViewModel.onlineModeEnabled.collectAsStateWithLifecycle()
+    val ytSession by onlineMusicViewModel.youtubeSession.collectAsStateWithLifecycle()
     val ytPlaylists by onlineMusicViewModel.syncedYouTubePlaylists.collectAsStateWithLifecycle()
     val ytCandidates by onlineMusicViewModel.syncedYouTubeCandidates.collectAsStateWithLifecycle()
     val savedOnlineAlbums by onlineMusicViewModel.savedAlbums.collectAsStateWithLifecycle()
     val savedOnlineArtists by onlineMusicViewModel.savedArtists.collectAsStateWithLifecycle()
+
+    val isYtSignedIn = ytSession.isConnected && !ytSession.needsReauth
+    val visibleYtPlaylists = remember(ytPlaylists, isYtSignedIn) {
+        if (isYtSignedIn) {
+            ytPlaylists.filterNot { it.isLikedSongs || it.youtubePlaylistId == "ytm_liked_songs" }
+        } else {
+            emptyList()
+        }
+    }
+    val ytLikedCandidates = remember(ytCandidates, isYtSignedIn) {
+        if (isYtSignedIn) {
+            ytCandidates.filter { it.playlistId == "ytm_liked_songs" }
+        } else {
+            emptyList()
+        }
+    }
 
     LaunchedEffect(onlineModeEnabled) {
         if (onlineModeEnabled && selectedTab in setOf(LibraryTab.SONGS, LibraryTab.FOLDERS, LibraryTab.GENRES)) {
@@ -373,6 +407,9 @@ fun LibraryScreen(
             artists = artists,
             playlists = playlists,
             ytCandidates = ytCandidates,
+            onlineModeEnabled = onlineModeEnabled,
+            isYtSignedIn = isYtSignedIn,
+            spotifyFolderPlaylists = playlists.filter { it.isSpotifySynced && it.trackCount > 0 },
             playbackState = playbackState,
             libraryViewModel = libraryViewModel,
             playbackViewModel = playbackViewModel,
@@ -385,6 +422,9 @@ fun LibraryScreen(
             },
             onNavigateAlbum = { albumSummary ->
                 detailView = LibraryDetailView.AlbumDetail(albumSummary)
+            },
+            onOpenPlaylist = { playlistItem ->
+                detailView = LibraryDetailView.PlaylistDetail(playlistItem)
             },
             onAddToPlaylistRequest = { addToPlaylistTrack = it },
             onOpenFolders = onOpenFolders
@@ -458,12 +498,19 @@ fun LibraryScreen(
             pinned + unpinned
         }
 
+        val downloadedSpotifyPlaylists = remember(sortedPlaylists) {
+            sortedPlaylists.filter { it.isSpotifySynced && it.trackCount > 0 }
+        }
+
         val sortedPlaylistSectionEntries = remember(
             favorites,
             tracks,
             folders.size,
             sortedPlaylists,
-            ytPlaylists,
+            downloadedSpotifyPlaylists,
+            visibleYtPlaylists,
+            ytLikedCandidates,
+            isYtSignedIn,
             onlineModeEnabled,
             sortOption,
             likedPinned,
@@ -471,9 +518,11 @@ fun LibraryScreen(
             deviceFolderPinned,
             deviceFolderPinnedAt
         ) {
+            val onlineLikedCount = if (onlineModeEnabled && isYtSignedIn) ytLikedCandidates.size else 0
+            val onlineLikedDuration = if (onlineModeEnabled && isYtSignedIn) ytLikedCandidates.sumOf { it.durationMs } else 0L
             val likedEntry = UnifiedLibraryEntry.LikedSongsEntry(
-                trackCount = favorites.size,
-                totalDurationMs = favorites.sumOf { it.durationMs },
+                trackCount = favorites.size + onlineLikedCount,
+                totalDurationMs = favorites.sumOf { it.durationMs } + onlineLikedDuration,
                 isPinned = likedPinned,
                 pinnedAtMs = likedPinnedAt
             )
@@ -491,11 +540,17 @@ fun LibraryScreen(
                     )
                 }
                 if (onlineModeEnabled) {
-                    val ytIds = ytPlaylists.map { it.youtubePlaylistId }.toSet()
-                    ytPlaylists.forEach { add(UnifiedLibraryEntry.YouTubePlaylistEntry(it)) }
-                    sortedPlaylists
-                        .filterNot { it.spotifyPlaylistId in ytIds }
-                        .forEach { add(UnifiedLibraryEntry.PlaylistEntry(it)) }
+                    if (downloadedSpotifyPlaylists.isNotEmpty()) {
+                        add(
+                            UnifiedLibraryEntry.SpotifyFolderEntry(
+                                playlistCount = downloadedSpotifyPlaylists.size,
+                                trackCount = downloadedSpotifyPlaylists.sumOf { it.trackCount },
+                                playlists = downloadedSpotifyPlaylists,
+                                coverArtworkUri = downloadedSpotifyPlaylists.firstOrNull { !it.artworkUri.isNullOrBlank() }?.artworkUri
+                            )
+                        )
+                    }
+                    visibleYtPlaylists.forEach { add(UnifiedLibraryEntry.YouTubePlaylistEntry(it)) }
                 } else {
                     sortedPlaylists.forEach { add(UnifiedLibraryEntry.PlaylistEntry(it)) }
                 }
@@ -545,11 +600,14 @@ fun LibraryScreen(
 
         val unifiedEntries = remember(
             onlineModeEnabled,
+            isYtSignedIn,
             tracks,
             folders.size,
             favorites,
             sortedPlaylists,
-            ytPlaylists,
+            downloadedSpotifyPlaylists,
+            visibleYtPlaylists,
+            ytLikedCandidates,
             savedOnlineAlbums,
             savedOnlineArtists,
             downloadedTracks,
@@ -569,11 +627,13 @@ fun LibraryScreen(
             artistLastPlayedMap,
             artistAddedSecMap
         ) {
+            val onlineLikedCount = if (onlineModeEnabled && isYtSignedIn) ytLikedCandidates.size else 0
+            val onlineLikedDuration = if (onlineModeEnabled && isYtSignedIn) ytLikedCandidates.sumOf { it.durationMs } else 0L
             val allEntries = buildList {
                 add(
                     UnifiedLibraryEntry.LikedSongsEntry(
-                        trackCount = favorites.size,
-                        totalDurationMs = favorites.sumOf { it.durationMs },
+                        trackCount = favorites.size + onlineLikedCount,
+                        totalDurationMs = favorites.sumOf { it.durationMs } + onlineLikedDuration,
                         isPinned = likedPinned,
                         pinnedAtMs = likedPinnedAt
                     )
@@ -589,7 +649,7 @@ fun LibraryScreen(
                         )
                     )
                 }
-                if (downloadedTracks.isNotEmpty()) {
+                if (!onlineModeEnabled && downloadedTracks.isNotEmpty()) {
                     add(
                         UnifiedLibraryEntry.DownloadedEntry(
                             trackCount = downloadedTracks.size,
@@ -599,13 +659,21 @@ fun LibraryScreen(
                     )
                 }
                 if (onlineModeEnabled) {
-                    val ytIds = ytPlaylists.map { it.youtubePlaylistId }.toSet()
-                    ytPlaylists.forEach { add(UnifiedLibraryEntry.YouTubePlaylistEntry(it)) }
-                    sortedPlaylists
-                        .filterNot { it.spotifyPlaylistId in ytIds }
-                        .forEach { add(UnifiedLibraryEntry.PlaylistEntry(it)) }
-                    savedOnlineAlbums.forEach { add(UnifiedLibraryEntry.OnlineAlbumCardEntry(it)) }
-                    savedOnlineArtists.forEach { add(UnifiedLibraryEntry.OnlineArtistCardEntry(it)) }
+                    if (downloadedSpotifyPlaylists.isNotEmpty()) {
+                        add(
+                            UnifiedLibraryEntry.SpotifyFolderEntry(
+                                playlistCount = downloadedSpotifyPlaylists.size,
+                                trackCount = downloadedSpotifyPlaylists.sumOf { it.trackCount },
+                                playlists = downloadedSpotifyPlaylists,
+                                coverArtworkUri = downloadedSpotifyPlaylists.firstOrNull { !it.artworkUri.isNullOrBlank() }?.artworkUri
+                            )
+                        )
+                    }
+                    visibleYtPlaylists.forEach { add(UnifiedLibraryEntry.YouTubePlaylistEntry(it)) }
+                    if (isYtSignedIn) {
+                        savedOnlineAlbums.forEach { add(UnifiedLibraryEntry.OnlineAlbumCardEntry(it)) }
+                        savedOnlineArtists.forEach { add(UnifiedLibraryEntry.OnlineArtistCardEntry(it)) }
+                    }
                 } else {
                     sortedPlaylists.forEach { add(UnifiedLibraryEntry.PlaylistEntry(it)) }
                     sortedAlbums.forEach { alb ->
@@ -800,7 +868,7 @@ fun LibraryScreen(
                                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                                     verticalArrangement = Arrangement.spacedBy(14.dp)
                                 ) {
-                                    if (onlineModeEnabled && ytPlaylists.isEmpty()) {
+                                    if (onlineModeEnabled && !isYtSignedIn) {
                                         item(span = { GridItemSpan(gridColumns) }) {
                                             RexGlassCard(tint = RexColors.IceCyan.copy(alpha = 0.14f), onClick = onOpenSettings) {
                                                 Text(
@@ -811,7 +879,7 @@ fun LibraryScreen(
                                             }
                                         }
                                     }
-                                    if (tracks.isEmpty() && folders.isEmpty() && playlists.isEmpty() && ytPlaylists.isEmpty()) {
+                                    if (tracks.isEmpty() && folders.isEmpty() && playlists.isEmpty() && visibleYtPlaylists.isEmpty()) {
                                         item(span = { GridItemSpan(gridColumns) }) { EmptyLibraryCard(onOpenFolders) }
                                     }
                                     items(unifiedEntries, key = { it.stableKey }) { entry ->
@@ -821,6 +889,7 @@ fun LibraryScreen(
                                                 when (entry) {
                                                     is UnifiedLibraryEntry.LikedSongsEntry -> detailView = LibraryDetailView.LikedSongs
                                                     is UnifiedLibraryEntry.DeviceFolderEntry -> detailView = LibraryDetailView.DeviceFolders
+                                                    is UnifiedLibraryEntry.SpotifyFolderEntry -> detailView = LibraryDetailView.SpotifyFolderDetail
                                                     is UnifiedLibraryEntry.YouTubePlaylistEntry -> detailView = LibraryDetailView.YouTubePlaylistDetail(entry.ytPlaylist)
                                                     is UnifiedLibraryEntry.OnlineAlbumCardEntry -> onlineMusicViewModel.openCatalogCard(entry.card)
                                                     is UnifiedLibraryEntry.OnlineArtistCardEntry -> onlineMusicViewModel.openCatalogCard(entry.card)
@@ -867,6 +936,7 @@ fun LibraryScreen(
                                                         playlistSheetTarget = PlaylistSheetTarget.ArtistTarget(entry.artist)
                                                     }
                                                 }
+                                                is UnifiedLibraryEntry.SpotifyFolderEntry,
                                                 is UnifiedLibraryEntry.YouTubePlaylistEntry,
                                                 is UnifiedLibraryEntry.OnlineAlbumCardEntry,
                                                 is UnifiedLibraryEntry.OnlineArtistCardEntry -> null
@@ -887,6 +957,7 @@ fun LibraryScreen(
                                                 when (entry) {
                                                     is UnifiedLibraryEntry.LikedSongsEntry -> detailView = LibraryDetailView.LikedSongs
                                                     is UnifiedLibraryEntry.DeviceFolderEntry -> detailView = LibraryDetailView.DeviceFolders
+                                                    is UnifiedLibraryEntry.SpotifyFolderEntry -> detailView = LibraryDetailView.SpotifyFolderDetail
                                                     is UnifiedLibraryEntry.YouTubePlaylistEntry -> detailView = LibraryDetailView.YouTubePlaylistDetail(entry.ytPlaylist)
                                                     is UnifiedLibraryEntry.OnlineAlbumCardEntry -> onlineMusicViewModel.openCatalogCard(entry.card)
                                                     is UnifiedLibraryEntry.OnlineArtistCardEntry -> onlineMusicViewModel.openCatalogCard(entry.card)
@@ -933,6 +1004,7 @@ fun LibraryScreen(
                                                         playlistSheetTarget = PlaylistSheetTarget.ArtistTarget(entry.artist)
                                                     }
                                                 }
+                                                is UnifiedLibraryEntry.SpotifyFolderEntry,
                                                 is UnifiedLibraryEntry.YouTubePlaylistEntry,
                                                 is UnifiedLibraryEntry.OnlineAlbumCardEntry,
                                                 is UnifiedLibraryEntry.OnlineArtistCardEntry -> null
@@ -959,6 +1031,7 @@ fun LibraryScreen(
                                                 when (entry) {
                                                     is UnifiedLibraryEntry.LikedSongsEntry -> detailView = LibraryDetailView.LikedSongs
                                                     is UnifiedLibraryEntry.DeviceFolderEntry -> detailView = LibraryDetailView.DeviceFolders
+                                                    is UnifiedLibraryEntry.SpotifyFolderEntry -> detailView = LibraryDetailView.SpotifyFolderDetail
                                                     is UnifiedLibraryEntry.YouTubePlaylistEntry -> detailView = LibraryDetailView.YouTubePlaylistDetail(entry.ytPlaylist)
                                                     is UnifiedLibraryEntry.PlaylistEntry -> detailView = LibraryDetailView.PlaylistDetail(entry.playlist)
                                                     else -> Unit
@@ -1010,6 +1083,7 @@ fun LibraryScreen(
                                                 when (entry) {
                                                     is UnifiedLibraryEntry.LikedSongsEntry -> detailView = LibraryDetailView.LikedSongs
                                                     is UnifiedLibraryEntry.DeviceFolderEntry -> detailView = LibraryDetailView.DeviceFolders
+                                                    is UnifiedLibraryEntry.SpotifyFolderEntry -> detailView = LibraryDetailView.SpotifyFolderDetail
                                                     is UnifiedLibraryEntry.YouTubePlaylistEntry -> detailView = LibraryDetailView.YouTubePlaylistDetail(entry.ytPlaylist)
                                                     is UnifiedLibraryEntry.PlaylistEntry -> detailView = LibraryDetailView.PlaylistDetail(entry.playlist)
                                                     else -> Unit
@@ -1044,8 +1118,8 @@ fun LibraryScreen(
 
                         LibraryTab.ALBUMS -> {
                             if (onlineModeEnabled) {
-                                val onlineEntries = remember(savedOnlineAlbums) {
-                                    savedOnlineAlbums.map { UnifiedLibraryEntry.OnlineAlbumCardEntry(it) }
+                                val onlineEntries = remember(savedOnlineAlbums, isYtSignedIn) {
+                                    if (isYtSignedIn) savedOnlineAlbums.map { UnifiedLibraryEntry.OnlineAlbumCardEntry(it) } else emptyList()
                                 }
                                 if (isGridView) {
                                     LazyVerticalGrid(
@@ -1136,8 +1210,8 @@ fun LibraryScreen(
 
                         LibraryTab.ARTISTS -> {
                             if (onlineModeEnabled) {
-                                val onlineEntries = remember(savedOnlineArtists) {
-                                    savedOnlineArtists.map { UnifiedLibraryEntry.OnlineArtistCardEntry(it) }
+                                val onlineEntries = remember(savedOnlineArtists, isYtSignedIn) {
+                                    if (isYtSignedIn) savedOnlineArtists.map { UnifiedLibraryEntry.OnlineArtistCardEntry(it) } else emptyList()
                                 }
                                 if (isGridView) {
                                     LazyVerticalGrid(
@@ -2121,6 +2195,9 @@ private fun UnifiedGridTile(
                 is UnifiedLibraryEntry.DeviceFolderEntry -> {
                     DeviceFolderCollectionCoverArt(size = tileSize, cornerRadius = 14.dp)
                 }
+                is UnifiedLibraryEntry.SpotifyFolderEntry -> {
+                    SpotifyFolderCoverArt(size = tileSize, cornerRadius = 14.dp)
+                }
                 is UnifiedLibraryEntry.DownloadedEntry -> {
                     DownloadedCollectionCoverArt(size = tileSize, cornerRadius = 14.dp)
                 }
@@ -2247,6 +2324,15 @@ private fun UnifiedGridTile(
                     )
                 }
             }
+            is UnifiedLibraryEntry.SpotifyFolderEntry -> {
+                Text(
+                    "Folder • ${entry.playlistCount} playlists",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = RexColors.EmeraldGlow,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
             is UnifiedLibraryEntry.YouTubePlaylistEntry -> {
                 Text(
                     "YT Music • ${entry.ytPlaylist.totalTracks} tracks",
@@ -2330,6 +2416,7 @@ private fun UnifiedListRow(
             when (entry) {
                 is UnifiedLibraryEntry.LikedSongsEntry -> LikedSongsCoverArt(size = 56.dp, cornerRadius = 12.dp)
                 is UnifiedLibraryEntry.DeviceFolderEntry -> DeviceFolderCollectionCoverArt(size = 56.dp, cornerRadius = 12.dp)
+                is UnifiedLibraryEntry.SpotifyFolderEntry -> SpotifyFolderCoverArt(size = 56.dp, cornerRadius = 12.dp)
                 is UnifiedLibraryEntry.DownloadedEntry -> DownloadedCollectionCoverArt(size = 56.dp, cornerRadius = 12.dp)
                 is UnifiedLibraryEntry.YouTubePlaylistEntry -> RexArtwork(entry.ytPlaylist.artworkUrl, entry.ytPlaylist.title, size = 56.dp, cornerRadius = 12.dp)
                 is UnifiedLibraryEntry.OnlineAlbumCardEntry -> RexArtwork(entry.card.artworkUrl, entry.card.title, size = 56.dp, cornerRadius = 12.dp)
@@ -2380,6 +2467,11 @@ private fun UnifiedListRow(
                         }
                         Text("Folder Playlist • ${entry.trackCount} local songs", style = MaterialTheme.typography.bodyMedium, color = RexColors.TextSecondary)
                     }
+                    is UnifiedLibraryEntry.SpotifyFolderEntry -> Text(
+                        "Spotify Playlists • ${entry.playlistCount} playlists (${entry.trackCount} songs)",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = RexColors.EmeraldGlow
+                    )
                     is UnifiedLibraryEntry.YouTubePlaylistEntry -> Text(
                         "YouTube Music • ${entry.ytPlaylist.totalTracks} tracks",
                         style = MaterialTheme.typography.bodyMedium,
@@ -2431,6 +2523,9 @@ private fun LibraryDetailContainer(
     artists: List<ArtistSummary>,
     playlists: List<Playlist>,
     ytCandidates: List<YouTubeTrackCandidate>,
+    onlineModeEnabled: Boolean,
+    isYtSignedIn: Boolean,
+    spotifyFolderPlaylists: List<Playlist>,
     playbackState: com.rexmusic.app.domain.model.PlaybackUiState,
     libraryViewModel: LibraryViewModel,
     playbackViewModel: PlaybackViewModel,
@@ -2440,6 +2535,7 @@ private fun LibraryDetailContainer(
     onBack: () -> Unit,
     onNavigateArtist: (ArtistSummary) -> Unit,
     onNavigateAlbum: (AlbumSummary) -> Unit,
+    onOpenPlaylist: (Playlist) -> Unit,
     onAddToPlaylistRequest: (Track) -> Unit,
     onOpenFolders: () -> Unit
 ) {
@@ -2449,6 +2545,29 @@ private fun LibraryDetailContainer(
     val activePlaylist = if (detailView is LibraryDetailView.PlaylistDetail) {
         playlists.firstOrNull { it.id == detailView.playlist.id } ?: detailView.playlist
     } else null
+
+    val ytLikedCatalogTracks = remember(detailView, onlineModeEnabled, isYtSignedIn, ytCandidates, tracks) {
+        if (detailView is LibraryDetailView.LikedSongs && onlineModeEnabled && isYtSignedIn) {
+            val byId = tracks.associateBy { it.id }
+            ytCandidates
+                .filter { it.playlistId == "ytm_liked_songs" }
+                .sortedBy { it.positionInPlaylist }
+                .map { cand ->
+                    val matchedLocal = cand.matchedLocalTrackId?.let { byId[it] }
+                    OnlineCatalogTrack(
+                        videoId = cand.videoId,
+                        title = cand.title,
+                        artist = cand.artist,
+                        album = cand.album,
+                        durationMs = cand.durationMs,
+                        artworkUrl = cand.artworkUrl,
+                        matchedLocalTrackId = matchedLocal?.id,
+                        isLocalDownloaded = matchedLocal?.isDownloadedFile == true,
+                        localFolderName = matchedLocal?.folderName
+                    )
+                }
+        } else emptyList()
+    }
 
     val ytPlaylistCatalogTracks = remember(detailView, ytCandidates, tracks) {
         if (detailView is LibraryDetailView.YouTubePlaylistDetail) {
@@ -2488,6 +2607,7 @@ private fun LibraryDetailContainer(
         when (detailView) {
             is LibraryDetailView.LikedSongs -> flowOf(favorites)
             is LibraryDetailView.DeviceFolders -> flowOf(tracks)
+            is LibraryDetailView.SpotifyFolderDetail -> flowOf(emptyList())
             is LibraryDetailView.YouTubePlaylistDetail -> flowOf(emptyList())
             is LibraryDetailView.PlaylistDetail -> libraryViewModel.observePlaylistTracks(detailView.playlist.id)
             is LibraryDetailView.AlbumDetail -> libraryViewModel.observeTracksForAlbum(
@@ -2498,6 +2618,12 @@ private fun LibraryDetailContainer(
             is LibraryDetailView.FolderDetail -> libraryViewModel.observeFolderTracks(detailView.folder.uri)
         }
     }.collectAsStateWithLifecycle(initialValue = emptyList())
+
+    val combinedLikedPlayables = remember(ytLikedCatalogTracks, detailTracks, detailView) {
+        if (detailView is LibraryDetailView.LikedSongs) {
+            ytLikedCatalogTracks.map { it.toPlayableStreamTrack() } + detailTracks
+        } else emptyList()
+    }
 
     val artistAlbums by remember(detailView) {
         if (detailView is LibraryDetailView.ArtistDetail) {
@@ -2526,6 +2652,7 @@ private fun LibraryDetailContainer(
                         text = when (detailView) {
                             is LibraryDetailView.LikedSongs -> "Liked Songs"
                             is LibraryDetailView.DeviceFolders -> "Device Music (Folders)"
+                            is LibraryDetailView.SpotifyFolderDetail -> "Spotify Playlists"
                             is LibraryDetailView.YouTubePlaylistDetail -> detailView.ytPlaylist.title
                             is LibraryDetailView.PlaylistDetail -> activePlaylist?.name ?: detailView.playlist.name
                             is LibraryDetailView.AlbumDetail -> detailView.album.album
@@ -2584,6 +2711,7 @@ private fun LibraryDetailContainer(
                         when (detailView) {
                             is LibraryDetailView.LikedSongs -> LikedSongsCoverArt(size = heroArtSize, cornerRadius = 16.dp)
                             is LibraryDetailView.DeviceFolders -> DeviceFolderCollectionCoverArt(size = heroArtSize, cornerRadius = 16.dp)
+                            is LibraryDetailView.SpotifyFolderDetail -> SpotifyFolderCoverArt(size = heroArtSize, cornerRadius = 16.dp)
                             is LibraryDetailView.YouTubePlaylistDetail -> RexArtwork(
                                 detailView.ytPlaylist.artworkUrl,
                                 detailView.ytPlaylist.title,
@@ -2623,6 +2751,7 @@ private fun LibraryDetailContainer(
                                 text = when (detailView) {
                                     is LibraryDetailView.LikedSongs -> "Liked Songs"
                                     is LibraryDetailView.DeviceFolders -> "Device Music (Folders)"
+                                    is LibraryDetailView.SpotifyFolderDetail -> "Spotify Playlists"
                                     is LibraryDetailView.YouTubePlaylistDetail -> detailView.ytPlaylist.title
                                     is LibraryDetailView.PlaylistDetail -> activePlaylist?.name ?: detailView.playlist.name
                                     is LibraryDetailView.AlbumDetail -> detailView.album.album
@@ -2633,8 +2762,18 @@ private fun LibraryDetailContainer(
                                 color = RexColors.TextPrimary
                             )
                             val metaLine = when (detailView) {
-                                is LibraryDetailView.LikedSongs -> "${detailTracks.size} liked tracks • ${formatDurationMs(detailTracks.sumOf { it.durationMs })}"
+                                is LibraryDetailView.LikedSongs -> {
+                                    val count = detailTracks.size + ytLikedCatalogTracks.size
+                                    val dur = detailTracks.sumOf { it.durationMs } + ytLikedCatalogTracks.sumOf { it.durationMs }
+                                    val sourceNote = if (onlineModeEnabled && isYtSignedIn && ytLikedCatalogTracks.isNotEmpty()) {
+                                        " • Local + YT Music"
+                                    } else {
+                                        " • Local Liked"
+                                    }
+                                    "$count liked tracks • ${formatDurationMs(dur)}$sourceNote"
+                                }
                                 is LibraryDetailView.DeviceFolders -> "${detailTracks.size} local folder & downloaded tracks • Unified offline playback"
+                                is LibraryDetailView.SpotifyFolderDetail -> "${spotifyFolderPlaylists.size} downloaded Spotify playlists • ${spotifyFolderPlaylists.sumOf { it.trackCount }} tracks"
                                 is LibraryDetailView.YouTubePlaylistDetail -> "YouTube Music • ${ytPlaylistCatalogTracks.size} tracks • Offline/Online unified"
                                 is LibraryDetailView.PlaylistDetail -> "Playlist • ${detailTracks.size} tracks • ${formatDurationMs(detailTracks.sumOf { it.durationMs })}"
                                 is LibraryDetailView.AlbumDetail -> buildString {
@@ -2662,18 +2801,22 @@ private fun LibraryDetailContainer(
                                 )
                             }
                         }
-                        if (isLandscape) {
-                            val hasPlayable = if (detailView is LibraryDetailView.YouTubePlaylistDetail) {
-                                ytPlaylistCatalogTracks.isNotEmpty()
-                            } else detailTracks.isNotEmpty()
+                        if (isLandscape && detailView !is LibraryDetailView.SpotifyFolderDetail) {
+                            val hasPlayable = when (detailView) {
+                                is LibraryDetailView.YouTubePlaylistDetail -> ytPlaylistCatalogTracks.isNotEmpty()
+                                is LibraryDetailView.LikedSongs -> combinedLikedPlayables.isNotEmpty()
+                                else -> detailTracks.isNotEmpty()
+                            }
                             Spacer(Modifier.width(10.dp))
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Button(
                                     onClick = {
-                                        if (detailView is LibraryDetailView.YouTubePlaylistDetail) {
-                                            onlineMusicViewModel.playCatalogTracks(ytPlaylistCatalogTracks, 0)
-                                        } else if (detailTracks.isNotEmpty()) {
-                                            playbackViewModel.playTracks(detailTracks, 0)
+                                        when (detailView) {
+                                            is LibraryDetailView.YouTubePlaylistDetail ->
+                                                onlineMusicViewModel.playCatalogTracks(ytPlaylistCatalogTracks, 0)
+                                            is LibraryDetailView.LikedSongs ->
+                                                if (combinedLikedPlayables.isNotEmpty()) playbackViewModel.playTracks(combinedLikedPlayables, 0)
+                                            else -> if (detailTracks.isNotEmpty()) playbackViewModel.playTracks(detailTracks, 0)
                                         }
                                     },
                                     enabled = hasPlayable,
@@ -2685,10 +2828,12 @@ private fun LibraryDetailContainer(
                                 }
                                 OutlinedButton(
                                     onClick = {
-                                        if (detailView is LibraryDetailView.YouTubePlaylistDetail) {
-                                            onlineMusicViewModel.playCatalogTracks(ytPlaylistCatalogTracks.shuffled(), 0)
-                                        } else if (detailTracks.isNotEmpty()) {
-                                            playbackViewModel.playTracks(detailTracks.shuffled(), 0)
+                                        when (detailView) {
+                                            is LibraryDetailView.YouTubePlaylistDetail ->
+                                                onlineMusicViewModel.playCatalogTracks(ytPlaylistCatalogTracks.shuffled(), 0)
+                                            is LibraryDetailView.LikedSongs ->
+                                                if (combinedLikedPlayables.isNotEmpty()) playbackViewModel.playTracks(combinedLikedPlayables.shuffled(), 0)
+                                            else -> if (detailTracks.isNotEmpty()) playbackViewModel.playTracks(detailTracks.shuffled(), 0)
                                         }
                                     },
                                     enabled = hasPlayable
@@ -2699,17 +2844,21 @@ private fun LibraryDetailContainer(
                         }
                     }
 
-                    if (!isLandscape) {
-                        val hasPlayable = if (detailView is LibraryDetailView.YouTubePlaylistDetail) {
-                            ytPlaylistCatalogTracks.isNotEmpty()
-                        } else detailTracks.isNotEmpty()
+                    if (!isLandscape && detailView !is LibraryDetailView.SpotifyFolderDetail) {
+                        val hasPlayable = when (detailView) {
+                            is LibraryDetailView.YouTubePlaylistDetail -> ytPlaylistCatalogTracks.isNotEmpty()
+                            is LibraryDetailView.LikedSongs -> combinedLikedPlayables.isNotEmpty()
+                            else -> detailTracks.isNotEmpty()
+                        }
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             Button(
                                 onClick = {
-                                    if (detailView is LibraryDetailView.YouTubePlaylistDetail) {
-                                        onlineMusicViewModel.playCatalogTracks(ytPlaylistCatalogTracks, 0)
-                                    } else if (detailTracks.isNotEmpty()) {
-                                        playbackViewModel.playTracks(detailTracks, 0)
+                                    when (detailView) {
+                                        is LibraryDetailView.YouTubePlaylistDetail ->
+                                            onlineMusicViewModel.playCatalogTracks(ytPlaylistCatalogTracks, 0)
+                                        is LibraryDetailView.LikedSongs ->
+                                            if (combinedLikedPlayables.isNotEmpty()) playbackViewModel.playTracks(combinedLikedPlayables, 0)
+                                        else -> if (detailTracks.isNotEmpty()) playbackViewModel.playTracks(detailTracks, 0)
                                     }
                                 },
                                 enabled = hasPlayable,
@@ -2722,10 +2871,12 @@ private fun LibraryDetailContainer(
                             }
                             OutlinedButton(
                                 onClick = {
-                                    if (detailView is LibraryDetailView.YouTubePlaylistDetail) {
-                                        onlineMusicViewModel.playCatalogTracks(ytPlaylistCatalogTracks.shuffled(), 0)
-                                    } else if (detailTracks.isNotEmpty()) {
-                                        playbackViewModel.playTracks(detailTracks.shuffled(), 0)
+                                    when (detailView) {
+                                        is LibraryDetailView.YouTubePlaylistDetail ->
+                                            onlineMusicViewModel.playCatalogTracks(ytPlaylistCatalogTracks.shuffled(), 0)
+                                        is LibraryDetailView.LikedSongs ->
+                                            if (combinedLikedPlayables.isNotEmpty()) playbackViewModel.playTracks(combinedLikedPlayables.shuffled(), 0)
+                                        else -> if (detailTracks.isNotEmpty()) playbackViewModel.playTracks(detailTracks.shuffled(), 0)
                                     }
                                 },
                                 enabled = hasPlayable,
@@ -2778,7 +2929,93 @@ private fun LibraryDetailContainer(
             }
         }
 
-        if (detailView is LibraryDetailView.YouTubePlaylistDetail) {
+        if (detailView is LibraryDetailView.SpotifyFolderDetail) {
+            if (spotifyFolderPlaylists.isEmpty()) {
+                item {
+                    RexGlassCard {
+                        Text(
+                            "No downloaded Spotify playlists found yet.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = RexColors.TextSecondary
+                        )
+                    }
+                }
+            } else {
+                items(spotifyFolderPlaylists, key = { "sp_folder_${it.id}" }) { spPl ->
+                    UnifiedListRow(
+                        entry = UnifiedLibraryEntry.PlaylistEntry(spPl),
+                        onClick = { onOpenPlaylist(spPl) }
+                    )
+                }
+            }
+        } else if (detailView is LibraryDetailView.LikedSongs) {
+            if (ytLikedCatalogTracks.isEmpty() && detailTracks.isEmpty()) {
+                item {
+                    RexGlassCard {
+                        Text(
+                            "Tap the heart icon on any song to save it to Liked Songs.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = RexColors.TextSecondary
+                        )
+                    }
+                }
+            } else {
+                if (ytLikedCatalogTracks.isNotEmpty()) {
+                    item(key = "yt_liked_hdr") {
+                        Text(
+                            "YouTube Music Liked Songs (${ytLikedCatalogTracks.size})",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = RexColors.IceCyan,
+                            modifier = Modifier.padding(top = 4.dp)
+                        )
+                    }
+                    itemsIndexed(ytLikedCatalogTracks, key = { idx, t -> "yt_liked_${t.videoId}_$idx" }) { idx, tr ->
+                        OnlineCatalogTrackRow(
+                            track = tr,
+                            isCurrent = playbackState.currentTrack?.resolvedYoutubeVideoId == tr.videoId,
+                            onClick = {
+                                if (combinedLikedPlayables.isNotEmpty()) {
+                                    playbackViewModel.playTracks(combinedLikedPlayables, idx)
+                                } else {
+                                    onlineMusicViewModel.playCatalogTracks(ytLikedCatalogTracks, idx)
+                                }
+                            },
+                            onPlayNext = { onlineMusicViewModel.enqueueNext(tr) },
+                            onAddToQueue = { onlineMusicViewModel.addToQueue(tr) },
+                            onDownload = { onlineMusicViewModel.downloadCatalogTrack(tr) }
+                        )
+                    }
+                }
+                if (detailTracks.isNotEmpty()) {
+                    if (ytLikedCatalogTracks.isNotEmpty()) {
+                        item(key = "local_liked_hdr") {
+                            Text(
+                                "Local Liked Songs (${detailTracks.size})",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = RexColors.TextPrimary,
+                                modifier = Modifier.padding(top = 8.dp)
+                            )
+                        }
+                    }
+                    itemsIndexed(detailTracks, key = { idx, t -> "liked_local_${t.id}_$idx" }) { idx, track ->
+                        TrackRowItem(
+                            track = track,
+                            isCurrent = playbackState.currentTrack?.id == track.id,
+                            isPlaying = playbackState.isPlaying,
+                            onClick = { playbackViewModel.playTracks(detailTracks, idx) },
+                            onToggleFavorite = { libraryViewModel.toggleFavorite(track) },
+                            onPlayNext = { playbackViewModel.playNext(track) },
+                            onAddToQueue = { playbackViewModel.addToQueue(track) },
+                            onAddToPlaylist = if (playlists.isNotEmpty()) {
+                                { onAddToPlaylistRequest(track) }
+                            } else null
+                        )
+                    }
+                }
+            }
+        } else if (detailView is LibraryDetailView.YouTubePlaylistDetail) {
             if (ytPlaylistCatalogTracks.isEmpty()) {
                 item {
                     RexGlassCard {
@@ -2874,6 +3111,35 @@ private fun LibraryDetailContainer(
             dismissButton = {
                 TextButton(onClick = { showRenameDialog = false }) { Text("Cancel") }
             }
+        )
+    }
+}
+
+@Composable
+private fun SpotifyFolderCoverArt(
+    modifier: Modifier = Modifier,
+    size: androidx.compose.ui.unit.Dp = 64.dp,
+    cornerRadius: androidx.compose.ui.unit.Dp = 14.dp
+) {
+    val spotifyFolderBrush = Brush.linearGradient(
+        colors = listOf(
+            Color(0xFF0A4F2B),
+            Color(0xFF1DB954),
+            Color(0xFF116D38)
+        )
+    )
+    Box(
+        modifier = modifier
+            .size(size)
+            .clip(RoundedCornerShape(cornerRadius))
+            .background(spotifyFolderBrush),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            imageVector = Icons.Rounded.FolderSpecial,
+            contentDescription = "Spotify Playlists",
+            tint = Color.White,
+            modifier = Modifier.fillMaxSize(0.46f)
         )
     }
 }

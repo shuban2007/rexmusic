@@ -54,6 +54,9 @@ class YouTubeMusicRepository @Inject constructor(
     private val _importProgress = MutableStateFlow(YouTubeImportProgress())
     val importProgress: StateFlow<YouTubeImportProgress> = _importProgress.asStateFlow()
 
+    private val _sessionEpoch = MutableStateFlow(0L)
+    val sessionEpoch: StateFlow<Long> = _sessionEpoch.asStateFlow()
+
     private val autoSyncMutex = Mutex()
     @Volatile
     private var lastAutoSyncAtMs: Long = 0L
@@ -110,6 +113,23 @@ class YouTubeMusicRepository @Inject constructor(
             return@withContext Result.failure(err)
         }
 
+        val prevSnapshot = prefsRepo.preferences.first()
+        val prevSession = prevSnapshot.youtubeMusicSession
+        val prevCreds = prefsRepo.youtubeCredentials.first()
+        val isSwitchingOrNewAccount = !prevSession.isConnected ||
+            prevCreds.sapisid != creds.sapisid ||
+            prevSession.handleOrEmail != accountInfo.handleOrEmail ||
+            prevSession.displayName != accountInfo.displayName ||
+            prevCreds.pageId != creds.pageId
+
+        if (isSwitchingOrNewAccount) {
+            // Wipe all previous account playlists, track candidates, synced local YT playlists, and online caches
+            // BEFORE persisting the new account so metadata from an older session never mixes into the new one.
+            youtubeDao.deleteAllYouTubeData()
+            libraryRepository.removeYouTubeSyncedPlaylists()
+            _importProgress.value = YouTubeImportProgress()
+        }
+
         val session = YouTubeMusicAccountSession(
             isConnected = true,
             isVerified = true,
@@ -123,6 +143,9 @@ class YouTubeMusicRepository @Inject constructor(
         )
         prefsRepo.saveYouTubeMusicSession(creds, session)
         lastAutoSyncAtMs = 0L
+        if (isSwitchingOrNewAccount) {
+            _sessionEpoch.value += 1L
+        }
         Result.success(session)
     }
 
@@ -196,7 +219,24 @@ class YouTubeMusicRepository @Inject constructor(
         lastAutoSyncAtMs = 0L
         prefsRepo.clearYouTubeMusicSession()
         youtubeDao.deleteAllYouTubeData()
+        libraryRepository.removeYouTubeSyncedPlaylists()
         _importProgress.value = YouTubeImportProgress()
+        clearWebViewCookiesBestEffort()
+        _sessionEpoch.value += 1L
+    }
+
+    private fun clearWebViewCookiesBestEffort() {
+        runCatching {
+            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                runCatching {
+                    android.webkit.CookieManager.getInstance().apply {
+                        removeSessionCookies(null)
+                        removeAllCookies(null)
+                        flush()
+                    }
+                }
+            }
+        }
     }
 
     /**
@@ -368,14 +408,18 @@ class YouTubeMusicRepository @Inject constructor(
             // Atomic database replacement prevents list flicker while importing
             youtubeDao.replaceSyncedLibrarySnapshot(stagedPlaylists, stagedCandidates)
 
+            // Only sync non-Liked YT playlists locally when matched tracks exist on device;
+            // Liked Songs stay unified directly inside Library without duplicating or cluttering local playlists.
             for (pl in stagedPlaylists) {
-                syncLocalPlaylistOrdering(
-                    youtubePlaylistId = pl.youtubePlaylistId,
-                    playlistName = pl.title,
-                    description = pl.subtitle,
-                    artworkUrl = pl.artworkUrl,
-                    createIfEmpty = false
-                )
+                if (!pl.isLikedSongs) {
+                    syncLocalPlaylistOrdering(
+                        youtubePlaylistId = pl.youtubePlaylistId,
+                        playlistName = pl.title,
+                        description = pl.subtitle,
+                        artworkUrl = pl.artworkUrl,
+                        createIfEmpty = false
+                    )
+                }
             }
 
             prefsRepo.updateYouTubeSyncTimestamp(System.currentTimeMillis())
