@@ -24,6 +24,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -51,6 +53,10 @@ class YouTubeMusicRepository @Inject constructor(
 ) {
     private val _importProgress = MutableStateFlow(YouTubeImportProgress())
     val importProgress: StateFlow<YouTubeImportProgress> = _importProgress.asStateFlow()
+
+    private val autoSyncMutex = Mutex()
+    @Volatile
+    private var lastAutoSyncAtMs: Long = 0L
 
     internal var innerTubeBaseUrlOverride: String? = null
 
@@ -86,37 +92,108 @@ class YouTubeMusicRepository @Inject constructor(
             ?: return@withContext Result.failure(
                 IllegalStateException("Missing YouTube Music SAPISID session token. Please try signing in again.")
             )
-        val cleanPageId = YouTubeMusicInnerTubeParser.extractDelegatedPageId(dataSyncId)
-        val cleanVersion = clientVersion.trim().ifBlank { YouTubeMusicInnerTubeParser.DEFAULT_WEB_REMIX_VERSION }
-        val creds = YouTubeMusicCredentials(
+        val baseCreds = YouTubeMusicCredentials(
             cookieHeader = normalizedCookie,
             sapisid = sapisid,
             visitorData = visitorData.trim(),
-            clientVersion = cleanVersion,
+            clientVersion = clientVersion.trim().ifBlank { YouTubeMusicInnerTubeParser.DEFAULT_WEB_REMIX_VERSION },
             dataSyncId = dataSyncId.trim(),
-            pageId = cleanPageId,
+            pageId = YouTubeMusicInnerTubeParser.extractDelegatedPageId(dataSyncId),
             authUserIndex = authUserIndex.trim().ifBlank { "0" }
         )
+        val creds = enrichWebRemixCredentialsIfNeeded(baseCreds)
 
-        val accountResult = verifyAccountSession(creds)
-        val accountInfo = accountResult.getOrElse { err ->
+        val accountInfo = verifyAccountSession(creds).getOrElse { err ->
+            return@withContext Result.failure(err)
+        }
+        verifyLibraryBrowseCapability(creds).getOrElse { err ->
             return@withContext Result.failure(err)
         }
 
         val session = YouTubeMusicAccountSession(
             isConnected = true,
+            isVerified = true,
+            needsReauth = false,
             displayName = accountInfo.displayName,
             handleOrEmail = accountInfo.handleOrEmail,
             avatarUrl = accountInfo.avatarUrl,
             authUserIndex = creds.authUserIndex,
-            pageId = cleanPageId,
+            pageId = creds.pageId,
             lastSyncedAtMs = System.currentTimeMillis()
         )
         prefsRepo.saveYouTubeMusicSession(creds, session)
+        lastAutoSyncAtMs = 0L
         Result.success(session)
     }
 
+    /**
+     * Automatically verifies that a saved YouTube Music Google account is genuinely logged in
+     * and keeps library playlists + Liked Songs synchronized without requiring any manual sync button.
+     */
+    suspend fun ensureVerifiedAndAutoSync(forceRefresh: Boolean = false): Result<Int> =
+        withContext(Dispatchers.IO) {
+            autoSyncMutex.withLock {
+                val snapshot = prefsRepo.preferences.first()
+                val session = snapshot.youtubeMusicSession
+                val creds = prefsRepo.youtubeCredentials.first()
+                if (!session.isConnected || creds.cookieHeader.isBlank() || creds.sapisid.isBlank()) {
+                    return@withLock Result.success(0)
+                }
+
+                val accountInfo = verifyAccountSession(creds).getOrElse { err ->
+                    if (isAuthFailureMessage(err.message)) {
+                        prefsRepo.markYouTubeSessionHealth(isVerified = false, needsReauth = true)
+                        _importProgress.value = YouTubeImportProgress(
+                            isSyncing = false,
+                            statusText = "Account verification failed",
+                            lastError = err.message
+                        )
+                    }
+                    return@withLock Result.failure(err)
+                }
+
+                prefsRepo.saveYouTubeMusicSession(
+                    credentials = creds,
+                    account = session.copy(
+                        isConnected = true,
+                        isVerified = true,
+                        needsReauth = false,
+                        displayName = accountInfo.displayName,
+                        handleOrEmail = accountInfo.handleOrEmail.ifBlank { session.handleOrEmail },
+                        avatarUrl = accountInfo.avatarUrl ?: session.avatarUrl
+                    )
+                )
+
+                val cachedPlaylists = youtubeDao.getPlaylistsSnapshot()
+                val now = System.currentTimeMillis()
+                val newestSync = maxOf(lastAutoSyncAtMs, session.lastSyncedAtMs)
+                val isFresh = cachedPlaylists.isNotEmpty() &&
+                    newestSync > 0L &&
+                    (now - newestSync) in 0L until AUTO_SYNC_FRESH_MS
+
+                if (!forceRefresh && isFresh) {
+                    rematchAgainstLocalLibrary()
+                    val totalCachedTracks = cachedPlaylists.sumOf { it.totalTracks }
+                    _importProgress.value = YouTubeImportProgress(
+                        isSyncing = false,
+                        statusText = "Verified & auto-synced • ${cachedPlaylists.size} playlists",
+                        completedPlaylists = cachedPlaylists.size,
+                        totalPlaylists = cachedPlaylists.size,
+                        totalTracksFetched = totalCachedTracks
+                    )
+                    return@withLock Result.success(totalCachedTracks)
+                }
+
+                syncYouTubeMusicLibrary().also { res ->
+                    if (res.isSuccess) {
+                        lastAutoSyncAtMs = System.currentTimeMillis()
+                    }
+                }
+            }
+        }
+
     suspend fun disconnect() = withContext(Dispatchers.IO) {
+        lastAutoSyncAtMs = 0L
         prefsRepo.clearYouTubeMusicSession()
         youtubeDao.deleteAllYouTubeData()
         _importProgress.value = YouTubeImportProgress()
@@ -142,6 +219,9 @@ class YouTubeMusicRepository @Inject constructor(
 
         return@withContext try {
             val verifiedAccount = verifyAccountSession(creds).getOrElse { err ->
+                if (isAuthFailureMessage(err.message)) {
+                    prefsRepo.markYouTubeSessionHealth(isVerified = false, needsReauth = true)
+                }
                 _importProgress.value = YouTubeImportProgress(
                     isSyncing = false,
                     statusText = "Session check failed",
@@ -155,6 +235,8 @@ class YouTubeMusicRepository @Inject constructor(
                 credentials = creds,
                 account = currentSession.copy(
                     isConnected = true,
+                    isVerified = true,
+                    needsReauth = false,
                     displayName = verifiedAccount.displayName,
                     handleOrEmail = verifiedAccount.handleOrEmail.ifBlank { currentSession.handleOrEmail },
                     avatarUrl = verifiedAccount.avatarUrl ?: currentSession.avatarUrl
@@ -440,6 +522,58 @@ class YouTubeMusicRepository @Inject constructor(
         }
     }
 
+    private suspend fun verifyLibraryBrowseCapability(creds: YouTubeMusicCredentials): Result<Unit> {
+        val body = buildJsonObject {
+            put("context", YouTubeMusicInnerTubeParser.buildInnerTubeContext(creds.clientVersion, creds.visitorData))
+            put("browseId", "FEmusic_liked_playlists")
+        }
+        val responseJson = executeInnerTubePost("browse", creds, body).getOrElse { err ->
+            return Result.failure(err)
+        }
+        if (YouTubeMusicInnerTubeParser.isSignInChallengeResponse(responseJson)) {
+            return Result.failure(
+                IllegalStateException("Google account is not authorized for YouTube Music library access yet. Finish signing in or switch account.")
+            )
+        }
+        return Result.success(Unit)
+    }
+
+    private fun enrichWebRemixCredentialsIfNeeded(creds: YouTubeMusicCredentials): YouTubeMusicCredentials {
+        if (innerTubeBaseUrlOverride != null) return creds
+        if (creds.visitorData.isNotBlank() && creds.dataSyncId.isNotBlank()) return creds
+        return runCatching {
+            val noRedirectClient = okHttpClient.newBuilder()
+                .followRedirects(false)
+                .followSslRedirects(false)
+                .build()
+            val req = Request.Builder()
+                .url("${YouTubeMusicInnerTubeParser.YTM_ORIGIN}/")
+                .header("Cookie", creds.cookieHeader)
+                .header("User-Agent", ANDROID_MOBILE_CHROME_UA)
+                .header("Accept", "text/html")
+                .build()
+            noRedirectClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return creds
+                val html = resp.body.string()
+                val parsed = YouTubeMusicInnerTubeParser.parseWebRemixConfigFromHtml(html)
+                val nextDataSync = creds.dataSyncId.ifBlank { parsed.dataSyncId }
+                creds.copy(
+                    clientVersion = parsed.clientVersion.ifBlank { creds.clientVersion },
+                    visitorData = creds.visitorData.ifBlank { parsed.visitorData },
+                    dataSyncId = nextDataSync,
+                    pageId = creds.pageId.ifBlank { YouTubeMusicInnerTubeParser.extractDelegatedPageId(nextDataSync) },
+                    authUserIndex = creds.authUserIndex.takeIf { it.isNotBlank() && it != "0" }
+                        ?: parsed.authUserIndex
+                )
+            }
+        }.getOrDefault(creds)
+    }
+
+    private fun isAuthFailureMessage(message: String?): Boolean {
+        val m = message?.lowercase().orEmpty()
+        return "expired" in m || "401" in m || "403" in m || "rejected" in m || "signed out" in m || "reconnect" in m || "authorized" in m
+    }
+
     private suspend fun fetchPlaylistDirectory(creds: YouTubeMusicCredentials): List<ParsedYouTubePlaylistSummary> {
         val collected = LinkedHashMap<String, ParsedYouTubePlaylistSummary>()
 
@@ -629,6 +763,7 @@ class YouTubeMusicRepository @Inject constructor(
 
     companion object {
         const val YTM_LIKED_SONGS_ID = "ytm_liked_songs"
+        private const val AUTO_SYNC_FRESH_MS = 8L * 60L * 1000L
         private const val MAX_PLAYLIST_PAGES = 12
         private const val MAX_TRACK_PAGES = 20
         private const val PAGE_PACING_MS = 180L

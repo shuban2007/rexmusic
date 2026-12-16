@@ -4,6 +4,8 @@ import java.util.UUID
 
 data class YouTubeMusicAccountSession(
     val isConnected: Boolean = false,
+    val isVerified: Boolean = true,
+    val needsReauth: Boolean = false,
     val displayName: String = "",
     val handleOrEmail: String = "",
     val avatarUrl: String? = null,

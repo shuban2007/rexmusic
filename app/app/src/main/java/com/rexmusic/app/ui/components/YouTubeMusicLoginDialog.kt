@@ -16,7 +16,6 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
-import androidx.browser.customtabs.CustomTabsIntent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -37,7 +36,6 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Cookie
 import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.OpenInBrowser
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.Button
@@ -132,40 +130,31 @@ fun YouTubeMusicLoginDialog(
     var showCookieFallback by rememberSaveable { mutableStateOf(false) }
     var manualCookieInput by rememberSaveable { mutableStateOf("") }
     var didClearCookiesOnce by rememberSaveable { mutableStateOf(false) }
+    var isCompletingAuthHandoff by remember { mutableStateOf(false) }
     var webViewRebuildNonce by remember { mutableIntStateOf(0) }
     val savedWebViewState = rememberSaveable { Bundle() }
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
 
-    BackHandler {
-        val wv = webViewRef
-        if (wv != null && wv.canGoBack()) {
-            wv.goBack()
-        } else {
-            onDismiss()
-        }
-    }
-
-    fun captureFromWebView(view: WebView?) {
+    fun collectMergedYouTubeCookies(): String {
         val cm = CookieManager.getInstance()
         cm.flush()
         val ytmCookie = cm.getCookie("https://music.youtube.com").orEmpty()
         val rootYtCookie = cm.getCookie("https://www.youtube.com").orEmpty()
-        val mergedCookie = buildString {
+        return buildString {
             if (rootYtCookie.isNotBlank()) append(rootYtCookie)
             if (ytmCookie.isNotBlank()) {
                 if (isNotEmpty()) append("; ")
                 append(ytmCookie)
             }
         }
-        val cookieMap = YouTubeMusicInnerTubeParser.parseCookieInput(mergedCookie)
-        if (!YouTubeMusicInnerTubeParser.hasAuthenticatedSessionCookies(cookieMap)) {
-            hasDetectedSession = false
-            return
-        }
-        hasDetectedSession = true
-        val normalizedCookie = YouTubeMusicInnerTubeParser.serializeCookieHeader(cookieMap)
+    }
 
-        if (view != null) {
+    fun triggerInAppVerification(view: WebView?, normalizedCookie: String) {
+        if (hasCapturedOnce) return
+        hasCapturedOnce = true
+        isCompletingAuthHandoff = true
+        runCatching { view?.stopLoading() }
+        if (view != null && view.url?.contains("music.youtube.com", ignoreCase = true) == true) {
             view.evaluateJavascript(
                 """
                 (function(){
@@ -192,23 +181,39 @@ fun YouTubeMusicLoginDialog(
                     }
                     ?: "{}"
                 val cfgObj = runCatching { Json.parseToJsonElement(unquoted).jsonObject }.getOrNull()
-                val version = cfgObj?.get("v")?.jsonPrimitive?.contentOrNull.orEmpty()
-                val visitor = cfgObj?.get("vd")?.jsonPrimitive?.contentOrNull.orEmpty()
-                val dataSync = cfgObj?.get("ds")?.jsonPrimitive?.contentOrNull.orEmpty()
-                val authIdx = cfgObj?.get("idx")?.jsonPrimitive?.contentOrNull.orEmpty().ifBlank { "0" }
                 onCapturedSession(
                     YouTubeBrowserCapturePayload(
                         cookieHeader = normalizedCookie,
-                        visitorData = visitor,
-                        clientVersion = version,
-                        dataSyncId = dataSync,
-                        authUserIndex = authIdx
+                        visitorData = cfgObj?.get("vd")?.jsonPrimitive?.contentOrNull.orEmpty(),
+                        clientVersion = cfgObj?.get("v")?.jsonPrimitive?.contentOrNull.orEmpty(),
+                        dataSyncId = cfgObj?.get("ds")?.jsonPrimitive?.contentOrNull.orEmpty(),
+                        authUserIndex = cfgObj?.get("idx")?.jsonPrimitive?.contentOrNull.orEmpty().ifBlank { "0" }
                     )
                 )
             }
         } else {
             onCapturedSession(YouTubeBrowserCapturePayload(cookieHeader = normalizedCookie))
         }
+    }
+
+    BackHandler {
+        val wv = webViewRef
+        if (wv != null && wv.canGoBack()) {
+            wv.goBack()
+        } else {
+            onDismiss()
+        }
+    }
+
+    fun captureFromWebView(view: WebView?) {
+        val mergedCookie = collectMergedYouTubeCookies()
+        val cookieMap = YouTubeMusicInnerTubeParser.parseCookieInput(mergedCookie)
+        if (!YouTubeMusicInnerTubeParser.hasAuthenticatedSessionCookies(cookieMap)) {
+            hasDetectedSession = false
+            return
+        }
+        hasDetectedSession = true
+        triggerInAppVerification(view, YouTubeMusicInnerTubeParser.serializeCookieHeader(cookieMap))
     }
 
     Dialog(
@@ -289,29 +294,24 @@ fun YouTubeMusicLoginDialog(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         OutlinedButton(
-                            onClick = {
-                                runCatching {
-                                    CustomTabsIntent.Builder()
-                                        .setShowTitle(true)
-                                        .build()
-                                        .launchUrl(context, Uri.parse("https://music.youtube.com"))
-                                }
-                                showCookieFallback = true
-                            },
+                            onClick = { showCookieFallback = !showCookieFallback },
                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
                         ) {
-                            Icon(Icons.Rounded.OpenInBrowser, null, modifier = Modifier.size(15.dp))
+                            Icon(Icons.Rounded.Cookie, null, modifier = Modifier.size(15.dp))
                             Spacer(Modifier.width(4.dp))
-                            Text("Open in Chrome", style = MaterialTheme.typography.labelMedium)
+                            Text(
+                                if (showCookieFallback) "Hide Cookie Paste" else "Cookie Import",
+                                style = MaterialTheme.typography.labelMedium
+                            )
                         }
 
-                        if (hasDetectedSession || !isVerifying) {
+                        if (hasDetectedSession || isVerifying || isCompletingAuthHandoff) {
                             Button(
                                 onClick = {
-                                    hasCapturedOnce = true
+                                    hasCapturedOnce = false
                                     captureFromWebView(webViewRef)
                                 },
-                                enabled = !isVerifying,
+                                enabled = !isVerifying && !isCompletingAuthHandoff,
                                 colors = ButtonDefaults.buttonColors(containerColor = RexColors.EmeraldGlow),
                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
                             ) {
@@ -336,16 +336,19 @@ fun YouTubeMusicLoginDialog(
                     }
                 }
 
-                if (loadProgress in 1..99 || isVerifying) {
+                if (loadProgress in 1..99 || isVerifying || isCompletingAuthHandoff) {
                     LinearProgressIndicator(
-                        progress = { if (isVerifying) 0.9f else loadProgress / 100f },
+                        progress = { if (isVerifying || isCompletingAuthHandoff) 0.9f else loadProgress / 100f },
                         modifier = Modifier.fillMaxWidth(),
                         color = RexColors.EmeraldGlow
                     )
                 }
 
-                // Helpful error or fallback guidance banner
+                // Clear completion handoff notice (if error arrived, unlock WebView so user can retry)
                 val activeNotice = errorMessage ?: webLoadError
+                if (!activeNotice.isNullOrBlank()) {
+                    isCompletingAuthHandoff = false
+                }
                 if (!activeNotice.isNullOrBlank()) {
                     Row(
                         modifier = Modifier
@@ -530,15 +533,31 @@ fun YouTubeMusicLoginDialog(
                                             val rawUrl = targetUri.toString()
                                             val host = targetUri.host?.lowercase().orEmpty()
                                             val scheme = targetUri.scheme?.lowercase().orEmpty()
+
+                                            // Block ALL direct native app links / custom schemes that jump out into the official YouTube Music app or Chrome
+                                            if (scheme in setOf("vnd.youtube", "vnd.youtube.music", "youtube", "youtubemusic")) {
+                                                return true
+                                            }
                                             if (scheme == "intent") {
                                                 runCatching {
                                                     val parsed = Intent.parseUri(rawUrl, Intent.URI_INTENT_SCHEME)
+                                                    val targetPkg = parsed.`package`?.lowercase().orEmpty()
                                                     val fallbackUrl = parsed.getStringExtra("browser_fallback_url")
-                                                    if (!fallbackUrl.isNullOrBlank() && fallbackUrl.startsWith("https://")) {
-                                                        view?.loadUrl(fallbackUrl)
-                                                    } else if (parsed.resolveActivity(ctx.packageManager) != null) {
+                                                    val isBlockedYtOrBrowser = "youtube" in targetPkg ||
+                                                        "chrome" in targetPkg ||
+                                                        "music.youtube.com" in rawUrl.lowercase()
+                                                    if (!isBlockedYtOrBrowser && targetPkg == "com.google.android.gms" && parsed.resolveActivity(ctx.packageManager) != null) {
                                                         parsed.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                                                         ctx.startActivity(parsed)
+                                                    } else if (!fallbackUrl.isNullOrBlank() && fallbackUrl.startsWith("https://")) {
+                                                        val fallbackHost = runCatching { Uri.parse(fallbackUrl).host?.lowercase() }.getOrNull().orEmpty()
+                                                        val merged = collectMergedYouTubeCookies()
+                                                        val cookieMap = YouTubeMusicInnerTubeParser.parseCookieInput(merged)
+                                                        if (fallbackHost == "music.youtube.com" && YouTubeMusicInnerTubeParser.hasAuthenticatedSessionCookies(cookieMap)) {
+                                                            triggerInAppVerification(null, YouTubeMusicInnerTubeParser.serializeCookieHeader(cookieMap))
+                                                        } else if (fallbackHost != "music.youtube.com") {
+                                                            view?.loadUrl(fallbackUrl)
+                                                        }
                                                     }
                                                 }
                                                 return true
@@ -546,20 +565,46 @@ fun YouTubeMusicLoginDialog(
                                             if (scheme != "http" && scheme != "https") {
                                                 return true
                                             }
+
+                                            // Prevent music.youtube.com / m.youtube.com from loading or firing Universal App Links when auth cookies are already ready
+                                            val isMusicDomain = host == "music.youtube.com" || host == "m.youtube.com"
+                                            if (isMusicDomain) {
+                                                val merged = collectMergedYouTubeCookies()
+                                                val cookieMap = YouTubeMusicInnerTubeParser.parseCookieInput(merged)
+                                                val hasAuth = YouTubeMusicInnerTubeParser.hasAuthenticatedSessionCookies(cookieMap)
+                                                hasDetectedSession = hasAuth
+                                                if (hasAuth) {
+                                                    triggerInAppVerification(null, YouTubeMusicInnerTubeParser.serializeCookieHeader(cookieMap))
+                                                    return true
+                                                }
+                                            }
+
                                             val isGoogleEcosystem = ALLOWED_GOOGLE_HOSTS.any { allowed ->
                                                 host == allowed || host.endsWith(".$allowed")
                                             }
-                                            if (!isGoogleEcosystem) {
-                                                runCatching {
-                                                    ctx.startActivity(Intent(Intent.ACTION_VIEW, targetUri))
-                                                }
-                                                return true
-                                            }
-                                            return false
+                                            // Keep authentication sandboxed inside RexMusic WebView; never spawn Chrome or YouTube apps
+                                            return !isGoogleEcosystem
                                         }
 
                                         override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
-                                            if (!url.isNullOrBlank()) {
+                                            if (url.isNullOrBlank()) return
+                                            val parsedUri = runCatching { Uri.parse(url) }.getOrNull()
+                                            val host = parsedUri?.host?.lowercase().orEmpty()
+                                            if (host == "music.youtube.com" || host == "m.youtube.com") {
+                                                val merged = collectMergedYouTubeCookies()
+                                                val cookieMap = YouTubeMusicInnerTubeParser.parseCookieInput(merged)
+                                                val hasAuth = YouTubeMusicInnerTubeParser.hasAuthenticatedSessionCookies(cookieMap)
+                                                hasDetectedSession = hasAuth
+                                                if (hasAuth) {
+                                                    runCatching {
+                                                        view?.stopLoading()
+                                                        view?.loadUrl("about:blank")
+                                                    }
+                                                    triggerInAppVerification(null, YouTubeMusicInnerTubeParser.serializeCookieHeader(cookieMap))
+                                                    return
+                                                }
+                                            }
+                                            if (!url.equals("about:blank", ignoreCase = true)) {
                                                 currentUrl = url
                                                 onAuthUrlChanged(url)
                                                 webLoadError = null
@@ -567,24 +612,22 @@ fun YouTubeMusicLoginDialog(
                                         }
 
                                         override fun onPageFinished(view: WebView?, url: String?) {
-                                            if (!url.isNullOrBlank()) {
+                                            if (!url.isNullOrBlank() && !url.equals("about:blank", ignoreCase = true)) {
                                                 currentUrl = url
                                                 onAuthUrlChanged(url)
                                             }
                                             val uri = url?.let { runCatching { Uri.parse(it) }.getOrNull() }
                                             val host = uri?.host?.lowercase().orEmpty()
-                                            val cm = CookieManager.getInstance()
-                                            cm.flush()
-                                            val ytmCookies = cm.getCookie("https://music.youtube.com").orEmpty()
-                                            val hasAuth = YouTubeMusicInnerTubeParser.hasAuthenticatedSessionCookies(
-                                                YouTubeMusicInnerTubeParser.parseCookieInput(ytmCookies)
-                                            )
+                                            val merged = collectMergedYouTubeCookies()
+                                            val cookieMap = YouTubeMusicInnerTubeParser.parseCookieInput(merged)
+                                            val hasAuth = YouTubeMusicInnerTubeParser.hasAuthenticatedSessionCookies(cookieMap)
                                             hasDetectedSession = hasAuth
 
-                                            val isOnMusicHome = host == "music.youtube.com"
-                                            if (isOnMusicHome && hasAuth && !hasCapturedOnce) {
-                                                hasCapturedOnce = true
-                                                captureFromWebView(view)
+                                            val isYouTubeSigninDone = host == "music.youtube.com" ||
+                                                host == "m.youtube.com" ||
+                                                (host == "www.youtube.com" && uri?.path?.contains("signin") == false)
+                                            if (isYouTubeSigninDone && hasAuth && !hasCapturedOnce) {
+                                                triggerInAppVerification(view, YouTubeMusicInnerTubeParser.serializeCookieHeader(cookieMap))
                                             }
                                         }
 
@@ -596,7 +639,7 @@ fun YouTubeMusicLoginDialog(
                                             if (request?.isForMainFrame == true) {
                                                 val desc = error?.description?.toString()?.takeIf { it.isNotBlank() }
                                                     ?: "Network error while loading Google sign-in."
-                                                webLoadError = "$desc You can retry or tap Open in Chrome."
+                                                webLoadError = "$desc Please retry or use Cookie Import."
                                             }
                                         }
 
@@ -625,6 +668,36 @@ fun YouTubeMusicLoginDialog(
                             }
                         )
                     }
+
+                    if (isCompletingAuthHandoff || isVerifying) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(RexColors.Obsidian.copy(alpha = 0.94f))
+                                .padding(24.dp),
+                            verticalArrangement = Arrangement.Center,
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            CircularProgressIndicator(
+                                color = RexColors.EmeraldGlow,
+                                modifier = Modifier.size(44.dp),
+                                strokeWidth = 3.5.dp
+                            )
+                            Spacer(Modifier.height(16.dp))
+                            Text(
+                                text = "Verifying YouTube Music Account...",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color.White
+                            )
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                text = "Saving session securely & syncing your playlists and Liked Songs directly inside RexMusic.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = RexColors.TextSecondary
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -651,23 +724,17 @@ fun YouTubeMusicLoginDialog(
                             wv.onResume()
                             wv.resumeTimers()
                         }
-                        val cm = CookieManager.getInstance()
-                        cm.flush()
-                        val merged = buildString {
-                            cm.getCookie("https://www.youtube.com")?.let { append(it) }
-                            cm.getCookie("https://music.youtube.com")?.let {
-                                if (isNotEmpty()) append("; ")
-                                append(it)
-                            }
-                        }
-                        val hasAuth = YouTubeMusicInnerTubeParser.hasAuthenticatedSessionCookies(
-                            YouTubeMusicInnerTubeParser.parseCookieInput(merged)
-                        )
+                        val merged = collectMergedYouTubeCookies()
+                        val cookieMap = YouTubeMusicInnerTubeParser.parseCookieInput(merged)
+                        val hasAuth = YouTubeMusicInnerTubeParser.hasAuthenticatedSessionCookies(cookieMap)
                         hasDetectedSession = hasAuth
-                        val host = runCatching { Uri.parse(currentUrl).host?.lowercase() }.getOrNull()
-                        if (host == "music.youtube.com" && hasAuth && !hasCapturedOnce) {
-                            hasCapturedOnce = true
-                            captureFromWebView(webViewRef)
+                        val parsedCurrent = runCatching { Uri.parse(currentUrl) }.getOrNull()
+                        val host = parsedCurrent?.host?.lowercase().orEmpty()
+                        val isYouTubeRedirectDone = host == "music.youtube.com" ||
+                            host == "m.youtube.com" ||
+                            (host == "www.youtube.com" && parsedCurrent?.path?.contains("signin") == false)
+                        if (isYouTubeRedirectDone && hasAuth && !hasCapturedOnce) {
+                            triggerInAppVerification(webViewRef, YouTubeMusicInnerTubeParser.serializeCookieHeader(cookieMap))
                         }
                     }
                 }

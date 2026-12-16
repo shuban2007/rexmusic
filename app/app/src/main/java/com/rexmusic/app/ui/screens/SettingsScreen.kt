@@ -185,7 +185,13 @@ fun SettingsScreen(
         }
     }
 
-    val pearlSpecs = remember(prefs, cachedLyricsCount, updateState, env.accentColor) {
+    LaunchedEffect(activePearlName, ytSession.isConnected) {
+        if (activePearl == SettingsPearlCategory.YOUTUBE_LOGIN && ytSession.isConnected) {
+            viewModel.ensureYouTubeAutoSync(forceRefresh = ytPlaylists.isEmpty())
+        }
+    }
+
+    val pearlSpecs = remember(prefs, cachedLyricsCount, updateState, env.accentColor, ytPlaylists.size, ytImportProgress.isSyncing) {
         listOf(
             SettingsPearlSpec(
                 category = SettingsPearlCategory.LIQUID_GLASS,
@@ -283,13 +289,26 @@ fun SettingsScreen(
                 title = "YouTube Login",
                 summary = if (ytSession.isConnected) {
                     val handle = ytSession.handleOrEmail.takeIf { it.isNotBlank() }?.let { " • $it" }.orEmpty()
-                    "${ytSession.displayName}$handle • ${ytPlaylists.size} playlists"
+                    val statusTag = when {
+                        ytSession.needsReauth || !ytSession.isVerified -> "Reconnect required"
+                        ytImportProgress.isSyncing -> "Auto-syncing..."
+                        else -> "${ytPlaylists.size} playlists auto-synced"
+                    }
+                    "${ytSession.displayName}$handle • $statusTag"
                 } else {
-                    "Sign in with Google to fetch Liked Songs & YouTube Music playlists"
+                    "Sign in with Google to auto-save & sync Liked Songs & playlists"
                 },
-                badge = if (ytSession.isConnected) "Saved" else "Sign In",
+                badge = when {
+                    !ytSession.isConnected -> "Sign In"
+                    ytSession.needsReauth || !ytSession.isVerified -> "Verify"
+                    else -> "Verified"
+                },
                 icon = Icons.Rounded.LibraryMusic,
-                tint = if (ytSession.isConnected) RexColors.EmeraldGlow else RexColors.CrimsonRose
+                tint = when {
+                    !ytSession.isConnected -> RexColors.CrimsonRose
+                    ytSession.needsReauth || !ytSession.isVerified -> RexColors.WarmAmber
+                    else -> RexColors.EmeraldGlow
+                }
             ),
             SettingsPearlSpec(
                 category = SettingsPearlCategory.ABOUT,
@@ -882,22 +901,35 @@ fun SettingsScreen(
 
                                                         Row(
                                                             modifier = Modifier.fillMaxWidth(),
-                                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                            verticalAlignment = Alignment.CenterVertically
                                                         ) {
-                                                            Button(
-                                                                onClick = { viewModel.syncYouTubeLibrary() },
-                                                                enabled = !ytImportProgress.isSyncing,
-                                                                colors = ButtonDefaults.buttonColors(containerColor = RexColors.EmeraldGlow),
-                                                                modifier = Modifier.weight(1f)
-                                                            ) {
-                                                                Icon(Icons.Rounded.Sync, null, tint = Color.Black, modifier = Modifier.size(16.dp))
-                                                                Spacer(Modifier.width(6.dp))
-                                                                Text(
-                                                                    if (ytImportProgress.isSyncing) "Syncing..." else "Sync Library",
-                                                                    color = Color.Black,
-                                                                    fontWeight = FontWeight.SemiBold,
-                                                                    maxLines = 1
-                                                                )
+                                                            val needsAttention = ytSession.needsReauth || !ytSession.isVerified
+                                                            Text(
+                                                                text = when {
+                                                                    needsAttention -> "Session expired — reconnect"
+                                                                    ytImportProgress.isSyncing -> "Auto-syncing library..."
+                                                                    else -> "Account verified • Auto-synced"
+                                                                },
+                                                                style = MaterialTheme.typography.labelMedium,
+                                                                fontWeight = FontWeight.SemiBold,
+                                                                color = if (needsAttention) RexColors.WarmAmber else RexColors.EmeraldGlow,
+                                                                modifier = Modifier.weight(1f),
+                                                                maxLines = 1,
+                                                                overflow = TextOverflow.Ellipsis
+                                                            )
+                                                            if (needsAttention) {
+                                                                Button(
+                                                                    onClick = {
+                                                                        ytClearCookiesOnLogin = false
+                                                                        viewModel.startYouTubeAuthSession(clearCookies = false)
+                                                                        showYtLoginDialog = true
+                                                                    },
+                                                                    colors = ButtonDefaults.buttonColors(containerColor = RexColors.EmeraldGlow),
+                                                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                                                                ) {
+                                                                    Text("Reconnect", color = Color.Black, maxLines = 1)
+                                                                }
                                                             }
                                                             OutlinedButton(
                                                                 onClick = {

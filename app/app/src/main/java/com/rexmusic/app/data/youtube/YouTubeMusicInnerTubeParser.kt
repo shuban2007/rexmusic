@@ -46,6 +46,13 @@ data class ParsedYouTubeDirectoryPage(
     val nextContinuationToken: String? = null
 )
 
+data class ParsedWebRemixPageConfig(
+    val clientVersion: String = "",
+    val visitorData: String = "",
+    val dataSyncId: String = "",
+    val authUserIndex: String = "0"
+)
+
 object YouTubeMusicInnerTubeParser {
 
     const val YTM_ORIGIN = "https://music.youtube.com"
@@ -54,6 +61,20 @@ object YouTubeMusicInnerTubeParser {
 
     private val DURATION_REGEX = Regex("""^(?:\d{1,2}:)?\d{1,2}:\d{2}$""")
     private val TRACK_COUNT_REGEX = Regex("""(\d[\d,]*)\s+(?:songs?|tracks?)""", RegexOption.IGNORE_CASE)
+    private val YTCFG_VERSION_REGEX = Regex(""""INNERTUBE_CLIENT_VERSION"\s*:\s*"([^"]+)"""")
+    private val YTCFG_VISITOR_REGEX = Regex(""""VISITOR_DATA"\s*:\s*"([^"]+)"""")
+    private val YTCFG_DATASYNC_REGEX = Regex(""""DATASYNC_ID"\s*:\s*"([^"]+)"""")
+    private val YTCFG_SESSION_IDX_REGEX = Regex(""""SESSION_INDEX"\s*:\s*"?(\d+)"?""")
+
+    fun parseWebRemixConfigFromHtml(html: String): ParsedWebRemixPageConfig {
+        if (html.isBlank()) return ParsedWebRemixPageConfig()
+        return ParsedWebRemixPageConfig(
+            clientVersion = YTCFG_VERSION_REGEX.find(html)?.groupValues?.getOrNull(1).orEmpty(),
+            visitorData = YTCFG_VISITOR_REGEX.find(html)?.groupValues?.getOrNull(1).orEmpty(),
+            dataSyncId = YTCFG_DATASYNC_REGEX.find(html)?.groupValues?.getOrNull(1).orEmpty(),
+            authUserIndex = YTCFG_SESSION_IDX_REGEX.find(html)?.groupValues?.getOrNull(1).orEmpty().ifBlank { "0" }
+        )
+    }
 
     /**
      * Parses browser cookies from any common representation:

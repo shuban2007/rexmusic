@@ -253,9 +253,9 @@ class SettingsViewModel @Inject constructor(
             _youtubeAuthInFlight.value = false
             res.onSuccess { acct ->
                 YouTubeAuthKeepAliveService.stop(context)
-                _youtubeStatusBanner.value = "Saved in YouTube Login: ${acct.displayName}"
+                _youtubeStatusBanner.value = "Verified & saved in YouTube Login: ${acct.displayName}"
                 onAuthenticated()
-                youtubeRepo.syncYouTubeMusicLibrary()
+                youtubeRepo.ensureVerifiedAndAutoSync(forceRefresh = true)
             }.onFailure { err ->
                 _youtubeAuthError.value = err.message ?: "Google verification failed. Please retry."
             }
@@ -267,14 +267,19 @@ class SettingsViewModel @Inject constructor(
         super.onCleared()
     }
 
-    fun syncYouTubeLibrary() {
+    fun ensureYouTubeAutoSync(forceRefresh: Boolean = false) {
         if (youtubeImportProgress.value.isSyncing) return
         viewModelScope.launch {
-            val res = youtubeRepo.syncYouTubeMusicLibrary()
+            val res = youtubeRepo.ensureVerifiedAndAutoSync(forceRefresh = forceRefresh)
             res.onSuccess { count ->
-                _youtubeStatusBanner.value = "Synced $count tracks from YouTube Music"
+                if (forceRefresh && count > 0) {
+                    _youtubeStatusBanner.value = "Auto-synced $count tracks from YouTube Music"
+                }
             }.onFailure { err ->
-                _youtubeStatusBanner.value = err.message ?: "YouTube Music sync failed"
+                val msg = err.message
+                if (!msg.isNullOrBlank() && (forceRefresh || msg.contains("expired", ignoreCase = true) || msg.contains("reconnect", ignoreCase = true))) {
+                    _youtubeStatusBanner.value = msg
+                }
             }
         }
     }

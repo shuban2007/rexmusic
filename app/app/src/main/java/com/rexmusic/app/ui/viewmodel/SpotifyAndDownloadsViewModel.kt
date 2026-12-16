@@ -651,8 +651,8 @@ class SpotifyAndDownloadsViewModel @Inject constructor(
                 _showYouTubeLoginDialog.value = false
                 _youtubeAuthError.value = null
                 YouTubeAuthKeepAliveService.stop(appContext)
-                _statusBanner.value = "Signed into YouTube Music: ${acct.displayName}"
-                syncYouTubeLibrary()
+                _statusBanner.value = "Account verified & saved: ${acct.displayName} — auto-syncing library..."
+                ensureYouTubeAutoSync(forceRefresh = true)
             }.onFailure { err ->
                 _youtubeAuthError.value = err.message ?: "Could not verify your YouTube Music Google session."
             }
@@ -664,22 +664,20 @@ class SpotifyAndDownloadsViewModel @Inject constructor(
         super.onCleared()
     }
 
-    fun syncYouTubeLibrary() {
+    fun ensureYouTubeAutoSync(forceRefresh: Boolean = false) {
         if (youtubeImportProgress.value.isSyncing) return
         viewModelScope.launch {
-            val res = youtubeRepo.syncYouTubeMusicLibrary()
+            val res = youtubeRepo.ensureVerifiedAndAutoSync(forceRefresh = forceRefresh)
             res.onSuccess { count ->
-                _statusBanner.value = "Synced $count tracks from YouTube Music"
+                if (forceRefresh && count > 0) {
+                    _statusBanner.value = "Auto-synced $count tracks from YouTube Music"
+                }
             }.onFailure { err ->
-                _statusBanner.value = err.message ?: "YouTube Music sync failed"
+                val msg = err.message
+                if (!msg.isNullOrBlank() && (forceRefresh || msg.contains("expired", ignoreCase = true) || msg.contains("reconnect", ignoreCase = true))) {
+                    _statusBanner.value = msg
+                }
             }
-        }
-    }
-
-    fun rematchYouTubeWithLocal() {
-        viewModelScope.launch {
-            youtubeRepo.rematchAgainstLocalLibrary()
-            _statusBanner.value = "Re-matched YouTube Music tracks against local library"
         }
     }
 

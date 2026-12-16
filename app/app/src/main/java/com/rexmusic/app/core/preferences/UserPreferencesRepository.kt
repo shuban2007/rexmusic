@@ -152,6 +152,8 @@ class UserPreferencesRepository @Inject constructor(
         val YTM_HANDLE = stringPreferencesKey("ytm_handle")
         val YTM_AVATAR_URL = stringPreferencesKey("ytm_avatar_url")
         val YTM_LAST_SYNC = longPreferencesKey("ytm_last_sync")
+        val YTM_VERIFIED = booleanPreferencesKey("ytm_verified")
+        val YTM_NEEDS_REAUTH = booleanPreferencesKey("ytm_needs_reauth")
 
         val YTM_PENDING_ACTIVE = booleanPreferencesKey("ytm_pending_auth_active")
         val YTM_PENDING_SOURCE = stringPreferencesKey("ytm_pending_auth_source")
@@ -243,6 +245,8 @@ class UserPreferencesRepository @Inject constructor(
             youtubeMusicSession = YouTubeMusicAccountSession(
                 isConnected = !prefs[Keys.YTM_COOKIE_HEADER].isNullOrBlank() &&
                     !prefs[Keys.YTM_SAPISID].isNullOrBlank(),
+                isVerified = prefs[Keys.YTM_VERIFIED] ?: true,
+                needsReauth = prefs[Keys.YTM_NEEDS_REAUTH] ?: false,
                 displayName = prefs[Keys.YTM_DISPLAY_NAME] ?: "",
                 handleOrEmail = prefs[Keys.YTM_HANDLE] ?: "",
                 avatarUrl = prefs[Keys.YTM_AVATAR_URL]?.takeIf { it.isNotBlank() },
@@ -450,6 +454,8 @@ class UserPreferencesRepository @Inject constructor(
             if (account.lastSyncedAtMs > 0L) {
                 it[Keys.YTM_LAST_SYNC] = account.lastSyncedAtMs
             }
+            it[Keys.YTM_VERIFIED] = account.isVerified
+            it[Keys.YTM_NEEDS_REAUTH] = account.needsReauth
             it.remove(Keys.YTM_PENDING_ACTIVE)
             it.remove(Keys.YTM_PENDING_URL)
             it.remove(Keys.YTM_PENDING_CLEAR)
@@ -457,8 +463,19 @@ class UserPreferencesRepository @Inject constructor(
         }
     }
 
+    suspend fun markYouTubeSessionHealth(isVerified: Boolean, needsReauth: Boolean) {
+        context.rexDataStore.edit {
+            it[Keys.YTM_VERIFIED] = isVerified
+            it[Keys.YTM_NEEDS_REAUTH] = needsReauth
+        }
+    }
+
     suspend fun updateYouTubeSyncTimestamp(timestampMs: Long) {
-        context.rexDataStore.edit { it[Keys.YTM_LAST_SYNC] = timestampMs }
+        context.rexDataStore.edit {
+            it[Keys.YTM_LAST_SYNC] = timestampMs
+            it[Keys.YTM_VERIFIED] = true
+            it[Keys.YTM_NEEDS_REAUTH] = false
+        }
     }
 
     suspend fun clearYouTubeMusicSession() {
@@ -474,6 +491,8 @@ class UserPreferencesRepository @Inject constructor(
             it.remove(Keys.YTM_HANDLE)
             it.remove(Keys.YTM_AVATAR_URL)
             it.remove(Keys.YTM_LAST_SYNC)
+            it.remove(Keys.YTM_VERIFIED)
+            it.remove(Keys.YTM_NEEDS_REAUTH)
             it.remove(Keys.YTM_PENDING_ACTIVE)
             it.remove(Keys.YTM_PENDING_URL)
             it.remove(Keys.YTM_PENDING_CLEAR)

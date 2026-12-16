@@ -150,6 +150,11 @@ fun DownloadsScreen(
             viewModel.restorePendingYouTubeLoginDialog()
         }
     }
+    LaunchedEffect(selectedMode, ytSession.isConnected) {
+        if (selectedMode == 2 && ytSession.isConnected) {
+            viewModel.ensureYouTubeAutoSync(forceRefresh = ytPlaylists.isEmpty())
+        }
+    }
 
     var playlistsExpanded by rememberSaveable { mutableStateOf(false) }
     var songsExpanded by rememberSaveable { mutableStateOf(false) }
@@ -636,22 +641,69 @@ fun DownloadsScreen(
 
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Button(
-                                        onClick = { viewModel.syncYouTubeLibrary() },
-                                        enabled = !ytImportProgress.isSyncing,
-                                        colors = ButtonDefaults.buttonColors(containerColor = RexColors.EmeraldGlow),
-                                        modifier = Modifier.weight(1f)
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .background(
+                                                if (ytSession.needsReauth || !ytSession.isVerified) {
+                                                    RexColors.WarmAmber.copy(alpha = 0.16f)
+                                                } else {
+                                                    RexColors.EmeraldGlow.copy(alpha = 0.16f)
+                                                }
+                                            )
+                                            .padding(horizontal = 10.dp, vertical = 8.dp)
                                     ) {
-                                        Icon(Icons.Rounded.Sync, null, tint = Color.Black, modifier = Modifier.size(16.dp))
-                                        Spacer(Modifier.width(6.dp))
-                                        Text(
-                                            if (ytImportProgress.isSyncing) "Syncing..." else "Sync Library",
-                                            color = Color.Black,
-                                            fontWeight = FontWeight.SemiBold,
-                                            maxLines = 1
-                                        )
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = if (ytSession.needsReauth || !ytSession.isVerified) {
+                                                    Icons.Rounded.Warning
+                                                } else {
+                                                    Icons.Rounded.CheckCircle
+                                                },
+                                                contentDescription = null,
+                                                tint = if (ytSession.needsReauth || !ytSession.isVerified) {
+                                                    RexColors.WarmAmber
+                                                } else {
+                                                    RexColors.EmeraldGlow
+                                                },
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Text(
+                                                text = when {
+                                                    ytSession.needsReauth || !ytSession.isVerified -> "Verification needed"
+                                                    ytImportProgress.isSyncing -> "Auto-syncing library..."
+                                                    else -> "Verified • Auto-synced"
+                                                },
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = if (ytSession.needsReauth || !ytSession.isVerified) {
+                                                    RexColors.WarmAmber
+                                                } else {
+                                                    RexColors.EmeraldGlow
+                                                },
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                    if (ytSession.needsReauth || !ytSession.isVerified) {
+                                        Button(
+                                            onClick = {
+                                                ytClearCookiesOnLogin = false
+                                                viewModel.openYouTubeLoginDialog(clearCookies = false)
+                                            },
+                                            colors = ButtonDefaults.buttonColors(containerColor = RexColors.EmeraldGlow),
+                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                                        ) {
+                                            Text("Reconnect", color = Color.Black, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                                        }
                                     }
                                     OutlinedButton(
                                         onClick = {
@@ -662,9 +714,6 @@ fun DownloadsScreen(
                                         Icon(Icons.Rounded.SwapHoriz, null, modifier = Modifier.size(16.dp))
                                         Spacer(Modifier.width(4.dp))
                                         Text("Switch", maxLines = 1)
-                                    }
-                                    OutlinedButton(onClick = { viewModel.rematchYouTubeWithLocal() }) {
-                                        Icon(Icons.Rounded.Refresh, null, modifier = Modifier.size(16.dp))
                                     }
                                 }
                             }

@@ -226,11 +226,75 @@ class YouTubeMusicIntegrationTest {
         assertEquals("https://accounts.google.com/v3/signin/challenge/dp?TL=abc123", saved.lastUrl)
         assertFalse(saved.clearCookies)
 
-        // Completing login clears pending 2SV recovery state cleanly
+        // Completing login validates account identity + library browse capability and clears 2SV recovery state cleanly
         server.enqueue(MockResponse().setResponseCode(200).setBody(ACCOUNT_MENU_JSON))
+        server.enqueue(MockResponse().setResponseCode(200).setBody(LIKED_PLAYLISTS_DIRECTORY_JSON))
         val loginRes = repository.completeLoginFromBrowserCapture("SID=sidOk; SAPISID=sapiOk")
         assertTrue(loginRes.isSuccess)
-        assertFalse(prefsRepo.preferences.first().pendingYouTubeAuth.active)
+        val persisted = prefsRepo.preferences.first()
+        assertFalse(persisted.pendingYouTubeAuth.active)
+        assertTrue(persisted.youtubeMusicSession.isVerified)
+        assertFalse(persisted.youtubeMusicSession.needsReauth)
+    }
+
+    @Test
+    fun loginRejectsAccountWhenLibraryBrowseCapabilityCheckFails() = runTest {
+        server.enqueue(MockResponse().setResponseCode(200).setBody(ACCOUNT_MENU_JSON))
+        server.enqueue(MockResponse().setResponseCode(403).setBody("{}"))
+        val res = repository.completeLoginFromBrowserCapture("SID=sidPartial; SAPISID=sapiPartial")
+        assertTrue(res.isFailure)
+        assertFalse(prefsRepo.preferences.first().youtubeMusicSession.isConnected)
+    }
+
+    @Test
+    fun autoVerifyAndAutoSyncThrottlesWhenFreshAndFlagsExpiredSession() = runTest {
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val path = request.path.orEmpty()
+                val bodyStr = request.body.readUtf8()
+                return when {
+                    path.startsWith("/youtubei/v1/account/account_menu") -> MockResponse().setResponseCode(200).setBody(ACCOUNT_MENU_JSON)
+                    bodyStr.contains("FEmusic_liked_playlists") -> MockResponse().setResponseCode(200).setBody(LIKED_PLAYLISTS_DIRECTORY_JSON)
+                    path.contains("continuation=CONT_LIKED_P2") -> MockResponse().setResponseCode(200).setBody(VLLM_PAGE2_JSON)
+                    bodyStr.contains("\"browseId\":\"VLLM\"") -> MockResponse().setResponseCode(200).setBody(VLLM_PAGE1_JSON)
+                    bodyStr.contains("\"browseId\":\"VLPL_HI_RES\"") -> MockResponse().setResponseCode(200).setBody(CUSTOM_PLAYLIST_JSON)
+                    else -> MockResponse().setResponseCode(404).setBody("{}")
+                }
+            }
+        }
+
+        assertTrue(repository.completeLoginFromBrowserCapture("SID=sidAuto; SAPISID=sapiAuto").isSuccess)
+
+        val firstAuto = repository.ensureVerifiedAndAutoSync()
+        assertTrue(firstAuto.isSuccess)
+        assertEquals(3, firstAuto.getOrThrow())
+        assertEquals(2, database.youtubeImportDao().getPlaylistsSnapshot().size)
+
+        val requestsBeforeSecondCheck = server.requestCount
+        val secondAuto = repository.ensureVerifiedAndAutoSync(forceRefresh = false)
+        assertTrue(secondAuto.isSuccess)
+        // Fresh window verifies account_menu once and reuses cached playlists without re-fetching all playlists
+        assertEquals(requestsBeforeSecondCheck + 1, server.requestCount)
+
+        // When session expires upstream (401), engine automatically flags needsReauth = true & isVerified = false
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse = MockResponse().setResponseCode(401).setBody("{}")
+        }
+        val expiredRes = repository.ensureVerifiedAndAutoSync()
+        assertTrue(expiredRes.isFailure)
+        val updatedSession = prefsRepo.preferences.first().youtubeMusicSession
+        assertFalse(updatedSession.isVerified)
+        assertTrue(updatedSession.needsReauth)
+    }
+
+    @Test
+    fun webRemixHtmlConfigParserExtractsClientVersionVisitorAndDataSyncId() {
+        val html = """<script>ytcfg.set({"INNERTUBE_CLIENT_VERSION":"1.20260101.01.00","VISITOR_DATA":"Cgt123","DATASYNC_ID":"10555||999","SESSION_INDEX":"1"});</script>"""
+        val cfg = YouTubeMusicInnerTubeParser.parseWebRemixConfigFromHtml(html)
+        assertEquals("1.20260101.01.00", cfg.clientVersion)
+        assertEquals("Cgt123", cfg.visitorData)
+        assertEquals("10555||999", cfg.dataSyncId)
+        assertEquals("1", cfg.authUserIndex)
     }
 
     companion object {

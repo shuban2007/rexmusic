@@ -433,19 +433,19 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   // Hydrate optional Beta Testing Channel card cleanly without touching Stable card metadata
   const DEFAULT_BETA_RELEASE = {
-    versionCode: 25,
-    versionName: '1.0.23-beta.2',
+    versionCode: 26,
+    versionName: '1.0.23-beta.3',
     publishedAt: '2026-12-16',
-    apkUrl: 'https://github.com/shuban2007/rexmusic/releases/download/v1.0.23-beta.2/RexMusic-1.0.23-beta.2.apk',
-    githubReleaseUrl: 'https://github.com/shuban2007/rexmusic/releases/tag/v1.0.23-beta.2',
+    apkUrl: 'https://github.com/shuban2007/rexmusic/releases/download/v1.0.23-beta.3/RexMusic-1.0.23-beta.3.apk',
+    githubReleaseUrl: 'https://github.com/shuban2007/rexmusic/releases/tag/v1.0.23-beta.3',
     fileSizeLabel: '134.2 MB',
     channelLabel: 'Side-by-Side Prerelease',
-    sha256: 'f192ab7e2d484f1e10f1bbb528f58f9e63b3d59478541f915757daf5e723246f',
+    sha256: '556e467f461cc48d5ee9be40a7368caad1dabfa0c326136f30b76523ed10b576',
     releaseNotes: [
-      'Fixed app restart & login loop during Google 2-Step Verification when switching to Google Security Prompts, Gmail, or Authenticator.',
-      'Added transient YouTubeAuthKeepAliveService foreground service and WebView renderer crash recovery so Vivo / OEM memory cleaners keep login sessions alive.',
-      'Persisted active YouTube sign-in URL, WebView state, and flushed cookies across background switches to return directly to the active verification step.',
-      'Includes browser-based YouTube Music sign-in, saved YouTube Login account cards, Liked Songs, and playlist batch downloading.',
+      'Blocked external redirects to the YouTube Music app and browser after Google sign-in completes, keeping login and verification inside RexMusic.',
+      'Added strict in-app session & library browse verification before auto-saving YouTube Login state and flagging expired sessions for reconnect.',
+      'Removed manual YouTube Music sync controls in favor of automatic library sync on sign-in, channel switch, and Settings inspection.',
+      'Preserves 2-Step Verification foreground keep-alive recovery alongside Liked Songs and YouTube Music playlist batch downloading.',
     ],
   };
 
