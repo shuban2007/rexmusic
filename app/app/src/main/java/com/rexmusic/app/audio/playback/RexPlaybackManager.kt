@@ -107,7 +107,7 @@ class RexPlaybackManager @Inject constructor(
 
     private var currentAutoDjSettings = AutoDjSettings()
     private var lyricsAutoFetchEnabled = true
-    @Volatile private var currentLyricsProvider: LyricsProviderPreference = LyricsProviderPreference.AUTO
+    @Volatile private var currentLyricsProvider: LyricsProviderPreference = LyricsProviderPreference.LRCLIB
     @Volatile private var isYouTubeSignedIn: Boolean = false
     @Volatile private var latestYtCookieHeader: String = ""
     @Volatile private var currentOnlineModeEnabled: Boolean? = null

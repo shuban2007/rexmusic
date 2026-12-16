@@ -51,7 +51,7 @@ class LyricsRepository @Inject constructor(
         track: Track,
         allowNetworkFetch: Boolean = true,
         forceRefresh: Boolean = false,
-        providerPreference: LyricsProviderPreference = LyricsProviderPreference.AUTO,
+        providerPreference: LyricsProviderPreference = LyricsProviderPreference.LRCLIB,
         isYouTubeSignedIn: Boolean = false,
         youtubeLyricsFetcher: (suspend (Track) -> LyricsDocument?)? = null
     ): LyricsDocument = withContext(Dispatchers.IO) {
@@ -118,7 +118,7 @@ class LyricsRepository @Inject constructor(
             return null
         }
 
-        // Explicit LRCLIB selection skips YT Music & returns open-source LRCLIB directly
+        // Open-source LRCLIB (Default): try LRCLIB -> local sidecar/embedded -> YouTube Music fallback if LRCLIB has no match
         if (providerPreference == LyricsProviderPreference.LRCLIB) {
             if (allowNetworkFetch) {
                 fetchFromLrclib(track, trackKey)?.let { fetched ->
@@ -129,6 +129,7 @@ class LyricsRepository @Inject constructor(
                 cacheLyrics(track, trackKey, local, if (local.synced) serializeLinesToLrc(local.lines) else null)
                 return@withContext local
             }
+            tryYouTubeMusic()?.let { return@withContext it }
         } else if (preferYouTubeMusic) {
             // Default for YT Music logged-in users or explicit YT Music selection: YT Music first, LRCLIB fallback
             tryYouTubeMusic()?.let { return@withContext it }

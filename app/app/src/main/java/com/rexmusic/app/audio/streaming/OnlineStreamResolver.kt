@@ -79,7 +79,8 @@ class OnlineStreamResolver @Inject constructor(
         quality: OnlineStreamQuality = OnlineStreamQuality.HIGH_AAC,
         forceRefresh: Boolean = false,
         preferFallbackClients: Boolean = false,
-        skipInnerTubePrimary: Boolean = false
+        skipInnerTubePrimary: Boolean = false,
+        excludedClients: Set<String> = emptySet()
     ): Result<ResolvedAudioStream> = withContext(Dispatchers.IO) {
         val cleanId = videoId.trim()
         if (cleanId.isBlank()) {
@@ -87,7 +88,7 @@ class OnlineStreamResolver @Inject constructor(
         }
 
         val cacheKey = "$cleanId|${quality.name}"
-        if (!forceRefresh && !preferFallbackClients && !skipInnerTubePrimary) {
+        if (!forceRefresh && !preferFallbackClients && !skipInnerTubePrimary && excludedClients.isEmpty()) {
             synchronized(cache) {
                 val cached = cache.get(cacheKey)
                 if (cached != null && !cached.isExpired()) {
@@ -98,7 +99,7 @@ class OnlineStreamResolver @Inject constructor(
 
         val mutex = perKeyMutexes.computeIfAbsent(cacheKey) { Mutex() }
         mutex.withLock {
-            if (!forceRefresh && !preferFallbackClients && !skipInnerTubePrimary) {
+            if (!forceRefresh && !preferFallbackClients && !skipInnerTubePrimary && excludedClients.isEmpty()) {
                 synchronized(cache) {
                     val cached = cache.get(cacheKey)
                     if (cached != null && !cached.isExpired()) {
@@ -109,7 +110,7 @@ class OnlineStreamResolver @Inject constructor(
 
             runCatching {
                 val resolved = extractorOverride?.invoke(cleanId, quality)
-                    ?: resolveMultiTier(cleanId, quality, preferFallbackClients, skipInnerTubePrimary)
+                    ?: resolveMultiTier(cleanId, quality, skipInnerTubePrimary, excludedClients)
                 synchronized(cache) {
                     cache.put(cacheKey, resolved)
                 }
@@ -148,8 +149,8 @@ class OnlineStreamResolver @Inject constructor(
     private suspend fun resolveMultiTier(
         videoId: String,
         quality: OnlineStreamQuality,
-        preferFallbackClients: Boolean,
-        skipInnerTubePrimary: Boolean
+        skipInnerTubePrimary: Boolean,
+        excludedClients: Set<String>
     ): ResolvedAudioStream = coroutineScope {
         var lastErr: Throwable? = null
         var firstSuccessMeta: ResolvedAudioStream? = null
@@ -218,7 +219,14 @@ class OnlineStreamResolver @Inject constructor(
             }
         }
 
-        val uniqueDescriptors = collectedDescriptors.distinctBy { it.url }
+        val uniqueDescriptorsRaw = collectedDescriptors.distinctBy { it.url }
+        val nonExcluded = if (excludedClients.isNotEmpty()) {
+            uniqueDescriptorsRaw.filter { desc ->
+                val cTag = clientTagFromUrl(desc.url)
+                cTag.isBlank() || cTag !in excludedClients
+            }
+        } else uniqueDescriptorsRaw
+        val uniqueDescriptors = nonExcluded.ifEmpty { uniqueDescriptorsRaw }
         if (uniqueDescriptors.isEmpty()) {
             throw (lastErr ?: IllegalStateException("No playable audio streams available for this track."))
         }
@@ -336,14 +344,19 @@ class OnlineStreamResolver @Inject constructor(
         private const val MAX_CACHE_TTL_MS = 35L * 60L * 1000L // 35 min keeps mobile/Wi-Fi CG-NAT URLs fresh
         private const val HIGH_TIER_NEWPIPE_COALESCE_MS = 1_100L
 
+        fun clientTagFromUrl(url: String): String =
+            runCatching { Uri.parse(url).getQueryParameter("c")?.uppercase() }.getOrNull().orEmpty()
+
         fun rankAudioCandidates(
             candidates: List<AudioCandidateDescriptor>,
             quality: OnlineStreamQuality
         ): List<AudioCandidateDescriptor> {
-            // Prioritize full-song unrestricted clients (ANDROID_MUSIC, ANDROID_VR, TVHTML5, VISIONOS, WEB)
-            // over iOS URLs (which YouTube caps at 1 MB without a PO token), keeping iOS as rapid fallback.
-            fun isUnrestrictedFullSongCandidate(desc: AudioCandidateDescriptor): Boolean =
-                !desc.url.contains("c=IOS", ignoreCase = true)
+            // Prioritize full-song unrestricted clients (VISIONOS, TVHTML5, ANDROID_MUSIC, ANDROID_VR, WEB)
+            // over iOS / plain ANDROID URLs (which YouTube caps at ~1 MB with 403 without a PO token), keeping them strictly as fallback.
+            fun isUnrestrictedFullSongCandidate(desc: AudioCandidateDescriptor): Boolean {
+                val c = clientTagFromUrl(desc.url)
+                return c != "IOS" && c != "ANDROID"
+            }
 
             return when (quality) {
                 OnlineStreamQuality.HIGH_AAC -> {

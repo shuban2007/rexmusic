@@ -120,7 +120,7 @@ class YouTubeMusicOnlineModeTest {
             runBlocking {
                 prefsRepo.setOnlineModeEnabled(false)
                 prefsRepo.setOnlineStreamQuality(OnlineStreamQuality.HIGH_AAC)
-                prefsRepo.setLyricsProvider(LyricsProviderPreference.AUTO)
+                prefsRepo.setLyricsProvider(LyricsProviderPreference.LRCLIB)
                 prefsRepo.setDeviceFolderPinned(false, 0L)
                 prefsRepo.setShareListeningActivity(true)
             }
@@ -1518,7 +1518,7 @@ class YouTubeMusicOnlineModeTest {
     fun fourQualityOptionsDefaultToHighAacWithMediumAndLowFallbacks() = runTest {
         val defaultSnap = UserPreferencesSnapshot()
         assertEquals(OnlineStreamQuality.HIGH_AAC, defaultSnap.onlineStreamQuality)
-        assertEquals(LyricsProviderPreference.AUTO, defaultSnap.lyricsProvider)
+        assertEquals(LyricsProviderPreference.LRCLIB, defaultSnap.lyricsProvider)
 
         assertEquals(4, OnlineStreamQuality.entries.size)
         assertEquals(OnlineStreamQuality.LOW, OnlineStreamQuality.fromPreferenceName("LOW_DATA"))
@@ -2579,6 +2579,85 @@ class YouTubeMusicOnlineModeTest {
             runCatching { Thread.sleep(300L) }
             runCatching { database.close() }
         }
+    }
+
+    @Test
+    fun streamRankingPrefersUnrestrictedVisionOsOverIosAndSupportsExcludedClients() = runTest {
+        val ranked = OnlineStreamResolver.rankAudioCandidates(
+            listOf(
+                AudioCandidateDescriptor(
+                    url = "https://rr1---sn.googlevideo.com/videoplayback?id=abc&itag=140&c=IOS",
+                    formatName = "M4A AAC",
+                    mimeType = "audio/mp4",
+                    bitrateKbps = 131,
+                    isProgressiveHttp = true,
+                    isOpusContainer = false,
+                    isM4aContainer = true,
+                    itag = 140
+                ),
+                AudioCandidateDescriptor(
+                    url = "https://rr2---sn.googlevideo.com/videoplayback?id=abc&itag=140&c=ANDROID",
+                    formatName = "M4A AAC",
+                    mimeType = "audio/mp4",
+                    bitrateKbps = 131,
+                    isProgressiveHttp = true,
+                    isOpusContainer = false,
+                    isM4aContainer = true,
+                    itag = 140
+                ),
+                AudioCandidateDescriptor(
+                    url = "https://rr3---sn.googlevideo.com/videoplayback?id=abc&itag=140&c=VISIONOS",
+                    formatName = "M4A AAC",
+                    mimeType = "audio/mp4",
+                    bitrateKbps = 131,
+                    isProgressiveHttp = true,
+                    isOpusContainer = false,
+                    isM4aContainer = true,
+                    itag = 140
+                )
+            ),
+            OnlineStreamQuality.MEDIUM
+        )
+        assertTrue(ranked.first().url.contains("c=VISIONOS"))
+
+        val downloader = RexNewPipeDownloader(OkHttpClient())
+        val resolver = OnlineStreamResolver(downloader)
+        resolver.registerFallbackProviders(
+            innerTubeProvider = { vid ->
+                listOf(
+                    AudioCandidateDescriptor(
+                        url = "https://rr1---sn.googlevideo.com/videoplayback?id=$vid&itag=140&c=IOS&expire=9999999999",
+                        formatName = "M4A AAC",
+                        mimeType = "audio/mp4",
+                        bitrateKbps = 131,
+                        isProgressiveHttp = true,
+                        isOpusContainer = false,
+                        isM4aContainer = true,
+                        itag = 140
+                    ),
+                    AudioCandidateDescriptor(
+                        url = "https://rr2---sn.googlevideo.com/videoplayback?id=$vid&itag=140&c=VISIONOS&expire=9999999999",
+                        formatName = "M4A AAC",
+                        mimeType = "audio/mp4",
+                        bitrateKbps = 131,
+                        isProgressiveHttp = true,
+                        isOpusContainer = false,
+                        isM4aContainer = true,
+                        itag = 140
+                    )
+                )
+            },
+            ytDlpProvider = { emptyList() }
+        )
+
+        val picked = resolver.resolveAudioStream(
+            videoId = "kFeYV_QO2oo",
+            quality = OnlineStreamQuality.MEDIUM,
+            forceRefresh = true,
+            excludedClients = setOf("IOS")
+        ).getOrThrow()
+        assertTrue(picked.url.contains("c=VISIONOS"))
+        assertTrue(picked.fallbackUrls.none { it.first.contains("c=IOS") })
     }
 
     private fun parseJson(raw: String): JsonObject = json.parseToJsonElement(raw).jsonObject

@@ -60,7 +60,7 @@ class PlaybackViewModel @Inject constructor(
 
     val lyricsProvider: StateFlow<LyricsProviderPreference> = prefsRepo.preferences
         .map { it.lyricsProvider }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), LyricsProviderPreference.AUTO)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), LyricsProviderPreference.LRCLIB)
 
     val isYouTubeConnected: StateFlow<Boolean> = prefsRepo.preferences
         .map { it.youtubeMusicSession.isConnected }

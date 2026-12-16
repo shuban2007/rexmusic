@@ -433,25 +433,23 @@ private fun LyricsProviderMenuButton(
                 color = RexColors.TextSecondary,
                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
             )
+            val effectiveSelected = if (selectedProvider == LyricsProviderPreference.AUTO) {
+                LyricsProviderPreference.LRCLIB
+            } else selectedProvider
             val entries = listOf(
                 Triple(
-                    LyricsProviderPreference.AUTO,
-                    "Auto (Default)",
-                    if (isYouTubeConnected) "YouTube Music first • LRCLIB fallback" else "Local / LRCLIB • YT Music when online"
+                    LyricsProviderPreference.LRCLIB,
+                    "LRCLIB (Open Source)",
+                    "Pre-selected default • Synced community lyrics with YT fallback"
                 ),
                 Triple(
                     LyricsProviderPreference.YOUTUBE_MUSIC,
                     "YouTube Music",
-                    "Official YT Music with LRCLIB fallback"
-                ),
-                Triple(
-                    LyricsProviderPreference.LRCLIB,
-                    "LRCLIB (Open Source)",
-                    "Community word & line-synced lyrics"
+                    if (isYouTubeConnected) "Official YT Music lyrics with LRCLIB fallback" else "YT Music lyrics with LRCLIB fallback"
                 )
             )
             entries.forEach { (pref, title, subtitle) ->
-                val isSelected = selectedProvider == pref
+                val isSelected = effectiveSelected == pref
                 DropdownMenuItem(
                     text = {
                         Column {

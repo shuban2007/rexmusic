@@ -74,6 +74,7 @@ class YoutubeChunkedOkHttpDataSource(
     private var remainingInCurrentChunk = C.LENGTH_UNSET.toLong()
     private var lastChunkWasTerminal = false
     private var knownTotalResourceLength = C.LENGTH_UNSET.toLong()
+    private var transientRetryCount = 0
 
     @Throws(IOException::class)
     override fun open(dataSpec: DataSpec): Long {
@@ -88,6 +89,7 @@ class YoutubeChunkedOkHttpDataSource(
         chunkedRangeMode = shouldUseChunkedRange(uri)
         preferIpv4Client = false
         lastChunkWasTerminal = false
+        transientRetryCount = 0
 
         val initial = try {
             openNextChunk(dataSpec, isInitialOpen = true)
@@ -296,6 +298,19 @@ class YoutubeChunkedOkHttpDataSource(
         }
 
         val code = response.code
+        if (code in TRANSIENT_RETRY_HTTP_CODES) {
+            response.close()
+            if (transientRetryCount < MAX_CHUNK_RETRIES) {
+                transientRetryCount++
+                try {
+                    Thread.sleep(120L * transientRetryCount)
+                } catch (_: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                }
+                return openNextChunk(spec, isInitialOpen)
+            }
+        }
+        transientRetryCount = 0
         if (code == 416) {
             response.close()
             lastChunkWasTerminal = true
@@ -424,6 +439,7 @@ class YoutubeChunkedOkHttpDataSource(
         const val INITIAL_CHUNK_BYTES = 256L * 1024L // 256 KB first read starts audio playback immediately
         const val DEFAULT_CHUNK_BYTES = 2L * 1024L * 1024L // 2 MB steady-state minimizes HTTP roundtrips & sustains CDN speed
         private const val MAX_CHUNK_RETRIES = 2
+        private val TRANSIENT_RETRY_HTTP_CODES = setOf(408, 429, 500, 502, 503, 504)
         private val NON_RETRYABLE_HTTP_CODES = setOf(401, 403, 404, 410)
 
         private val CONTENT_RANGE_REGEX = Regex("""bytes\s+(\d+)-(\d+)/(\d+|\*)""", RegexOption.IGNORE_CASE)

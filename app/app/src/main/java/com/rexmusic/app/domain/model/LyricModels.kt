@@ -10,9 +10,9 @@ enum class LyricsSource {
 }
 
 enum class LyricsProviderPreference(val label: String, val subtitle: String) {
-    AUTO("Auto (Smart)", "YouTube Music first when signed in, with LRCLIB fallback"),
+    AUTO("LRCLIB (Open Source)", "Community synced word & line lyrics with YT Music fallback"),
     YOUTUBE_MUSIC("YouTube Music", "Official YT Music lyrics with LRCLIB fallback"),
-    LRCLIB("LRCLIB (Open Source)", "Community synced word & line lyrics")
+    LRCLIB("LRCLIB (Open Source)", "Community synced word & line lyrics with YT Music fallback")
 }
 
 data class LyricWord(

@@ -441,19 +441,19 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   // Hydrate optional Beta Testing Channel card strictly from /version-beta.json cleanly without touching Stable card metadata
   const DEFAULT_BETA_RELEASE = {
-    versionCode: 34,
-    versionName: '1.0.23-beta.11',
+    versionCode: 35,
+    versionName: '1.0.23-beta.12',
     publishedAt: '2026-12-16',
-    apkUrl: 'https://github.com/shuban2007/rexmusic/releases/download/v1.0.23-beta.11/RexMusic-1.0.23-beta.11.apk',
-    githubReleaseUrl: 'https://github.com/shuban2007/rexmusic/releases/tag/v1.0.23-beta.11',
-    fileSizeLabel: '136.5 MB',
+    apkUrl: 'https://github.com/shuban2007/rexmusic/releases/download/v1.0.23-beta.12/RexMusic-1.0.23-beta.12.apk',
+    githubReleaseUrl: 'https://github.com/shuban2007/rexmusic/releases/tag/v1.0.23-beta.12',
+    fileSizeLabel: '85.7 MB',
     channelLabel: 'Side-by-Side Prerelease',
-    sha256: '1bb6cae93127d3d635f92606146041db09bbd16b104d615252f31a742f02b8ce',
+    sha256: '1c9771bf040e69ea6b622393b0a24a96c24ff0d856b5619cfb8c6782a4ca5c03',
     releaseNotes: [
-      'Fixed Library artist links opening YouTube Music library-only stubs (MPLAUC...) instead of the full public artist channel with Albums, Singles & EPs, Videos, and Related Artists.',
-      'Added automatic full-channel resolution and name/microformat fallbacks so artist pages never show a generic "Artist" header or partial track list.',
-      'Removed the duplicate second heart icon on Top Songs rows on the YouTube Music Artist page.',
-      'Includes all beta.10 fast streaming improvements (~250-450ms InnerTube client race and 2 MB chunked playback without edge throttling).',
+      'Eliminated mid-song HTTP 403 Source errors around the 1 MB mark on free accounts by integrating anonymous VISIONOS + live /visitor_id InnerTube resolution alongside client-exclusion fallback recovery.',
+      'Added 180 MB Media3 SimpleCache local disk audio caching keyed by video ID and audio itag, 150s max buffer / 30s back-buffer, and constant-bitrate MP4 seeking for zero-stall MP4 & Opus playback.',
+      'Pre-selected open-source LRCLIB as the default lyrics source (with automatic YouTube Music fallback if missing) and simplified the 3-dots lyrics menu to LRCLIB vs YouTube Music without an extra Auto option.',
+      'Reduced APK size from 136.5 MB down to 85.7 MB (under 100 MB) by defaulting builds to arm64-v8a mobile binaries while preserving full in-app audio features.',
     ],
   };
 

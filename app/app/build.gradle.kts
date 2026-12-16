@@ -31,14 +31,19 @@ android {
         applicationId = "com.rexmusic.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 34
-        versionName = "1.0.23-beta.11"
+        versionCode = 35
+        versionName = "1.0.23-beta.12"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables.useSupportLibrary = true
 
+        val includeX86Abi = providers.gradleProperty("rexIncludeX86").orNull == "true"
         ndk {
-            abiFilters += listOf("arm64-v8a", "x86_64")
+            abiFilters += if (includeX86Abi) {
+                listOf("arm64-v8a", "x86_64")
+            } else {
+                listOf("arm64-v8a")
+            }
         }
 
         val spotifyClientId = (keystoreProperties.getProperty("SPOTIFY_CLIENT_ID")

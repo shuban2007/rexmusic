@@ -1,6 +1,7 @@
 package com.rexmusic.app.audio.playback
 
 import android.content.Context
+import android.net.Uri
 import android.os.Handler
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
@@ -8,13 +9,22 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.database.StandaloneDatabaseProvider
+import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.HttpDataSource
+import androidx.media3.datasource.cache.CacheDataSource
+import androidx.media3.datasource.cache.CacheKeyFactory
+import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
+import androidx.media3.datasource.cache.SimpleCache
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.extractor.DefaultExtractorsFactory
+import java.io.File
 import com.rexmusic.app.audio.dsp.RexDspAudioProcessor
 import com.rexmusic.app.audio.dsp.RexDspEngine
 import com.rexmusic.app.audio.streaming.OnlineStreamResolver
@@ -86,13 +96,26 @@ class OnlineExoPlayerController @Inject constructor(
 
     private var activeTrack: Track? = null
     private var activeResolved: ResolvedAudioStream? = null
+    private var activeUrl: String? = null
     private var currentQuality: OnlineStreamQuality = OnlineStreamQuality.HIGH_AAC
     private var fallbackCursor = 0
     private var freshReextractAttempts = 0
+    private val failedClientsThisTrack = LinkedHashSet<String>()
     private var hasReachedReadyForAttempt = false
     private var pendingVolume = 1.0f
     private var requestedAutoPlay = true
     private val loadGeneration = AtomicLong(0L)
+    private var streamDiskCache: SimpleCache? = null
+
+    private fun getOrCreateStreamCache(): SimpleCache? {
+        streamDiskCache?.let { return it }
+        return runCatching {
+            val cacheDir = File(context.cacheDir, "rex_online_stream_cache").apply { mkdirs() }
+            val evictor = LeastRecentlyUsedCacheEvictor(180L * 1024L * 1024L) // 180 MB bounded LRU disk audio cache
+            val dbProvider = StandaloneDatabaseProvider(context)
+            SimpleCache(cacheDir, evictor, dbProvider).also { streamDiskCache = it }
+        }.getOrNull()
+    }
 
     suspend fun prefetchTrackStream(track: Track, quality: OnlineStreamQuality) {
         val videoId = track.resolvedYoutubeVideoId ?: return
@@ -144,13 +167,31 @@ class OnlineExoPlayerController @Inject constructor(
             okHttpClient = okHttpClient,
             userAgent = STREAM_USER_AGENT
         )
+        val mediaDataSourceFactory: DataSource.Factory = getOrCreateStreamCache()?.let { cache ->
+            CacheDataSource.Factory()
+                .setCache(cache)
+                .setUpstreamDataSourceFactory(chunkedDataSourceFactory)
+                .setCacheKeyFactory(
+                    CacheKeyFactory { dataSpec: DataSpec ->
+                        dataSpec.key ?: stableCacheKeyFromUri(dataSpec.uri)
+                    }
+                )
+                .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+        } ?: chunkedDataSourceFactory
+
+        val extractorsFactory = DefaultExtractorsFactory()
+            .setConstantBitrateSeekingEnabled(true)
 
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(
-                /* minBufferMs = */ 15_000,
-                /* maxBufferMs = */ 45_000,
+                /* minBufferMs = */ 45_000,
+                /* maxBufferMs = */ 150_000,
                 /* bufferForPlaybackMs = */ 350,
                 /* bufferForPlaybackAfterRebufferMs = */ 900
+            )
+            .setBackBuffer(
+                /* backBufferDurationMs = */ 30_000,
+                /* retainBackBufferFromKeyframe = */ true
             )
             .build()
 
@@ -160,7 +201,7 @@ class OnlineExoPlayerController @Inject constructor(
             .build()
 
         return ExoPlayer.Builder(context, renderersFactory)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(chunkedDataSourceFactory))
+            .setMediaSourceFactory(DefaultMediaSourceFactory(mediaDataSourceFactory, extractorsFactory))
             .setLoadControl(loadControl)
             .setWakeMode(C.WAKE_MODE_NETWORK)
             .setAudioAttributes(audioAttrs, /* handleAudioFocus = */ true)
@@ -281,10 +322,12 @@ class OnlineExoPlayerController @Inject constructor(
         currentQuality = quality
         activeTrack = track
         activeResolved = null
+        activeUrl = null
         requestedAutoPlay = autoPlay
         fallbackCursor = 0
         hasReachedReadyForAttempt = false
         freshReextractAttempts = 0
+        failedClientsThisTrack.clear()
         _positionMs.value = startPositionMs.coerceAtLeast(0L)
         _durationMs.value = track.durationMs
         _isPlaying.value = false
@@ -343,22 +386,42 @@ class OnlineExoPlayerController @Inject constructor(
         val resumePos = exo?.currentPosition?.coerceAtLeast(0L) ?: _positionMs.value
         val shouldPlay = if (resumePos == 0L) requestedAutoPlay else (exo?.playWhenReady ?: requestedAutoPlay)
         val resolved = activeResolved
+        val failedUrl = activeUrl
+        val failedClient = failedUrl?.let { OnlineStreamResolver.clientTagFromUrl(it) }.orEmpty()
+        if (failedClient.isNotBlank()) {
+            failedClientsThisTrack.add(failedClient)
+        }
 
-        // If the session URLs expired (403/410) or dropped mid-song after playing, skip stale fallback URLs
-        // from the same aged extraction and immediately re-extract fresh URLs.
-        if (!forceFreshDueToExpiry && resolved != null && fallbackCursor < minOf(resolved.fallbackUrls.size, MAX_IN_BUNDLE_FALLBACKS)) {
-            val (nextUrl, nextMime) = resolved.fallbackUrls[fallbackCursor]
-            fallbackCursor++
-            _isBuffering.value = true
-            val fallbackLabel = if ("mp4" in nextMime.lowercase()) "M4A AAC Fallback" else "WebM Opus Fallback"
-            _events.tryEmit(
-                Event.StreamInfoReady(
-                    track,
-                    resolved.copy(url = nextUrl, mimeType = nextMime, qualityLabel = fallbackLabel)
+        // 1. Try any candidate in the current bundle belonging to a DIFFERENT, non-failed InnerTube client
+        // (e.g. switch off 1MB-capped IOS immediately onto VISIONOS / TVHTML5 / VR) even if mid-song 403 happened.
+        if (resolved != null && fallbackCursor < minOf(resolved.fallbackUrls.size, MAX_IN_BUNDLE_FALLBACKS + 2)) {
+            var chosenIndex = -1
+            for (idx in fallbackCursor until resolved.fallbackUrls.size) {
+                val (candUrl, _) = resolved.fallbackUrls[idx]
+                val candClient = OnlineStreamResolver.clientTagFromUrl(candUrl)
+                val sameBrokenClient = candClient.isNotBlank() && candClient in failedClientsThisTrack
+                if (!sameBrokenClient) {
+                    chosenIndex = idx
+                    break
+                }
+            }
+            if (chosenIndex < 0 && !forceFreshDueToExpiry && fallbackCursor < resolved.fallbackUrls.size) {
+                chosenIndex = fallbackCursor
+            }
+            if (chosenIndex >= 0) {
+                val (nextUrl, nextMime) = resolved.fallbackUrls[chosenIndex]
+                fallbackCursor = chosenIndex + 1
+                _isBuffering.value = true
+                val fallbackLabel = if ("mp4" in nextMime.lowercase()) "M4A AAC Fallback" else "WebM Opus Fallback"
+                _events.tryEmit(
+                    Event.StreamInfoReady(
+                        track,
+                        resolved.copy(url = nextUrl, mimeType = nextMime, qualityLabel = fallbackLabel)
+                    )
                 )
-            )
-            playUrlOnExo(nextUrl, nextMime, resumePos, shouldPlay, expectedGen)
-            return
+                playUrlOnExo(nextUrl, nextMime, resumePos, shouldPlay, expectedGen)
+                return
+            }
         }
 
         val videoId = track.resolvedYoutubeVideoId
@@ -378,7 +441,8 @@ class OnlineExoPlayerController @Inject constructor(
                 quality = fallbackQuality,
                 forceRefresh = true,
                 preferFallbackClients = attemptIdx > 0 || forceFreshDueToExpiry,
-                skipInnerTubePrimary = attemptIdx > 0
+                skipInnerTubePrimary = attemptIdx > 1,
+                excludedClients = failedClientsThisTrack.toSet()
             ).getOrNull()
             if (loadGeneration.get() != expectedGen) return
             if (refreshed != null && activeTrack?.resolvedYoutubeVideoId == videoId) {
@@ -423,15 +487,24 @@ class OnlineExoPlayerController @Inject constructor(
     ) = withContext(Dispatchers.Main.immediate) {
         if (loadGeneration.get() != expectedGen) return@withContext
         hasReachedReadyForAttempt = false
+        activeUrl = url
         val exo = ensurePlayerOnMain()
+        val cacheKey = stableCacheKeyFromUri(Uri.parse(url))
         val mediaItem = MediaItem.Builder()
             .setUri(url)
             .setMimeType(mimeType)
+            .setCustomCacheKey(cacheKey)
             .build()
         exo.playWhenReady = autoPlay
         exo.setMediaItem(mediaItem, startPositionMs.coerceAtLeast(0L))
         exo.prepare()
         syncPlayingState(autoPlay)
+    }
+
+    private fun stableCacheKeyFromUri(uri: Uri): String {
+        val vid = uri.getQueryParameter("id") ?: activeTrack?.resolvedYoutubeVideoId ?: ""
+        val itag = uri.getQueryParameter("itag") ?: "auto"
+        return if (vid.isNotBlank()) "yt_${vid}_itag_$itag" else uri.toString()
     }
 
     fun play() {
@@ -460,6 +533,7 @@ class OnlineExoPlayerController @Inject constructor(
         cancelBufferingWatchdog()
         activeTrack = null
         activeResolved = null
+        activeUrl = null
         _isBuffering.value = false
         _isPlaying.value = false
         _positionMs.value = 0L
@@ -494,6 +568,8 @@ class OnlineExoPlayerController @Inject constructor(
             player?.removeListener(playerListener)
             player?.release()
             player = null
+            runCatching { streamDiskCache?.release() }
+            streamDiskCache = null
         }
     }
 
@@ -538,7 +614,7 @@ class OnlineExoPlayerController @Inject constructor(
         internal const val INITIAL_BUFFER_TIMEOUT_MS = 2_500L
         private const val BUFFER_STALL_TIMEOUT_MS = 6_000L
         private const val MAX_IN_BUNDLE_FALLBACKS = 2
-        private const val MAX_FRESH_REEXTRACT_ATTEMPTS = 2
+        private const val MAX_FRESH_REEXTRACT_ATTEMPTS = 3
         private const val STREAM_USER_AGENT =
             "Mozilla/5.0 (Linux; Android 14; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
 

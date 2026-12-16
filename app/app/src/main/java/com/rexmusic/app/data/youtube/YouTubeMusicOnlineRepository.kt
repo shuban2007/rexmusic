@@ -671,9 +671,63 @@ class YouTubeMusicOnlineRepository @Inject constructor(
 
     private val fastInnerTubeJsonParser = Json { ignoreUnknownKeys = true; isLenient = true }
 
+    private val visitorDataLock = Any()
+    @Volatile private var cachedPublicVisitorData: String = ""
+    @Volatile private var cachedVisitorFetchedAtMs: Long = 0L
+
+    private fun getOrRefreshPublicVisitorData(): String {
+        val now = System.currentTimeMillis()
+        val cached = cachedPublicVisitorData
+        if (cached.isNotBlank() && now - cachedVisitorFetchedAtMs < 20L * 60L * 1000L) {
+            return cached
+        }
+        synchronized(visitorDataLock) {
+            val recheck = cachedPublicVisitorData
+            val nowInner = System.currentTimeMillis()
+            if (recheck.isNotBlank() && nowInner - cachedVisitorFetchedAtMs < 20L * 60L * 1000L) {
+                return recheck
+            }
+            val payload = buildJsonObject {
+                put(
+                    "context",
+                    buildJsonObject {
+                        put(
+                            "client",
+                            buildJsonObject {
+                                put("clientName", "WEB_REMIX")
+                                put("clientVersion", "1.20250312.01.00")
+                                put("hl", "en")
+                                put("gl", "US")
+                            }
+                        )
+                    }
+                )
+            }
+            val req = Request.Builder()
+                .url("https://music.youtube.com/youtubei/v1/visitor_id?prettyPrint=false")
+                .post(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
+                .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
+                .header("Origin", YouTubeMusicInnerTubeParser.YTM_ORIGIN)
+                .header("Accept", "application/json")
+                .build()
+            val fetched = runCatching {
+                fastInnerTubePlayerClient.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) return@use ""
+                    val root = fastInnerTubeJsonParser.parseToJsonElement(resp.body.string()).jsonObject
+                    root["responseContext"]?.asObjectOrNull()?.get("visitorData")?.asStringOrNull()?.trim().orEmpty()
+                }
+            }.getOrDefault("")
+            if (fetched.isNotBlank()) {
+                cachedPublicVisitorData = fetched
+                cachedVisitorFetchedAtMs = nowInner
+            }
+            return cachedPublicVisitorData
+        }
+    }
+
     /**
-     * Fast racing InnerTube `player` resolver (`ANDROID_MUSIC`, `TVHTML5`, `ANDROID_VR`, `IOS`)
-     * returning immediately once healthy streams arrive (~200-450ms) instead of blocking on slow clients.
+     * Fast racing InnerTube `player` resolver (`VISIONOS`, `ANDROID_MUSIC`, `TVHTML5`, `ANDROID_VR`, `IOS`)
+     * returning immediately once un-throttled full-song streams arrive (~200-450ms) instead of blocking or hitting 1MB IOS caps.
      */
     suspend fun resolveDirectInnerTubePlayerDescriptors(videoId: String): List<AudioCandidateDescriptor> =
         withContext(Dispatchers.IO) {
@@ -681,6 +735,8 @@ class YouTubeMusicOnlineRepository @Inject constructor(
             if (cleanId.isBlank()) return@withContext emptyList()
             val creds = youtubeRepo.currentCredentialsOrDefault()
             val isAuth = hasUsableCredentials(creds)
+            val publicVisitor = getOrRefreshPublicVisitorData()
+            val fallbackVisitor = creds.visitorData.ifBlank { publicVisitor }
 
             data class ClientProfile(
                 val endpointOrigin: String,
@@ -689,10 +745,22 @@ class YouTubeMusicOnlineRepository @Inject constructor(
                 val headerClientId: String?,
                 val userAgent: String,
                 val extraContextFields: Map<String, String> = emptyMap(),
-                val includeAuthCookies: Boolean = false
+                val includeAuthCookies: Boolean = false,
+                val visitorDataOverride: String = ""
             )
 
             val profiles = buildList {
+                add(
+                    ClientProfile(
+                        endpointOrigin = "https://www.youtube.com",
+                        clientName = "VISIONOS",
+                        clientVersion = "0.1",
+                        headerClientId = null,
+                        userAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.6 Safari/605.1.15",
+                        includeAuthCookies = false,
+                        visitorDataOverride = publicVisitor.ifBlank { fallbackVisitor }
+                    )
+                )
                 if (isAuth) {
                     add(
                         ClientProfile(
@@ -702,7 +770,8 @@ class YouTubeMusicOnlineRepository @Inject constructor(
                             headerClientId = "21",
                             userAgent = "com.google.android.apps.youtube.music/7.16.53 (Linux; U; Android 14) gzip",
                             extraContextFields = mapOf("osName" to "Android", "osVersion" to "14"),
-                            includeAuthCookies = true
+                            includeAuthCookies = true,
+                            visitorDataOverride = fallbackVisitor
                         )
                     )
                     add(
@@ -712,7 +781,8 @@ class YouTubeMusicOnlineRepository @Inject constructor(
                             clientVersion = "7.20250312.16.00",
                             headerClientId = "7",
                             userAgent = "Mozilla/5.0 (ChromiumStylePlatform) Cobalt/Version",
-                            includeAuthCookies = true
+                            includeAuthCookies = true,
+                            visitorDataOverride = fallbackVisitor
                         )
                     )
                 }
@@ -724,7 +794,8 @@ class YouTubeMusicOnlineRepository @Inject constructor(
                         headerClientId = null,
                         userAgent = "com.google.android.apps.youtube.vr.oculus/1.61.48 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1)",
                         extraContextFields = mapOf("deviceMake" to "Oculus", "deviceModel" to "Quest 3", "osName" to "Android", "osVersion" to "12L"),
-                        includeAuthCookies = false
+                        includeAuthCookies = false,
+                        visitorDataOverride = publicVisitor.ifBlank { fallbackVisitor }
                     )
                 )
                 add(
@@ -740,7 +811,8 @@ class YouTubeMusicOnlineRepository @Inject constructor(
                             "osName" to "iPhone",
                             "osVersion" to "18.3.2.22D82"
                         ),
-                        includeAuthCookies = false
+                        includeAuthCookies = false,
+                        visitorDataOverride = publicVisitor.ifBlank { fallbackVisitor }
                     )
                 )
             }
@@ -771,7 +843,7 @@ class YouTubeMusicOnlineRepository @Inject constructor(
                                             put("hl", "en")
                                             put("gl", "US")
                                             profile.extraContextFields.forEach { (k, v) -> put(k, v) }
-                                            if (creds.visitorData.isNotBlank()) put("visitorData", creds.visitorData)
+                                            if (profile.visitorDataOverride.isNotBlank()) put("visitorData", profile.visitorDataOverride)
                                         }
                                     )
                                 }
@@ -791,8 +863,8 @@ class YouTubeMusicOnlineRepository @Inject constructor(
                             reqBuilder.header("X-Youtube-Client-Name", profile.headerClientId)
                             reqBuilder.header("X-Youtube-Client-Version", profile.clientVersion)
                         }
-                        if (creds.visitorData.isNotBlank()) {
-                            reqBuilder.header("X-Goog-Visitor-Id", creds.visitorData)
+                        if (profile.visitorDataOverride.isNotBlank()) {
+                            reqBuilder.header("X-Goog-Visitor-Id", profile.visitorDataOverride)
                         }
                         val chosenAuth = if (profile.endpointOrigin == YouTubeMusicInnerTubeParser.YTM_ORIGIN) ytmAuthHeader else wwwAuthHeader
                         if (profile.includeAuthCookies && isAuth && chosenAuth != null) {
@@ -842,12 +914,15 @@ class YouTubeMusicOnlineRepository @Inject constructor(
                 }
 
                 // Collect fast responses without stalling on a hung client: once an unrestricted client
-                // answers cleanly, wait at most 280ms more for higher-bitrate sibling variants, then start!
+                // (VISIONOS / ANDROID_VR / TVHTML5 / ANDROID_MUSIC) answers cleanly, wait at most 250ms more.
                 var completed = 0
                 val overallDeadlineMs = 2_400L
                 val startTime = System.currentTimeMillis()
                 while (completed < profiles.size) {
-                    val hasUnrestrictedHit = collected.any { desc -> !desc.url.contains("c=IOS", ignoreCase = true) }
+                    val hasUnrestrictedHit = collected.any { desc ->
+                        val cParam = runCatching { android.net.Uri.parse(desc.url).getQueryParameter("c")?.uppercase() }.getOrNull().orEmpty()
+                        cParam.isNotBlank() && cParam != "IOS" && cParam != "ANDROID"
+                    }
                     val elapsed = System.currentTimeMillis() - startTime
                     val waitMs = if (hasUnrestrictedHit) 250L else (overallDeadlineMs - elapsed).coerceAtLeast(1L)
                     if (elapsed >= overallDeadlineMs) break
