@@ -8,6 +8,7 @@ import com.rexmusic.app.core.preferences.UserPreferencesRepository
 import com.rexmusic.app.core.preferences.UserPreferencesSnapshot
 import com.rexmusic.app.data.lyrics.LyricsRepository
 import com.rexmusic.app.data.update.AppUpdateRepository
+import com.rexmusic.app.data.youtube.YouTubeMusicRepository
 import com.rexmusic.app.domain.model.AlbumVisualizerStyle
 import com.rexmusic.app.domain.model.AppUpdateState
 import com.rexmusic.app.domain.model.AutoDjSettings
@@ -15,12 +16,17 @@ import com.rexmusic.app.domain.model.DownloadAudioQuality
 import com.rexmusic.app.domain.model.LiquidGlassQuality
 import com.rexmusic.app.domain.model.RexAppThemeStyle
 import com.rexmusic.app.domain.model.RexThemeColorMode
+import com.rexmusic.app.domain.model.YouTubeImportProgress
+import com.rexmusic.app.domain.model.YouTubeMusicAccountSession
+import com.rexmusic.app.domain.model.YouTubePlaylist
+import com.rexmusic.app.ui.components.YouTubeBrowserCapturePayload
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import javax.inject.Inject
@@ -31,7 +37,8 @@ class SettingsViewModel @Inject constructor(
     private val prefsRepo: UserPreferencesRepository,
     private val lyricsRepository: LyricsRepository,
     private val playbackManager: RexPlaybackManager,
-    private val appUpdateRepository: AppUpdateRepository
+    private val appUpdateRepository: AppUpdateRepository,
+    private val youtubeRepo: YouTubeMusicRepository
 ) : ViewModel() {
 
     val preferences: StateFlow<UserPreferencesSnapshot> = prefsRepo.preferences
@@ -159,4 +166,75 @@ class SettingsViewModel @Inject constructor(
 
     fun openAppUpdate(launchContext: Context = context): Boolean =
         appUpdateRepository.openUpdateDownload(launchContext)
+
+    val youtubeMusicSession: StateFlow<YouTubeMusicAccountSession> = preferences
+        .map { it.youtubeMusicSession }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), YouTubeMusicAccountSession())
+
+    val youtubePlaylists: StateFlow<List<YouTubePlaylist>> = youtubeRepo.playlists
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val youtubeImportProgress: StateFlow<YouTubeImportProgress> = youtubeRepo.importProgress
+
+    private val _youtubeAuthInFlight = MutableStateFlow(false)
+    val youtubeAuthInFlight: StateFlow<Boolean> = _youtubeAuthInFlight.asStateFlow()
+
+    private val _youtubeAuthError = MutableStateFlow<String?>(null)
+    val youtubeAuthError: StateFlow<String?> = _youtubeAuthError.asStateFlow()
+
+    private val _youtubeStatusBanner = MutableStateFlow<String?>(null)
+    val youtubeStatusBanner: StateFlow<String?> = _youtubeStatusBanner.asStateFlow()
+
+    fun clearYouTubeStatusBanner() {
+        _youtubeStatusBanner.value = null
+    }
+
+    fun clearYouTubeAuthError() {
+        _youtubeAuthError.value = null
+    }
+
+    fun completeYouTubeBrowserLogin(
+        payload: YouTubeBrowserCapturePayload,
+        onAuthenticated: () -> Unit
+    ) {
+        if (_youtubeAuthInFlight.value) return
+        viewModelScope.launch {
+            _youtubeAuthInFlight.value = true
+            _youtubeAuthError.value = null
+            val res = youtubeRepo.completeLoginFromBrowserCapture(
+                rawCookieInput = payload.cookieHeader,
+                visitorData = payload.visitorData,
+                clientVersion = payload.clientVersion,
+                dataSyncId = payload.dataSyncId,
+                authUserIndex = payload.authUserIndex
+            )
+            _youtubeAuthInFlight.value = false
+            res.onSuccess { acct ->
+                _youtubeStatusBanner.value = "Saved in YouTube Login: ${acct.displayName}"
+                onAuthenticated()
+                youtubeRepo.syncYouTubeMusicLibrary()
+            }.onFailure { err ->
+                _youtubeAuthError.value = err.message ?: "Google verification failed. Please retry."
+            }
+        }
+    }
+
+    fun syncYouTubeLibrary() {
+        if (youtubeImportProgress.value.isSyncing) return
+        viewModelScope.launch {
+            val res = youtubeRepo.syncYouTubeMusicLibrary()
+            res.onSuccess { count ->
+                _youtubeStatusBanner.value = "Synced $count tracks from YouTube Music"
+            }.onFailure { err ->
+                _youtubeStatusBanner.value = err.message ?: "YouTube Music sync failed"
+            }
+        }
+    }
+
+    fun disconnectYouTubeAccount() {
+        viewModelScope.launch {
+            youtubeRepo.disconnect()
+            _youtubeStatusBanner.value = "Signed out of YouTube Music"
+        }
+    }
 }

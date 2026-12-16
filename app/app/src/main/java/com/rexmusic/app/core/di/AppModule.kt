@@ -12,6 +12,7 @@ import com.rexmusic.app.data.dao.MusicFolderDao
 import com.rexmusic.app.data.dao.PlaylistDao
 import com.rexmusic.app.data.dao.SpotifyImportDao
 import com.rexmusic.app.data.dao.TrackDao
+import com.rexmusic.app.data.dao.YouTubeImportDao
 import com.rexmusic.app.data.database.RexMusicDatabase
 import com.rexmusic.app.data.downloader.OnDeviceAudioAcquirer
 import com.rexmusic.app.data.downloader.YoutubeDlAudioAcquirer
@@ -69,7 +70,7 @@ object AppModule {
             RexMusicDatabase::class.java,
             "rexmusic.db"
         )
-            .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+            .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
             .fallbackToDestructiveMigration(dropAllTables = false)
             .build()
     }
@@ -116,6 +117,51 @@ object AppModule {
         }
     }
 
+    val MIGRATION_4_5 = object : Migration(4, 5) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `ytm_playlists` (
+                    `youtubePlaylistId` TEXT NOT NULL,
+                    `browseId` TEXT NOT NULL,
+                    `title` TEXT NOT NULL,
+                    `subtitle` TEXT NOT NULL DEFAULT '',
+                    `artworkUrl` TEXT,
+                    `totalTracks` INTEGER NOT NULL DEFAULT 0,
+                    `importedTracks` INTEGER NOT NULL DEFAULT 0,
+                    `selectedForImport` INTEGER NOT NULL DEFAULT 0,
+                    `isLikedSongs` INTEGER NOT NULL DEFAULT 0,
+                    `lastSyncedAtMs` INTEGER NOT NULL DEFAULT 0,
+                    PRIMARY KEY(`youtubePlaylistId`)
+                )
+                """.trimIndent()
+            )
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `ytm_track_candidates` (
+                    `id` TEXT NOT NULL,
+                    `videoId` TEXT NOT NULL,
+                    `playlistId` TEXT NOT NULL,
+                    `positionInPlaylist` INTEGER NOT NULL,
+                    `title` TEXT NOT NULL,
+                    `artist` TEXT NOT NULL,
+                    `album` TEXT NOT NULL DEFAULT '',
+                    `durationMs` INTEGER NOT NULL DEFAULT 0,
+                    `artworkUrl` TEXT,
+                    `matchedLocalTrackId` INTEGER,
+                    `matchStatus` TEXT NOT NULL,
+                    `matchConfidence` REAL NOT NULL DEFAULT 0.0,
+                    `matchNotes` TEXT,
+                    `selectedForDownload` INTEGER NOT NULL DEFAULT 0,
+                    PRIMARY KEY(`id`)
+                )
+                """.trimIndent()
+            )
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_ytm_track_candidates_playlistId` ON `ytm_track_candidates` (`playlistId`)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_ytm_track_candidates_videoId` ON `ytm_track_candidates` (`videoId`)")
+        }
+    }
+
     @Provides fun provideTrackDao(db: RexMusicDatabase): TrackDao = db.trackDao()
     @Provides fun provideMusicFolderDao(db: RexMusicDatabase): MusicFolderDao = db.musicFolderDao()
     @Provides fun providePlaylistDao(db: RexMusicDatabase): PlaylistDao = db.playlistDao()
@@ -124,4 +170,5 @@ object AppModule {
     @Provides fun provideDeviceProfileDao(db: RexMusicDatabase): DeviceProfileDao = db.deviceProfileDao()
     @Provides fun provideSpotifyImportDao(db: RexMusicDatabase): SpotifyImportDao = db.spotifyImportDao()
     @Provides fun provideDownloadJobDao(db: RexMusicDatabase): DownloadJobDao = db.downloadJobDao()
+    @Provides fun provideYouTubeImportDao(db: RexMusicDatabase): YouTubeImportDao = db.youtubeImportDao()
 }

@@ -431,6 +431,82 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
   }
 
+  // Hydrate optional Beta Testing Channel card cleanly without touching Stable card metadata
+  const DEFAULT_BETA_RELEASE = {
+    versionCode: 24,
+    versionName: '1.0.23-beta.1',
+    publishedAt: '2026-12-16',
+    apkUrl: 'https://github.com/shuban2007/rexmusic/releases/download/v1.0.23-beta.1/RexMusic-1.0.23-beta.1.apk',
+    githubReleaseUrl: 'https://github.com/shuban2007/rexmusic/releases/tag/v1.0.23-beta.1',
+    fileSizeLabel: '134.2 MB',
+    channelLabel: 'Side-by-Side Prerelease',
+    sha256: 'ce6de2f895843432fe697e05e2ace181dc804f900b0eeed836a6acedfec425cc',
+    releaseNotes: [
+      'Browser-based Google Account sign-in for YouTube Music using authentic Chromium sessions to fetch Liked Songs and Library Playlists cleanly.',
+      'Saved YouTube Login account cards inside Settings and Downloads with Re-sync, Switch Account, and Sign Out controls.',
+      'Selective or batch YouTube Music playlist and track downloads saved directly into organized offline folders and RexMusic playlists.',
+      'Independent Stable and Beta release channels so testers receive Beta builds and graduate cleanly when promoted to Stable.',
+    ],
+  };
+
+  function hydrateBetaReleaseMetadata(betaData) {
+    if (!betaData || !betaData.versionName) return;
+    const betaVer = betaData.versionName || DEFAULT_BETA_RELEASE.versionName;
+    const betaDate = betaData.publishedAt || DEFAULT_BETA_RELEASE.publishedAt;
+    const betaSize = betaData.fileSizeLabel || DEFAULT_BETA_RELEASE.fileSizeLabel;
+    const betaApk = (betaData.apkUrl || DEFAULT_BETA_RELEASE.apkUrl).trim();
+    const betaGh = (betaData.githubReleaseUrl || DEFAULT_BETA_RELEASE.githubReleaseUrl).trim();
+    const betaChan = betaData.channelLabel || DEFAULT_BETA_RELEASE.channelLabel;
+
+    document.querySelectorAll('[data-beta-version-badge]').forEach((el) => {
+      el.textContent = `v${betaVer} • Testing Channel`;
+    });
+    document.querySelectorAll('[data-beta-spec-version]').forEach((el) => {
+      el.textContent = `v${betaVer}`;
+    });
+    document.querySelectorAll('[data-beta-release-date]').forEach((el) => {
+      el.textContent = betaDate;
+    });
+    document.querySelectorAll('[data-beta-file-size]').forEach((el) => {
+      el.textContent = betaSize;
+    });
+    document.querySelectorAll('[data-beta-channel]').forEach((el) => {
+      el.textContent = betaChan;
+    });
+    const betaShaEl = document.querySelector('[data-beta-sha256]');
+    if (betaShaEl && betaData.sha256) {
+      betaShaEl.textContent = betaData.sha256;
+    }
+    document.querySelectorAll('[data-beta-apk-download]').forEach((btn) => {
+      btn.setAttribute('href', betaApk);
+      const labelEl = btn.querySelector('[data-beta-apk-cta-label]');
+      const nextText = `Download Beta APK v${betaVer} (${betaSize})`;
+      if (labelEl) {
+        labelEl.textContent = nextText;
+      } else {
+        btn.textContent = nextText;
+      }
+    });
+    document.querySelectorAll('[data-beta-github-release]').forEach((link) => {
+      link.setAttribute('href', betaGh);
+    });
+    const betaNotesEl = document.querySelector('[data-beta-release-notes]');
+    if (betaNotesEl && Array.isArray(betaData.releaseNotes) && betaData.releaseNotes.length > 0) {
+      betaNotesEl.innerHTML = '';
+      betaData.releaseNotes.forEach((note) => {
+        const li = document.createElement('li');
+        li.textContent = note;
+        betaNotesEl.appendChild(li);
+      });
+    }
+  }
+
+  const activeBetaPayload =
+    release.beta && release.beta.versionName
+      ? { ...DEFAULT_BETA_RELEASE, ...release.beta }
+      : DEFAULT_BETA_RELEASE;
+  hydrateBetaReleaseMetadata(activeBetaPayload);
+
   // Copy SHA-256 button on download page
   const copyShaBtn = document.getElementById('copyShaBtn');
   copyShaBtn?.addEventListener('click', async () => {
@@ -438,6 +514,15 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (!hashText) return;
     const ok = await copyTextWithFallback(hashText);
     showToast(ok ? 'SHA-256 checksum copied to clipboard' : 'Select and copy the SHA-256 checksum manually');
+  });
+
+  // Copy Beta APK SHA-256 button
+  const copyBetaShaBtn = document.getElementById('copyBetaShaBtn');
+  copyBetaShaBtn?.addEventListener('click', async () => {
+    const hashText = document.querySelector('[data-beta-sha256]')?.textContent?.trim();
+    if (!hashText) return;
+    const ok = await copyTextWithFallback(hashText);
+    showToast(ok ? 'Beta SHA-256 checksum copied to clipboard' : 'Select and copy the Beta SHA-256 checksum manually');
   });
 
   // Share icon triggers direct link copy cleanly (with Share API fallback if clipboard unavailable)
@@ -463,6 +548,33 @@ document.addEventListener('DOMContentLoaded', async () => {
         }
       }
       showToast(`Copy download link: ${shareUrl}`);
+    });
+  });
+
+  // Share icon for Beta channel section
+  document.querySelectorAll('[data-share-beta]').forEach((shareBtn) => {
+    shareBtn.addEventListener('click', async () => {
+      const betaUrl = `${(release.downloadPageUrl || 'https://rexmusic.antideploy.app/download').split('#')[0]}#beta-release`;
+      const copied = await copyTextWithFallback(betaUrl);
+      if (copied) {
+        showToast('Beta channel link copied to clipboard');
+        return;
+      }
+      if (navigator.share) {
+        try {
+          const betaVer = release.beta?.versionName || '1.0.23-beta.1';
+          await navigator.share({
+            title: `RexMusic v${betaVer} Beta for Android`,
+            text: 'Try the RexMusic Beta testing build on Android.',
+            url: betaUrl,
+          });
+          showToast('Beta channel link shared');
+          return;
+        } catch (err) {
+          if (err && err.name === 'AbortError') return;
+        }
+      }
+      showToast(`Copy beta link: ${betaUrl}`);
     });
   });
 

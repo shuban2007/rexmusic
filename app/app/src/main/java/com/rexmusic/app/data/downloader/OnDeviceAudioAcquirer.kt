@@ -317,7 +317,12 @@ class YoutubeDlAudioAcquirer @Inject constructor(
             "bestaudio/best"
         }
         val audioQualityFlag = if (isLowQuality) "128K" else "0"
-        val request = YoutubeDLRequest("ytsearch1:$searchQuery").apply {
+        val ytTarget = if (searchQuery.startsWith("http://") || searchQuery.startsWith("https://")) {
+            searchQuery
+        } else {
+            "ytsearch1:$searchQuery"
+        }
+        val request = YoutubeDLRequest(ytTarget).apply {
             addOption("--no-update")
             addOption("--cache-dir", cacheDir.absolutePath)
             if (forceIpv4) {
@@ -564,6 +569,12 @@ class YoutubeDlAudioAcquirer @Inject constructor(
     }
 
     private fun buildCandidateQueries(job: DownloadJob): List<String> {
+        val ytmVideoUrl = job.spotifyTrackId
+            ?.takeIf { it.startsWith("ytm_") }
+            ?.removePrefix("ytm_")
+            ?.trim()
+            ?.takeIf { it.isNotBlank() }
+            ?.let { "https://music.youtube.com/watch?v=$it" }
         val rawQuery = job.query.trim()
         val hasRealMetadata = !job.title.startsWith("Spotify Track ") && job.artist != "Spotify"
         val primaryArtist = job.artist.substringBefore(",").trim()
@@ -574,8 +585,9 @@ class YoutubeDlAudioAcquirer @Inject constructor(
         }
         val cleanBase = "$primaryArtist ${job.title}".trim()
         return listOfNotNull(
-            "$base official audio".trim(),
-            "$base audio".trim(),
+            ytmVideoUrl,
+            "$base official audio".trim().takeIf { it.isNotBlank() },
+            "$base audio".trim().takeIf { it.isNotBlank() },
             if (cleanBase.isNotBlank()) "$cleanBase lyrics audio" else null
         ).distinct()
     }

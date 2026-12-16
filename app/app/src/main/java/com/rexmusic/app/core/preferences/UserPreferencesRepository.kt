@@ -23,6 +23,8 @@ import com.rexmusic.app.domain.model.RexAppThemeStyle
 import com.rexmusic.app.domain.model.RexThemeColorMode
 import com.rexmusic.app.domain.model.SpotifyUserSession
 import com.rexmusic.app.domain.model.TrackSortOrder
+import com.rexmusic.app.domain.model.YouTubeMusicAccountSession
+import com.rexmusic.app.domain.model.YouTubeMusicCredentials
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -68,6 +70,7 @@ data class UserPreferencesSnapshot(
     val autoDjSettings: AutoDjSettings = AutoDjSettings(),
     val spotifyClientId: String = "",
     val spotifySession: SpotifyUserSession = SpotifyUserSession(),
+    val youtubeMusicSession: YouTubeMusicAccountSession = YouTubeMusicAccountSession(),
     val downloaderConfig: DownloaderServerConfig = DownloaderServerConfig(),
     val fallbackDspSettings: DspSettings = DspSettings(),
     val likedSongsPinned: Boolean = true,
@@ -135,6 +138,18 @@ class UserPreferencesRepository @Inject constructor(
         val SPOTIFY_DISPLAY_NAME = stringPreferencesKey("spotify_display_name")
         val SPOTIFY_USER_ID = stringPreferencesKey("spotify_user_id")
         val SPOTIFY_LAST_SYNC = longPreferencesKey("spotify_last_sync")
+
+        val YTM_COOKIE_HEADER = stringPreferencesKey("ytm_cookie_header")
+        val YTM_SAPISID = stringPreferencesKey("ytm_sapisid")
+        val YTM_VISITOR_DATA = stringPreferencesKey("ytm_visitor_data")
+        val YTM_CLIENT_VERSION = stringPreferencesKey("ytm_client_version")
+        val YTM_DATA_SYNC_ID = stringPreferencesKey("ytm_data_sync_id")
+        val YTM_PAGE_ID = stringPreferencesKey("ytm_page_id")
+        val YTM_AUTH_USER = stringPreferencesKey("ytm_auth_user")
+        val YTM_DISPLAY_NAME = stringPreferencesKey("ytm_display_name")
+        val YTM_HANDLE = stringPreferencesKey("ytm_handle")
+        val YTM_AVATAR_URL = stringPreferencesKey("ytm_avatar_url")
+        val YTM_LAST_SYNC = longPreferencesKey("ytm_last_sync")
 
         val DOWNLOADER_URL = stringPreferencesKey("downloader_url")
         val DOWNLOADER_TOKEN = stringPreferencesKey("downloader_token")
@@ -217,6 +232,16 @@ class UserPreferencesRepository @Inject constructor(
                 expiresAtMs = prefs[Keys.SPOTIFY_EXPIRES_AT] ?: 0L,
                 lastSyncedAtMs = prefs[Keys.SPOTIFY_LAST_SYNC] ?: 0L
             ),
+            youtubeMusicSession = YouTubeMusicAccountSession(
+                isConnected = !prefs[Keys.YTM_COOKIE_HEADER].isNullOrBlank() &&
+                    !prefs[Keys.YTM_SAPISID].isNullOrBlank(),
+                displayName = prefs[Keys.YTM_DISPLAY_NAME] ?: "",
+                handleOrEmail = prefs[Keys.YTM_HANDLE] ?: "",
+                avatarUrl = prefs[Keys.YTM_AVATAR_URL]?.takeIf { it.isNotBlank() },
+                authUserIndex = prefs[Keys.YTM_AUTH_USER] ?: "0",
+                pageId = prefs[Keys.YTM_PAGE_ID] ?: "",
+                lastSyncedAtMs = prefs[Keys.YTM_LAST_SYNC] ?: 0L
+            ),
             downloaderConfig = DownloaderServerConfig(
                 baseUrl = prefs[Keys.DOWNLOADER_URL] ?: "http://10.0.2.2:8765",
                 apiToken = prefs[Keys.DOWNLOADER_TOKEN] ?: "",
@@ -244,6 +269,18 @@ class UserPreferencesRepository @Inject constructor(
             accessToken = prefs[Keys.SPOTIFY_ACCESS_TOKEN] ?: "",
             refreshToken = prefs[Keys.SPOTIFY_REFRESH_TOKEN] ?: "",
             expiresAtMs = prefs[Keys.SPOTIFY_EXPIRES_AT] ?: 0L
+        )
+    }
+
+    val youtubeCredentials: Flow<YouTubeMusicCredentials> = context.rexDataStore.data.map { prefs ->
+        YouTubeMusicCredentials(
+            cookieHeader = prefs[Keys.YTM_COOKIE_HEADER] ?: "",
+            sapisid = prefs[Keys.YTM_SAPISID] ?: "",
+            visitorData = prefs[Keys.YTM_VISITOR_DATA] ?: "",
+            clientVersion = prefs[Keys.YTM_CLIENT_VERSION] ?: "",
+            dataSyncId = prefs[Keys.YTM_DATA_SYNC_ID] ?: "",
+            pageId = prefs[Keys.YTM_PAGE_ID] ?: "",
+            authUserIndex = prefs[Keys.YTM_AUTH_USER] ?: "0"
         )
     }
 
@@ -367,6 +404,51 @@ class UserPreferencesRepository @Inject constructor(
             it.remove(Keys.SPOTIFY_EXPIRES_AT)
             it.remove(Keys.SPOTIFY_DISPLAY_NAME)
             it.remove(Keys.SPOTIFY_USER_ID)
+        }
+    }
+
+    suspend fun saveYouTubeMusicSession(
+        credentials: YouTubeMusicCredentials,
+        account: YouTubeMusicAccountSession
+    ) {
+        context.rexDataStore.edit {
+            it[Keys.YTM_COOKIE_HEADER] = credentials.cookieHeader
+            it[Keys.YTM_SAPISID] = credentials.sapisid
+            it[Keys.YTM_VISITOR_DATA] = credentials.visitorData
+            it[Keys.YTM_CLIENT_VERSION] = credentials.clientVersion
+            it[Keys.YTM_DATA_SYNC_ID] = credentials.dataSyncId
+            it[Keys.YTM_PAGE_ID] = credentials.pageId.ifBlank { account.pageId }
+            it[Keys.YTM_AUTH_USER] = credentials.authUserIndex.ifBlank { account.authUserIndex }
+            it[Keys.YTM_DISPLAY_NAME] = account.displayName
+            it[Keys.YTM_HANDLE] = account.handleOrEmail
+            if (!account.avatarUrl.isNullOrBlank()) {
+                it[Keys.YTM_AVATAR_URL] = account.avatarUrl
+            } else {
+                it.remove(Keys.YTM_AVATAR_URL)
+            }
+            if (account.lastSyncedAtMs > 0L) {
+                it[Keys.YTM_LAST_SYNC] = account.lastSyncedAtMs
+            }
+        }
+    }
+
+    suspend fun updateYouTubeSyncTimestamp(timestampMs: Long) {
+        context.rexDataStore.edit { it[Keys.YTM_LAST_SYNC] = timestampMs }
+    }
+
+    suspend fun clearYouTubeMusicSession() {
+        context.rexDataStore.edit {
+            it.remove(Keys.YTM_COOKIE_HEADER)
+            it.remove(Keys.YTM_SAPISID)
+            it.remove(Keys.YTM_VISITOR_DATA)
+            it.remove(Keys.YTM_CLIENT_VERSION)
+            it.remove(Keys.YTM_DATA_SYNC_ID)
+            it.remove(Keys.YTM_PAGE_ID)
+            it.remove(Keys.YTM_AUTH_USER)
+            it.remove(Keys.YTM_DISPLAY_NAME)
+            it.remove(Keys.YTM_HANDLE)
+            it.remove(Keys.YTM_AVATAR_URL)
+            it.remove(Keys.YTM_LAST_SYNC)
         }
     }
 

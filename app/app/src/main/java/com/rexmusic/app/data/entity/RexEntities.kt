@@ -250,3 +250,41 @@ data class ArtistArtworkEntity(
     val deezerArtistId: Long = 0L,
     val fetchedAtMs: Long = 0L
 )
+
+@Entity(tableName = "ytm_playlists")
+data class YouTubePlaylistEntity(
+    @PrimaryKey val youtubePlaylistId: String,
+    val browseId: String,
+    val title: String,
+    val subtitle: String = "",
+    val artworkUrl: String? = null,
+    val totalTracks: Int = 0,
+    val importedTracks: Int = 0,
+    val selectedForImport: Boolean = false,
+    val isLikedSongs: Boolean = false,
+    val lastSyncedAtMs: Long = 0L
+)
+
+@Entity(
+    tableName = "ytm_track_candidates",
+    indices = [
+        Index(value = ["playlistId"]),
+        Index(value = ["videoId"])
+    ]
+)
+data class YouTubeTrackCandidateEntity(
+    @PrimaryKey val id: String,
+    val videoId: String,
+    val playlistId: String,
+    val positionInPlaylist: Int,
+    val title: String,
+    val artist: String,
+    val album: String = "",
+    val durationMs: Long = 0L,
+    val artworkUrl: String? = null,
+    val matchedLocalTrackId: Long? = null,
+    val matchStatus: String,
+    val matchConfidence: Float = 0f,
+    val matchNotes: String? = null,
+    val selectedForDownload: Boolean = false
+)

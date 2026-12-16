@@ -10,6 +10,7 @@ import com.rexmusic.app.data.dao.MusicFolderDao
 import com.rexmusic.app.data.dao.PlaylistDao
 import com.rexmusic.app.data.dao.SpotifyImportDao
 import com.rexmusic.app.data.dao.TrackDao
+import com.rexmusic.app.data.dao.YouTubeImportDao
 import com.rexmusic.app.data.entity.ArtistArtworkEntity
 import com.rexmusic.app.data.entity.DeviceAudioProfileEntity
 import com.rexmusic.app.data.entity.DownloadJobEntity
@@ -21,6 +22,8 @@ import com.rexmusic.app.data.entity.PlaylistTrackEntity
 import com.rexmusic.app.data.entity.SpotifyPlaylistEntity
 import com.rexmusic.app.data.entity.SpotifyTrackCandidateEntity
 import com.rexmusic.app.data.entity.TrackEntity
+import com.rexmusic.app.data.entity.YouTubePlaylistEntity
+import com.rexmusic.app.data.entity.YouTubeTrackCandidateEntity
 
 @Database(
     entities = [
@@ -34,9 +37,11 @@ import com.rexmusic.app.data.entity.TrackEntity
         SpotifyPlaylistEntity::class,
         SpotifyTrackCandidateEntity::class,
         DownloadJobEntity::class,
-        ArtistArtworkEntity::class
+        ArtistArtworkEntity::class,
+        YouTubePlaylistEntity::class,
+        YouTubeTrackCandidateEntity::class
     ],
-    version = 4,
+    version = 5,
     exportSchema = false
 )
 abstract class RexMusicDatabase : RoomDatabase() {
@@ -48,4 +53,5 @@ abstract class RexMusicDatabase : RoomDatabase() {
     abstract fun spotifyImportDao(): SpotifyImportDao
     abstract fun downloadJobDao(): DownloadJobDao
     abstract fun artistArtworkDao(): ArtistArtworkDao
+    abstract fun youtubeImportDao(): YouTubeImportDao
 }

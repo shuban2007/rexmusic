@@ -101,15 +101,20 @@ class AppUpdateRepository @Inject constructor(
             result.onSuccess { manifest ->
                 val now = System.currentTimeMillis()
                 lastSuccessfulCheckMs = now
-                val hasNewer = AppUpdateVersionComparator.isNewerRelease(
-                    remoteCode = manifest.versionCode,
-                    remoteName = manifest.versionName,
+                val targetManifest = AppUpdateVersionComparator.resolveTargetManifest(
+                    rootManifest = manifest,
                     localCode = localVersionCode,
                     localName = localVersionName
                 )
-                val remoteTag = "${manifest.versionCode}:${manifest.versionName.trim()}"
+                val hasNewer = AppUpdateVersionComparator.isNewerRelease(
+                    remoteCode = targetManifest.versionCode,
+                    remoteName = targetManifest.versionName,
+                    localCode = localVersionCode,
+                    localName = localVersionName
+                )
+                val remoteTag = "${targetManifest.versionCode}:${targetManifest.versionName.trim()}"
                 val shouldPromptPopup = hasNewer && (manual || dismissedVersionTagInSession != remoteTag)
-                val effectivePageUrl = manifest.downloadPageUrl.takeIf { it.startsWith("http") }
+                val effectivePageUrl = targetManifest.downloadPageUrl.takeIf { it.startsWith("http") }
                     ?: downloadPageUrl
 
                 _state.value = _state.value.copy(
@@ -118,14 +123,14 @@ class AppUpdateRepository @Inject constructor(
                     isChecking = false,
                     hasCheckedOnce = true,
                     hasUpdate = hasNewer,
-                    latestVersionCode = manifest.versionCode.takeIf { it > 0 },
-                    latestVersionName = manifest.versionName.takeIf { it.isNotBlank() },
-                    publishedAt = manifest.publishedAt.takeIf { it.isNotBlank() },
-                    fileName = manifest.fileName.takeIf { it.isNotBlank() },
-                    fileSizeLabel = manifest.fileSizeLabel.takeIf { it.isNotBlank() },
+                    latestVersionCode = targetManifest.versionCode.takeIf { it > 0 },
+                    latestVersionName = targetManifest.versionName.takeIf { it.isNotBlank() },
+                    publishedAt = targetManifest.publishedAt.takeIf { it.isNotBlank() },
+                    fileName = targetManifest.fileName.takeIf { it.isNotBlank() },
+                    fileSizeLabel = targetManifest.fileSizeLabel.takeIf { it.isNotBlank() },
                     downloadPageUrl = effectivePageUrl,
-                    apkUrl = manifest.apkUrl.trim(),
-                    releaseNotes = manifest.releaseNotes,
+                    apkUrl = targetManifest.apkUrl.trim(),
+                    releaseNotes = targetManifest.releaseNotes,
                     lastCheckedAtMs = now,
                     lastError = null,
                     showPopupPrompt = shouldPromptPopup

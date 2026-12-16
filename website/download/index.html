@@ -27,7 +27,7 @@
   <meta name="twitter:image" content="https://rexmusic.antideploy.app/assets/logo.jpeg?v=1.0.22" />
   <link rel="icon" type="image/jpeg" href="/assets/logo.jpeg" />
   <script>try{var t=localStorage.getItem('rexmusic_theme_v1');if(!t&&window.matchMedia&&window.matchMedia('(prefers-color-scheme:light)').matches)t='light';if(t==='light'||t==='dark'){document.documentElement.setAttribute('data-theme',t);}if(location.pathname!== '/'&&location.pathname.endsWith('/')){history.replaceState(null,'',location.pathname.replace(/\/+$/,''));}}catch(e){}</script>
-  <link rel="stylesheet" href="/styles.css?v=1.0.22c" />
+  <link rel="stylesheet" href="/styles.css?v=1.0.23b1" />
 </head>
 <body data-page="download">
   <canvas id="acousticStageCanvas" class="stage-canvas" aria-hidden="true"></canvas>
@@ -102,8 +102,8 @@
   </div>
 
   <main id="top">
-    <!-- Primary Official APK Release Portal -->
-    <section class="section" style="padding-top: 38px; padding-bottom: 36px;">
+    <!-- Primary Official Stable APK Release Portal -->
+    <section id="stable-release" class="section" style="padding-top: 38px; padding-bottom: 24px;">
       <div class="container">
         <div class="surface-panel portal-card">
           <div class="portal-top">
@@ -112,11 +112,14 @@
               <div>
                 <h1>Download RexMusic for Android</h1>
                 <p class="portal-sub">
-                  Verified Android installer ready for phones, foldables, tablets, and USB-C DAC audio rigs.
+                  Verified Stable Android installer ready for phones, foldables, tablets, and USB-C DAC audio rigs.
                 </p>
                 <div class="release-line">
                   <span class="status-dot" aria-hidden="true"></span>
-                  <span>Official Release Live • <span data-version-badge>v1.0.22 • Android 8.0–15</span></span>
+                  <span>Official Stable Release Live • <span data-version-badge>v1.0.22 • Android 8.0–15</span></span>
+                </div>
+                <div class="channel-jump-row">
+                  <a href="#beta-release" class="btn btn-secondary btn-sm">Want upcoming features early? Beta Channel ↓</a>
                 </div>
               </div>
             </div>
@@ -179,6 +182,93 @@
               <li>Added multi-stage cover art recovery (embedded FLAC/OGG/MP3 tags, OS MediaStore thumbnails, and album fallback covers) when device providers fail.</li>
               <li>Capped notification artwork payloads so large queues and playlists stay responsive without artwork dropouts.</li>
               <li>Resuming playback from lock screen or notification now restores and heals missing song covers automatically.</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Beta Release Testing Channel -->
+    <section id="beta-release" class="section" style="padding-top: 8px; padding-bottom: 34px;">
+      <div class="container">
+        <div class="surface-panel portal-card portal-card--beta">
+          <div class="portal-top">
+            <div class="portal-identity">
+              <img src="/assets/logo.jpeg" alt="RexMusic beta channel emblem" class="portal-logo" />
+              <div>
+                <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px;">
+                  <span class="beta-pill-tag">Beta Release</span>
+                  <span style="font-size: 0.84rem; color: var(--text-muted);">Side-by-side testing build</span>
+                </div>
+                <h2 style="margin-top: 8px;">RexMusic Beta Testing Build</h2>
+                <p class="portal-sub">
+                  Preview upcoming features early before they promote to Stable. Installs alongside Stable cleanly without altering your existing library.
+                </p>
+                <div class="release-line release-line--beta">
+                  <span class="status-dot status-dot--beta" aria-hidden="true"></span>
+                  <span>Beta Channel Live • <span data-beta-version-badge>v1.0.23-beta.1 • Pre-release</span></span>
+                </div>
+              </div>
+            </div>
+
+            <div class="portal-cta-group">
+              <a href="https://github.com/shuban2007/rexmusic/releases/download/v1.0.23-beta.1/RexMusic-1.0.23-beta.1.apk" class="btn btn-amber btn-lg" data-beta-apk-download>
+                <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                  <polyline points="7 10 12 15 17 10" />
+                  <line x1="12" y1="15" x2="12" y2="3" />
+                </svg>
+                <span data-beta-apk-cta-label>Download Beta APK v1.0.23-beta.1 (134.2 MB)</span>
+              </a>
+
+              <button type="button" class="btn btn-secondary btn-lg btn-icon" data-share-beta aria-label="Copy Beta download link" title="Copy Beta download link">
+                <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>
+              </button>
+
+              <a href="https://github.com/shuban2007/rexmusic/releases/tag/v1.0.23-beta.1" target="_blank" rel="noopener noreferrer" class="btn btn-ghost btn-lg" data-beta-github-release>
+                View Beta on GitHub
+              </a>
+            </div>
+          </div>
+
+          <hr class="divider" />
+
+          <div class="specs-grid">
+            <div class="spec-tile">
+              <span class="spec-label">Beta Version</span>
+              <strong class="tabular-nums" data-beta-spec-version>v1.0.23-beta.1</strong>
+            </div>
+            <div class="spec-tile">
+              <span class="spec-label">Published On</span>
+              <strong class="tabular-nums" data-beta-release-date>2026-12-16</strong>
+            </div>
+            <div class="spec-tile">
+              <span class="spec-label">Installer Size</span>
+              <strong class="tabular-nums" data-beta-file-size>134.2 MB</strong>
+            </div>
+            <div class="spec-tile">
+              <span class="spec-label">Build Channel</span>
+              <strong data-beta-channel>Side-by-Side Prerelease</strong>
+            </div>
+          </div>
+
+          <div class="checksum-bar">
+            <div>
+              <strong>Beta APK SHA-256:</strong>
+              <code class="checksum-value" data-beta-sha256>ce6de2f895843432fe697e05e2ace181dc804f900b0eeed836a6acedfec425cc</code>
+            </div>
+            <button type="button" class="btn btn-secondary btn-sm" id="copyBetaShaBtn">Copy Hash</button>
+          </div>
+
+          <hr class="divider" />
+
+          <div>
+            <h3>What Is Being Tested in <span data-beta-spec-version>v1.0.23-beta.1</span></h3>
+            <ul class="notes-list" data-beta-release-notes>
+              <li>Browser-based Google Account sign-in for YouTube Music using authentic Chromium sessions to fetch Liked Songs and Library Playlists cleanly.</li>
+              <li>Saved YouTube Login account cards inside Settings and Downloads with Re-sync, Switch Account, and Sign Out controls.</li>
+              <li>Selective or batch YouTube Music playlist and track downloads saved directly into organized offline folders and RexMusic playlists.</li>
+              <li>Independent Stable and Beta release channels so testers receive Beta builds and graduate cleanly when promoted to Stable.</li>
             </ul>
           </div>
         </div>
@@ -358,6 +448,6 @@
 
   <div class="toast-banner" id="siteToast" hidden role="status" aria-live="polite"></div>
 
-  <script type="module" src="/script.js?v=1.0.22c"></script>
+  <script type="module" src="/script.js?v=1.0.23b1"></script>
 </body>
 </html>

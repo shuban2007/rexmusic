@@ -1,0 +1,648 @@
+package com.rexmusic.app.data.youtube
+
+import com.rexmusic.app.core.preferences.UserPreferencesRepository
+import com.rexmusic.app.data.dao.PlaylistDao
+import com.rexmusic.app.data.dao.YouTubeImportDao
+import com.rexmusic.app.data.entity.YouTubePlaylistEntity
+import com.rexmusic.app.data.entity.YouTubeTrackCandidateEntity
+import com.rexmusic.app.data.entity.toDomain
+import com.rexmusic.app.data.entity.toEntity
+import com.rexmusic.app.data.repository.LibraryRepository
+import com.rexmusic.app.data.spotify.SpotifyTrackMatcher
+import com.rexmusic.app.domain.model.MatchStatus
+import com.rexmusic.app.domain.model.SpotifyTrackCandidate
+import com.rexmusic.app.domain.model.YouTubeImportProgress
+import com.rexmusic.app.domain.model.YouTubeMusicAccountSession
+import com.rexmusic.app.domain.model.YouTubeMusicCredentials
+import com.rexmusic.app.domain.model.YouTubePlaylist
+import com.rexmusic.app.domain.model.YouTubeTrackCandidate
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.put
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import java.net.ConnectException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
+import javax.inject.Inject
+import javax.inject.Singleton
+
+@Singleton
+class YouTubeMusicRepository @Inject constructor(
+    private val prefsRepo: UserPreferencesRepository,
+    private val youtubeDao: YouTubeImportDao,
+    private val playlistDao: PlaylistDao,
+    private val libraryRepository: LibraryRepository,
+    private val okHttpClient: OkHttpClient,
+    private val json: Json
+) {
+    private val _importProgress = MutableStateFlow(YouTubeImportProgress())
+    val importProgress: StateFlow<YouTubeImportProgress> = _importProgress.asStateFlow()
+
+    internal var innerTubeBaseUrlOverride: String? = null
+
+    val playlists: Flow<List<YouTubePlaylist>> = youtubeDao.observePlaylists()
+        .map { list -> list.map { it.toDomain() } }
+
+    val candidates: Flow<List<YouTubeTrackCandidate>> = youtubeDao.observeCandidates()
+        .map { list -> list.map { it.toDomain() } }
+
+    /**
+     * Validates captured browser cookies (from WebView Google sign-in OR pasted Chrome/Netscape cookie export)
+     * against InnerTube `account/account_menu` (`WEB_REMIX`), saves authenticated identity & SAPISIDHASH
+     * signing secrets locally, and returns typed human-readable errors if verification fails.
+     */
+    suspend fun completeLoginFromBrowserCapture(
+        rawCookieInput: String,
+        visitorData: String = "",
+        clientVersion: String = "",
+        dataSyncId: String = "",
+        authUserIndex: String = "0"
+    ): Result<YouTubeMusicAccountSession> = withContext(Dispatchers.IO) {
+        val cookieMap = YouTubeMusicInnerTubeParser.parseCookieInput(rawCookieInput)
+        if (!YouTubeMusicInnerTubeParser.hasAuthenticatedSessionCookies(cookieMap)) {
+            return@withContext Result.failure(
+                IllegalStateException(
+                    "Google session cookies are incomplete. Please finish signing in to YouTube Music and wait until your Home feed loads."
+                )
+            )
+        }
+
+        val normalizedCookie = YouTubeMusicInnerTubeParser.serializeCookieHeader(cookieMap)
+        val sapisid = YouTubeMusicInnerTubeParser.extractPrimarySapisid(cookieMap)
+            ?: return@withContext Result.failure(
+                IllegalStateException("Missing YouTube Music SAPISID session token. Please try signing in again.")
+            )
+        val cleanPageId = YouTubeMusicInnerTubeParser.extractDelegatedPageId(dataSyncId)
+        val cleanVersion = clientVersion.trim().ifBlank { YouTubeMusicInnerTubeParser.DEFAULT_WEB_REMIX_VERSION }
+        val creds = YouTubeMusicCredentials(
+            cookieHeader = normalizedCookie,
+            sapisid = sapisid,
+            visitorData = visitorData.trim(),
+            clientVersion = cleanVersion,
+            dataSyncId = dataSyncId.trim(),
+            pageId = cleanPageId,
+            authUserIndex = authUserIndex.trim().ifBlank { "0" }
+        )
+
+        val accountResult = verifyAccountSession(creds)
+        val accountInfo = accountResult.getOrElse { err ->
+            return@withContext Result.failure(err)
+        }
+
+        val session = YouTubeMusicAccountSession(
+            isConnected = true,
+            displayName = accountInfo.displayName,
+            handleOrEmail = accountInfo.handleOrEmail,
+            avatarUrl = accountInfo.avatarUrl,
+            authUserIndex = creds.authUserIndex,
+            pageId = cleanPageId,
+            lastSyncedAtMs = System.currentTimeMillis()
+        )
+        prefsRepo.saveYouTubeMusicSession(creds, session)
+        Result.success(session)
+    }
+
+    suspend fun disconnect() = withContext(Dispatchers.IO) {
+        prefsRepo.clearYouTubeMusicSession()
+        youtubeDao.deleteAllYouTubeData()
+        _importProgress.value = YouTubeImportProgress()
+    }
+
+    /**
+     * Fetches the authenticated user's YouTube Music Liked Songs and Library Playlists cleanly,
+     * paginating continuations gently, matching against local library files, and committing an atomic
+     * Room snapshot only once all playlists finish loading.
+     */
+    suspend fun syncYouTubeMusicLibrary(): Result<Int> = withContext(Dispatchers.IO) {
+        val creds = prefsRepo.youtubeCredentials.first()
+        if (creds.cookieHeader.isBlank() || creds.sapisid.isBlank()) {
+            return@withContext Result.failure(
+                IllegalStateException("No YouTube Music account connected. Sign in with Google first.")
+            )
+        }
+
+        _importProgress.value = YouTubeImportProgress(
+            isSyncing = true,
+            statusText = "Verifying YouTube Music session..."
+        )
+
+        return@withContext try {
+            val verifiedAccount = verifyAccountSession(creds).getOrElse { err ->
+                _importProgress.value = YouTubeImportProgress(
+                    isSyncing = false,
+                    statusText = "Session check failed",
+                    lastError = err.message
+                )
+                return@withContext Result.failure(err)
+            }
+
+            val currentSession = prefsRepo.preferences.first().youtubeMusicSession
+            prefsRepo.saveYouTubeMusicSession(
+                credentials = creds,
+                account = currentSession.copy(
+                    isConnected = true,
+                    displayName = verifiedAccount.displayName,
+                    handleOrEmail = verifiedAccount.handleOrEmail.ifBlank { currentSession.handleOrEmail },
+                    avatarUrl = verifiedAccount.avatarUrl ?: currentSession.avatarUrl
+                )
+            )
+
+            _importProgress.value = YouTubeImportProgress(
+                isSyncing = true,
+                statusText = "Fetching YouTube Music playlists..."
+            )
+
+            val discoveredPlaylists = fetchPlaylistDirectory(creds)
+            val normalizedList = LinkedHashMap<String, ParsedYouTubePlaylistSummary>()
+
+            // Always put Liked Songs first cleanly
+            val discoveredLiked = discoveredPlaylists.firstOrNull { it.isLikedSongs }
+            normalizedList[YTM_LIKED_SONGS_ID] = discoveredLiked?.copy(
+                browseId = YouTubeMusicInnerTubeParser.LIKED_SONGS_CANONICAL_BROWSE_ID,
+                title = "Liked Songs (YT Music)",
+                isLikedSongs = true
+            ) ?: ParsedYouTubePlaylistSummary(
+                browseId = YouTubeMusicInnerTubeParser.LIKED_SONGS_CANONICAL_BROWSE_ID,
+                title = "Liked Songs (YT Music)",
+                subtitle = "Your YouTube Music Likes",
+                isLikedSongs = true
+            )
+
+            for (pl in discoveredPlaylists) {
+                if (pl.isLikedSongs) continue
+                val id = playlistStorageId(pl.browseId)
+                normalizedList.putIfAbsent(id, pl)
+            }
+
+            val totalPlaylists = normalizedList.size
+            val localTracks = libraryRepository.allTracks.first()
+            val stagedPlaylists = ArrayList<YouTubePlaylistEntity>(totalPlaylists)
+            val stagedCandidates = ArrayList<YouTubeTrackCandidateEntity>()
+
+            var completedCount = 0
+            var totalFetchedTracks = 0
+            var matchedCount = 0
+            var readyCount = 0
+            var failedPlaylists = 0
+            var lastPlaylistError: String? = null
+
+            for ((storageId, summary) in normalizedList) {
+                _importProgress.value = _importProgress.value.copy(
+                    statusText = "Loading \"${summary.title}\" (${completedCount + 1}/$totalPlaylists)...",
+                    completedPlaylists = completedCount,
+                    totalPlaylists = totalPlaylists,
+                    totalTracksFetched = totalFetchedTracks
+                )
+
+                val tracksResult = if (summary.isLikedSongs) {
+                    fetchLikedSongsTracksWithFallback(creds)
+                } else {
+                    fetchPlaylistTracks(creds, summary.browseId)
+                }
+
+                val rawItems = tracksResult.getOrElse { err ->
+                    failedPlaylists++
+                    lastPlaylistError = "${summary.title}: ${err.message ?: "Failed to load"}"
+                    emptyList()
+                }
+
+                var matchedInPlaylist = 0
+                val candidatesInPlaylist = rawItems.mapIndexed { index, item ->
+                    val probe = SpotifyTrackCandidate(
+                        spotifyTrackId = item.videoId,
+                        playlistSpotifyId = storageId,
+                        positionInPlaylist = index,
+                        title = item.title,
+                        artist = item.artist,
+                        album = item.album,
+                        durationMs = item.durationMs,
+                        artworkUrl = item.artworkUrl
+                    )
+                    val eval = SpotifyTrackMatcher.evaluateAgainstLocalLibrary(probe, localTracks)
+                    if (eval.matchedTrack != null) {
+                        matchedCount++
+                        matchedInPlaylist++
+                    } else {
+                        readyCount++
+                    }
+                    YouTubeTrackCandidate(
+                        id = "${storageId}_${item.videoId}_$index",
+                        videoId = item.videoId,
+                        playlistId = storageId,
+                        positionInPlaylist = index,
+                        title = item.title,
+                        artist = item.artist,
+                        album = item.album,
+                        durationMs = item.durationMs,
+                        artworkUrl = item.artworkUrl,
+                        matchedLocalTrackId = eval.matchedTrack?.id,
+                        matchStatus = eval.status,
+                        matchConfidence = eval.confidence,
+                        matchNotes = eval.notes,
+                        selectedForDownload = false
+                    ).toEntity()
+                }
+
+                val playlistArt = summary.artworkUrl
+                    ?: candidatesInPlaylist.firstOrNull { !it.artworkUrl.isNullOrBlank() }?.artworkUrl
+
+                stagedPlaylists.add(
+                    YouTubePlaylist(
+                        youtubePlaylistId = storageId,
+                        browseId = summary.browseId,
+                        title = summary.title,
+                        subtitle = summary.subtitle,
+                        artworkUrl = playlistArt,
+                        totalTracks = if (candidatesInPlaylist.isNotEmpty()) candidatesInPlaylist.size else summary.trackCountHint,
+                        importedTracks = matchedInPlaylist,
+                        selectedForImport = false,
+                        isLikedSongs = summary.isLikedSongs,
+                        lastSyncedAtMs = System.currentTimeMillis()
+                    ).toEntity()
+                )
+                stagedCandidates.addAll(candidatesInPlaylist)
+                totalFetchedTracks += candidatesInPlaylist.size
+                completedCount++
+
+                if (completedCount < totalPlaylists) {
+                    delay(PAGE_PACING_MS)
+                }
+            }
+
+            // Atomic database replacement prevents list flicker while importing
+            youtubeDao.replaceSyncedLibrarySnapshot(stagedPlaylists, stagedCandidates)
+
+            for (pl in stagedPlaylists) {
+                syncLocalPlaylistOrdering(
+                    youtubePlaylistId = pl.youtubePlaylistId,
+                    playlistName = pl.title,
+                    description = pl.subtitle,
+                    artworkUrl = pl.artworkUrl,
+                    createIfEmpty = false
+                )
+            }
+
+            prefsRepo.updateYouTubeSyncTimestamp(System.currentTimeMillis())
+
+            val summaryMsg = buildString {
+                append("Synced $totalFetchedTracks tracks across ${stagedPlaylists.size} playlists")
+                if (failedPlaylists > 0) append(" ($failedPlaylists failed)")
+            }
+            _importProgress.value = YouTubeImportProgress(
+                isSyncing = false,
+                statusText = summaryMsg,
+                completedPlaylists = stagedPlaylists.size,
+                totalPlaylists = totalPlaylists,
+                totalTracksFetched = totalFetchedTracks,
+                matchedLocalCount = matchedCount,
+                readyToDownloadCount = readyCount,
+                failedCount = failedPlaylists,
+                lastError = lastPlaylistError
+            )
+            Result.success(totalFetchedTracks)
+        } catch (t: Throwable) {
+            val friendly = friendlyYouTubeThrowable("YouTube Music sync", t)
+            _importProgress.value = _importProgress.value.copy(
+                isSyncing = false,
+                statusText = "Sync interrupted",
+                lastError = friendly
+            )
+            Result.failure(IllegalStateException(friendly, t))
+        }
+    }
+
+    suspend fun rematchAgainstLocalLibrary() = withContext(Dispatchers.IO) {
+        val localTracks = libraryRepository.allTracks.first()
+        val playlistsList = youtubeDao.getPlaylistsSnapshot()
+        for (pl in playlistsList) {
+            val cands = youtubeDao.getCandidatesForPlaylistSnapshot(pl.youtubePlaylistId)
+            var matchedInPl = 0
+            for (cand in cands) {
+                val probe = SpotifyTrackCandidate(
+                    spotifyTrackId = cand.videoId,
+                    playlistSpotifyId = cand.playlistId,
+                    positionInPlaylist = cand.positionInPlaylist,
+                    title = cand.title,
+                    artist = cand.artist,
+                    album = cand.album,
+                    durationMs = cand.durationMs,
+                    artworkUrl = cand.artworkUrl
+                )
+                val eval = SpotifyTrackMatcher.evaluateAgainstLocalLibrary(probe, localTracks)
+                if (eval.matchedTrack != null) {
+                    matchedInPl++
+                    youtubeDao.updateMatchResult(
+                        candidateId = cand.id,
+                        trackId = eval.matchedTrack.id,
+                        status = eval.status.name,
+                        confidence = eval.confidence,
+                        notes = eval.notes
+                    )
+                }
+            }
+            if (matchedInPl != pl.importedTracks) {
+                youtubeDao.upsertPlaylists(listOf(pl.copy(importedTracks = matchedInPl)))
+            }
+            syncLocalPlaylistOrdering(pl.youtubePlaylistId, pl.title, pl.subtitle, pl.artworkUrl)
+        }
+    }
+
+    suspend fun setPlaylistSelected(playlistId: String, selected: Boolean) {
+        youtubeDao.setPlaylistSelection(playlistId, selected)
+    }
+
+    suspend fun setAllPlaylistsSelected(selected: Boolean) {
+        youtubeDao.setAllPlaylistsSelection(selected)
+    }
+
+    suspend fun setCandidateSelected(candidateId: String, selected: Boolean) {
+        youtubeDao.setCandidateSelection(candidateId, selected)
+    }
+
+    suspend fun setCandidatesSelectedForPlaylist(playlistId: String?, selected: Boolean) {
+        if (playlistId.isNullOrBlank()) {
+            youtubeDao.setAllCandidatesSelection(selected)
+        } else {
+            youtubeDao.setCandidatesSelectionForPlaylist(playlistId, selected)
+        }
+    }
+
+    suspend fun syncLocalPlaylistOrdering(
+        youtubePlaylistId: String,
+        playlistName: String,
+        description: String = "",
+        artworkUrl: String? = null,
+        createIfEmpty: Boolean = false
+    ) {
+        if (youtubePlaylistId == YTM_LIKED_SONGS_ID) {
+            // Liked Songs from YTM merge directly into native Favorites rather than duplicating a custom playlist.
+            playlistDao.getBySpotifyId(youtubePlaylistId)?.let { playlistDao.deletePlaylist(it.id) }
+            return
+        }
+
+        val cands = youtubeDao.getCandidatesForPlaylistSnapshot(youtubePlaylistId)
+        val matchedTrackIds = cands
+            .sortedBy { it.positionInPlaylist }
+            .mapNotNull { it.matchedLocalTrackId }
+            .distinct()
+        if (matchedTrackIds.isEmpty() && !createIfEmpty) return
+
+        val existingLocal = playlistDao.getBySpotifyId(youtubePlaylistId)
+        val resolvedArt = artworkUrl?.takeIf { it.isNotBlank() }
+            ?: youtubeDao.getPlaylist(youtubePlaylistId)?.artworkUrl?.takeIf { it.isNotBlank() }
+            ?: existingLocal?.artworkUri
+        val localPlaylistId = existingLocal?.id ?: libraryRepository.createPlaylist(
+            name = playlistName,
+            description = description,
+            spotifyId = youtubePlaylistId,
+            artworkUri = resolvedArt
+        )
+        if (!resolvedArt.isNullOrBlank() && existingLocal != null && existingLocal.artworkUri.isNullOrBlank()) {
+            playlistDao.updatePlaylistArtwork(localPlaylistId, resolvedArt)
+        }
+        if (matchedTrackIds.isNotEmpty()) {
+            libraryRepository.replacePlaylistTracks(localPlaylistId, matchedTrackIds)
+        }
+    }
+
+    private suspend fun verifyAccountSession(creds: YouTubeMusicCredentials): Result<ParsedYouTubeAccountInfo> {
+        val body = buildJsonObject {
+            put("context", YouTubeMusicInnerTubeParser.buildInnerTubeContext(creds.clientVersion, creds.visitorData))
+        }
+        val responseJson = executeInnerTubePost("account/account_menu", creds, body).getOrElse {
+            return Result.failure(it)
+        }
+        val parsed = YouTubeMusicInnerTubeParser.parseAccountMenu(responseJson)
+        if (parsed != null) return Result.success(parsed)
+
+        return if (YouTubeMusicInnerTubeParser.isSignInChallengeResponse(responseJson)) {
+            Result.failure(
+                IllegalStateException("Google session expired or signed out. Tap Sign In / Reconnect Google to refresh.")
+            )
+        } else {
+            Result.failure(
+                IllegalStateException("Could not verify YouTube Music account profile. Please reconnect your Google account.")
+            )
+        }
+    }
+
+    private suspend fun fetchPlaylistDirectory(creds: YouTubeMusicCredentials): List<ParsedYouTubePlaylistSummary> {
+        val collected = LinkedHashMap<String, ParsedYouTubePlaylistSummary>()
+
+        // Primary endpoint: FEmusic_liked_playlists
+        fetchPagedDirectoryBrowse(creds, "FEmusic_liked_playlists").forEach {
+            collected.putIfAbsent(it.browseId, it)
+        }
+
+        // Secondary fallback: FEmusic_library_landing when primary directory has few items
+        if (collected.size <= 1) {
+            delay(PAGE_PACING_MS)
+            fetchPagedDirectoryBrowse(creds, "FEmusic_library_landing").forEach {
+                collected.putIfAbsent(it.browseId, it)
+            }
+        }
+        return collected.values.toList()
+    }
+
+    private suspend fun fetchPagedDirectoryBrowse(
+        creds: YouTubeMusicCredentials,
+        initialBrowseId: String
+    ): List<ParsedYouTubePlaylistSummary> {
+        val list = mutableListOf<ParsedYouTubePlaylistSummary>()
+        var continuation: String? = null
+        var page = 0
+
+        while (page < MAX_PLAYLIST_PAGES) {
+            val payload = buildJsonObject {
+                put("context", YouTubeMusicInnerTubeParser.buildInnerTubeContext(creds.clientVersion, creds.visitorData))
+                if (continuation == null) {
+                    put("browseId", initialBrowseId)
+                }
+            }
+            val endpoint = if (continuation == null) {
+                "browse"
+            } else {
+                "browse?continuation=${java.net.URLEncoder.encode(continuation, "UTF-8")}&ctoken=${java.net.URLEncoder.encode(continuation, "UTF-8")}&type=next"
+            }
+            val root = executeInnerTubePost(endpoint, creds, payload).getOrNull() ?: break
+            val parsed = YouTubeMusicInnerTubeParser.parsePlaylistDirectoryPage(root)
+            list.addAll(parsed.playlists)
+            continuation = parsed.nextContinuationToken?.takeIf { it.isNotBlank() && parsed.playlists.isNotEmpty() }
+            if (continuation == null) break
+            page++
+            delay(PAGE_PACING_MS)
+        }
+        return list
+    }
+
+    private suspend fun fetchLikedSongsTracksWithFallback(creds: YouTubeMusicCredentials): Result<List<ParsedYouTubeTrackItem>> {
+        val lmAttempt = fetchPlaylistTracks(creds, YouTubeMusicInnerTubeParser.LIKED_SONGS_CANONICAL_BROWSE_ID)
+        val lmTracks = lmAttempt.getOrNull().orEmpty()
+        if (lmTracks.isNotEmpty()) {
+            return Result.success(lmTracks)
+        }
+        val legacyAttempt = fetchPlaylistTracks(creds, "FEmusic_liked_videos")
+        val legacyTracks = legacyAttempt.getOrNull().orEmpty()
+        return if (legacyTracks.isNotEmpty()) {
+            Result.success(legacyTracks)
+        } else {
+            lmAttempt.takeIf { it.isFailure } ?: legacyAttempt
+        }
+    }
+
+    private suspend fun fetchPlaylistTracks(
+        creds: YouTubeMusicCredentials,
+        browseId: String
+    ): Result<List<ParsedYouTubeTrackItem>> {
+        val tracks = mutableListOf<ParsedYouTubeTrackItem>()
+        val seenPositions = HashSet<String>()
+        var continuation: String? = null
+        var page = 0
+
+        while (page < MAX_TRACK_PAGES) {
+            val payload = buildJsonObject {
+                put("context", YouTubeMusicInnerTubeParser.buildInnerTubeContext(creds.clientVersion, creds.visitorData))
+                if (continuation == null) {
+                    put("browseId", browseId)
+                }
+            }
+            val endpoint = if (continuation == null) {
+                "browse"
+            } else {
+                "browse?continuation=${java.net.URLEncoder.encode(continuation, "UTF-8")}&ctoken=${java.net.URLEncoder.encode(continuation, "UTF-8")}&type=next"
+            }
+            val root = executeInnerTubePost(endpoint, creds, payload).getOrElse { err ->
+                return if (tracks.isNotEmpty()) Result.success(tracks) else Result.failure(err)
+            }
+            val parsedPage = YouTubeMusicInnerTubeParser.parsePlaylistTracksPage(root)
+            var addedThisPage = 0
+            for (item in parsedPage.items) {
+                val dedupKey = "${item.videoId}|${item.title.lowercase()}"
+                if (seenPositions.add(dedupKey)) {
+                    tracks.add(item)
+                    addedThisPage++
+                }
+            }
+            val nextToken = parsedPage.nextContinuationToken
+            if (nextToken.isNullOrBlank() || addedThisPage == 0) break
+            continuation = nextToken
+            page++
+            delay(PAGE_PACING_MS)
+        }
+        return Result.success(tracks)
+    }
+
+    private suspend fun executeInnerTubePost(
+        endpointWithQuery: String,
+        creds: YouTubeMusicCredentials,
+        bodyJson: JsonObject
+    ): Result<JsonObject> {
+        val cookieMap = YouTubeMusicInnerTubeParser.parseCookieInput(creds.cookieHeader)
+        var attempt = 0
+        while (true) {
+            val authHeader = YouTubeMusicInnerTubeParser.buildAuthorizationHeader(cookieMap)
+                ?: return Result.failure(
+                    IllegalStateException("Missing SAPISID token for YouTube Music. Please reconnect your Google account.")
+                )
+            val separator = if ('?' in endpointWithQuery) '&' else '?'
+            val baseOrigin = innerTubeBaseUrlOverride?.trimEnd('/') ?: YouTubeMusicInnerTubeParser.YTM_ORIGIN
+            val url = "${baseOrigin}/youtubei/v1/${endpointWithQuery}${separator}prettyPrint=false"
+
+            val requestBuilder = Request.Builder()
+                .url(url)
+                .post(bodyJson.toString().toRequestBody(JSON_MEDIA_TYPE))
+                .header("Authorization", authHeader)
+                .header("Cookie", creds.cookieHeader)
+                .header("Origin", YouTubeMusicInnerTubeParser.YTM_ORIGIN)
+                .header("Referer", "${YouTubeMusicInnerTubeParser.YTM_ORIGIN}/")
+                .header("X-Origin", YouTubeMusicInnerTubeParser.YTM_ORIGIN)
+                .header("X-Youtube-Client-Name", "67")
+                .header(
+                    "X-Youtube-Client-Version",
+                    creds.clientVersion.ifBlank { YouTubeMusicInnerTubeParser.DEFAULT_WEB_REMIX_VERSION }
+                )
+                .header("X-Goog-AuthUser", creds.authUserIndex.ifBlank { "0" })
+                .header("User-Agent", ANDROID_MOBILE_CHROME_UA)
+                .header("Accept", "application/json")
+
+            if (creds.pageId.isNotBlank()) {
+                requestBuilder.header("X-Goog-PageId", creds.pageId)
+            }
+            if (creds.visitorData.isNotBlank()) {
+                requestBuilder.header("X-Goog-Visitor-Id", creds.visitorData)
+            }
+
+            try {
+                okHttpClient.newCall(requestBuilder.build()).execute().use { resp ->
+                    if (resp.code == 429 && attempt < 3) {
+                        val backoffMs = (2000L shl attempt)
+                        attempt++
+                        delay(backoffMs)
+                        return@use null
+                    }
+                    if (resp.code == 401 || resp.code == 403) {
+                        return Result.failure(
+                            IllegalStateException(
+                                "Google/YouTube Music session expired or rejected (HTTP ${resp.code}). Tap Reconnect Google to refresh."
+                            )
+                        )
+                    }
+                    if (!resp.isSuccessful) {
+                        return Result.failure(
+                            IllegalStateException("YouTube Music server returned HTTP ${resp.code}. Please try again.")
+                        )
+                    }
+                    val raw = resp.body.string()
+                    if (raw.isBlank()) {
+                        return Result.failure(IllegalStateException("Empty response from YouTube Music."))
+                    }
+                    val parsed = json.parseToJsonElement(raw).jsonObject
+                    return Result.success(parsed)
+                }
+            } catch (t: Throwable) {
+                return Result.failure(IllegalStateException(friendlyYouTubeThrowable("YouTube Music request", t), t))
+            }
+        }
+    }
+
+    private fun friendlyYouTubeThrowable(action: String, t: Throwable): String = when (t) {
+        is UnknownHostException, is ConnectException ->
+            "$action failed: no internet connection. Check Wi-Fi or mobile data."
+        is SocketTimeoutException ->
+            "$action timed out waiting for YouTube Music. Please retry."
+        else -> t.message?.takeIf { it.isNotBlank() } ?: "$action failed unexpectedly."
+    }
+
+    companion object {
+        const val YTM_LIKED_SONGS_ID = "ytm_liked_songs"
+        private const val MAX_PLAYLIST_PAGES = 12
+        private const val MAX_TRACK_PAGES = 20
+        private const val PAGE_PACING_MS = 180L
+        private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
+        private const val ANDROID_MOBILE_CHROME_UA =
+            "Mozilla/5.0 (Linux; Android 14; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+
+        fun playlistStorageId(browseId: String): String {
+            val clean = browseId.trim()
+            return if (clean == "VLLM" || clean == "LM" || clean == "FEmusic_liked_videos") {
+                YTM_LIKED_SONGS_ID
+            } else {
+                "ytm_pl_${clean.removePrefix("VL")}"
+            }
+        }
+    }
+}

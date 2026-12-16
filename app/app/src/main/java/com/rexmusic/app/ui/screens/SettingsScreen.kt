@@ -38,6 +38,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BlurOn
@@ -52,6 +53,7 @@ import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.Lyrics
 import androidx.compose.material.icons.rounded.Palette
@@ -59,8 +61,11 @@ import androidx.compose.material.icons.rounded.PowerSettingsNew
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.SwapHoriz
+import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -104,6 +109,7 @@ import com.rexmusic.app.ui.components.RexGlassCard
 import com.rexmusic.app.ui.components.RexLiquidToggle
 import com.rexmusic.app.ui.components.RexLiquidButton
 import com.rexmusic.app.ui.components.RexLiquidSlider
+import com.rexmusic.app.ui.components.YouTubeMusicLoginDialog
 import com.rexmusic.app.ui.components.rexChromeBottomPadding
 import com.rexmusic.app.ui.theme.LocalRexGlassEnv
 import com.rexmusic.app.ui.theme.RexColors
@@ -114,6 +120,7 @@ private enum class SettingsPearlCategory {
     VISUALIZER,
     AUTOMIX,
     SOURCES,
+    YOUTUBE_LOGIN,
     LYRICS_STORAGE,
     PRIVACY,
     UPDATES,
@@ -145,6 +152,14 @@ fun SettingsScreen(
     val cachedLyricsBytes by viewModel.cachedLyricsBytes.collectAsStateWithLifecycle()
     val lyricsClearedFeedback by viewModel.lyricsClearedFeedback.collectAsStateWithLifecycle()
     val updateState by viewModel.updateState.collectAsStateWithLifecycle()
+    val ytSession by viewModel.youtubeMusicSession.collectAsStateWithLifecycle()
+    val ytPlaylists by viewModel.youtubePlaylists.collectAsStateWithLifecycle()
+    val ytImportProgress by viewModel.youtubeImportProgress.collectAsStateWithLifecycle()
+    val ytAuthInFlight by viewModel.youtubeAuthInFlight.collectAsStateWithLifecycle()
+    val ytAuthError by viewModel.youtubeAuthError.collectAsStateWithLifecycle()
+    val ytBanner by viewModel.youtubeStatusBanner.collectAsStateWithLifecycle()
+    var showYtLoginDialog by remember { mutableStateOf(false) }
+    var ytClearCookiesOnLogin by remember { mutableStateOf(false) }
     var activePearl by remember { mutableStateOf<SettingsPearlCategory?>(null) }
 
     BackHandler(enabled = activePearl != null) {
@@ -249,6 +264,19 @@ fun SettingsScreen(
                 },
                 icon = Icons.Rounded.SystemUpdate,
                 tint = if (updateState.hasUpdate) RexColors.EmeraldGlow else RexColors.IceCyan
+            ),
+            SettingsPearlSpec(
+                category = SettingsPearlCategory.YOUTUBE_LOGIN,
+                title = "YouTube Login",
+                summary = if (ytSession.isConnected) {
+                    val handle = ytSession.handleOrEmail.takeIf { it.isNotBlank() }?.let { " • $it" }.orEmpty()
+                    "${ytSession.displayName}$handle • ${ytPlaylists.size} playlists"
+                } else {
+                    "Sign in with Google to fetch Liked Songs & YouTube Music playlists"
+                },
+                badge = if (ytSession.isConnected) "Saved" else "Sign In",
+                icon = Icons.Rounded.LibraryMusic,
+                tint = if (ytSession.isConnected) RexColors.EmeraldGlow else RexColors.CrimsonRose
             ),
             SettingsPearlSpec(
                 category = SettingsPearlCategory.ABOUT,
@@ -757,6 +785,143 @@ fun SettingsScreen(
                                             }
                                         }
 
+                                        SettingsPearlCategory.YOUTUBE_LOGIN -> {
+                                            RexGlassCard(
+                                                tint = if (ytSession.isConnected) {
+                                                    RexColors.EmeraldGlow.copy(alpha = 0.14f)
+                                                } else {
+                                                    RexColors.CrimsonRose.copy(alpha = 0.12f)
+                                                },
+                                                contentPadding = PaddingValues(14.dp)
+                                            ) {
+                                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                                    if (!ytSession.isConnected) {
+                                                        Text(
+                                                            "No Google Account Saved",
+                                                            style = MaterialTheme.typography.titleMedium,
+                                                            fontWeight = FontWeight.SemiBold,
+                                                            color = RexColors.TextPrimary
+                                                        )
+                                                        Text(
+                                                            "Sign in through a browser Google session to save your account here and fetch your YouTube Music Liked Songs and playlists directly into Downloads -> YouTube Music.",
+                                                            style = MaterialTheme.typography.bodySmall,
+                                                            color = RexColors.TextSecondary
+                                                        )
+                                                        RexLiquidButton(
+                                                            onClick = {
+                                                                ytClearCookiesOnLogin = false
+                                                                viewModel.clearYouTubeAuthError()
+                                                                showYtLoginDialog = true
+                                                            },
+                                                            tint = RexColors.EmeraldGlow,
+                                                            modifier = Modifier.fillMaxWidth()
+                                                        ) {
+                                                            Icon(Icons.Rounded.AccountCircle, null, tint = Color.White, modifier = Modifier.size(18.dp))
+                                                            Spacer(Modifier.width(8.dp))
+                                                            Text("Sign in with Google", color = Color.White, fontWeight = FontWeight.SemiBold)
+                                                        }
+                                                    } else {
+                                                        Row(
+                                                            modifier = Modifier.fillMaxWidth(),
+                                                            verticalAlignment = Alignment.CenterVertically,
+                                                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                                        ) {
+                                                            Box(
+                                                                modifier = Modifier
+                                                                    .size(44.dp)
+                                                                    .clip(CircleShape)
+                                                                    .background(RexColors.EmeraldGlow.copy(alpha = 0.22f)),
+                                                                contentAlignment = Alignment.Center
+                                                            ) {
+                                                                Text(
+                                                                    text = ytSession.displayName.take(1).uppercase().ifBlank { "Y" },
+                                                                    style = MaterialTheme.typography.titleMedium,
+                                                                    fontWeight = FontWeight.Bold,
+                                                                    color = RexColors.EmeraldGlow
+                                                                )
+                                                            }
+                                                            Column(modifier = Modifier.weight(1f)) {
+                                                                Text(
+                                                                    text = ytSession.displayName.ifBlank { "YouTube Music Account" },
+                                                                    style = MaterialTheme.typography.titleMedium,
+                                                                    fontWeight = FontWeight.SemiBold,
+                                                                    color = RexColors.EmeraldGlow,
+                                                                    maxLines = 1,
+                                                                    overflow = TextOverflow.Ellipsis
+                                                                )
+                                                                val meta = buildString {
+                                                                    if (ytSession.handleOrEmail.isNotBlank()) {
+                                                                        append(ytSession.handleOrEmail)
+                                                                    } else {
+                                                                        append("Saved Google Session")
+                                                                    }
+                                                                    append(" • ${ytPlaylists.size} playlists synced")
+                                                                }
+                                                                Text(
+                                                                    text = meta,
+                                                                    style = MaterialTheme.typography.bodySmall,
+                                                                    color = RexColors.TextSecondary,
+                                                                    maxLines = 1,
+                                                                    overflow = TextOverflow.Ellipsis
+                                                                )
+                                                            }
+                                                        }
+
+                                                        Row(
+                                                            modifier = Modifier.fillMaxWidth(),
+                                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                                        ) {
+                                                            Button(
+                                                                onClick = { viewModel.syncYouTubeLibrary() },
+                                                                enabled = !ytImportProgress.isSyncing,
+                                                                colors = ButtonDefaults.buttonColors(containerColor = RexColors.EmeraldGlow),
+                                                                modifier = Modifier.weight(1f)
+                                                            ) {
+                                                                Icon(Icons.Rounded.Sync, null, tint = Color.Black, modifier = Modifier.size(16.dp))
+                                                                Spacer(Modifier.width(6.dp))
+                                                                Text(
+                                                                    if (ytImportProgress.isSyncing) "Syncing..." else "Sync Library",
+                                                                    color = Color.Black,
+                                                                    fontWeight = FontWeight.SemiBold,
+                                                                    maxLines = 1
+                                                                )
+                                                            }
+                                                            OutlinedButton(
+                                                                onClick = {
+                                                                    ytClearCookiesOnLogin = true
+                                                                    viewModel.clearYouTubeAuthError()
+                                                                    showYtLoginDialog = true
+                                                                }
+                                                            ) {
+                                                                Text("Switch", maxLines = 1)
+                                                            }
+                                                            OutlinedButton(onClick = { viewModel.disconnectYouTubeAccount() }) {
+                                                                Text("Sign Out", color = RexColors.CrimsonRose, maxLines = 1)
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+
+                                            if (!ytBanner.isNullOrBlank() || ytImportProgress.isSyncing || !ytImportProgress.lastError.isNullOrBlank()) {
+                                                Text(
+                                                    text = ytImportProgress.lastError ?: ytBanner ?: ytImportProgress.statusText,
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = if (!ytImportProgress.lastError.isNullOrBlank()) RexColors.CrimsonRose else RexColors.EmeraldGlow
+                                                )
+                                            }
+
+                                            SettingsLinkRow(
+                                                title = "Download Synced YT Music Library",
+                                                subtitle = "Open Downloads Hub to queue Liked Songs or YouTube Music playlists",
+                                                icon = Icons.Rounded.Download,
+                                                onClick = {
+                                                    activePearl = null
+                                                    onOpenDownloads()
+                                                }
+                                            )
+                                        }
+
                                         SettingsPearlCategory.SOURCES -> {
                                             SettingsLinkRow("Library Folders (SAF)", "Manage music folders & scan scope", Icons.Rounded.FolderOpen) {
                                                 activePearl = null
@@ -885,8 +1050,8 @@ fun SettingsScreen(
                                             Text(
                                                 "• Hardware audio device identifiers are hashed with SHA-256 locally and never logged or transmitted.\n\n" +
                                                     "• User music folders are accessed read-only via Android Storage Access Framework (SAF).\n\n" +
-                                                    "• Spotify OAuth 2.0 PKCE tokens stay strictly on-device and fetch personal playlist metadata only.\n\n" +
-                                                    "• Spotify share link downloading runs natively on your phone hardware using your internet connection.",
+                                                    "• Spotify OAuth 2.0 PKCE tokens and browser YouTube Login sessions stay strictly on-device to fetch your library metadata & playlists.\n\n" +
+                                                    "• Playlist downloading runs natively on your phone hardware using your internet connection.",
                                                 style = MaterialTheme.typography.bodyMedium,
                                                 color = RexColors.TextSecondary
                                             )
@@ -1077,6 +1242,23 @@ fun SettingsScreen(
                 }
             }
         }
+    }
+
+    if (showYtLoginDialog) {
+        YouTubeMusicLoginDialog(
+            isVerifying = ytAuthInFlight,
+            errorMessage = ytAuthError,
+            clearSessionCookiesOnStart = ytClearCookiesOnLogin,
+            onDismiss = {
+                viewModel.clearYouTubeAuthError()
+                showYtLoginDialog = false
+            },
+            onCapturedSession = { payload ->
+                viewModel.completeYouTubeBrowserLogin(payload) {
+                    showYtLoginDialog = false
+                }
+            }
+        )
     }
 }
 

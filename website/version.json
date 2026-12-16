@@ -15,5 +15,25 @@
     "Added multi-stage cover art recovery (embedded FLAC/OGG/MP3 tags, OS MediaStore thumbnails, and album fallback covers) when device providers fail",
     "Capped notification artwork payloads so large queues and playlists stay responsive without artwork dropouts",
     "Resuming playback from lock screen or notification now restores and heals missing song covers automatically"
-  ]
+  ],
+  "beta": {
+    "versionCode": 24,
+    "versionName": "1.0.23-beta.1",
+    "publishedAt": "2026-12-16",
+    "downloadPageUrl": "https://rexmusic.antideploy.app/download#beta-release",
+    "apkUrl": "https://github.com/shuban2007/rexmusic/releases/download/v1.0.23-beta.1/RexMusic-1.0.23-beta.1.apk",
+    "githubReleaseUrl": "https://github.com/shuban2007/rexmusic/releases/tag/v1.0.23-beta.1",
+    "fileName": "RexMusic-1.0.23-beta.1.apk",
+    "fileSizeLabel": "134.2 MB",
+    "channelLabel": "Side-by-Side Prerelease",
+    "minAndroid": "Android 8.0 – 15",
+    "targetSdk": 35,
+    "sha256": "ce6de2f895843432fe697e05e2ace181dc804f900b0eeed836a6acedfec425cc",
+    "releaseNotes": [
+      "Browser-based Google Account sign-in for YouTube Music using authentic Chromium sessions to fetch Liked Songs and Library Playlists cleanly",
+      "Saved YouTube Login account cards inside Settings and Downloads with Re-sync, Switch Account, and Sign Out controls",
+      "Selective or batch YouTube Music playlist and track downloads saved directly into organized offline folders and RexMusic playlists",
+      "Independent Stable and Beta release channels so testers receive Beta builds and graduate cleanly when promoted to Stable"
+    ]
+  }
 }

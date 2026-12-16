@@ -6,6 +6,7 @@ import android.net.NetworkCapabilities
 import com.rexmusic.app.core.preferences.UserPreferencesRepository
 import com.rexmusic.app.data.dao.DownloadJobDao
 import com.rexmusic.app.data.dao.SpotifyImportDao
+import com.rexmusic.app.data.dao.YouTubeImportDao
 import com.rexmusic.app.data.entity.DownloadJobEntity
 import com.rexmusic.app.data.entity.toDomain
 import com.rexmusic.app.data.entity.toEntity
@@ -15,6 +16,7 @@ import com.rexmusic.app.data.media.DeezerTrackSearchHit
 import com.rexmusic.app.data.repository.LibraryRepository
 import com.rexmusic.app.data.spotify.SpotifyImportRepository
 import com.rexmusic.app.data.spotify.SpotifyTrackMatcher
+import com.rexmusic.app.data.youtube.YouTubeMusicRepository
 import com.rexmusic.app.domain.library.LibraryMetadataEngine
 import com.rexmusic.app.domain.model.DownloadAudioQuality
 import com.rexmusic.app.domain.model.DownloadJob
@@ -24,6 +26,7 @@ import com.rexmusic.app.domain.model.MatchStatus
 import com.rexmusic.app.domain.model.SpotifyPlaylist
 import com.rexmusic.app.domain.model.SpotifyTrackCandidate
 import com.rexmusic.app.domain.model.Track
+import com.rexmusic.app.domain.model.YouTubeTrackCandidate
 import com.yausername.youtubedl_android.YoutubeDL
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
@@ -71,8 +74,10 @@ class DownloadRepository @Inject constructor(
     @ApplicationContext private val context: Context,
     private val downloadDao: DownloadJobDao,
     private val spotifyDao: SpotifyImportDao,
+    private val youtubeDao: YouTubeImportDao,
     private val libraryRepository: LibraryRepository,
     private val spotifyImportRepository: SpotifyImportRepository,
+    private val youtubeRepo: YouTubeMusicRepository,
     private val lyricsRepository: LyricsRepository,
     private val prefsRepo: UserPreferencesRepository,
     private val onDeviceAcquirer: OnDeviceAudioAcquirer
@@ -643,6 +648,97 @@ class DownloadRepository @Inject constructor(
         )
     }
 
+    suspend fun enqueueYouTubePlaylistById(
+        youtubePlaylistId: String,
+        playlistTitle: String
+    ): Result<BatchEnqueueReport> = enqueueYouTubePlaylistsReport(setOf(youtubePlaylistId), playlistTitle)
+
+    suspend fun enqueueYouTubePlaylistsReport(
+        playlistIds: Set<String>,
+        overrideTitle: String? = null
+    ): Result<BatchEnqueueReport> = withContext(Dispatchers.IO) {
+        if (playlistIds.isEmpty()) {
+            return@withContext Result.failure(
+                IllegalArgumentException("Select at least 1 YouTube Music playlist before adding to queue.")
+            )
+        }
+        val gathered = mutableListOf<YouTubeTrackCandidate>()
+        val selectedNames = mutableListOf<String>()
+        for (pid in playlistIds) {
+            val pl = youtubeDao.getPlaylist(pid)
+            if (pl != null) selectedNames.add(pl.title)
+            val cands = youtubeDao.getCandidatesForPlaylistSnapshot(pid)
+                .filter { it.matchedLocalTrackId == null }
+                .map { it.toDomain() }
+            gathered.addAll(cands)
+        }
+        if (gathered.isEmpty()) {
+            return@withContext Result.success(
+                BatchEnqueueReport(
+                    queuedCount = 0,
+                    pausedCount = 0,
+                    skippedDuplicateCount = 0,
+                    alreadyInLibraryCount = 1,
+                    collectionTitle = overrideTitle ?: selectedNames.firstOrNull() ?: "YouTube Music"
+                )
+            )
+        }
+        val titleLabel = overrideTitle ?: when {
+            selectedNames.size == 1 -> selectedNames.first()
+            selectedNames.size > 1 -> "${selectedNames.size} YT Music Playlists"
+            else -> "YouTube Music"
+        }
+        enqueueApprovedYouTubeCandidatesReport(gathered, collectionTitle = titleLabel)
+    }
+
+    suspend fun enqueueApprovedYouTubeCandidatesReport(
+        candidates: List<YouTubeTrackCandidate>,
+        collectionTitle: String? = null
+    ): Result<BatchEnqueueReport> = withContext(Dispatchers.IO) {
+        val approved = candidates.filter { it.matchedLocalTrackId == null }
+        if (approved.isEmpty()) {
+            return@withContext Result.success(
+                BatchEnqueueReport(
+                    queuedCount = 0,
+                    pausedCount = 0,
+                    skippedDuplicateCount = 0,
+                    alreadyInLibraryCount = candidates.size,
+                    collectionTitle = collectionTitle ?: "YouTube Music"
+                )
+            )
+        }
+        val adapted = approved.map { item ->
+            SpotifyTrackCandidate(
+                spotifyTrackId = "ytm_${item.videoId}",
+                playlistSpotifyId = item.playlistId,
+                positionInPlaylist = item.positionInPlaylist,
+                title = item.title,
+                artist = item.artist,
+                album = item.album,
+                albumArtist = LibraryMetadataEngine.extractPrimaryArtist(item.artist),
+                trackNumber = item.positionInPlaylist + 1,
+                discNumber = 1,
+                durationMs = item.durationMs,
+                artworkUrl = item.artworkUrl,
+                matchStatus = item.matchStatus,
+                approvedForDownload = true
+            )
+        }
+        val config = prefsRepo.preferences.first().downloaderConfig
+        val existingJobs = downloadDao.observeAllJobs().first().map { it.toDomain() }
+        val localTracks = libraryRepository.allTracks.first()
+        Result.success(
+            enqueueCandidatesDeduplicated(
+                candidates = adapted,
+                existingJobs = existingJobs,
+                localTracks = localTracks,
+                preferredFormat = config.preferredFormat,
+                preferredQuality = config.preferredQuality,
+                collectionTitle = collectionTitle
+            )
+        )
+    }
+
     fun startOnDeviceQueue() {
         if (activeQueueJob?.isActive == true) return
         activeQueueJob = scope.launch {
@@ -804,14 +900,25 @@ class DownloadRepository @Inject constructor(
         }
 
         val plSpotifyId = job.playlistSpotifyId
-        val isLikedSongs = plSpotifyId == SpotifyImportRepository.LIKED_SONGS_PLAYLIST_ID
-        val sourcePlaylist = plSpotifyId
-            ?.takeIf { !isLikedSongs && !it.startsWith("album_") && !it.startsWith("link_track_") }
-            ?.let { spotifyDao.getPlaylist(it) }
+        val isYtmCollection = plSpotifyId?.startsWith("ytm_") == true
+        val isLikedSongs = plSpotifyId == SpotifyImportRepository.LIKED_SONGS_PLAYLIST_ID ||
+            plSpotifyId == YouTubeMusicRepository.YTM_LIKED_SONGS_ID
+        val sourcePlaylist = if (!isYtmCollection) {
+            plSpotifyId
+                ?.takeIf { !isLikedSongs && !it.startsWith("album_") && !it.startsWith("link_track_") }
+                ?.let { spotifyDao.getPlaylist(it) }
+        } else {
+            null
+        }
+        val ytmSourcePlaylist = if (!isLikedSongs && plSpotifyId?.startsWith("ytm_") == true) {
+            youtubeDao.getPlaylist(plSpotifyId)
+        } else {
+            null
+        }
         val playlistSubfolder = if (isLikedSongs) {
             null
         } else {
-            sourcePlaylist?.name?.takeIf { it.isNotBlank() }
+            (sourcePlaylist?.name ?: ytmSourcePlaylist?.title)?.takeIf { it.isNotBlank() }
         }
 
         val cachedArtworkBytes = job.artworkUrl?.takeIf { it.startsWith("http") }?.let { url ->
@@ -874,30 +981,60 @@ class DownloadRepository @Inject constructor(
         // Preserve playlist organization & order cleanly for dedicated playlists;
         // Liked Songs stay directly in root storage + Liked Songs without creating a custom playlist.
         if (!plSpotifyId.isNullOrBlank()) {
-            val cands = spotifyDao.getCandidatesForPlaylistSnapshot(plSpotifyId)
-            val matchedCand = cands.firstOrNull {
-                (!job.spotifyTrackId.isNullOrBlank() && it.spotifyTrackId == job.spotifyTrackId) ||
-                    LibraryMetadataEngine.normalizeMatchKey(it.title) == LibraryMetadataEngine.normalizeMatchKey(job.title)
-            }
-            if (matchedCand != null) {
-                spotifyDao.updateMatchResult(
-                    candidateId = matchedCand.id,
-                    trackId = importedTrack.id,
-                    status = MatchStatus.COMPLETED.name,
-                    confidence = 1f,
-                    notes = if (isLikedSongs) "Saved to Liked Songs" else "Downloaded on device"
-                )
-            }
-            if (!isLikedSongs) {
-                val pl = sourcePlaylist ?: spotifyDao.getPlaylist(plSpotifyId)
-                if (pl != null) {
-                    spotifyImportRepository.syncLocalPlaylistOrdering(
-                        spotifyPlaylistId = pl.spotifyId,
-                        playlistName = pl.name,
-                        description = pl.description,
-                        artworkUrl = pl.artworkUrl,
-                        createIfEmpty = true
+            if (isYtmCollection) {
+                val rawVideoId = job.spotifyTrackId?.removePrefix("ytm_").orEmpty()
+                val cands = youtubeDao.getCandidatesForPlaylistSnapshot(plSpotifyId)
+                val matchedCand = cands.firstOrNull {
+                    (rawVideoId.isNotBlank() && it.videoId == rawVideoId) ||
+                        LibraryMetadataEngine.normalizeMatchKey(it.title) == LibraryMetadataEngine.normalizeMatchKey(job.title)
+                }
+                if (matchedCand != null) {
+                    youtubeDao.updateMatchResult(
+                        candidateId = matchedCand.id,
+                        trackId = importedTrack.id,
+                        status = MatchStatus.COMPLETED.name,
+                        confidence = 1f,
+                        notes = if (isLikedSongs) "Saved to Liked Songs" else "Downloaded from YT Music"
                     )
+                }
+                if (!isLikedSongs) {
+                    val pl = ytmSourcePlaylist ?: youtubeDao.getPlaylist(plSpotifyId)
+                    if (pl != null) {
+                        youtubeRepo.syncLocalPlaylistOrdering(
+                            youtubePlaylistId = pl.youtubePlaylistId,
+                            playlistName = pl.title,
+                            description = pl.subtitle,
+                            artworkUrl = pl.artworkUrl,
+                            createIfEmpty = true
+                        )
+                    }
+                }
+            } else {
+                val cands = spotifyDao.getCandidatesForPlaylistSnapshot(plSpotifyId)
+                val matchedCand = cands.firstOrNull {
+                    (!job.spotifyTrackId.isNullOrBlank() && it.spotifyTrackId == job.spotifyTrackId) ||
+                        LibraryMetadataEngine.normalizeMatchKey(it.title) == LibraryMetadataEngine.normalizeMatchKey(job.title)
+                }
+                if (matchedCand != null) {
+                    spotifyDao.updateMatchResult(
+                        candidateId = matchedCand.id,
+                        trackId = importedTrack.id,
+                        status = MatchStatus.COMPLETED.name,
+                        confidence = 1f,
+                        notes = if (isLikedSongs) "Saved to Liked Songs" else "Downloaded on device"
+                    )
+                }
+                if (!isLikedSongs) {
+                    val pl = sourcePlaylist ?: spotifyDao.getPlaylist(plSpotifyId)
+                    if (pl != null) {
+                        spotifyImportRepository.syncLocalPlaylistOrdering(
+                            spotifyPlaylistId = pl.spotifyId,
+                            playlistName = pl.name,
+                            description = pl.description,
+                            artworkUrl = pl.artworkUrl,
+                            createIfEmpty = true
+                        )
+                    }
                 }
             }
         }

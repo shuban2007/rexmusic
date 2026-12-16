@@ -13,6 +13,7 @@ import com.rexmusic.app.data.spotify.SpotifyImportProgress
 import com.rexmusic.app.data.spotify.SpotifyImportRepository
 import com.rexmusic.app.data.spotify.SpotifyPkceAuthManager
 import com.rexmusic.app.data.spotify.SpotifyTrackMatcher
+import com.rexmusic.app.data.youtube.YouTubeMusicRepository
 import com.rexmusic.app.domain.library.LibraryMetadataEngine
 import com.rexmusic.app.domain.model.DownloadAudioQuality
 import com.rexmusic.app.domain.model.DownloadJob
@@ -23,7 +24,12 @@ import com.rexmusic.app.domain.model.SpotifyPlaylist
 import com.rexmusic.app.domain.model.SpotifyTrackCandidate
 import com.rexmusic.app.domain.model.Track
 import com.rexmusic.app.domain.model.SpotifyUserSession
+import com.rexmusic.app.domain.model.YouTubeImportProgress
+import com.rexmusic.app.domain.model.YouTubeMusicAccountSession
+import com.rexmusic.app.domain.model.YouTubePlaylist
+import com.rexmusic.app.domain.model.YouTubeTrackCandidate
 import com.rexmusic.app.service.DownloadWorker
+import com.rexmusic.app.ui.components.YouTubeBrowserCapturePayload
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Job
@@ -43,6 +49,7 @@ class SpotifyAndDownloadsViewModel @Inject constructor(
     @ApplicationContext private val appContext: Context,
     private val spotifyAuth: SpotifyPkceAuthManager,
     private val spotifyRepo: SpotifyImportRepository,
+    private val youtubeRepo: YouTubeMusicRepository,
     private val downloadRepo: DownloadRepository,
     private val libraryRepo: LibraryRepository,
     private val prefsRepo: UserPreferencesRepository,
@@ -64,6 +71,27 @@ class SpotifyAndDownloadsViewModel @Inject constructor(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val importProgress: StateFlow<SpotifyImportProgress> = spotifyRepo.importProgress
+
+    val youtubeSession: StateFlow<YouTubeMusicAccountSession> = prefsRepo.preferences
+        .map { it.youtubeMusicSession }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), YouTubeMusicAccountSession())
+
+    val youtubePlaylists: StateFlow<List<YouTubePlaylist>> = youtubeRepo.playlists
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val youtubeCandidates: StateFlow<List<YouTubeTrackCandidate>> = youtubeRepo.candidates
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val youtubeImportProgress: StateFlow<YouTubeImportProgress> = youtubeRepo.importProgress
+
+    private val _youtubeAuthInFlight = MutableStateFlow(false)
+    val youtubeAuthInFlight: StateFlow<Boolean> = _youtubeAuthInFlight.asStateFlow()
+
+    private val _youtubeAuthError = MutableStateFlow<String?>(null)
+    val youtubeAuthError: StateFlow<String?> = _youtubeAuthError.asStateFlow()
+
+    private val _showYouTubeLoginDialog = MutableStateFlow(false)
+    val showYouTubeLoginDialog: StateFlow<Boolean> = _showYouTubeLoginDialog.asStateFlow()
 
     val downloaderConfig: StateFlow<DownloaderServerConfig> = prefsRepo.preferences
         .map { it.downloaderConfig }
@@ -559,5 +587,154 @@ class SpotifyAndDownloadsViewModel @Inject constructor(
 
     fun clearFinishedDownloads() {
         viewModelScope.launch { downloadRepo.clearFinished() }
+    }
+
+    fun openYouTubeLoginDialog() {
+        _youtubeAuthError.value = null
+        _showYouTubeLoginDialog.value = true
+    }
+
+    fun closeYouTubeLoginDialog() {
+        _youtubeAuthInFlight.value = false
+        _youtubeAuthError.value = null
+        _showYouTubeLoginDialog.value = false
+    }
+
+    fun completeYouTubeBrowserLogin(payload: YouTubeBrowserCapturePayload) {
+        if (_youtubeAuthInFlight.value) return
+        viewModelScope.launch {
+            _youtubeAuthInFlight.value = true
+            _youtubeAuthError.value = null
+            val res = youtubeRepo.completeLoginFromBrowserCapture(
+                rawCookieInput = payload.cookieHeader,
+                visitorData = payload.visitorData,
+                clientVersion = payload.clientVersion,
+                dataSyncId = payload.dataSyncId,
+                authUserIndex = payload.authUserIndex
+            )
+            _youtubeAuthInFlight.value = false
+            res.onSuccess { acct ->
+                _showYouTubeLoginDialog.value = false
+                _youtubeAuthError.value = null
+                _statusBanner.value = "Signed into YouTube Music: ${acct.displayName}"
+                syncYouTubeLibrary()
+            }.onFailure { err ->
+                _youtubeAuthError.value = err.message ?: "Could not verify your YouTube Music Google session."
+            }
+        }
+    }
+
+    fun syncYouTubeLibrary() {
+        if (youtubeImportProgress.value.isSyncing) return
+        viewModelScope.launch {
+            val res = youtubeRepo.syncYouTubeMusicLibrary()
+            res.onSuccess { count ->
+                _statusBanner.value = "Synced $count tracks from YouTube Music"
+            }.onFailure { err ->
+                _statusBanner.value = err.message ?: "YouTube Music sync failed"
+            }
+        }
+    }
+
+    fun rematchYouTubeWithLocal() {
+        viewModelScope.launch {
+            youtubeRepo.rematchAgainstLocalLibrary()
+            _statusBanner.value = "Re-matched YouTube Music tracks against local library"
+        }
+    }
+
+    fun disconnectYouTubeAccount() {
+        viewModelScope.launch {
+            youtubeRepo.disconnect()
+            _statusBanner.value = "Signed out of YouTube Music"
+        }
+    }
+
+    fun setYouTubePlaylistSelected(youtubePlaylistId: String, selected: Boolean) {
+        viewModelScope.launch { youtubeRepo.setPlaylistSelected(youtubePlaylistId, selected) }
+    }
+
+    fun setAllYouTubePlaylistsSelected(selected: Boolean) {
+        viewModelScope.launch { youtubeRepo.setAllPlaylistsSelected(selected) }
+    }
+
+    fun setYouTubeCandidateSelected(candidateId: String, selected: Boolean) {
+        viewModelScope.launch { youtubeRepo.setCandidateSelected(candidateId, selected) }
+    }
+
+    fun setAllYouTubeCandidatesSelected(playlistId: String?, selected: Boolean) {
+        viewModelScope.launch { youtubeRepo.setCandidatesSelectedForPlaylist(playlistId, selected) }
+    }
+
+    fun enqueueYouTubePlaylist(youtubePlaylistId: String, playlistName: String) {
+        viewModelScope.launch {
+            val res = downloadRepo.enqueueYouTubePlaylistById(youtubePlaylistId, playlistName)
+            res.onSuccess { report ->
+                if (report.queuedCount > 0) DownloadWorker.enqueue(appContext)
+                if (report.queuedCount > 0 || report.pausedCount > 0) {
+                    _downloadStartedPulse.value += 1L
+                }
+                _statusBanner.value = formatBatchEnqueueMessage(playlistName, report)
+            }.onFailure { err ->
+                _statusBanner.value = err.message ?: "Unable to queue YouTube Music playlist"
+            }
+        }
+    }
+
+    fun enqueueSelectedYouTubePlaylists(playlistIds: Set<String>) {
+        viewModelScope.launch {
+            val res = downloadRepo.enqueueYouTubePlaylistsReport(playlistIds)
+            res.onSuccess { report ->
+                if (report.queuedCount > 0) DownloadWorker.enqueue(appContext)
+                if (report.queuedCount > 0 || report.pausedCount > 0) {
+                    _downloadStartedPulse.value += 1L
+                    youtubeRepo.setAllPlaylistsSelected(false)
+                }
+                _statusBanner.value = formatBatchEnqueueMessage(report.collectionTitle, report)
+            }.onFailure { err ->
+                _statusBanner.value = err.message ?: "Unable to queue selected YouTube Music playlists"
+            }
+        }
+    }
+
+    fun enqueueSelectedYouTubeCandidates(selectedCandidates: List<YouTubeTrackCandidate>) {
+        if (selectedCandidates.isEmpty()) {
+            _statusBanner.value = "Select at least 1 YouTube Music song to download."
+            return
+        }
+        viewModelScope.launch {
+            val res = downloadRepo.enqueueApprovedYouTubeCandidatesReport(
+                candidates = selectedCandidates,
+                collectionTitle = "YT Music Selection"
+            )
+            res.onSuccess { report ->
+                if (report.queuedCount > 0) DownloadWorker.enqueue(appContext)
+                if (report.queuedCount > 0 || report.pausedCount > 0) {
+                    _downloadStartedPulse.value += 1L
+                    youtubeRepo.setCandidatesSelectedForPlaylist(null, false)
+                }
+                _statusBanner.value = formatBatchEnqueueMessage(report.collectionTitle, report)
+            }.onFailure { err ->
+                _statusBanner.value = err.message ?: "Unable to queue selected tracks"
+            }
+        }
+    }
+
+    private fun formatBatchEnqueueMessage(
+        prefix: String?,
+        report: com.rexmusic.app.data.downloader.BatchEnqueueReport
+    ): String = buildString {
+        val label = prefix?.takeIf { it.isNotBlank() }?.let { "$it: " } ?: ""
+        when {
+            report.queuedCount > 0 -> append("Download started — ${label}${report.queuedCount} tracks queued")
+            report.pausedCount > 0 -> append("${label}Saved ${report.pausedCount} offline tracks to queue")
+            else -> append("${label}All tracks already in library or queue")
+        }
+        if (report.alreadyInLibraryCount > 0) {
+            append(" • ${report.alreadyInLibraryCount} already in library")
+        }
+        if (report.skippedDuplicateCount > 0) {
+            append(" • ${report.skippedDuplicateCount} already in queue")
+        }
     }
 }

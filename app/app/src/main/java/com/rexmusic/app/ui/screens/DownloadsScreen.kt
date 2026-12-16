@@ -40,12 +40,14 @@ import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.LinkOff
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.AlertDialog
@@ -82,6 +84,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.rexmusic.app.data.spotify.SpotifyImportRepository
+import com.rexmusic.app.data.youtube.YouTubeMusicRepository
 import com.rexmusic.app.domain.model.DownloadAudioQuality
 import com.rexmusic.app.domain.model.DownloadJobStatus
 import com.rexmusic.app.domain.model.MatchStatus
@@ -89,6 +92,7 @@ import com.rexmusic.app.ui.components.RexArtwork
 import com.rexmusic.app.ui.components.RexGlassCard
 import com.rexmusic.app.ui.components.RexLiquidButton
 import com.rexmusic.app.ui.components.RexLiquidIconCircle
+import com.rexmusic.app.ui.components.YouTubeMusicLoginDialog
 import com.rexmusic.app.ui.components.formatDurationMs
 import com.rexmusic.app.ui.components.rexChromeBottomPadding
 import com.rexmusic.app.ui.theme.LocalRexGlassEnv
@@ -118,18 +122,29 @@ fun DownloadsScreen(
     val importProgress by viewModel.importProgress.collectAsStateWithLifecycle()
     val banner by viewModel.statusBanner.collectAsStateWithLifecycle()
     val downloadStartedPulse by viewModel.downloadStartedPulse.collectAsStateWithLifecycle()
+    val ytSession by viewModel.youtubeSession.collectAsStateWithLifecycle()
+    val ytPlaylists by viewModel.youtubePlaylists.collectAsStateWithLifecycle()
+    val ytCandidates by viewModel.youtubeCandidates.collectAsStateWithLifecycle()
+    val ytImportProgress by viewModel.youtubeImportProgress.collectAsStateWithLifecycle()
+    val showYtLoginDialog by viewModel.showYouTubeLoginDialog.collectAsStateWithLifecycle()
+    val ytAuthInFlight by viewModel.youtubeAuthInFlight.collectAsStateWithLifecycle()
+    val ytAuthError by viewModel.youtubeAuthError.collectAsStateWithLifecycle()
 
     val listState = rememberLazyListState()
     val coroutineScope = rememberCoroutineScope()
 
-    // 0 = Paste Link (Default), 1 = Spotify Account
-    var selectedMode by remember(initialMode) { mutableIntStateOf(initialMode.coerceIn(0, 1)) }
+    // 0 = Paste Link (Default), 1 = Spotify Account, 2 = YouTube Music
+    var selectedMode by remember(initialMode) { mutableIntStateOf(initialMode.coerceIn(0, 2)) }
     var spotifyShareUrl by remember { mutableStateOf("") }
     var clientIdInput by remember { mutableStateOf("") }
     var filterPlaylistId by remember { mutableStateOf<String?>(null) }
+    var ytFilterPlaylistId by remember { mutableStateOf<String?>(null) }
+    var ytClearCookiesOnLogin by remember { mutableStateOf(false) }
 
     var playlistsExpanded by rememberSaveable { mutableStateOf(false) }
     var songsExpanded by rememberSaveable { mutableStateOf(false) }
+    var ytPlaylistsExpanded by rememberSaveable { mutableStateOf(false) }
+    var ytSongsExpanded by rememberSaveable { mutableStateOf(false) }
     var queueExpanded by rememberSaveable { mutableStateOf(true) }
     var showDeleteQueueConfirm by remember { mutableStateOf(false) }
 
@@ -214,13 +229,29 @@ fun DownloadsScreen(
         importProgress.totalTracksFetched,
         importProgress.lastError,
         spotifyPlaylists.isNotEmpty(),
-        spotifyCandidates.isNotEmpty()
+        spotifyCandidates.isNotEmpty(),
+        ytImportProgress.isSyncing,
+        ytImportProgress.totalTracksFetched,
+        ytImportProgress.lastError,
+        ytPlaylists.isNotEmpty(),
+        ytCandidates.isNotEmpty()
     ) {
         var idx = 1 // Header item
         if (banner != null) idx++
         idx++ // Mode switcher
         when (selectedMode) {
             0 -> idx++
+            2 -> {
+                idx++ // YouTube Login card
+                if (ytImportProgress.isSyncing || ytImportProgress.totalTracksFetched > 0 || ytImportProgress.lastError != null) {
+                    idx++
+                }
+                if (!ytImportProgress.isSyncing && (ytPlaylists.isNotEmpty() || ytCandidates.isNotEmpty())) {
+                    idx++ // Format & Quality selector
+                    if (ytPlaylists.isNotEmpty()) idx++
+                    if (ytCandidates.isNotEmpty()) idx++
+                }
+            }
             else -> {
                 idx++ // Spotify Account card
                 if (importProgress.isImporting || importProgress.totalTracksFetched > 0 || importProgress.lastError != null) {
@@ -244,10 +275,20 @@ fun DownloadsScreen(
         }
     }
 
+    LaunchedEffect(ytImportProgress.isSyncing) {
+        if (ytImportProgress.isSyncing) {
+            ytFilterPlaylistId = null
+            ytPlaylistsExpanded = false
+            ytSongsExpanded = false
+        }
+    }
+
     LaunchedEffect(downloadStartedPulse) {
         if (downloadStartedPulse > 0L) {
             playlistsExpanded = false
             songsExpanded = false
+            ytPlaylistsExpanded = false
+            ytSongsExpanded = false
             queueExpanded = true
             delay(110)
             listState.animateScrollToItem(queueHeaderIndex)
@@ -396,6 +437,21 @@ fun DownloadsScreen(
                         leadingIcon = { Icon(Icons.Rounded.AccountCircle, null, modifier = Modifier.size(16.dp)) }
                     )
                 }
+                item {
+                    FilterChip(
+                        selected = selectedMode == 2,
+                        onClick = { selectedMode = 2 },
+                        label = {
+                            val label = when {
+                                ytPlaylists.isNotEmpty() -> "YouTube Music (${ytPlaylists.size})"
+                                ytSession.isConnected -> "YouTube Music (Connected)"
+                                else -> "YouTube Music"
+                            }
+                            Text(label)
+                        },
+                        leadingIcon = { Icon(Icons.Rounded.LibraryMusic, null, modifier = Modifier.size(16.dp)) }
+                    )
+                }
             }
         }
 
@@ -474,6 +530,601 @@ fun DownloadsScreen(
                                     color = Color.White,
                                     fontWeight = FontWeight.SemiBold
                                 )
+                            }
+                        }
+                    }
+                }
+            }
+
+            2 -> {
+                item {
+                    RexGlassCard(tint = RexColors.CrimsonRose.copy(alpha = 0.14f)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Text(
+                                "YouTube Login",
+                                style = MaterialTheme.typography.titleLarge,
+                                color = RexColors.TextPrimary
+                            )
+                            if (!ytSession.isConnected) {
+                                Text(
+                                    "Sign in with your Google account via a real browser session to fetch your YouTube Music Liked Songs and playlists directly on device.",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = RexColors.TextSecondary
+                                )
+                                RexLiquidButton(
+                                    onClick = {
+                                        ytClearCookiesOnLogin = false
+                                        viewModel.openYouTubeLoginDialog()
+                                    },
+                                    tint = RexColors.EmeraldGlow,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Icon(Icons.Rounded.AccountCircle, null, tint = Color.White)
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(
+                                        "Sign in with Google",
+                                        color = Color.White,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                            } else {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Row(
+                                        modifier = Modifier.weight(1f),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(44.dp)
+                                                .clip(CircleShape)
+                                                .background(RexColors.EmeraldGlow.copy(alpha = 0.22f)),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                text = ytSession.displayName.take(1).uppercase().ifBlank { "Y" },
+                                                style = MaterialTheme.typography.titleMedium,
+                                                fontWeight = FontWeight.Bold,
+                                                color = RexColors.EmeraldGlow
+                                            )
+                                        }
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = ytSession.displayName.ifBlank { "YouTube Music Account" },
+                                                style = MaterialTheme.typography.titleMedium,
+                                                color = RexColors.EmeraldGlow,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            val subtitle = buildString {
+                                                if (ytSession.handleOrEmail.isNotBlank()) {
+                                                    append(ytSession.handleOrEmail)
+                                                } else {
+                                                    append("Saved in YouTube Login")
+                                                }
+                                                if (ytPlaylists.isNotEmpty()) {
+                                                    append(" • ${ytPlaylists.size} playlists")
+                                                }
+                                            }
+                                            Text(
+                                                text = subtitle,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = RexColors.TextSecondary,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                    IconButton(onClick = { viewModel.disconnectYouTubeAccount() }) {
+                                        Icon(Icons.Rounded.LinkOff, "Sign Out", tint = RexColors.CrimsonRose)
+                                    }
+                                }
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Button(
+                                        onClick = { viewModel.syncYouTubeLibrary() },
+                                        enabled = !ytImportProgress.isSyncing,
+                                        colors = ButtonDefaults.buttonColors(containerColor = RexColors.EmeraldGlow),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Icon(Icons.Rounded.Sync, null, tint = Color.Black, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text(
+                                            if (ytImportProgress.isSyncing) "Syncing..." else "Sync Library",
+                                            color = Color.Black,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1
+                                        )
+                                    }
+                                    OutlinedButton(
+                                        onClick = {
+                                            ytClearCookiesOnLogin = true
+                                            viewModel.openYouTubeLoginDialog()
+                                        }
+                                    ) {
+                                        Icon(Icons.Rounded.SwapHoriz, null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("Switch", maxLines = 1)
+                                    }
+                                    OutlinedButton(onClick = { viewModel.rematchYouTubeWithLocal() }) {
+                                        Icon(Icons.Rounded.Refresh, null, modifier = Modifier.size(16.dp))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (ytImportProgress.isSyncing || ytImportProgress.totalTracksFetched > 0 || ytImportProgress.lastError != null) {
+                    item {
+                        val hasError = ytImportProgress.lastError != null
+                        RexGlassCard(
+                            tint = if (hasError) RexColors.CrimsonRose.copy(alpha = 0.16f) else env.accentColor.copy(alpha = 0.10f),
+                            contentPadding = PaddingValues(14.dp)
+                        ) {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        ytImportProgress.statusText.ifBlank { "YouTube Music Sync Status" },
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = RexColors.TextPrimary,
+                                        modifier = Modifier.weight(1f),
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    if (ytImportProgress.isSyncing && ytImportProgress.totalPlaylists > 0) {
+                                        Text(
+                                            "${ytImportProgress.completedPlaylists}/${ytImportProgress.totalPlaylists}",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = RexColors.EmeraldGlow
+                                        )
+                                    }
+                                }
+                                if (ytImportProgress.isSyncing) {
+                                    if (ytImportProgress.totalPlaylists > 0) {
+                                        val frac = (ytImportProgress.completedPlaylists.toFloat() / ytImportProgress.totalPlaylists.toFloat()).coerceIn(0f, 1f)
+                                        LinearProgressIndicator(progress = { frac }, modifier = Modifier.fillMaxWidth())
+                                    } else {
+                                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                                    }
+                                    Text(
+                                        "Loading your playlists and Liked Songs (${ytImportProgress.totalTracksFetched} tracks staged so far)...",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = RexColors.TextSecondary
+                                    )
+                                }
+                                ytImportProgress.lastError?.let { err ->
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Icon(Icons.Rounded.Warning, null, tint = RexColors.CrimsonRose, modifier = Modifier.size(18.dp))
+                                        Text(
+                                            err,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = RexColors.CrimsonRose,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                    }
+                                    if (err.contains("expired", ignoreCase = true) || err.contains("Sign", ignoreCase = true)) {
+                                        OutlinedButton(
+                                            onClick = {
+                                                ytClearCookiesOnLogin = false
+                                                viewModel.openYouTubeLoginDialog()
+                                            }
+                                        ) {
+                                            Text("Reconnect Google Account")
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (!ytImportProgress.isSyncing && (ytPlaylists.isNotEmpty() || ytCandidates.isNotEmpty())) {
+                    item {
+                        RexGlassCard(tint = RexColors.IceCyan.copy(alpha = 0.08f)) {
+                            DownloadFormatAndQualitySelector(
+                                selectedFormat = selectedFormat,
+                                selectedQuality = selectedQuality,
+                                onSelectFormat = { fmt ->
+                                    selectedFormat = fmt
+                                    if (fmt == "flac" && selectedQuality == DownloadAudioQuality.LOW) {
+                                        selectedQuality = DownloadAudioQuality.HIGH
+                                    }
+                                    viewModel.setPreferredDownloadFormat(fmt)
+                                },
+                                onSelectQuality = { qual ->
+                                    selectedQuality = qual
+                                    if (qual == DownloadAudioQuality.LOW) {
+                                        selectedFormat = "mp3"
+                                    }
+                                    viewModel.setPreferredDownloadQuality(qual)
+                                }
+                            )
+                        }
+                    }
+
+                    val enabledYtPlaylistIds = ytPlaylists.filter { it.selectedForImport }.map { it.youtubePlaylistId }.toSet()
+                    val filteredYtCandidates = ytCandidates.filter { cand ->
+                        val activeFilter = ytFilterPlaylistId
+                        when {
+                            activeFilter != null -> cand.playlistId == activeFilter
+                            enabledYtPlaylistIds.isNotEmpty() -> cand.playlistId in enabledYtPlaylistIds
+                            else -> true
+                        }
+                    }
+                    val selectedYtTrackList = filteredYtCandidates.filter { it.matchedLocalTrackId == null && it.selectedForDownload }
+                    val pendingYtIds = filteredYtCandidates.filter { it.matchedLocalTrackId == null }.map { it.id }
+
+                    // 1) Compact Collapsible Pill: YouTube Music Playlists & Liked Songs
+                    if (ytPlaylists.isNotEmpty()) {
+                        item {
+                            val arrowAngle by animateFloatAsState(
+                                targetValue = if (ytPlaylistsExpanded) 180f else 0f,
+                                label = "ytPlaylistsArrow"
+                            )
+                            RexGlassCard(tint = RexColors.EmeraldGlow.copy(alpha = 0.12f)) {
+                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable { ytPlaylistsExpanded = !ytPlaylistsExpanded },
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                "Playlists & Liked Songs (${enabledYtPlaylistIds.size}/${ytPlaylists.size})",
+                                                style = MaterialTheme.typography.titleMedium,
+                                                color = RexColors.TextPrimary
+                                            )
+                                            val plSub = if (ytPlaylistsExpanded) {
+                                                "Check playlists or tap one to preview tracks"
+                                            } else {
+                                                "${ytPlaylists.size} available • Tap arrow to browse"
+                                            }
+                                            Text(
+                                                plSub,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = RexColors.TextSecondary
+                                            )
+                                        }
+                                        IconButton(onClick = { ytPlaylistsExpanded = !ytPlaylistsExpanded }) {
+                                            Icon(
+                                                Icons.Rounded.KeyboardArrowDown,
+                                                contentDescription = if (ytPlaylistsExpanded) "Collapse playlists" else "Expand playlists",
+                                                tint = RexColors.TextPrimary,
+                                                modifier = Modifier.rotate(arrowAngle)
+                                            )
+                                        }
+                                    }
+
+                                    AnimatedVisibility(
+                                        visible = ytPlaylistsExpanded,
+                                        enter = expandVertically() + fadeIn(),
+                                        exit = shrinkVertically() + fadeOut()
+                                    ) {
+                                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                            if (ytFilterPlaylistId != null) {
+                                                TextButton(
+                                                    onClick = { ytFilterPlaylistId = null },
+                                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                                                ) {
+                                                    Text("Show All Playlists")
+                                                }
+                                            }
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                OutlinedButton(
+                                                    onClick = { viewModel.setAllYouTubePlaylistsSelected(true) },
+                                                    enabled = enabledYtPlaylistIds.size < ytPlaylists.size,
+                                                    modifier = Modifier.weight(1f),
+                                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
+                                                ) {
+                                                    Text("Select All (${ytPlaylists.size})", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                }
+                                                OutlinedButton(
+                                                    onClick = { viewModel.setAllYouTubePlaylistsSelected(false) },
+                                                    enabled = enabledYtPlaylistIds.isNotEmpty(),
+                                                    modifier = Modifier.weight(1f),
+                                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
+                                                ) {
+                                                    Text("Deselect All", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                }
+                                            }
+
+                                            LazyColumn(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .heightIn(max = 260.dp),
+                                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                items(ytPlaylists, key = { "yt_pl_${it.youtubePlaylistId}" }) { pl ->
+                                                    val isLiked = pl.isLikedSongs || pl.youtubePlaylistId == YouTubeMusicRepository.YTM_LIKED_SONGS_ID
+                                                    val isFiltered = ytFilterPlaylistId == pl.youtubePlaylistId
+                                                    val rowBg = if (isFiltered) {
+                                                        env.accentColor.copy(alpha = 0.18f)
+                                                    } else {
+                                                        RexColors.TextSecondary.copy(alpha = 0.08f)
+                                                    }
+                                                    Row(
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .clip(RoundedCornerShape(18.dp))
+                                                            .background(rowBg)
+                                                            .border(
+                                                                width = 1.dp,
+                                                                color = if (isFiltered) env.accentColor.copy(alpha = 0.55f) else RexColors.SpecularBorder,
+                                                                shape = RoundedCornerShape(18.dp)
+                                                            )
+                                                            .clickable {
+                                                                ytFilterPlaylistId = if (isFiltered) null else pl.youtubePlaylistId
+                                                            }
+                                                            .padding(horizontal = 8.dp, vertical = 8.dp),
+                                                        verticalAlignment = Alignment.CenterVertically
+                                                    ) {
+                                                        Checkbox(
+                                                            checked = pl.selectedForImport,
+                                                            onCheckedChange = { checked ->
+                                                                viewModel.setYouTubePlaylistSelected(pl.youtubePlaylistId, checked)
+                                                            }
+                                                        )
+                                                        if (isLiked) {
+                                                            Icon(
+                                                                Icons.Rounded.Favorite,
+                                                                contentDescription = null,
+                                                                tint = RexColors.CrimsonRose,
+                                                                modifier = Modifier.size(16.dp)
+                                                            )
+                                                            Spacer(Modifier.width(6.dp))
+                                                        }
+                                                        Column(modifier = Modifier.weight(1f)) {
+                                                            Text(
+                                                                pl.title,
+                                                                style = MaterialTheme.typography.titleSmall,
+                                                                color = RexColors.TextPrimary,
+                                                                maxLines = 1,
+                                                                overflow = TextOverflow.Ellipsis
+                                                            )
+                                                            val destTag = if (isLiked) "Root Folder • Favorites" else "Playlist Folder & Library"
+                                                            Text(
+                                                                "${pl.totalTracks} tracks • $destTag",
+                                                                style = MaterialTheme.typography.labelSmall,
+                                                                color = if (isFiltered) env.accentColor else RexColors.TextSecondary,
+                                                                maxLines = 1,
+                                                                overflow = TextOverflow.Ellipsis
+                                                            )
+                                                        }
+                                                        Spacer(Modifier.width(6.dp))
+                                                        OutlinedButton(
+                                                            onClick = {
+                                                                ytPlaylistsExpanded = false
+                                                                ytSongsExpanded = false
+                                                                queueExpanded = true
+                                                                viewModel.enqueueYouTubePlaylist(pl.youtubePlaylistId, pl.title)
+                                                            },
+                                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                                                        ) {
+                                                            Icon(Icons.Rounded.Download, null, modifier = Modifier.size(14.dp))
+                                                            Spacer(Modifier.width(4.dp))
+                                                            Text("Queue")
+                                                        }
+                                                    }
+                                                }
+                                            }
+
+                                            RexLiquidButton(
+                                                onClick = {
+                                                    ytPlaylistsExpanded = false
+                                                    ytSongsExpanded = false
+                                                    queueExpanded = true
+                                                    viewModel.enqueueSelectedYouTubePlaylists(enabledYtPlaylistIds)
+                                                },
+                                                enabled = enabledYtPlaylistIds.isNotEmpty(),
+                                                tint = RexColors.EmeraldGlow,
+                                                modifier = Modifier.fillMaxWidth()
+                                            ) {
+                                                Icon(Icons.Rounded.CloudDownload, null, tint = Color.White)
+                                                Spacer(Modifier.width(8.dp))
+                                                Text(
+                                                    text = "Add Selected Playlists to Queue (${enabledYtPlaylistIds.size})",
+                                                    color = Color.White,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // 2) Compact Collapsible Pill: YouTube Music Songs Selector
+                    if (filteredYtCandidates.isNotEmpty()) {
+                        item {
+                            val arrowAngle by animateFloatAsState(
+                                targetValue = if (ytSongsExpanded) 180f else 0f,
+                                label = "ytSongsArrow"
+                            )
+                            val activePlName = ytFilterPlaylistId?.let { id ->
+                                ytPlaylists.firstOrNull { it.youtubePlaylistId == id }?.title
+                            }
+                            RexGlassCard(tint = env.accentColor.copy(alpha = 0.10f)) {
+                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable { ytSongsExpanded = !ytSongsExpanded },
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                "Selected Songs (${selectedYtTrackList.size}/${pendingYtIds.size})",
+                                                style = MaterialTheme.typography.titleMedium,
+                                                color = RexColors.TextPrimary
+                                            )
+                                            val songSub = buildString {
+                                                if (!activePlName.isNullOrBlank()) append("$activePlName • ")
+                                                append("${filteredYtCandidates.size} tracks synced")
+                                            }
+                                            Text(
+                                                songSub,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = RexColors.TextSecondary,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        IconButton(onClick = { ytSongsExpanded = !ytSongsExpanded }) {
+                                            Icon(
+                                                Icons.Rounded.KeyboardArrowDown,
+                                                contentDescription = if (ytSongsExpanded) "Collapse songs" else "Expand songs",
+                                                tint = RexColors.TextPrimary,
+                                                modifier = Modifier.rotate(arrowAngle)
+                                            )
+                                        }
+                                    }
+
+                                    AnimatedVisibility(
+                                        visible = ytSongsExpanded,
+                                        enter = expandVertically() + fadeIn(),
+                                        exit = shrinkVertically() + fadeOut()
+                                    ) {
+                                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                OutlinedButton(
+                                                    onClick = {
+                                                        viewModel.setAllYouTubeCandidatesSelected(ytFilterPlaylistId, true)
+                                                    },
+                                                    enabled = selectedYtTrackList.size < pendingYtIds.size,
+                                                    modifier = Modifier.weight(1f),
+                                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
+                                                ) {
+                                                    Text("Select All (${pendingYtIds.size})", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                }
+                                                OutlinedButton(
+                                                    onClick = {
+                                                        viewModel.setAllYouTubeCandidatesSelected(ytFilterPlaylistId, false)
+                                                    },
+                                                    enabled = selectedYtTrackList.isNotEmpty(),
+                                                    modifier = Modifier.weight(1f),
+                                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
+                                                ) {
+                                                    Text("Deselect All", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                }
+                                            }
+
+                                            LazyColumn(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .heightIn(max = 280.dp),
+                                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                items(filteredYtCandidates, key = { "yt_cand_${it.id}" }) { cand ->
+                                                    val inLib = cand.matchedLocalTrackId != null
+                                                    Row(
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .clip(RoundedCornerShape(16.dp))
+                                                            .background(RexColors.TextSecondary.copy(alpha = 0.08f))
+                                                            .clickable(enabled = !inLib) {
+                                                                viewModel.setYouTubeCandidateSelected(cand.id, !cand.selectedForDownload)
+                                                            }
+                                                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                                                        verticalAlignment = Alignment.CenterVertically
+                                                    ) {
+                                                        if (inLib) {
+                                                            Icon(
+                                                                Icons.Rounded.CheckCircle,
+                                                                "In Library",
+                                                                tint = RexColors.EmeraldGlow,
+                                                                modifier = Modifier.padding(horizontal = 10.dp).size(20.dp)
+                                                            )
+                                                        } else {
+                                                            Checkbox(
+                                                                checked = cand.selectedForDownload,
+                                                                onCheckedChange = { viewModel.setYouTubeCandidateSelected(cand.id, it) }
+                                                            )
+                                                        }
+                                                        Spacer(Modifier.width(6.dp))
+                                                        Column(Modifier.weight(1f)) {
+                                                            Text(
+                                                                cand.title,
+                                                                style = MaterialTheme.typography.bodyMedium,
+                                                                fontWeight = FontWeight.Medium,
+                                                                color = RexColors.TextPrimary,
+                                                                maxLines = 1,
+                                                                overflow = TextOverflow.Ellipsis
+                                                            )
+                                                            val sub = buildString {
+                                                                append(cand.artist)
+                                                                if (cand.album.isNotBlank()) append(" • ${cand.album}")
+                                                                if (cand.durationMs > 0L) append(" • ${formatDurationMs(cand.durationMs)}")
+                                                            }
+                                                            Text(
+                                                                sub,
+                                                                style = MaterialTheme.typography.labelSmall,
+                                                                color = RexColors.TextSecondary,
+                                                                maxLines = 1,
+                                                                overflow = TextOverflow.Ellipsis
+                                                            )
+                                                        }
+                                                        if (inLib) {
+                                                            Text(
+                                                                "Saved",
+                                                                style = MaterialTheme.typography.labelSmall,
+                                                                color = RexColors.EmeraldGlow
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+
+                                            RexLiquidButton(
+                                                onClick = {
+                                                    ytPlaylistsExpanded = false
+                                                    ytSongsExpanded = false
+                                                    queueExpanded = true
+                                                    viewModel.enqueueSelectedYouTubeCandidates(selectedYtTrackList)
+                                                },
+                                                enabled = selectedYtTrackList.isNotEmpty(),
+                                                tint = env.accentColor,
+                                                modifier = Modifier.fillMaxWidth()
+                                            ) {
+                                                Icon(Icons.Rounded.CloudDownload, null, tint = Color.White)
+                                                Spacer(Modifier.width(8.dp))
+                                                Text(
+                                                    "Add Selected Songs to Queue (${selectedYtTrackList.size})",
+                                                    color = Color.White,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -1433,6 +2084,16 @@ fun DownloadsScreen(
                     Text("Cancel", color = RexColors.TextPrimary)
                 }
             }
+        )
+    }
+
+    if (showYtLoginDialog) {
+        YouTubeMusicLoginDialog(
+            isVerifying = ytAuthInFlight,
+            errorMessage = ytAuthError,
+            clearSessionCookiesOnStart = ytClearCookiesOnLogin,
+            onDismiss = { viewModel.closeYouTubeLoginDialog() },
+            onCapturedSession = { payload -> viewModel.completeYouTubeBrowserLogin(payload) }
         )
     }
 }

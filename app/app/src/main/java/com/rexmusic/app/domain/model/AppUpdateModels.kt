@@ -14,7 +14,8 @@ data class RemoteAppVersionManifest(
     val minAndroid: String = "",
     val targetSdk: Int = 35,
     val sha256: String = "",
-    val releaseNotes: List<String> = emptyList()
+    val releaseNotes: List<String> = emptyList(),
+    val beta: RemoteAppVersionManifest? = null
 )
 
 data class AppUpdateState(
@@ -42,9 +43,16 @@ object AppUpdateVersionComparator {
     const val WEBSITE_DOWNLOAD_PAGE_URL = "$WEBSITE_BASE_URL/download"
 
     private val numberRegex = Regex("""\d+""")
+    private val PRERELEASE_REGEX = Regex("""-(alpha|beta|rc)\.?(\d*)""", RegexOption.IGNORE_CASE)
 
-    fun parseSemver(raw: String): List<Int> {
-        val cleaned = raw.trim()
+    private data class ParsedVersion(
+        val coreParts: List<Int>,
+        val channelRank: Int,
+        val prereleaseNum: Int
+    )
+
+    fun parseSemver(versionName: String): List<Int> {
+        val cleaned = versionName.trim()
             .removePrefix("v")
             .removePrefix("V")
             .substringBefore('-')
@@ -55,17 +63,68 @@ object AppUpdateVersionComparator {
         }
     }
 
-    fun compareSemver(a: String, b: String): Int {
-        val pa = parseSemver(a)
-        val pb = parseSemver(b)
-        if (pa.isEmpty() || pb.isEmpty()) return 0
-        val maxLen = maxOf(pa.size, pb.size)
-        for (i in 0 until maxLen) {
-            val va = pa.getOrElse(i) { 0 }
-            val vb = pb.getOrElse(i) { 0 }
-            if (va != vb) return va.compareTo(vb)
+    private fun parseVersionDetailed(versionName: String): ParsedVersion {
+        val cleaned = versionName.trim().removePrefix("v").removePrefix("V")
+        val coreParts = parseSemver(cleaned)
+        val suffix = cleaned.substringAfter('-', "")
+        if (suffix.isBlank()) {
+            return ParsedVersion(coreParts = coreParts, channelRank = 3, prereleaseNum = 0)
         }
+        val match = PRERELEASE_REGEX.find("-$suffix")
+        val kind = match?.groupValues?.getOrNull(1)?.lowercase()
+        val num = match?.groupValues?.getOrNull(2)?.toIntOrNull() ?: 0
+        val rank = when (kind) {
+            "rc" -> 2
+            "beta" -> 1
+            "alpha" -> 0
+            else -> 1
+        }
+        return ParsedVersion(coreParts = coreParts, channelRank = rank, prereleaseNum = num)
+    }
+
+    fun compareSemver(aName: String, bName: String): Int {
+        val a = parseVersionDetailed(aName)
+        val b = parseVersionDetailed(bName)
+        if (a.coreParts.isEmpty() || b.coreParts.isEmpty()) return 0
+        val maxLen = maxOf(a.coreParts.size, b.coreParts.size)
+        for (i in 0 until maxLen) {
+            val av = a.coreParts.getOrElse(i) { 0 }
+            val bv = b.coreParts.getOrElse(i) { 0 }
+            if (av != bv) return av.compareTo(bv)
+        }
+        if (a.channelRank != b.channelRank) return a.channelRank.compareTo(b.channelRank)
+        if (a.prereleaseNum != b.prereleaseNum) return a.prereleaseNum.compareTo(b.prereleaseNum)
         return 0
+    }
+
+    fun isPrerelease(versionName: String): Boolean {
+        val cleaned = versionName.trim().removePrefix("v").removePrefix("V")
+        return '-' in cleaned
+    }
+
+    /**
+     * Stable builds track stable releases only; beta builds track whichever of beta or stable is newer
+     * so testers receive newer betas AND seamless graduation when Stable exceeds their beta.
+     */
+    fun resolveTargetManifest(
+        rootManifest: RemoteAppVersionManifest,
+        localCode: Int,
+        localName: String
+    ): RemoteAppVersionManifest {
+        if (!isPrerelease(localName)) return rootManifest
+        val betaManifest = rootManifest.beta ?: return rootManifest
+        return if (
+            isNewerRelease(
+                remoteCode = betaManifest.versionCode,
+                remoteName = betaManifest.versionName,
+                localCode = rootManifest.versionCode,
+                localName = rootManifest.versionName
+            )
+        ) {
+            betaManifest
+        } else {
+            rootManifest
+        }
     }
 
     fun isNewerRelease(

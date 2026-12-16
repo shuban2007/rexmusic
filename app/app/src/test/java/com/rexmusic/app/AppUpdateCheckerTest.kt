@@ -191,4 +191,73 @@ class AppUpdateCheckerTest {
         assertEquals("1.0.24", state.latestVersionName)
         assertEquals("https://cdn.example.com/RexMusic-1.0.24.apk", state.apkUrl)
     }
+
+    @Test
+    fun betaChannelOrderingRespectsPrereleaseAndStableGraduation() = runTest {
+        assertTrue(
+            AppUpdateVersionComparator.isNewerRelease(
+                remoteCode = 25,
+                remoteName = "1.0.23-beta.2",
+                localCode = 24,
+                localName = "1.0.23-beta.1"
+            )
+        )
+        assertTrue(
+            AppUpdateVersionComparator.isNewerRelease(
+                remoteCode = 26,
+                remoteName = "1.0.23",
+                localCode = 24,
+                localName = "1.0.23-beta.1"
+            )
+        )
+        assertFalse(
+            AppUpdateVersionComparator.isNewerRelease(
+                remoteCode = 24,
+                remoteName = "1.0.23-beta.1",
+                localCode = 26,
+                localName = "1.0.23"
+            )
+        )
+
+        val dualManifestJson = """
+            {
+              "versionCode": 23,
+              "versionName": "1.0.22",
+              "publishedAt": "2026-12-12",
+              "apkUrl": "https://cdn.example.com/RexMusic-1.0.22.apk",
+              "beta": {
+                "versionCode": 25,
+                "versionName": "1.0.23-beta.2",
+                "publishedAt": "2026-12-17",
+                "apkUrl": "https://cdn.example.com/RexMusic-1.0.23-beta.2.apk",
+                "releaseNotes": ["YT Music improvements"]
+              }
+            }
+        """.trimIndent()
+
+        // Stable user on 1.0.22 must NOT be prompted for beta
+        server.enqueue(MockResponse().setResponseCode(200).setBody(dualManifestJson))
+        repository.checkAgainstEndpoints(
+            manual = true,
+            versionFeedUrl = server.url("/version.json").toString(),
+            downloadPageUrl = server.url("/download").toString(),
+            localVersionCode = 23,
+            localVersionName = "1.0.22",
+            onlineOverride = true
+        )
+        assertFalse(repository.state.value.hasUpdate)
+
+        // Beta tester on 1.0.23-beta.1 gets 1.0.23-beta.2
+        server.enqueue(MockResponse().setResponseCode(200).setBody(dualManifestJson))
+        repository.checkAgainstEndpoints(
+            manual = true,
+            versionFeedUrl = server.url("/version.json").toString(),
+            downloadPageUrl = server.url("/download").toString(),
+            localVersionCode = 24,
+            localVersionName = "1.0.23-beta.1",
+            onlineOverride = true
+        )
+        assertTrue(repository.state.value.hasUpdate)
+        assertEquals("1.0.23-beta.2", repository.state.value.latestVersionName)
+    }
 }

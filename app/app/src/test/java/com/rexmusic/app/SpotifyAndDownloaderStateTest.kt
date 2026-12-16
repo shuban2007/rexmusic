@@ -21,6 +21,8 @@ import com.rexmusic.app.data.repository.LibraryRepository
 import com.rexmusic.app.data.spotify.SpotifyImportRepository
 import com.rexmusic.app.data.spotify.SpotifyPkceAuthManager
 import com.rexmusic.app.data.spotify.SpotifyTrackMatcher
+import com.rexmusic.app.data.youtube.YouTubeMusicRepository
+import io.mockk.mockk
 import com.rexmusic.app.data.storage.MediaStoreScanner
 import com.rexmusic.app.data.storage.SafMusicScanner
 import com.rexmusic.app.domain.model.DownloadAudioQuality
@@ -208,7 +210,7 @@ class SpotifyAndDownloaderStateTest {
         }
 
         val dlRepo = DownloadRepository(
-            context, db.downloadJobDao(), db.spotifyImportDao(), libRepo, spotifyRepo, lyricsRepo, prefsRepo, fakeAcquirer
+            context, db.downloadJobDao(), db.spotifyImportDao(), db.youtubeImportDao(), libRepo, spotifyRepo, mockk<YouTubeMusicRepository>(relaxed = true), lyricsRepo, prefsRepo, fakeAcquirer
         ).also { trackedDownloadRepos += it }
 
         val enqueued = dlRepo.enqueueTrackDownload("Resonance", "HOME", "Odyssey").getOrThrow()
@@ -329,7 +331,7 @@ class SpotifyAndDownloaderStateTest {
         }
 
         val dlRepo = DownloadRepository(
-            context, db.downloadJobDao(), db.spotifyImportDao(), libRepo, spotifyRepo, lyricsRepo, prefsRepo, fakeAcquirer
+            context, db.downloadJobDao(), db.spotifyImportDao(), db.youtubeImportDao(), libRepo, spotifyRepo, mockk<YouTubeMusicRepository>(relaxed = true), lyricsRepo, prefsRepo, fakeAcquirer
         ).also { trackedDownloadRepos += it }
 
         // Pause offline to verify queueing & duplicate pruning cleanly
@@ -478,7 +480,7 @@ class SpotifyAndDownloaderStateTest {
             override fun cancelAcquisition(jobId: String) {}
         }
         val dlRepo = DownloadRepository(
-            context, db.downloadJobDao(), db.spotifyImportDao(), libRepo, spotifyRepo, lyricsRepo, prefsRepo, fakeAcquirer
+            context, db.downloadJobDao(), db.spotifyImportDao(), db.youtubeImportDao(), libRepo, spotifyRepo, mockk<YouTubeMusicRepository>(relaxed = true), lyricsRepo, prefsRepo, fakeAcquirer
         ).also { trackedDownloadRepos += it }
 
         val report = dlRepo.enqueueSpotifyShareLink("https://open.spotify.com/playlist/7testViceCity99").getOrThrow()
@@ -536,7 +538,7 @@ class SpotifyAndDownloaderStateTest {
             override fun cancelAcquisition(jobId: String) {}
         }
         val dlRepo = DownloadRepository(
-            context, db.downloadJobDao(), db.spotifyImportDao(), libRepo, spotifyRepo, lyricsRepo, prefsRepo, fakeAcquirer
+            context, db.downloadJobDao(), db.spotifyImportDao(), db.youtubeImportDao(), libRepo, spotifyRepo, mockk<YouTubeMusicRepository>(relaxed = true), lyricsRepo, prefsRepo, fakeAcquirer
         ).also { trackedDownloadRepos += it }
 
         db.spotifyImportDao().upsertPlaylists(
@@ -642,7 +644,7 @@ class SpotifyAndDownloaderStateTest {
             override fun cancelAcquisition(jobId: String) {}
         }
         val dlRepo = DownloadRepository(
-            context, db.downloadJobDao(), db.spotifyImportDao(), libRepo, spotifyRepo, lyricsRepo, prefsRepo, neverFinishAcquirer
+            context, db.downloadJobDao(), db.spotifyImportDao(), db.youtubeImportDao(), libRepo, spotifyRepo, mockk<YouTubeMusicRepository>(relaxed = true), lyricsRepo, prefsRepo, neverFinishAcquirer
         ).also { trackedDownloadRepos += it }
         dlRepo.initialRecoveryJob.join()
 
@@ -728,7 +730,7 @@ class SpotifyAndDownloaderStateTest {
             override fun cancelAcquisition(jobId: String) {}
         }
         val dlRepo = DownloadRepository(
-            context, db.downloadJobDao(), db.spotifyImportDao(), libRepo, spotifyRepo, lyricsRepo, prefsRepo, fakeAcquirer
+            context, db.downloadJobDao(), db.spotifyImportDao(), db.youtubeImportDao(), libRepo, spotifyRepo, mockk<YouTubeMusicRepository>(relaxed = true), lyricsRepo, prefsRepo, fakeAcquirer
         ).also { trackedDownloadRepos += it }
 
         prefsRepo.saveDownloaderConfig(
@@ -999,7 +1001,7 @@ class SpotifyAndDownloaderStateTest {
                 override fun cancelAcquisition(jobId: String) {}
             }
             val dlRepo = DownloadRepository(
-                context, db.downloadJobDao(), db.spotifyImportDao(), libRepo, spotifyRepo, lyricsRepo, prefsRepo, fakeAcquirer
+                context, db.downloadJobDao(), db.spotifyImportDao(), db.youtubeImportDao(), libRepo, spotifyRepo, mockk<YouTubeMusicRepository>(relaxed = true), lyricsRepo, prefsRepo, fakeAcquirer
             ).also { trackedDownloadRepos += it }
 
             val report = dlRepo.enqueueDeezerSearchHitsReport(artistRes.hits)
@@ -1062,7 +1064,7 @@ class SpotifyAndDownloaderStateTest {
             override fun cancelAcquisition(jobId: String) {}
         }
         val dlRepo = DownloadRepository(
-            context, db.downloadJobDao(), db.spotifyImportDao(), libRepo, spotifyRepo, lyricsRepo, prefsRepo, fakeAcquirer
+            context, db.downloadJobDao(), db.spotifyImportDao(), db.youtubeImportDao(), libRepo, spotifyRepo, mockk<YouTubeMusicRepository>(relaxed = true), lyricsRepo, prefsRepo, fakeAcquirer
         ).also { trackedDownloadRepos += it }
 
         // Default model constructors must never pre-check playlists or tracks
