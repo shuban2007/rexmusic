@@ -37,8 +37,9 @@ class RexSimpleBasePlayer(
         scope.launch {
             combine(
                 playbackManager.uiState,
-                playbackManager.currentArtwork
-            ) { ui, art -> ui to (art?.first to art?.second?.contentHashCode()) }
+                playbackManager.currentArtwork,
+                playbackManager.timelineSyncVersion
+            ) { ui, art, syncVer -> Triple(ui, art?.first to art?.second?.contentHashCode(), syncVer) }
                 .collectLatest {
                     invalidateState()
                 }
@@ -48,17 +49,23 @@ class RexSimpleBasePlayer(
     override fun getState(): State {
         val ui = playbackManager.uiState.value
         val activeTrackId = ui.currentTrack?.id
-        val loadedActiveArtwork = playbackManager.currentArtwork.value
-            ?.takeIf { it.first == activeTrackId }
-            ?.second
+        val resolvedActiveDurationMs = maxOf(ui.durationMs, ui.currentTrack?.durationMs ?: 0L)
         val mediaItems = ui.queue.mapIndexed { slotIdx, track ->
+            val loadedActiveArtwork = playbackManager.currentArtwork.value
+                ?.takeIf { it.first == activeTrackId }
+                ?.second
             // Attach embedded artwork bytes ONLY to the active item so large queues never hit Binder IPC limits
             val bytes = if (track.id == activeTrackId) {
                 loadedActiveArtwork ?: playbackManager.artworkBytesForTrack(track.id)
             } else {
                 null
             }
-            track.toMediaItemData(bytes, slotIdx)
+            val effectiveDurMs = if (track.id == activeTrackId) {
+                maxOf(track.durationMs, resolvedActiveDurationMs)
+            } else {
+                track.durationMs
+            }
+            track.toMediaItemData(bytes, slotIdx, effectiveDurMs)
         }
         val media3Repeat = when (ui.repeatMode) {
             RepeatMode.OFF -> Player.REPEAT_MODE_OFF
@@ -67,8 +74,10 @@ class RexSimpleBasePlayer(
         }
         val playbackState = when {
             ui.queue.isEmpty() -> Player.STATE_IDLE
+            ui.isBuffering && resolvedActiveDurationMs <= 0L -> Player.STATE_BUFFERING
             else -> Player.STATE_READY
         }
+        val effectivePlayWhenReady = ui.isPlaying || (ui.isBuffering && playbackManager.hasActivePlayIntent)
 
         val commands = Player.Commands.Builder()
             .addAll(
@@ -93,7 +102,7 @@ class RexSimpleBasePlayer(
         val builder = State.Builder()
             .setAvailableCommands(commands)
             .setPlaybackState(playbackState)
-            .setPlayWhenReady(ui.isPlaying, Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST)
+            .setPlayWhenReady(effectivePlayWhenReady, Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST)
             .setRepeatMode(media3Repeat)
             .setShuffleModeEnabled(ui.shuffleEnabled)
             .setAudioAttributes(
@@ -166,7 +175,11 @@ class RexSimpleBasePlayer(
         return Futures.immediateVoidFuture()
     }
 
-    private fun Track.toMediaItemData(artworkBytes: ByteArray?, queueSlotIndex: Int): MediaItemData {
+    private fun Track.toMediaItemData(
+        artworkBytes: ByteArray?,
+        queueSlotIndex: Int,
+        effectiveDurationMs: Long = durationMs
+    ): MediaItemData {
         val cleanAlbum = album.trim()
             .takeIf { it.isNotBlank() && !it.startsWith("SpotiDown", ignoreCase = true) }
             ?: folderName.takeUnless { it.startsWith("SpotiDown", ignoreCase = true) }
@@ -188,7 +201,7 @@ class RexSimpleBasePlayer(
         if (year > 0) metaBuilder.setReleaseYear(year)
         if (trackNumber > 0) metaBuilder.setTrackNumber(trackNumber)
         if (discNumber > 0) metaBuilder.setDiscNumber(discNumber)
-        if (durationMs > 0L) metaBuilder.setDurationMs(durationMs)
+        if (effectiveDurationMs > 0L) metaBuilder.setDurationMs(effectiveDurationMs)
         artworkUri?.takeIf { it.isNotBlank() }?.let { uriStr ->
             metaBuilder.setArtworkUri(Uri.parse(uriStr))
         }
@@ -204,13 +217,16 @@ class RexSimpleBasePlayer(
             .setMediaMetadata(metadata)
             .build()
 
+        // Use C.TIME_UNSET when duration is not yet resolved so Android notification refreshes timeline cleanly once ready
+        val durationUs = if (effectiveDurationMs > 0L) effectiveDurationMs * 1000L else C.TIME_UNSET
+
         // Queue-slot-scoped UID prevents Media3 SimpleBasePlayer from crashing with Duplicate UID
         // when the user taps "Add to Queue" or "Play Next" on a song already present in the queue.
         return MediaItemData.Builder("${id}_q_$queueSlotIndex")
             .setMediaItem(mediaItem)
             .setMediaMetadata(metadata)
-            .setDurationUs(durationMs.coerceAtLeast(0L) * 1000L)
-            .setIsSeekable(durationMs > 0L)
+            .setDurationUs(durationUs)
+            .setIsSeekable(effectiveDurationMs > 0L)
             .build()
     }
 }

@@ -29,6 +29,8 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.add
+import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
@@ -820,6 +822,31 @@ class YouTubeMusicRepository @Inject constructor(
         val body = buildJsonObject {
             put("context", YouTubeMusicInnerTubeParser.buildInnerTubeContext(creds.clientVersion, creds.visitorData))
             put("target", buildJsonObject { put("playlistId", cleanId) })
+        }
+        executeInnerTubePost(endpoint, creds, body, allowPublicFallback = false).map { true }
+    }
+
+    /**
+     * Subscribes or unsubscribes an artist channel (`subscription/subscribe` or `subscription/unsubscribe`,
+     * matching `sigma67/ytmusicapi.subscribe_artists`), gracefully no-oping remotely when guest/offline.
+     */
+    suspend fun subscribeToChannel(
+        channelId: String,
+        subscribe: Boolean
+    ): Result<Boolean> = withContext(Dispatchers.IO) {
+        val cleanId = YouTubeMusicOnlineParser.canonicalArtistBrowseId(channelId) ?: channelId.trim()
+        if (!cleanId.startsWith("UC")) {
+            return@withContext Result.success(false)
+        }
+        val creds = prefsRepo.youtubeCredentials.first()
+        val session = prefsRepo.preferences.first().youtubeMusicSession
+        if (!session.isConnected || creds.cookieHeader.isBlank() || creds.sapisid.isBlank()) {
+            return@withContext Result.success(false)
+        }
+        val endpoint = if (subscribe) "subscription/subscribe" else "subscription/unsubscribe"
+        val body = buildJsonObject {
+            put("context", YouTubeMusicInnerTubeParser.buildInnerTubeContext(creds.clientVersion, creds.visitorData))
+            put("channelIds", buildJsonArray { add(cleanId) })
         }
         executeInnerTubePost(endpoint, creds, body, allowPublicFallback = false).map { true }
     }

@@ -198,6 +198,7 @@ data class OnlineArtistDetail(
     val monthlyAudienceText: String = "",
     val description: String = "",
     val artworkUrl: String? = null,
+    val isSubscribed: Boolean = false,
     val topSongs: List<OnlineCatalogTrack> = emptyList(),
     val songsPlaylistId: String? = null,
     val radioPlaylistId: String? = null,

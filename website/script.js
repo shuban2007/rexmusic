@@ -441,19 +441,20 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   // Hydrate optional Beta Testing Channel card strictly from /version-beta.json cleanly without touching Stable card metadata
   const DEFAULT_BETA_RELEASE = {
-    versionCode: 36,
-    versionName: '1.0.23-beta.13',
+    versionCode: 37,
+    versionName: '1.0.23-beta.14',
     publishedAt: '2026-12-17',
-    apkUrl: 'https://github.com/shuban2007/rexmusic/releases/download/v1.0.23-beta.13/RexMusic-1.0.23-beta.13.apk',
-    githubReleaseUrl: 'https://github.com/shuban2007/rexmusic/releases/tag/v1.0.23-beta.13',
+    apkUrl: 'https://github.com/shuban2007/rexmusic/releases/download/v1.0.23-beta.14/RexMusic-1.0.23-beta.14.apk',
+    githubReleaseUrl: 'https://github.com/shuban2007/rexmusic/releases/tag/v1.0.23-beta.14',
     fileSizeLabel: '103.6 MB',
     channelLabel: 'Side-by-Side Prerelease',
-    sha256: 'bac7d64c46368c8d11af63d3f6ea06149121ee3d471680b23c96527944077e69',
+    sha256: 'd14b8ce584b9b4c94b25bd71cb7ca9defef9a3ad15804a477ccb361958e8af74',
     releaseNotes: [
-      'Replaced NewPipeExtractor completely with bundled yt-dlp (2026.12.12) via Chaquopy Python 3.14, extracting fresh audio-only progressive Opus (itag=251) & AAC (itag=140) streams off the main thread.',
-      'Added dynamic stream URL refresh on HTTP 403/410 soft failures, SocketTimeout/SSL/IO errors, or >5s buffering stalls via ProgressiveMediaSource.setMediaSource() without recreating ExoPlayer.',
-      'Configured 30s connect/read timeouts, exponential retry backoff (4 retries via DefaultLoadErrorHandlingPolicy), PlaybackExceptionHandler safety wrapper, and disabled HLS/DASH adaptive manifests for pure audio stability.',
-      'Upgraded MusicPlaybackService keep-alive with ServiceCompat.stopForeground and WifiLock alongside Partial WakeLock for reliable background streaming when the screen turns off.',
+      'Added independent Artist Subscribe / Follow controls on Artist Pages and Library long-press sheets so followed artists appear in Library without requiring Pin (synced with YouTube Music subscriptions when signed in).',
+      'Fixed missing native notification & lockscreen timelines on new tracks by syncing live resolved stream duration via SimpleBasePlayer instead of stale zero durations.',
+      'Accelerated track switching and initial start with pooled yt-dlp sessions (~1.0s warm extraction), 96 KB fast-start chunks, synchronous transition guards (no manual Play tap needed after switching), and deferred background artwork/lyrics/radio loading.',
+      'Added LyricsSyncValidator to detect unsynced or mis-timed YouTube Music lyrics and automatically switch from karaoke word glow to a calm animated unsynced view.',
+      'Added an animated line-by-line mini lyrics strip between album art / vinyl platter and song title in both Liquid Glass and Turntable players; tap to expand full lyrics.',
     ],
   };
 

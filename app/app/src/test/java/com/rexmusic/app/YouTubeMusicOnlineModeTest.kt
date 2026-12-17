@@ -33,6 +33,7 @@ import com.rexmusic.app.data.entity.YouTubePlaylistEntity
 import com.rexmusic.app.data.entity.YouTubeTrackCandidateEntity
 import com.rexmusic.app.data.lyrics.LrcParser
 import com.rexmusic.app.data.lyrics.LyricsRepository
+import com.rexmusic.app.data.lyrics.LyricsSyncValidator
 import com.rexmusic.app.data.media.AudioMetadataExtractor
 import com.rexmusic.app.data.repository.LibraryRepository
 import com.rexmusic.app.data.spotify.SpotifyImportRepository
@@ -2744,6 +2745,115 @@ class YouTubeMusicOnlineModeTest {
             maxRefreshAttempts = 3
         )
         assertTrue(exhausted is PlaybackExceptionHandler.RecoveryDecision.FatalError)
+    }
+
+    @Test
+    fun artistSubscribeEndpointAndLyricsSyncValidatorBehaveCleanly() = runTest {
+        val artistJson = parseJson(
+            """
+            {
+              "header": {
+                "musicImmersiveHeaderRenderer": {
+                  "title": { "runs": [ { "text": "Rex Test Artist" } ] },
+                  "subscriptionButton": {
+                    "subscribeButtonRenderer": {
+                      "subscribed": true,
+                      "channelId": "UC_sub_test_artist",
+                      "subscriberCountText": { "runs": [ { "text": "2.4M subscribers" } ] }
+                    }
+                  }
+                }
+              }
+            }
+            """.trimIndent()
+        )
+        val parsedArtist = YouTubeMusicOnlineParser.parseArtistDetail(artistJson, "MPLAUC_sub_test_artist")
+        assertNotNull(parsedArtist)
+        assertEquals("UC_sub_test_artist", parsedArtist?.channelId)
+        assertTrue(parsedArtist?.isSubscribed == true)
+
+        // LyricsSyncValidator accepts real varied timed lines and rejects broken/synthetic/unsynced feeds
+        val genuineDoc = LrcParser.parse(
+            rawLrc = """
+                [00:12.40]Line one starts gently
+                [00:16.90]Line two speeds up here
+                [00:24.10]Chorus lifts into the room
+                [00:31.50]Holding the note across bars
+                [00:40.20]Bridge lands smoothly
+                [00:49.80]Final chorus rings clear
+            """.trimIndent(),
+            trackKey = "k_good",
+            source = com.rexmusic.app.domain.model.LyricsSource.YOUTUBE_MUSIC,
+            fallbackDurationMs = 95_000L
+        )
+        assertTrue(LyricsSyncValidator.isVerifiedSynced(genuineDoc, 95_000L))
+
+        val syntheticGridRaw = (1..10).joinToString("\n") { i ->
+            val sec = i * 3
+            "[00:%02d.00]Synthetic fixed line %d".format(sec, i)
+        }
+        val syntheticDoc = LrcParser.parse(
+            rawLrc = syntheticGridRaw,
+            trackKey = "k_synth",
+            source = com.rexmusic.app.domain.model.LyricsSource.YOUTUBE_MUSIC,
+            fallbackDurationMs = 180_000L
+        )
+        assertFalse(LyricsSyncValidator.isVerifiedSynced(syntheticDoc, 180_000L))
+
+        val crushedRaw = """
+            [00:01.00]All lines
+            [00:01.50]crammed into
+            [00:02.00]five seconds
+            [00:02.50]out of three
+            [00:03.00]minutes
+            [00:03.50]invalid
+        """.trimIndent()
+        val crushedDoc = LrcParser.parse(
+            rawLrc = crushedRaw,
+            trackKey = "k_crush",
+            source = com.rexmusic.app.domain.model.LyricsSource.YOUTUBE_MUSIC,
+            fallbackDurationMs = 190_000L
+        )
+        assertFalse(LyricsSyncValidator.isVerifiedSynced(crushedDoc, 190_000L))
+
+        // Verify subscribeToChannel hits YouTube Music subscription/subscribe & subscription/unsubscribe
+        val database = Room.inMemoryDatabaseBuilder(context, RexMusicDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        val prefsRepo = mockk<UserPreferencesRepository>(relaxed = true)
+        coEvery { prefsRepo.youtubeCredentials } returns flowOf(
+            com.rexmusic.app.domain.model.YouTubeMusicCredentials(
+                cookieHeader = "SAPISID=abc123; SID=xyz",
+                sapisid = "abc123",
+                authUserIndex = "0"
+            )
+        )
+        coEvery { prefsRepo.preferences } returns flowOf(
+            UserPreferencesSnapshot(
+                youtubeMusicSession = com.rexmusic.app.domain.model.YouTubeMusicAccountSession(isConnected = true)
+            )
+        )
+        val recordedPaths = mutableListOf<String>()
+        val mockServer = okhttp3.mockwebserver.MockWebServer()
+        mockServer.dispatcher = object : okhttp3.mockwebserver.Dispatcher() {
+            override fun dispatch(request: okhttp3.mockwebserver.RecordedRequest): okhttp3.mockwebserver.MockResponse {
+                recordedPaths.add(request.path.orEmpty())
+                return okhttp3.mockwebserver.MockResponse().setBody("""{"responseContext":{}}""")
+            }
+        }
+        mockServer.start()
+        try {
+            val ytRepo = YouTubeMusicRepository(prefsRepo, database.youtubeImportDao(), database.playlistDao(), mockk(relaxed = true), OkHttpClient(), json)
+            ytRepo.innerTubeBaseUrlOverride = mockServer.url("/").toString().trimEnd('/')
+            assertTrue(ytRepo.subscribeToChannel("UC_sub_test_artist", true).getOrThrow())
+            assertTrue(ytRepo.subscribeToChannel("UC_sub_test_artist", false).getOrThrow())
+            assertTrue(recordedPaths.any { it.contains("subscription/subscribe") })
+            assertTrue(recordedPaths.any { it.contains("subscription/unsubscribe") })
+        } finally {
+            runCatching { mockServer.shutdown() }
+            runCatching { Thread.sleep(200L) }
+            runCatching { database.close() }
+        }
     }
 
     private fun noOpYtDlpExtractor(): YtDlpStreamExtractor = object : YtDlpStreamExtractor {

@@ -302,11 +302,13 @@ class NotificationArtworkLoaderTest {
         )
         val artworkFlow = MutableStateFlow<Pair<Long, ByteArray?>?>(2L to b2)
         val posFlow = MutableStateFlow(15_000L)
+        val syncVerFlow = MutableStateFlow(0L)
 
         val mockManager = mockk<RexPlaybackManager>(relaxed = true)
         every { mockManager.uiState } returns uiStateFlow
         every { mockManager.currentArtwork } returns artworkFlow
         every { mockManager.positionMs } returns posFlow
+        every { mockManager.timelineSyncVersion } returns syncVerFlow
         every { mockManager.artworkBytesForTrack(1L) } returns b1
         every { mockManager.artworkBytesForTrack(2L) } returns b2
         every { mockManager.artworkBytesForTrack(3L) } returns b3
@@ -340,11 +342,13 @@ class NotificationArtworkLoaderTest {
         )
         val artworkFlow = MutableStateFlow<Pair<Long, ByteArray?>?>(null)
         val posFlow = MutableStateFlow(0L)
+        val syncVerFlow = MutableStateFlow(0L)
 
         val mockManager = mockk<RexPlaybackManager>(relaxed = true)
         every { mockManager.uiState } returns uiStateFlow
         every { mockManager.currentArtwork } returns artworkFlow
         every { mockManager.positionMs } returns posFlow
+        every { mockManager.timelineSyncVersion } returns syncVerFlow
 
         val player = RexSimpleBasePlayer(Looper.getMainLooper(), mockManager)
         try {
@@ -352,6 +356,51 @@ class NotificationArtworkLoaderTest {
             assertEquals(4, state.playlist.size)
             val distinctUids = state.playlist.map { it.uid.toString() }.distinct()
             assertEquals(4, distinctUids.size)
+        } finally {
+            player.release()
+        }
+    }
+
+    @Test
+    fun simpleBasePlayerPushesResolvedActiveDurationWhenTrackDurationInitiallyZero() {
+        val onlineNoDur = sampleTrack(77L, artworkUri = "https://lh3.googleusercontent.com/art").copy(durationMs = 0L)
+        val uiStateFlow = MutableStateFlow(
+            PlaybackUiState(
+                currentTrack = onlineNoDur,
+                queue = listOf(onlineNoDur),
+                currentIndex = 0,
+                isPlaying = true,
+                isBuffering = false,
+                durationMs = 195_000L
+            )
+        )
+        val artworkFlow = MutableStateFlow<Pair<Long, ByteArray?>?>(null)
+        val posFlow = MutableStateFlow(12_000L)
+        val syncVerFlow = MutableStateFlow(1L)
+
+        val mockManager = mockk<RexPlaybackManager>(relaxed = true)
+        every { mockManager.uiState } returns uiStateFlow
+        every { mockManager.currentArtwork } returns artworkFlow
+        every { mockManager.positionMs } returns posFlow
+        every { mockManager.timelineSyncVersion } returns syncVerFlow
+
+        val player = RexSimpleBasePlayer(Looper.getMainLooper(), mockManager)
+        try {
+            val state = player.snapshotStateForTest()
+            assertEquals(1, state.playlist.size)
+            assertEquals(195_000_000L, state.playlist[0].durationUs)
+            assertEquals(195_000L, state.playlist[0].mediaMetadata?.durationMs)
+            assertTrue(state.playlist[0].isSeekable)
+
+            // When truly unknown while initially buffering, avoid bogus 0L durationUs
+            uiStateFlow.value = uiStateFlow.value.copy(
+                isPlaying = false,
+                isBuffering = true,
+                durationMs = 0L
+            )
+            val bufferingState = player.snapshotStateForTest()
+            assertEquals(androidx.media3.common.C.TIME_UNSET, bufferingState.playlist[0].durationUs)
+            assertFalse(bufferingState.playlist[0].isSeekable)
         } finally {
             player.release()
         }

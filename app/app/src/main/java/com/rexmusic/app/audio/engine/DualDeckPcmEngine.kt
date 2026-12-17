@@ -438,10 +438,22 @@ class DualDeckPcmEngine @Inject constructor(
         }
     }
 
+    private fun abandonPlaybackFocus() {
+        resumeOnFocusGain = false
+        val am = audioManager ?: return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            focusRequest?.let { req -> runCatching { am.abandonAudioFocusRequest(req) } }
+        } else {
+            @Suppress("DEPRECATION")
+            runCatching { am.abandonAudioFocus(audioFocusListener) }
+        }
+    }
+
     fun stop() {
         synchronized(engineLock) {
             isPlayingFlag = false
             _isPlaying.value = false
+            abandonPlaybackFocus()
             dspEngine.resetVisualizer()
             inCrossfade = false
             primaryDeck.stopAndReset()

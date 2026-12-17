@@ -101,6 +101,13 @@ class RexPlaybackManager @Inject constructor(
     val autoDjState = engine.autoDjState
     val visualizerFrame: StateFlow<VisualizerFrame> = engine.visualizerFrame
 
+    private val _timelineSyncVersion = MutableStateFlow(0L)
+    val timelineSyncVersion: StateFlow<Long> = _timelineSyncVersion.asStateFlow()
+
+    @Volatile
+    var hasActivePlayIntent: Boolean = false
+        private set
+
     // Tracks explicitly inserted by user ("Play Next" / queue) that Auto DJ must never reorder/skip
     private val userPriorityTrackIds = HashSet<Long>()
     private val recentlyPlayedIds = ArrayDeque<Long>()
@@ -128,7 +135,12 @@ class RexPlaybackManager @Inject constructor(
     private var loadJob: Job? = null
     private var artworkJob: Job? = null
     private var lyricsJob: Job? = null
+    private var postStartWorkJob: Job? = null
     private var silenceAnalysisJob: Job? = null
+
+    private fun bumpTimelineSync() {
+        _timelineSyncVersion.value = _timelineSyncVersion.value + 1L
+    }
 
     fun artworkBytesForTrack(trackId: Long): ByteArray? = artworkByteCache.get(trackId)
 
@@ -146,26 +158,41 @@ class RexPlaybackManager @Inject constructor(
 
     private fun loadTrackOffMain(track: Track, completedPrevious: Track?, autoPlay: Boolean = true) {
         _errorMessage.value = null
-        prefetchTrackContextOnChange(track)
+        hasActivePlayIntent = autoPlay
+        bitmapLoader.registerTrackArtworkFallback(track, findQueueSiblingArtworkUri(track))
+        bumpTimelineSync()
+
+        // Immediately serve ZERO-cost in-memory LRU cache hits; defer network/disk heavy work until playback starts
+        val memArt = artworkByteCache.get(track.id)
+        _currentArtwork.value = track.id to memArt
+        val memLyrics = lyricsMemoryCache.get(track.id)
+        _currentLyrics.value = track.id to memLyrics
+        _isFetchingLyrics.value = memLyrics == null
+
         loadJob?.cancel()
+        postStartWorkJob?.cancel()
+        artworkJob?.cancel()
+        lyricsJob?.cancel()
         silenceAnalysisJob?.cancel()
+
+        // Synchronously halt previous track & arm incoming state BEFORE off-thread resolver suspends
+        if (track.isOnlineStream || currentOnlineModeEnabled == true) {
+            engine.stop()
+            onlineExoPlayer.prepareForIncomingTrack(track, autoPlay = autoPlay)
+        }
+
         loadJob = scope.launch(Dispatchers.IO) {
             runCatching {
-                if (autoPlay) ensurePlaybackServiceAlive()
-                val resolved = unifiedResolver.resolveForPlayback(track)
-                val likedYtIds = if (resolved.track.resolvedYoutubeVideoId != null) {
-                    runCatching { youtubeOnlineRepo.likedVideoIdsSnapshot() }.getOrDefault(emptySet())
-                } else emptySet()
-                val targetTrack = if (
-                    !resolved.track.isFavorite &&
-                    resolved.track.resolvedYoutubeVideoId != null &&
-                    resolved.track.resolvedYoutubeVideoId in likedYtIds
-                ) {
-                    resolved.track.copy(isFavorite = true)
-                } else {
-                    resolved.track
+                val prevPrio = runCatching { android.os.Process.getThreadPriority(android.os.Process.myTid()) }.getOrNull()
+                runCatching { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_AUDIO) }
+                val resolved = try {
+                    if (autoPlay) ensurePlaybackServiceAlive()
+                    unifiedResolver.resolveForPlayback(track)
+                } finally {
+                    if (prevPrio != null) runCatching { android.os.Process.setThreadPriority(prevPrio) }
                 }
 
+                val targetTrack = resolved.track
                 _queue.update { list ->
                     val idx = _currentIndex.value
                     if (idx in list.indices) {
@@ -175,6 +202,7 @@ class RexPlaybackManager @Inject constructor(
                 _activeEngineOnline.value = resolved.useOnlineExoEngine
                 _playbackOrigin.value = resolved.originType
                 _streamSourceLabel.value = resolved.sourceLabel
+                bumpTimelineSync()
 
                 if (resolved.useOnlineExoEngine) {
                     engine.stop()
@@ -183,6 +211,12 @@ class RexPlaybackManager @Inject constructor(
                         quality = currentOnlineQuality,
                         startPositionMs = 0L,
                         autoPlay = autoPlay
+                    )
+                    scheduleDeferredPostStartWork(
+                        track = targetTrack,
+                        completedPrevious = completedPrevious,
+                        needsNetworkLyrics = memLyrics == null,
+                        needsNetworkArtwork = memArt == null
                     )
                 } else {
                     onlineExoPlayer.stop()
@@ -196,10 +230,107 @@ class RexPlaybackManager @Inject constructor(
                     if (cachedSilence == null && currentAutoDjSettings.autoSkipSilenceEnabled) {
                         launchSilenceAnalysisFor(targetTrack)
                     }
+                    onTrackStarted(targetTrack, completedPrevious = completedPrevious)
+                    scheduleDeferredPostStartWork(
+                        track = targetTrack,
+                        completedPrevious = completedPrevious,
+                        needsNetworkLyrics = memLyrics == null,
+                        needsNetworkArtwork = memArt == null
+                    )
                 }
-                onTrackStarted(targetTrack, completedPrevious = completedPrevious)
             }.onFailure { err ->
+                hasActivePlayIntent = false
+                bumpTimelineSync()
                 _errorMessage.value = friendlyPlaybackError(err.message, track)
+            }
+        }
+    }
+
+    /**
+     * Keeps 100% of CPU + network bandwidth focused on resolving and buffering the active song first,
+     * then gently trickles artwork, lyrics, YT Like/history check, and next-track preloading once audio starts.
+     */
+    private fun scheduleDeferredPostStartWork(
+        track: Track,
+        completedPrevious: Track?,
+        needsNetworkLyrics: Boolean,
+        needsNetworkArtwork: Boolean
+    ) {
+        postStartWorkJob?.cancel()
+        postStartWorkJob = scope.launch(Dispatchers.IO) {
+            // Wait until ExoPlayer/PCM starts outputting audio (or max 1.15s startup grace) before spawning extra traffic
+            if (_activeEngineOnline.value) {
+                kotlinx.coroutines.withTimeoutOrNull(1_150L) {
+                    combine(onlineExoPlayer.isPlaying, onlineExoPlayer.isBuffering) { playing, buffering ->
+                        playing || !buffering
+                    }.first { it }
+                }
+            } else {
+                delay(180L)
+            }
+
+            if (_queue.value.getOrNull(_currentIndex.value)?.id != track.id) return@launch
+
+            // Sync YT liked badge cleanly without slowing track start
+            if (track.resolvedYoutubeVideoId != null && !track.isFavorite) {
+                val likedYtIds = runCatching { youtubeOnlineRepo.likedVideoIdsSnapshot() }.getOrDefault(emptySet())
+                if (track.resolvedYoutubeVideoId in likedYtIds) {
+                    _queue.update { list ->
+                        val idx = _currentIndex.value
+                        if (idx in list.indices && list[idx].id == track.id) {
+                            list.toMutableList().apply { set(idx, list[idx].copy(isFavorite = true)) }
+                        } else list
+                    }
+                }
+            }
+
+            if (track.isOnlineStream) {
+                onTrackStarted(track, completedPrevious = completedPrevious)
+            }
+
+            if (needsNetworkArtwork) {
+                delay(90L)
+                if (_queue.value.getOrNull(_currentIndex.value)?.id == track.id) {
+                    loadArtworkForTrackAsync(track)
+                }
+            }
+
+            if (needsNetworkLyrics) {
+                delay(150L)
+                if (_queue.value.getOrNull(_currentIndex.value)?.id == track.id) {
+                    prefetchLyricsOnly(track, forceLyricsRefresh = false)
+                }
+            }
+        }
+    }
+
+    private fun prefetchLyricsOnly(track: Track, forceLyricsRefresh: Boolean) {
+        val cachedLyrics = if (!forceLyricsRefresh) lyricsMemoryCache.get(track.id) else null
+        if (cachedLyrics != null) {
+            _currentLyrics.value = track.id to cachedLyrics
+            _isFetchingLyrics.value = false
+            return
+        }
+        _currentLyrics.value = track.id to null
+        _isFetchingLyrics.value = true
+        lyricsJob?.cancel()
+        lyricsJob = scope.launch(Dispatchers.IO) {
+            val doc = runCatching {
+                lyricsRepository.getLyricsForTrack(
+                    track = track,
+                    allowNetworkFetch = lyricsAutoFetchEnabled,
+                    forceRefresh = forceLyricsRefresh,
+                    providerPreference = currentLyricsProvider,
+                    isYouTubeSignedIn = isYouTubeSignedIn,
+                    youtubeLyricsFetcher = youtubeOnlineRepo::fetchLyricsForTrack
+                )
+            }.getOrNull()
+            if (doc != null) {
+                lyricsMemoryCache.put(track.id, doc)
+            }
+            if (_queue.value.getOrNull(_currentIndex.value)?.id == track.id) {
+                _currentLyrics.value = track.id to doc
+                _isFetchingLyrics.value = false
             }
         }
     }
@@ -492,6 +623,15 @@ class RexPlaybackManager @Inject constructor(
                         if (cur != null && cur.resolvedYoutubeVideoId == event.stream.videoId) {
                             _playbackOrigin.value = PlaybackOriginType.ONLINE_STREAM
                             _streamSourceLabel.value = "Streaming Online • ${event.stream.qualityLabel}"
+                            if (event.stream.durationMs > 0L && cur.durationMs <= 0L) {
+                                _queue.update { list ->
+                                    val idx = _currentIndex.value
+                                    if (idx in list.indices && list[idx].id == cur.id) {
+                                        list.toMutableList().apply { set(idx, cur.copy(durationMs = event.stream.durationMs)) }
+                                    } else list
+                                }
+                            }
+                            bumpTimelineSync()
                         }
                     }
                     is OnlineExoPlayerController.Event.TrackEnded -> {
@@ -502,6 +642,23 @@ class RexPlaybackManager @Inject constructor(
                         handlePlaybackError(event.message, event.failedTrack)
                     }
                 }
+            }
+        }
+
+        // Propagate true ExoPlayer duration & STATE_READY immediately so notification timeline never stays blank
+        scope.launch {
+            onlineExoPlayer.playbackReadySignal.collect {
+                val dur = onlineExoPlayer.durationMs.value
+                val cur = _queue.value.getOrNull(_currentIndex.value)
+                if (dur > 0L && cur != null && cur.durationMs <= 0L) {
+                    _queue.update { list ->
+                        val idx = _currentIndex.value
+                        if (idx in list.indices && list[idx].id == cur.id) {
+                            list.toMutableList().apply { set(idx, cur.copy(durationMs = dur)) }
+                        } else list
+                    }
+                }
+                bumpTimelineSync()
             }
         }
 
@@ -1002,17 +1159,23 @@ class RexPlaybackManager @Inject constructor(
             loadTrackOffMain(cur, completedPrevious = null, autoPlay = true)
             return
         }
+        hasActivePlayIntent = true
+        bumpTimelineSync()
         if (_activeEngineOnline.value) onlineExoPlayer.play() else engine.play()
     }
 
     fun pause() {
+        hasActivePlayIntent = false
+        bumpTimelineSync()
         engine.pause()
         onlineExoPlayer.pause()
         persistStateAsync()
     }
 
     fun stopPlaybackOnAppExit() {
+        hasActivePlayIntent = false
         loadJob?.cancel()
+        postStartWorkJob?.cancel()
         listeningReportJob?.cancel()
         engine.stop()
         onlineExoPlayer.stop()
@@ -1078,6 +1241,8 @@ class RexPlaybackManager @Inject constructor(
         } else {
             engine.seekTo(positionMs)
         }
+        _unifiedPositionMs.value = positionMs.coerceAtLeast(0L)
+        bumpTimelineSync()
         persistStateAsync()
     }
 
@@ -1300,6 +1465,7 @@ class RexPlaybackManager @Inject constructor(
                 engine.preloadNextTrack(refreshed, nextSilence)
             }
             val artTarget = resolvedNext.track
+            delay(250L)
             if (artworkByteCache.get(artTarget.id) == null) {
                 val nextSiblingArt = findQueueSiblingArtworkUri(artTarget)
                     ?: libraryRepository.findAlbumFallbackArtworkUri(artTarget)
@@ -1307,6 +1473,7 @@ class RexPlaybackManager @Inject constructor(
                     artworkByteCache.put(artTarget.id, bytes)
                 }
             }
+            delay(250L)
             if (lyricsMemoryCache.get(artTarget.id) == null) {
                 runCatching {
                     lyricsRepository.getLyricsForTrack(

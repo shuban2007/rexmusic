@@ -97,6 +97,7 @@ data class UserPreferencesSnapshot(
     val pinnedYtPlaylists: Map<String, Long> = emptyMap(),
     val favoriteAlbumKeys: Set<String> = emptySet(),
     val favoritePlaylistKeys: Set<String> = emptySet(),
+    val subscribedArtists: Set<String> = emptySet(),
     val savedOnlineCollections: List<SavedOnlineCollection> = emptyList()
 )
 
@@ -200,6 +201,7 @@ class UserPreferencesRepository @Inject constructor(
         val PINNED_YT_PLAYLISTS = stringSetPreferencesKey("pinned_yt_playlists_set")
         val FAVORITE_ALBUM_KEYS = stringSetPreferencesKey("favorite_album_keys_set")
         val FAVORITE_PLAYLIST_KEYS = stringSetPreferencesKey("favorite_playlist_keys_set")
+        val SUBSCRIBED_ARTISTS = stringSetPreferencesKey("subscribed_artists_set")
         val SAVED_ONLINE_COLLECTIONS_JSON = stringPreferencesKey("saved_online_collections_json")
     }
 
@@ -327,6 +329,7 @@ class UserPreferencesRepository @Inject constructor(
             pinnedYtPlaylists = decodePinnedMap(prefs[Keys.PINNED_YT_PLAYLISTS]),
             favoriteAlbumKeys = prefs[Keys.FAVORITE_ALBUM_KEYS] ?: emptySet(),
             favoritePlaylistKeys = prefs[Keys.FAVORITE_PLAYLIST_KEYS] ?: emptySet(),
+            subscribedArtists = prefs[Keys.SUBSCRIBED_ARTISTS] ?: emptySet(),
             savedOnlineCollections = decodeSavedOnlineCollections(prefs[Keys.SAVED_ONLINE_COLLECTIONS_JSON])
         )
     }
@@ -711,6 +714,10 @@ class UserPreferencesRepository @Inject constructor(
 
     suspend fun setPlaylistFavorite(playlistKey: String, favorite: Boolean) {
         updateStringFlagSet(Keys.FAVORITE_PLAYLIST_KEYS, playlistKey, favorite)
+    }
+
+    suspend fun setArtistSubscribed(artistKey: String, subscribed: Boolean) {
+        updateStringFlagSet(Keys.SUBSCRIBED_ARTISTS, artistKey, subscribed)
     }
 
     suspend fun upsertSavedOnlineCollection(item: SavedOnlineCollection) {

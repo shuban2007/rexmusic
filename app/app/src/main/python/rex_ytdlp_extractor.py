@@ -1,5 +1,8 @@
+import hashlib
 import json
 import os
+import tempfile
+import threading
 import urllib.parse
 
 try:
@@ -12,6 +15,35 @@ except Exception:
     pass
 
 import yt_dlp
+
+_YDL_LOCK = threading.Lock()
+_YDL_POOL = {}
+
+
+def _extract_with_pooled_ydl(target_url, opts, cache_key):
+    with _YDL_LOCK:
+        ydl = _YDL_POOL.get(cache_key)
+        if ydl is None:
+            if len(_YDL_POOL) >= 4:
+                oldest = next(iter(_YDL_POOL))
+                old = _YDL_POOL.pop(oldest, None)
+                try:
+                    if old is not None:
+                        old.close()
+                except Exception:
+                    pass
+            ydl = yt_dlp.YoutubeDL(opts)
+            _YDL_POOL[cache_key] = ydl
+        try:
+            return ydl.extract_info(target_url, download=False)
+        except Exception:
+            # Recycle session cleanly on transient socket/cookie failure
+            _YDL_POOL.pop(cache_key, None)
+            try:
+                ydl.close()
+            except Exception:
+                pass
+            raise
 
 
 def _extract_itag(fmt):
@@ -38,52 +70,7 @@ def _is_progressive_http(fmt):
     return proto in ("https", "http", "http_dash_segments", "") or "videoplayback" in url
 
 
-def extract_audio_streams(video_id, cookie_file_path="", preferred_clients_csv=""):
-    clean_id = (video_id or "").strip()
-    if not clean_id:
-        return json.dumps({"ok": False, "error": "Missing videoId"})
-
-    if preferred_clients_csv:
-        clients = [c.strip() for c in preferred_clients_csv.split(",") if c.strip()]
-    else:
-        clients = ["visionos", "android_vr", "tv", "web"]
-
-    opts = {
-        "quiet": True,
-        "no_warnings": True,
-        "noplaylist": True,
-        "skip_download": True,
-        "extract_flat": False,
-        "socket_timeout": 15,
-        "retries": 2,
-        "nocheckcertificate": False,
-        "format": "bestaudio[ext=webm]/bestaudio[ext=m4a]/bestaudio[acodec*=opus]/bestaudio/best",
-        "extractor_args": {
-            "youtube": {
-                "player_client": clients,
-            }
-        },
-    }
-    if cookie_file_path and os.path.isfile(cookie_file_path):
-        opts["cookiefile"] = cookie_file_path
-
-    last_error = ""
-    info = None
-    for target_url in (
-        f"https://music.youtube.com/watch?v={clean_id}",
-        f"https://www.youtube.com/watch?v={clean_id}",
-    ):
-        try:
-            with yt_dlp.YoutubeDL(opts) as ydl:
-                info = ydl.extract_info(target_url, download=False)
-            if info and (info.get("formats") or info.get("url")):
-                break
-        except Exception as exc:
-            last_error = str(exc)
-
-    if not info:
-        return json.dumps({"ok": False, "error": last_error or "yt-dlp failed to extract stream info"})
-
+def _collect_audio_streams(info):
     raw_formats = info.get("formats") or []
     if not raw_formats and info.get("url"):
         raw_formats = [info]
@@ -101,13 +88,14 @@ def extract_audio_streams(video_id, cookie_file_path="", preferred_clients_csv="
         ext = str(fmt.get("ext") or "").lower().strip()
         raw_mime = str(fmt.get("mime_type") or "").lower().strip()
 
-        # Strictly require audio-only progressive streams (skip video+audio muxed or pure video)
-        is_explicit_audio_only = (vcodec == "none" and acodec not in ("", "none")) or raw_mime.startswith("audio/")
+        # Strictly require audio-only progressive streams (skip video+audio muxed, HLS audio-less stubs, or pure video)
+        if acodec in ("", "none"):
+            continue
+        is_explicit_audio_only = (vcodec == "none") or raw_mime.startswith("audio/")
         if not is_explicit_audio_only:
             continue
 
-        progressive = _is_progressive_http(fmt)
-        if not progressive:
+        if not _is_progressive_http(fmt):
             # Skip adaptive HLS/DASH manifests so ExoPlayer plays pure ProgressiveMediaSource streams cleanly
             continue
 
@@ -144,8 +132,82 @@ def extract_audio_streams(video_id, cookie_file_path="", preferred_clients_csv="
             "isM4aContainer": bool(is_m4a),
             "itag": itag,
         })
+    return audio_streams
 
-    if not audio_streams:
+
+def extract_audio_streams(video_id, cookie_file_path="", preferred_clients_csv=""):
+    clean_id = (video_id or "").strip()
+    if not clean_id:
+        return json.dumps({"ok": False, "error": "Missing videoId"})
+
+    if preferred_clients_csv:
+        client_passes = [[c.strip() for c in preferred_clients_csv.split(",") if c.strip()]]
+    else:
+        # Fast Pass 1 uses visionos alone (~0.95s with keep-alive session + cache); escalates automatically only if needed
+        client_passes = [["visionos"], ["android_vr", "tv", "web"]]
+
+    cache_root = os.path.dirname(cookie_file_path) if cookie_file_path else tempfile.gettempdir()
+    ytdlp_cache_dir = os.path.join(cache_root or tempfile.gettempdir(), "rex_ytdlp_cache")
+    try:
+        os.makedirs(ytdlp_cache_dir, exist_ok=True)
+    except Exception:
+        ytdlp_cache_dir = False
+
+    cookie_hash = ""
+    if cookie_file_path and os.path.isfile(cookie_file_path):
+        try:
+            with open(cookie_file_path, "rb") as cf:
+                cookie_hash = hashlib.sha256(cf.read()).hexdigest()[:12]
+        except Exception:
+            cookie_hash = str(os.path.getmtime(cookie_file_path))
+
+    last_error = ""
+    info = None
+    audio_streams = []
+
+    for clients in client_passes:
+        if not clients:
+            continue
+        opts = {
+            "quiet": True,
+            "no_warnings": True,
+            "noplaylist": True,
+            "skip_download": True,
+            "extract_flat": False,
+            "cachedir": ytdlp_cache_dir,
+            "socket_timeout": 8 if clients == ["visionos"] else 14,
+            "retries": 1,
+            "nocheckcertificate": False,
+            "format": "bestaudio[ext=webm]/bestaudio[ext=m4a]/bestaudio[acodec*=opus]/bestaudio/best",
+            "extractor_args": {
+                "youtube": {
+                    "player_client": clients,
+                }
+            },
+        }
+        if cookie_file_path and os.path.isfile(cookie_file_path):
+            opts["cookiefile"] = cookie_file_path
+
+        cache_key = (cookie_hash, tuple(clients), bool(cookie_file_path))
+        target_urls = (f"https://www.youtube.com/watch?v={clean_id}",) if clients == ["visionos"] else (
+            f"https://music.youtube.com/watch?v={clean_id}",
+            f"https://www.youtube.com/watch?v={clean_id}",
+        )
+        for target_url in target_urls:
+            try:
+                candidate_info = _extract_with_pooled_ydl(target_url, opts, cache_key)
+                if candidate_info:
+                    streams = _collect_audio_streams(candidate_info)
+                    if streams:
+                        info = candidate_info
+                        audio_streams = streams
+                        break
+            except Exception as exc:
+                last_error = str(exc)
+        if audio_streams:
+            break
+
+    if not info or not audio_streams:
         return json.dumps({
             "ok": False,
             "error": last_error or "No progressive audio-only streams returned by yt-dlp"

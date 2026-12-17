@@ -154,6 +154,10 @@ class OnlineMusicViewModel @Inject constructor(
         .map { it.favoritePlaylistKeys }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptySet())
 
+    val subscribedArtists: StateFlow<Set<String>> = prefsRepo.preferences
+        .map { it.subscribedArtists }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptySet())
+
     val savedOnlineCollections: StateFlow<List<SavedOnlineCollection>> = prefsRepo.preferences
         .map { it.savedOnlineCollections }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -346,6 +350,9 @@ class OnlineMusicViewModel @Inject constructor(
     fun playSingleTrackWithRadio(track: OnlineCatalogTrack) {
         playbackManager.playTracks(listOf(track.toPlayableStreamTrack()), 0)
         viewModelScope.launch {
+            // Yield initial bandwidth briefly so active track extraction & first audio chunk buffer unimpeded
+            kotlinx.coroutines.delay(950L)
+            if (playbackManager.uiState.value.currentTrack?.resolvedYoutubeVideoId != track.videoId) return@launch
             onlineRepo.fetchWatchRadioTracks(track.videoId).onSuccess { nextTracks ->
                 if (nextTracks.isNotEmpty() &&
                     playbackManager.uiState.value.currentTrack?.resolvedYoutubeVideoId == track.videoId
@@ -909,33 +916,98 @@ class OnlineMusicViewModel @Inject constructor(
     fun onlineArtistPinKey(channelId: String, name: String): String =
         LibraryMetadataEngine.normalizeMatchKey(name).ifBlank { "yt_art_${channelId.trim()}" }
 
+    fun onlineArtistSubKey(channelId: String, name: String): String =
+        LibraryMetadataEngine.normalizeMatchKey(name).ifBlank { "yt_art_${channelId.trim()}" }
+
+    fun onlineArtistCollectionKey(channelId: String, name: String): String {
+        val canonicalId = com.rexmusic.app.data.youtube.YouTubeMusicOnlineParser.canonicalArtistBrowseId(channelId)
+            ?: channelId.trim()
+        val key = onlineArtistSubKey(canonicalId, name)
+        return "yt_art_${canonicalId.ifBlank { key }}"
+    }
+
     fun onlineAlbumKey(browseId: String): String = "yt_alb_${browseId.trim()}"
 
     fun onlinePlaylistKey(browseId: String): String =
         "yt_pl_${browseId.trim().removePrefix("VL")}"
 
+    fun toggleOnlineArtistSubscribed(detail: OnlineArtistDetail) {
+        val subKey = onlineArtistSubKey(detail.channelId, detail.name)
+        val colKey = onlineArtistCollectionKey(detail.channelId, detail.name)
+        val pinKey = onlineArtistPinKey(detail.channelId, detail.name)
+        val canonicalId = com.rexmusic.app.data.youtube.YouTubeMusicOnlineParser.canonicalArtistBrowseId(detail.channelId)
+            ?: detail.channelId.trim()
+        val isSavedInAccount = savedArtists.value.any { card ->
+            val cardId = com.rexmusic.app.data.youtube.YouTubeMusicOnlineParser.canonicalArtistBrowseId(card.browseId)
+                ?: card.browseId.orEmpty()
+            (canonicalId.isNotBlank() && cardId == canonicalId) ||
+                card.title.equals(detail.name, ignoreCase = true)
+        }
+        val currentlySubscribed = (subKey in subscribedArtists.value) || detail.isSubscribed || isSavedInAccount
+        val nextSubscribed = !currentlySubscribed
+        val card = OnlineCatalogCard(
+            itemType = OnlineItemType.ARTIST,
+            title = detail.name,
+            subtitle = detail.monthlyAudienceText.ifBlank { detail.subscribersText }.ifBlank { "Artist" },
+            artworkUrl = detail.artworkUrl,
+            browseId = canonicalId.ifBlank { detail.channelId }
+        )
+        viewModelScope.launch {
+            prefsRepo.setArtistSubscribed(subKey, nextSubscribed)
+            if (nextSubscribed) {
+                prefsRepo.upsertSavedOnlineCollection(
+                    SavedOnlineCollection(
+                        key = colKey,
+                        kind = OnlineCollectionKind.ARTIST,
+                        browseId = canonicalId.ifBlank { detail.channelId },
+                        title = detail.name,
+                        subtitle = card.subtitle,
+                        artworkUrl = detail.artworkUrl
+                    )
+                )
+            } else if (!pinnedArtists.value.containsKey(pinKey)) {
+                prefsRepo.removeSavedOnlineCollection(colKey)
+            }
+            _artistScreenState.value = _artistScreenState.value?.let { cur ->
+                if (cur.channelId == detail.channelId && cur.name == detail.name) {
+                    cur.copy(isSubscribed = nextSubscribed)
+                } else cur
+            }
+            val syncRes = onlineRepo.syncArtistSubscription(card, nextSubscribed)
+            _statusMessage.value = when {
+                nextSubscribed && syncRes.getOrNull() == true -> "Subscribed to ${detail.name} (Library & YT Music)"
+                nextSubscribed -> "Subscribed to ${detail.name} • Added to Library"
+                syncRes.getOrNull() == true -> "Unsubscribed from ${detail.name}"
+                else -> "Removed ${detail.name} from Library Artists"
+            }
+        }
+    }
+
     fun toggleOnlineArtistPinned(detail: OnlineArtistDetail) {
         val pinKey = onlineArtistPinKey(detail.channelId, detail.name)
         val currentlyPinned = pinnedArtists.value.containsKey(pinKey)
         val nextPinned = !currentlyPinned
-        val collectionKey = "yt_art_${detail.channelId.ifBlank { pinKey }}"
+        val collectionKey = onlineArtistCollectionKey(detail.channelId, detail.name)
+        val canonicalId = com.rexmusic.app.data.youtube.YouTubeMusicOnlineParser.canonicalArtistBrowseId(detail.channelId)
+            ?: detail.channelId.trim()
+        val isSubscribed = (pinKey in subscribedArtists.value) || detail.isSubscribed
         viewModelScope.launch {
             prefsRepo.setArtistPinned(pinKey, nextPinned, if (nextPinned) System.currentTimeMillis() else 0L)
-            if (nextPinned && detail.channelId.isNotBlank()) {
+            if (nextPinned) {
                 prefsRepo.upsertSavedOnlineCollection(
                     SavedOnlineCollection(
                         key = collectionKey,
                         kind = OnlineCollectionKind.ARTIST,
-                        browseId = detail.channelId,
+                        browseId = canonicalId,
                         title = detail.name,
-                        subtitle = detail.subscribersText,
+                        subtitle = detail.monthlyAudienceText.ifBlank { detail.subscribersText },
                         artworkUrl = detail.artworkUrl
                     )
                 )
-            } else if (!nextPinned) {
+            } else if (!isSubscribed) {
                 prefsRepo.removeSavedOnlineCollection(collectionKey)
             }
-            _statusMessage.value = if (nextPinned) "Pinned ${detail.name} to Library" else "Unpinned ${detail.name}"
+            _statusMessage.value = if (nextPinned) "Pinned ${detail.name} to top of Library" else "Unpinned ${detail.name}"
         }
     }
 

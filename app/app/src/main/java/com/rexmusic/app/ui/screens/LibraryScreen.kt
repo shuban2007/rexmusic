@@ -61,6 +61,7 @@ import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.FolderSpecial
 import androidx.compose.material.icons.rounded.GridView
+import androidx.compose.material.icons.rounded.PersonAddAlt1
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Refresh
@@ -355,6 +356,7 @@ fun LibraryScreen(
     val favoriteAlbumKeys by libraryViewModel.favoriteAlbumKeys.collectAsStateWithLifecycle()
     val favoritePlaylistKeys by libraryViewModel.favoritePlaylistKeys.collectAsStateWithLifecycle()
     val savedOnlineCollections by libraryViewModel.savedOnlineCollections.collectAsStateWithLifecycle()
+    val subscribedArtists by libraryViewModel.subscribedArtists.collectAsStateWithLifecycle()
     val pendingNavigation by libraryViewModel.pendingNavigation.collectAsStateWithLifecycle()
 
     val onlineModeEnabled by onlineMusicViewModel.onlineModeEnabled.collectAsStateWithLifecycle()
@@ -818,15 +820,20 @@ fun LibraryScreen(
                             com.rexmusic.app.data.youtube.YouTubeMusicOnlineParser.canonicalArtistBrowseId(id) ?: id?.trim().orEmpty()
                         }
                         if (isYtSignedIn) addAll(savedOnlineArtists)
-                        val seenArt = mapNotNull { normId(it.browseId).takeIf { s -> s.isNotBlank() } }.toHashSet()
+                        val seenArtIds = mapNotNull { normId(it.browseId).takeIf { s -> s.isNotBlank() } }.toHashSet()
+                        val seenArtNames = map { com.rexmusic.app.domain.library.LibraryMetadataEngine.normalizeMatchKey(it.title) }.toHashSet()
                         savedOnlineCollections
                             .filter { it.kind == OnlineCollectionKind.ARTIST }
                             .forEach { saved ->
                                 val cid = normId(saved.browseId)
-                                if (cid.isNotBlank() && cid !in seenArt) {
-                                    seenArt.add(cid)
+                                val nameKey = com.rexmusic.app.domain.library.LibraryMetadataEngine.normalizeMatchKey(saved.title)
+                                val idMatch = cid.isNotBlank() && cid in seenArtIds
+                                val nameMatch = nameKey.isNotBlank() && nameKey in seenArtNames
+                                if (!idMatch && !nameMatch) {
+                                    if (cid.isNotBlank()) seenArtIds.add(cid)
+                                    if (nameKey.isNotBlank()) seenArtNames.add(nameKey)
                                     val c = saved.toCatalogCard()
-                                    add(if (c.browseId != cid) c.copy(browseId = cid) else c)
+                                    add(if (cid.isNotBlank() && c.browseId != cid) c.copy(browseId = cid) else c)
                                 }
                             }
                     }
@@ -1542,14 +1549,19 @@ fun LibraryScreen(
                                     val combined = buildList {
                                         addAll(base)
                                         val seen = base.mapNotNull { normId(it.browseId).takeIf { s -> s.isNotBlank() } }.toHashSet()
+                                        val seenNames = base.map { com.rexmusic.app.domain.library.LibraryMetadataEngine.normalizeMatchKey(it.title) }.toHashSet()
                                         savedOnlineCollections
                                             .filter { it.kind == OnlineCollectionKind.ARTIST }
                                             .forEach { saved ->
                                                 val cid = normId(saved.browseId)
-                                                if (cid.isNotBlank() && cid !in seen) {
-                                                    seen.add(cid)
+                                                val nameKey = com.rexmusic.app.domain.library.LibraryMetadataEngine.normalizeMatchKey(saved.title)
+                                                val idMatch = cid.isNotBlank() && cid in seen
+                                                val nameMatch = nameKey.isNotBlank() && nameKey in seenNames
+                                                if (!idMatch && !nameMatch) {
+                                                    if (cid.isNotBlank()) seen.add(cid)
+                                                    if (nameKey.isNotBlank()) seenNames.add(nameKey)
                                                     val c = saved.toCatalogCard()
-                                                    add(if (c.browseId != cid) c.copy(browseId = cid) else c)
+                                                    add(if (cid.isNotBlank() && c.browseId != cid) c.copy(browseId = cid) else c)
                                                 }
                                             }
                                     }
@@ -2544,14 +2556,18 @@ fun LibraryScreen(
 
                                         is PlaylistSheetTarget.ArtistTarget -> {
                                             val art = target.artist
-                                            val isPinned = pinnedArtists[libraryViewModel.artistPinKey(art.artist)] != null
+                                            val artKey = libraryViewModel.artistPinKey(art.artist)
+                                            val isPinned = pinnedArtists[artKey] != null
+                                            val isSubscribed = artKey in subscribedArtists
                                             val artistTracks = com.rexmusic.app.domain.library.LibraryMetadataEngine.tracksForArtist(tracks, art.artist)
                                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                                 RexArtwork(art.artworkUri, art.artist, size = 48.dp, cornerRadius = 24.dp)
                                                 Column(Modifier.weight(1f)) {
                                                     Text(art.artist, style = MaterialTheme.typography.titleMedium, color = RexColors.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                                     Text(
-                                                        "Artist • ${art.trackCount} tracks" + if (isPinned) " • Pinned" else "",
+                                                        "Artist • ${art.trackCount} tracks" +
+                                                            (if (isSubscribed) " • Subscribed" else "") +
+                                                            (if (isPinned) " • Pinned" else ""),
                                                         style = MaterialTheme.typography.labelSmall,
                                                         color = RexColors.TextSecondary,
                                                         maxLines = 1,
@@ -2566,6 +2582,20 @@ fun LibraryScreen(
                                                 tint = RexColors.EmeraldGlow
                                             ) {
                                                 libraryViewModel.setArtistPinned(art.artist, !isPinned)
+                                                playlistSheetTarget = null
+                                            }
+                                            PlaylistSheetActionRow(
+                                                icon = Icons.Rounded.PersonAddAlt1,
+                                                label = if (isSubscribed) "Unsubscribe artist" else "Subscribe to artist",
+                                                tint = RexColors.IceCyan
+                                            ) {
+                                                libraryViewModel.setOnlineArtistSubscribed(
+                                                    channelId = "",
+                                                    name = art.artist,
+                                                    subtitle = "${art.trackCount} tracks",
+                                                    artworkUrl = art.artworkUri,
+                                                    subscribed = !isSubscribed
+                                                )
                                                 playlistSheetTarget = null
                                             }
                                             PlaylistSheetActionRow(
@@ -2700,19 +2730,44 @@ fun LibraryScreen(
                                             val card = target.card
                                             val artKey = libraryViewModel.artistPinKey(card.title)
                                             val isPinned = pinnedArtists[artKey] != null
-                                            val chId = card.browseId.orEmpty()
+                                            val chId = com.rexmusic.app.data.youtube.YouTubeMusicOnlineParser.canonicalArtistBrowseId(card.browseId)
+                                                ?: card.browseId.orEmpty()
+                                            val inAccount = isYtSignedIn && savedOnlineArtists.any { sa ->
+                                                val sId = com.rexmusic.app.data.youtube.YouTubeMusicOnlineParser.canonicalArtistBrowseId(sa.browseId)
+                                                    ?: sa.browseId.orEmpty()
+                                                (chId.isNotBlank() && sId == chId) || sa.title.equals(card.title, ignoreCase = true)
+                                            }
+                                            val isSubscribed = (artKey in subscribedArtists) || inAccount
                                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                                 RexArtwork(card.artworkUrl, card.title, size = 48.dp, cornerRadius = 24.dp)
                                                 Column(Modifier.weight(1f)) {
                                                     Text(card.title, style = MaterialTheme.typography.titleMedium, color = RexColors.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                                     Text(
-                                                        "YouTube Music Artist" + if (isPinned) " • Pinned" else "",
+                                                        "YouTube Music Artist" +
+                                                            (if (isSubscribed) " • Subscribed" else "") +
+                                                            (if (isPinned) " • Pinned" else ""),
                                                         style = MaterialTheme.typography.labelSmall,
                                                         color = RexColors.TextSecondary
                                                     )
                                                 }
                                             }
                                             Spacer(Modifier.height(6.dp))
+                                            PlaylistSheetActionRow(
+                                                icon = Icons.Rounded.PersonAddAlt1,
+                                                label = if (isSubscribed) "Unsubscribe" else "Subscribe to Artist",
+                                                tint = RexColors.IceCyan
+                                            ) {
+                                                onlineMusicViewModel.toggleOnlineArtistSubscribed(
+                                                    com.rexmusic.app.domain.model.OnlineArtistDetail(
+                                                        channelId = chId,
+                                                        name = card.title,
+                                                        subscribersText = card.subtitle,
+                                                        artworkUrl = card.artworkUrl,
+                                                        isSubscribed = isSubscribed
+                                                    )
+                                                )
+                                                playlistSheetTarget = null
+                                            }
                                             PlaylistSheetActionRow(
                                                 icon = Icons.Rounded.PushPin,
                                                 label = if (isPinned) "Unpin artist" else "Pin artist",

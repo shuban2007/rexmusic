@@ -107,6 +107,7 @@ import com.rexmusic.app.domain.model.PlaybackUiState
 import com.rexmusic.app.domain.model.RepeatMode
 import com.rexmusic.app.domain.model.Track
 import com.rexmusic.app.domain.model.TransitionPhase
+import com.rexmusic.app.ui.components.InlineMiniLyricsStrip
 import com.rexmusic.app.ui.components.PlaybackOriginBadge
 import com.rexmusic.app.ui.components.RexLiquidSlider
 import com.rexmusic.app.ui.components.formatDurationMs
@@ -239,28 +240,48 @@ fun VinylPlayerContent(
                     horizontalArrangement = Arrangement.spacedBy(18.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    // Left Half: Coupled Full Turntable Platter + Photographic Clickable Tonearm
-                    Box(
+                    // Left Half: Coupled Full Turntable Platter + Photographic Clickable Tonearm + Mini Lyrics
+                    Column(
                         modifier = Modifier
                             .weight(0.47f)
                             .fillMaxHeight(),
-                        contentAlignment = Alignment.Center
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
                     ) {
-                        TurntableStage(
-                            artworkUri = track?.artworkUri,
-                            trackTitle = track?.title ?: "RexMusic",
-                            isPlaying = uiState.isPlaying,
-                            rotationDeg = turntableAngle,
-                            positionMs = positionMs,
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth(),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            TurntableStage(
+                                artworkUri = track?.artworkUri,
+                                trackTitle = track?.title ?: "RexMusic",
+                                isPlaying = uiState.isPlaying,
+                                rotationDeg = turntableAngle,
+                                positionMs = positionMs,
+                                durationMs = durationMs,
+                                isLightTheme = isLightTheme,
+                                reducedMotion = reducedMotion,
+                                isLandscape = true,
+                                palette = palette,
+                                onTonearmClick = handleTogglePlayPause,
+                                onScrubStateChange = { isPlatterScrubbing = it },
+                                onApplyVisualSpinDelta = { delta -> turntableAngle = (turntableAngle + delta) % 360f },
+                                onScrubSeekTo = { target -> playbackViewModel.seekTo(target) }
+                            )
+                        }
+                        InlineMiniLyricsStrip(
+                            lyricsDocFlow = playbackViewModel.lyricsDocument,
+                            positionFlow = playbackViewModel.positionMs,
                             durationMs = durationMs,
-                            isLightTheme = isLightTheme,
+                            isPlaying = uiState.isPlaying,
+                            trackId = track?.id ?: -1L,
+                            isLightSurface = isLightTheme,
+                            accentColor = palette.activeLedColor,
                             reducedMotion = reducedMotion,
-                            isLandscape = true,
-                            palette = palette,
-                            onTonearmClick = handleTogglePlayPause,
-                            onScrubStateChange = { isPlatterScrubbing = it },
-                            onApplyVisualSpinDelta = { delta -> turntableAngle = (turntableAngle + delta) % 360f },
-                            onScrubSeekTo = { target -> playbackViewModel.seekTo(target) }
+                            onOpenLyrics = onOpenLyrics,
+                            modifier = Modifier.padding(top = 4.dp)
                         )
                     }
 
@@ -332,6 +353,20 @@ fun VinylPlayerContent(
                         onScrubSeekTo = { target -> playbackViewModel.seekTo(target) }
                     )
                 }
+
+                // Bottom Inline Mini Lyrics Strip nestled cleanly in the space between vinyl platter and track title
+                InlineMiniLyricsStrip(
+                    lyricsDocFlow = playbackViewModel.lyricsDocument,
+                    positionFlow = playbackViewModel.positionMs,
+                    durationMs = durationMs,
+                    isPlaying = uiState.isPlaying,
+                    trackId = track?.id ?: -1L,
+                    isLightSurface = isLightTheme,
+                    accentColor = palette.activeLedColor,
+                    reducedMotion = reducedMotion,
+                    onOpenLyrics = onOpenLyrics,
+                    modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp)
+                )
 
                 // Bottom Control Console sized comfortably to fill lower deck without empty wasteland
                 VinylControlDeckSection(

@@ -436,7 +436,7 @@ class YoutubeChunkedOkHttpDataSource(
     }
 
     companion object {
-        const val INITIAL_CHUNK_BYTES = 256L * 1024L // 256 KB first read starts audio playback immediately
+        const val INITIAL_CHUNK_BYTES = 96L * 1024L // 96 KB first read delivers near-instant audio start
         const val DEFAULT_CHUNK_BYTES = 2L * 1024L * 1024L // 2 MB steady-state minimizes HTTP roundtrips & sustains CDN speed
         private const val MAX_CHUNK_RETRIES = 2
         private val TRANSIENT_RETRY_HTTP_CODES = setOf(408, 429, 500, 502, 503, 504)
@@ -453,7 +453,7 @@ class YoutubeChunkedOkHttpDataSource(
             return base.newBuilder()
                 .apply { interceptors().clear() }
                 .dns(ipv4FirstDns)
-                .connectionPool(ConnectionPool(12, 2, TimeUnit.MINUTES))
+                .connectionPool(ConnectionPool(16, 3, TimeUnit.MINUTES))
                 .retryOnConnectionFailure(true)
                 .connectTimeout(30, TimeUnit.SECONDS)
                 .readTimeout(30, TimeUnit.SECONDS)

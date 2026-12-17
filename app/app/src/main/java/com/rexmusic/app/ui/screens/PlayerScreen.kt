@@ -142,6 +142,7 @@ import com.rexmusic.app.domain.model.LiquidGlassQuality
 import com.rexmusic.app.domain.model.RepeatMode
 import com.rexmusic.app.domain.model.TransitionPhase
 import com.rexmusic.app.domain.model.VisualizerFrame
+import com.rexmusic.app.ui.components.InlineMiniLyricsStrip
 import com.rexmusic.app.ui.components.PlaybackOriginBadge
 import com.rexmusic.app.ui.components.RexAmbientBackground
 import com.rexmusic.app.ui.components.RexArtwork
@@ -454,6 +455,18 @@ fun PlayerScreen(
                                         intensity = visualizerIntensity,
                                         accentColor = playerEnv.accentColor
                                     )
+                                    InlineMiniLyricsStrip(
+                                        lyricsDocFlow = playbackViewModel.lyricsDocument,
+                                        positionFlow = playbackViewModel.positionMs,
+                                        durationMs = durationMs,
+                                        isPlaying = uiState.isPlaying,
+                                        trackId = track?.id ?: -1L,
+                                        isLightSurface = false,
+                                        accentColor = playerEnv.accentColor,
+                                        reducedMotion = playerEnv.reducedMotion,
+                                        onOpenLyrics = onOpenLyrics,
+                                        modifier = Modifier.padding(top = 6.dp)
+                                    )
                                     AnimatedVisibility(
                                         visible = hasUpNext,
                                         enter = fadeIn(),
@@ -509,11 +522,11 @@ fun PlayerScreen(
                     }
                 } else {
                     // Responsive Apple Music Portrait Layout
-                    val consoleEstimatedHeight = 355.dp
+                    val consoleEstimatedHeight = 385.dp
                     val topHeaderEstimatedHeight = 56.dp
-                    val availableMiddle = (maxH - consoleEstimatedHeight - topHeaderEstimatedHeight - 24.dp)
-                        .coerceAtLeast(210.dp)
-                    val heroSize = minOf(maxW - 12.dp, availableMiddle * 0.90f).coerceIn(220.dp, 386.dp)
+                    val availableMiddle = (maxH - consoleEstimatedHeight - topHeaderEstimatedHeight - 28.dp)
+                        .coerceAtLeast(190.dp)
+                    val heroSize = minOf(maxW - 12.dp, availableMiddle * 0.90f).coerceIn(196.dp, 376.dp)
 
                     Column(
                         modifier = Modifier.fillMaxSize(),
@@ -584,12 +597,24 @@ fun PlayerScreen(
                             )
                         }
 
-                        // Bottom Control Area: Up Next / Mixing pill directly above player controls
+                        // Bottom Control Area: Inline Mini Lyrics Strip + Up Next badge directly above player controls
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                             modifier = Modifier.fillMaxWidth()
                         ) {
+                            InlineMiniLyricsStrip(
+                                lyricsDocFlow = playbackViewModel.lyricsDocument,
+                                positionFlow = playbackViewModel.positionMs,
+                                durationMs = durationMs,
+                                isPlaying = uiState.isPlaying,
+                                trackId = track?.id ?: -1L,
+                                isLightSurface = false,
+                                accentColor = playerEnv.accentColor,
+                                reducedMotion = playerEnv.reducedMotion,
+                                onOpenLyrics = onOpenLyrics
+                            )
+
                             AnimatedVisibility(
                                 visible = autoDjSettings.automixEnabled &&
                                     (autoDjState.phase == TransitionPhase.CROSSFADING || autoDjState.nextRecommendedTrack != null),

@@ -2,9 +2,18 @@ package com.rexmusic.app.ui.screens
 
 import android.content.res.Configuration
 import android.os.Build
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode as AnimRepeatMode
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.slideInVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -90,6 +99,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import com.rexmusic.app.data.lyrics.LrcParser
+import com.rexmusic.app.data.lyrics.LyricsSyncValidator
 import com.rexmusic.app.domain.model.LyricLine
 import com.rexmusic.app.domain.model.LyricsProviderPreference
 import com.rexmusic.app.domain.model.LyricsSource
@@ -126,32 +136,42 @@ fun LyricsScreen(
     val track = uiState.currentTrack
     val context = LocalContext.current
 
-    val effectiveLines = remember(lyricsDoc, uiState.durationMs) {
+    val hasVerifiedSync = remember(lyricsDoc, uiState.durationMs) {
+        LyricsSyncValidator.isVerifiedSynced(lyricsDoc, uiState.durationMs)
+    }
+
+    val effectiveLines = remember(lyricsDoc, hasVerifiedSync) {
+        val doc = lyricsDoc
+        if (doc != null && hasVerifiedSync && doc.lines.isNotEmpty()) {
+            doc.lines
+        } else {
+            emptyList()
+        }
+    }
+
+    val plainLyricsForDisplay = remember(lyricsDoc, hasVerifiedSync) {
         val doc = lyricsDoc
         when {
-            doc == null -> emptyList()
-            doc.lines.isNotEmpty() -> doc.lines
-            !doc.plainLyrics.isNullOrBlank() -> LrcParser.buildAutoFlowKaraokeLines(
-                plainLyrics = doc.plainLyrics,
-                durationMs = uiState.durationMs
-            )
-            else -> emptyList()
+            doc == null || hasVerifiedSync -> null
+            !doc.plainLyrics.isNullOrBlank() -> doc.plainLyrics
+            doc.lines.isNotEmpty() -> doc.lines.joinToString("\n") { it.text }
+            else -> null
         }
     }
 
     val sourceBadge = when {
         lyricsDoc == null -> ""
-        lyricsDoc!!.source == LyricsSource.YOUTUBE_MUSIC && lyricsDoc!!.synced ->
+        lyricsDoc!!.source == LyricsSource.YOUTUBE_MUSIC && hasVerifiedSync ->
             "YouTube Music • Word Karaoke"
-        lyricsDoc!!.source == LyricsSource.YOUTUBE_MUSIC && !lyricsDoc!!.plainLyrics.isNullOrBlank() ->
-            "YouTube Music • Auto-Flow Karaoke"
-        lyricsDoc!!.synced && !lyricsDoc!!.isWordTimingEstimated -> "Enhanced LRC • Word-Synced"
-        lyricsDoc!!.synced && lyricsDoc!!.source == LyricsSource.SIDECAR_LRC -> "Local .LRC • Estimated Word Timing"
-        lyricsDoc!!.synced && lyricsDoc!!.source == LyricsSource.LRCLIB -> "LRCLIB • Word Karaoke"
-        lyricsDoc!!.synced -> "${lyricsDoc!!.source.name} • Word Karaoke"
-        !lyricsDoc!!.plainLyrics.isNullOrBlank() && lyricsDoc!!.source == LyricsSource.LRCLIB ->
-            "LRCLIB • Auto-Flow Karaoke"
-        !lyricsDoc!!.plainLyrics.isNullOrBlank() -> "Auto-Flow Karaoke (${lyricsDoc!!.source.name})"
+        lyricsDoc!!.source == LyricsSource.YOUTUBE_MUSIC && !plainLyricsForDisplay.isNullOrBlank() ->
+            "YouTube Music • Unsynced Lyrics"
+        hasVerifiedSync && !lyricsDoc!!.isWordTimingEstimated -> "Enhanced LRC • Word-Synced"
+        hasVerifiedSync && lyricsDoc!!.source == LyricsSource.SIDECAR_LRC -> "Local .LRC • Estimated Word Timing"
+        hasVerifiedSync && lyricsDoc!!.source == LyricsSource.LRCLIB -> "LRCLIB • Word Karaoke"
+        hasVerifiedSync -> "${lyricsDoc!!.source.name} • Word Karaoke"
+        !plainLyricsForDisplay.isNullOrBlank() && lyricsDoc!!.source == LyricsSource.LRCLIB ->
+            "LRCLIB • Unsynced Lyrics"
+        !plainLyricsForDisplay.isNullOrBlank() -> "Unsynced Lyrics (${lyricsDoc!!.source.name})"
         else -> "No Lyrics Found"
     }
 
@@ -261,11 +281,11 @@ fun LyricsScreen(
             Box(modifier = Modifier.weight(0.62f).fillMaxHeight()) {
                 KaraokeLyricsBody(
                     lines = effectiveLines,
-                    plainLyrics = lyricsDoc?.plainLyrics,
+                    plainLyrics = plainLyricsForDisplay,
                     isLoading = isFetching,
                     positionFlow = playbackViewModel.positionMs,
                     largeFont = largeFont,
-                    karaokeModeEnabled = effectiveKaraokeEnabled,
+                    karaokeModeEnabled = effectiveKaraokeEnabled && hasVerifiedSync,
                     reducedMotion = env.reducedMotion,
                     onSeekToMs = playbackViewModel::seekTo,
                     onRetryFetch = playbackViewModel::refreshLyrics,
@@ -356,11 +376,11 @@ fun LyricsScreen(
             Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                 KaraokeLyricsBody(
                     lines = effectiveLines,
-                    plainLyrics = lyricsDoc?.plainLyrics,
+                    plainLyrics = plainLyricsForDisplay,
                     isLoading = isFetching,
                     positionFlow = playbackViewModel.positionMs,
                     largeFont = largeFont,
-                    karaokeModeEnabled = effectiveKaraokeEnabled,
+                    karaokeModeEnabled = effectiveKaraokeEnabled && hasVerifiedSync,
                     reducedMotion = env.reducedMotion,
                     onSeekToMs = playbackViewModel::seekTo,
                     onRetryFetch = playbackViewModel::refreshLyrics,
@@ -658,21 +678,11 @@ private fun KaraokeLyricsBody(
         }
 
         !plainLyrics.isNullOrBlank() -> {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .verticalScroll(rememberScrollState())
-                    .padding(vertical = 16.dp, horizontal = 8.dp)
-            ) {
-                Text(
-                    text = plainLyrics,
-                    fontSize = if (largeFont) 24.sp else 20.sp,
-                    lineHeight = if (largeFont) 34.sp else 30.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = Color.White.copy(alpha = 0.88f)
-                )
-                Spacer(Modifier.height(140.dp))
-            }
+            CasualUnsyncedLyricsBody(
+                plainLyrics = plainLyrics,
+                largeFont = largeFont,
+                reducedMotion = reducedMotion
+            )
         }
 
         else -> {
@@ -843,6 +853,84 @@ private fun KaraokeLineItem(
                         brush = wordBrush,
                         shadow = glowShadow
                     )
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Calm, natural unsynced lyrics presentation shown whenever YouTube Music or LRCLIB does not provide
+ * genuinely time-synced cues: omits karaoke word glow/spotlight locks and instead displays crisp,
+ * softly animated verse lines with relaxed breathing cadence and free scrolling.
+ */
+@Composable
+private fun CasualUnsyncedLyricsBody(
+    plainLyrics: String,
+    largeFont: Boolean,
+    reducedMotion: Boolean
+) {
+    val lines = remember(plainLyrics) {
+        plainLyrics
+            .replace("\r\n", "\n")
+            .replace('\r', '\n')
+            .lines()
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+    }
+
+    val infiniteTransition = rememberInfiniteTransition(label = "casualLyricsBreath")
+    val gentleDrift by infiniteTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 6.2831855f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 6800, easing = LinearEasing),
+            repeatMode = AnimRepeatMode.Restart
+        ),
+        label = "casualDriftPhase"
+    )
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(top = 18.dp, bottom = 200.dp, start = 8.dp, end = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        item(key = "unsynced_notice") {
+            Text(
+                text = "Unsynced Lyrics • Ambient View",
+                style = MaterialTheme.typography.labelMedium,
+                color = RexColors.TextSecondary.copy(alpha = 0.80f),
+                modifier = Modifier.padding(bottom = 4.dp)
+            )
+        }
+        itemsIndexed(lines, key = { idx, line -> "u_l_${idx}_${line.hashCode()}" }) { idx, line ->
+            var revealed by remember(plainLyrics, idx) { mutableStateOf(reducedMotion) }
+            LaunchedEffect(plainLyrics, idx) {
+                if (!reducedMotion) {
+                    delay((idx.coerceAtMost(14) * 32L))
+                    revealed = true
+                }
+            }
+            AnimatedVisibility(
+                visible = revealed,
+                enter = if (reducedMotion) {
+                    fadeIn(tween(120))
+                } else {
+                    fadeIn(tween(340)) + slideInVertically(tween(360)) { it / 3 }
+                }
+            ) {
+                val floatOffset = if (reducedMotion) 0f else {
+                    kotlin.math.sin((gentleDrift + idx * 0.55f).toDouble()).toFloat() * 1.6f
+                }
+                Text(
+                    text = line,
+                    fontSize = if (largeFont) 25.sp else 21.sp,
+                    lineHeight = if (largeFont) 35.sp else 30.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color.White.copy(alpha = 0.88f),
+                    modifier = Modifier.graphicsLayer {
+                        translationY = floatOffset
+                    }
                 )
             }
         }

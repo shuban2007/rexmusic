@@ -15,6 +15,7 @@ import com.rexmusic.app.domain.model.LyricLine
 import com.rexmusic.app.domain.model.LyricsDocument
 import com.rexmusic.app.domain.model.LyricsSource
 import com.rexmusic.app.data.lyrics.LrcParser
+import com.rexmusic.app.data.lyrics.LyricsSyncValidator
 import com.rexmusic.app.domain.model.OnlineAlbumDetail
 import com.rexmusic.app.domain.model.OnlineArtistDetail
 import com.rexmusic.app.domain.model.OnlineCatalogCard
@@ -26,6 +27,8 @@ import com.rexmusic.app.domain.model.OnlineSearchBundle
 import com.rexmusic.app.domain.model.OnlineSearchFilter
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.jsonPrimitive
 
 /**
  * YouTube Music InnerTube (`WEB_REMIX`) online feed, search, album, artist,
@@ -288,8 +291,15 @@ object YouTubeMusicOnlineParser {
             ?: "Artist"
         val artUrl = extractBestArtworkUrl(header, root["background"], root["microformat"])
         val monthlyAudienceText = header?.let { extractRunsText(it["monthlyListenerCount"]).trim() }.orEmpty()
-        val subsText = header?.get("subscriptionButton")?.asObjectOrNull()
+        val subButtonRenderer = header?.get("subscriptionButton")?.asObjectOrNull()
             ?.let { findFirstObject(it, "subscribeButtonRenderer") }
+        val isSubscribed = runCatching {
+            subButtonRenderer?.get("subscribed")?.jsonPrimitive?.booleanOrNull
+        }.getOrNull() ?: false
+        val subChannelId = subButtonRenderer?.get("channelId")?.asStringOrNull()?.trim()
+            ?.takeIf { it.startsWith("UC") }
+        val resolvedChannelId = canonicalId.takeIf { it.startsWith("UC") } ?: subChannelId ?: canonicalId
+        val subsText = subButtonRenderer
             ?.let { extractRunsText(it["longSubscriberCountText"]).ifBlank { extractRunsText(it["subscriberCountText"]) } }
             .orEmpty()
         val descriptionText = header?.let { extractRunsText(it["description"]).trim() }
@@ -396,12 +406,13 @@ object YouTubeMusicOnlineParser {
 
         if (header == null && topSongs.isEmpty() && albumsList.isEmpty() && singlesList.isEmpty() && featuredOnList.isEmpty()) return null
         return OnlineArtistDetail(
-            channelId = canonicalId,
+            channelId = resolvedChannelId,
             name = name,
             subscribersText = subsText,
             monthlyAudienceText = monthlyAudienceText,
             description = descriptionText,
             artworkUrl = artUrl,
+            isSubscribed = isSubscribed,
             topSongs = topSongs,
             songsPlaylistId = songsBrowseId,
             radioPlaylistId = radioPlaylistId,
@@ -864,12 +875,22 @@ object YouTubeMusicOnlineParser {
                     append("[%02d:%02d.%02d]%s\n".format(mins, secs, centis, text))
                 }
             }
-            return LrcParser.parse(
+            val parsed = LrcParser.parse(
                 rawLrc = rawLrc,
                 trackKey = trackKey,
                 source = LyricsSource.YOUTUBE_MUSIC,
                 fallbackDurationMs = fallbackDurationMs
             )
+            // Validate YT Music timestamps; downgrade corrupt or out-of-sync feeds cleanly to unsynced plain lyrics
+            return if (LyricsSyncValidator.isVerifiedSynced(parsed, fallbackDurationMs)) {
+                parsed
+            } else {
+                parsed.copy(
+                    synced = false,
+                    lines = emptyList(),
+                    isWordTimingEstimated = true
+                )
+            }
         }
 
         // 2. Unsynced plain lyrics (`musicDescriptionShelfRenderer`)

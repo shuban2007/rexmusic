@@ -30,6 +30,8 @@ import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.material.icons.rounded.HowToReg
+import androidx.compose.material.icons.rounded.PersonAddAlt1
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Radio
@@ -111,6 +113,8 @@ fun OnlineArtistScreen(
     val canPopHistory by onlineMusicViewModel.canPopArtistHistory.collectAsStateWithLifecycle()
     val likedVideoIds by onlineMusicViewModel.likedVideoIds.collectAsStateWithLifecycle()
     val pinnedArtists by onlineMusicViewModel.pinnedArtists.collectAsStateWithLifecycle()
+    val subscribedArtists by onlineMusicViewModel.subscribedArtists.collectAsStateWithLifecycle()
+    val savedOnlineArtists by onlineMusicViewModel.savedArtists.collectAsStateWithLifecycle()
     val playbackState by playbackViewModel.uiState.collectAsStateWithLifecycle()
     val env = LocalRexGlassEnv.current
     val context = LocalContext.current
@@ -183,6 +187,16 @@ fun OnlineArtistScreen(
             }
 
             onlineModeEnabled || currentArtist.topSongs.isNotEmpty() || currentArtist.albums.isNotEmpty() || currentArtist.singles.isNotEmpty() -> {
+                val subKey = onlineMusicViewModel.onlineArtistSubKey(currentArtist.channelId, currentArtist.name)
+                val canonicalId = com.rexmusic.app.data.youtube.YouTubeMusicOnlineParser.canonicalArtistBrowseId(currentArtist.channelId)
+                    ?: currentArtist.channelId.trim()
+                val inAccountList = savedOnlineArtists.any { card ->
+                    val cid = com.rexmusic.app.data.youtube.YouTubeMusicOnlineParser.canonicalArtistBrowseId(card.browseId)
+                        ?: card.browseId.orEmpty()
+                    (canonicalId.isNotBlank() && cid == canonicalId) ||
+                        card.title.equals(currentArtist.name, ignoreCase = true)
+                }
+                val isArtistSubscribed = (subKey in subscribedArtists) || currentArtist.isSubscribed || inAccountList
                 YouTubeMusicArtistPageContent(
                     artist = currentArtist,
                     localTracks = localArtistTracks,
@@ -195,6 +209,7 @@ fun OnlineArtistScreen(
                     isPinned = pinnedArtists.containsKey(
                         onlineMusicViewModel.onlineArtistPinKey(currentArtist.channelId, currentArtist.name)
                     ),
+                    isSubscribed = isArtistSubscribed,
                     isLandscape = isLandscape,
                     onPlayTracks = { tracks, idx ->
                         onlineMusicViewModel.playCatalogTracks(tracks, idx)
@@ -206,6 +221,7 @@ fun OnlineArtistScreen(
                     },
                     onStartRadio = { onlineMusicViewModel.startArtistRadio(currentArtist) },
                     onTogglePin = { onlineMusicViewModel.toggleOnlineArtistPinned(currentArtist) },
+                    onToggleSubscribe = { onlineMusicViewModel.toggleOnlineArtistSubscribed(currentArtist) },
                     onToggleExpandAllSongs = { onlineMusicViewModel.toggleExpandArtistTopSongs(currentArtist) },
                     onPlayNext = { onlineMusicViewModel.playNextUnifiedTrack(it) },
                     onAddToQueue = { onlineMusicViewModel.addToQueueUnifiedTrack(it) },
@@ -235,6 +251,8 @@ fun OnlineArtistScreen(
             }
 
             else -> {
+                val subKey = onlineMusicViewModel.onlineArtistSubKey(currentArtist.channelId, currentArtist.name)
+                val isArtistSubscribed = (subKey in subscribedArtists) || currentArtist.isSubscribed
                 LocalLibraryArtistContent(
                     artist = currentArtist,
                     localTracks = localArtistTracks,
@@ -244,10 +262,12 @@ fun OnlineArtistScreen(
                     isPinned = pinnedArtists.containsKey(
                         onlineMusicViewModel.onlineArtistPinKey(currentArtist.channelId, currentArtist.name)
                     ),
+                    isSubscribed = isArtistSubscribed,
                     isLandscape = isLandscape,
                     onPlayLocal = { tracks, idx -> playbackViewModel.playTracks(tracks, idx) },
                     onShuffleLocal = { tracks -> if (tracks.isNotEmpty()) playbackViewModel.playTracks(tracks.shuffled(), 0) },
                     onTogglePin = { onlineMusicViewModel.toggleOnlineArtistPinned(currentArtist) },
+                    onToggleSubscribe = { onlineMusicViewModel.toggleOnlineArtistSubscribed(currentArtist) },
                     onExploreOnline = { onlineMusicViewModel.exploreCurrentArtistOnline() },
                     onOpenLocalAlbum = onOpenLocalAlbum,
                     onPlayNext = { playbackViewModel.playNext(it) },
@@ -406,11 +426,13 @@ private fun YouTubeMusicArtistPageContent(
     currentTrack: Track?,
     likedVideoIds: Set<String>,
     isPinned: Boolean,
+    isSubscribed: Boolean,
     isLandscape: Boolean,
     onPlayTracks: (List<OnlineCatalogTrack>, Int) -> Unit,
     onShuffleArtist: (List<OnlineCatalogTrack>) -> Unit,
     onStartRadio: () -> Unit,
     onTogglePin: () -> Unit,
+    onToggleSubscribe: () -> Unit,
     onToggleExpandAllSongs: () -> Unit,
     onPlayNext: (OnlineCatalogTrack) -> Unit,
     onAddToQueue: (OnlineCatalogTrack) -> Unit,
@@ -562,13 +584,13 @@ private fun YouTubeMusicArtistPageContent(
             }
         }
 
-        // 2. YouTube Music App Signature Action Row: Shuffle (White Primary), Radio, Subscribe/Pin
+        // 2. YouTube Music App Signature Action Row: Shuffle (White Primary), Radio, Subscribe (Follow to Library)
         item(key = "ytm_actions") {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 12.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Button(
@@ -579,41 +601,44 @@ private fun YouTubeMusicArtistPageContent(
                         contentColor = Color.Black
                     ),
                     shape = Capsule(),
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                     modifier = Modifier.weight(1f)
                 ) {
-                    Icon(Icons.Rounded.Shuffle, null, tint = Color.Black, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Shuffle", color = Color.Black, fontWeight = FontWeight.Bold, maxLines = 1)
+                    Icon(Icons.Rounded.Shuffle, null, tint = Color.Black, modifier = Modifier.size(17.dp))
+                    Spacer(Modifier.width(5.dp))
+                    Text("Shuffle", color = Color.Black, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
 
                 OutlinedButton(
                     onClick = onStartRadio,
                     enabled = decoratedTopSongs.isNotEmpty() || !artist.radioPlaylistId.isNullOrBlank() || !artist.songsPlaylistId.isNullOrBlank(),
                     shape = Capsule(),
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                     modifier = Modifier.weight(1f)
                 ) {
-                    Icon(Icons.Rounded.Radio, null, tint = RexColors.TextPrimary, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Radio", color = RexColors.TextPrimary, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                    Icon(Icons.Rounded.Radio, null, tint = RexColors.TextPrimary, modifier = Modifier.size(17.dp))
+                    Spacer(Modifier.width(5.dp))
+                    Text("Radio", color = RexColors.TextPrimary, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
 
                 OutlinedButton(
-                    onClick = onTogglePin,
+                    onClick = onToggleSubscribe,
                     shape = Capsule(),
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        containerColor = if (isSubscribed) RexColors.EmeraldGlow.copy(alpha = 0.18f) else Color.Transparent
+                    ),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.PushPin,
-                        contentDescription = if (isPinned) "Pinned" else "Save",
-                        tint = if (isPinned) RexColors.EmeraldGlow else RexColors.TextPrimary,
+                        imageVector = if (isSubscribed) Icons.Rounded.HowToReg else Icons.Rounded.PersonAddAlt1,
+                        contentDescription = if (isSubscribed) "Subscribed" else "Subscribe",
+                        tint = if (isSubscribed) RexColors.EmeraldGlow else RexColors.TextPrimary,
                         modifier = Modifier.size(17.dp)
                     )
                     Spacer(Modifier.width(5.dp))
                     Text(
-                        text = if (isPinned) "Saved" else "Save",
-                        color = if (isPinned) RexColors.EmeraldGlow else RexColors.TextPrimary,
+                        text = if (isSubscribed) "Subscribed" else "Subscribe",
+                        color = if (isSubscribed) RexColors.EmeraldGlow else RexColors.TextPrimary,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1
                     )
@@ -992,10 +1017,12 @@ private fun LocalLibraryArtistContent(
     currentTrack: Track?,
     isPlaying: Boolean,
     isPinned: Boolean,
+    isSubscribed: Boolean,
     isLandscape: Boolean,
     onPlayLocal: (List<Track>, Int) -> Unit,
     onShuffleLocal: (List<Track>) -> Unit,
     onTogglePin: () -> Unit,
+    onToggleSubscribe: () -> Unit,
     onExploreOnline: () -> Unit,
     onOpenLocalAlbum: (AlbumSummary) -> Unit,
     onPlayNext: (Track) -> Unit,
@@ -1049,7 +1076,7 @@ private fun LocalLibraryArtistContent(
                         ) {
                             Icon(Icons.Rounded.PlayArrow, null, tint = Color.Black, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(4.dp))
-                            Text("Play All", color = Color.Black, fontWeight = FontWeight.SemiBold)
+                            Text("Play All", color = Color.Black, fontWeight = FontWeight.SemiBold, maxLines = 1)
                         }
                         OutlinedButton(
                             onClick = { onShuffleLocal(localTracks) },
@@ -1059,7 +1086,31 @@ private fun LocalLibraryArtistContent(
                         ) {
                             Icon(Icons.Rounded.Shuffle, null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(4.dp))
-                            Text("Shuffle")
+                            Text("Shuffle", maxLines = 1)
+                        }
+                    }
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(
+                            onClick = onToggleSubscribe,
+                            shape = Capsule(),
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                containerColor = if (isSubscribed) RexColors.EmeraldGlow.copy(alpha = 0.16f) else Color.Transparent
+                            ),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(
+                                imageVector = if (isSubscribed) Icons.Rounded.HowToReg else Icons.Rounded.PersonAddAlt1,
+                                contentDescription = if (isSubscribed) "Subscribed" else "Subscribe",
+                                tint = if (isSubscribed) RexColors.EmeraldGlow else RexColors.TextSecondary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(5.dp))
+                            Text(
+                                text = if (isSubscribed) "Subscribed" else "Subscribe",
+                                color = if (isSubscribed) RexColors.EmeraldGlow else RexColors.TextPrimary,
+                                maxLines = 1
+                            )
                         }
                         OutlinedButton(onClick = onTogglePin, shape = Capsule()) {
                             Icon(
@@ -1068,6 +1119,8 @@ private fun LocalLibraryArtistContent(
                                 tint = if (isPinned) RexColors.EmeraldGlow else RexColors.TextSecondary,
                                 modifier = Modifier.size(18.dp)
                             )
+                            Spacer(Modifier.width(4.dp))
+                            Text(if (isPinned) "Pinned" else "Pin", color = if (isPinned) RexColors.EmeraldGlow else RexColors.TextPrimary, maxLines = 1)
                         }
                     }
 

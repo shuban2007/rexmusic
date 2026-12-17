@@ -1,6 +1,7 @@
 package com.rexmusic.app.audio.streaming
 
 import android.content.Context
+import android.os.Process
 import com.chaquo.python.Python
 import com.chaquo.python.android.AndroidPlatform
 import com.rexmusic.app.data.youtube.YouTubeMusicInnerTubeParser
@@ -89,59 +90,67 @@ class ChaquopyYtDlpStreamExtractor @Inject constructor(
         }
 
         runCatching {
-            val py = ensurePythonStarted()
-            val activeCookies = cookieHeader.trim().ifBlank { sessionCookieHeader }
-            val cookiePath = prepareCookieFile(activeCookies)
-            val clientsCsv = if (preferFallbackClients) {
-                "tv,web,android_vr,visionos"
-            } else {
-                "visionos,android_vr,tv,web"
-            }
-
-            val module = py.getModule(PYTHON_MODULE)
-            val rawJson = module.callAttr(
-                PYTHON_EXTRACT_FN,
-                cleanId,
-                cookiePath,
-                clientsCsv
-            ).toString()
-
-            val parsed = json.decodeFromString<PyExtractionResponse>(rawJson)
-            if (!parsed.ok) {
-                throw IllegalStateException(parsed.error ?: "yt-dlp could not extract audio for $cleanId")
-            }
-
-            val audioOnly = parsed.streams
-                .filter { s ->
-                    s.url.startsWith("http") &&
-                        s.mimeType.startsWith("audio/", ignoreCase = true) &&
-                        s.isProgressiveHttp
-                }
-                .map { s ->
-                    AudioCandidateDescriptor(
-                        url = s.url,
-                        formatName = s.formatName,
-                        mimeType = s.mimeType,
-                        bitrateKbps = s.bitrateKbps.coerceAtLeast(48),
-                        isProgressiveHttp = true,
-                        isOpusContainer = s.isOpusContainer,
-                        isM4aContainer = s.isM4aContainer,
-                        itag = s.itag
-                    )
+            val prevPriority = runCatching { Process.getThreadPriority(Process.myTid()) }.getOrNull()
+            runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO) }
+            try {
+                val py = ensurePythonStarted()
+                val activeCookies = cookieHeader.trim().ifBlank { sessionCookieHeader }
+                val cookiePath = prepareCookieFile(activeCookies)
+                val clientsCsv = if (preferFallbackClients) {
+                    "tv,web,android_vr,visionos"
+                } else {
+                    ""
                 }
 
-            if (audioOnly.isEmpty()) {
-                throw IllegalStateException("No audio-only progressive streams available from yt-dlp.")
-            }
+                val module = py.getModule(PYTHON_MODULE)
+                val rawJson = module.callAttr(
+                    PYTHON_EXTRACT_FN,
+                    cleanId,
+                    cookiePath,
+                    clientsCsv
+                ).toString()
 
-            val ranked = OnlineStreamResolver.rankAudioCandidates(audioOnly, quality)
-            YtDlpExtractionResult(
-                streams = ranked,
-                durationMs = parsed.durationMs,
-                title = parsed.title?.takeIf { it.isNotBlank() },
-                artist = parsed.artist?.takeIf { it.isNotBlank() },
-                artworkUrl = parsed.artworkUrl?.takeIf { it.isNotBlank() }
-            )
+                val parsed = json.decodeFromString<PyExtractionResponse>(rawJson)
+                if (!parsed.ok) {
+                    throw IllegalStateException(parsed.error ?: "yt-dlp could not extract audio for $cleanId")
+                }
+
+                val audioOnly = parsed.streams
+                    .filter { s ->
+                        s.url.startsWith("http") &&
+                            s.mimeType.startsWith("audio/", ignoreCase = true) &&
+                            s.isProgressiveHttp
+                    }
+                    .map { s ->
+                        AudioCandidateDescriptor(
+                            url = s.url,
+                            formatName = s.formatName,
+                            mimeType = s.mimeType,
+                            bitrateKbps = s.bitrateKbps.coerceAtLeast(48),
+                            isProgressiveHttp = true,
+                            isOpusContainer = s.isOpusContainer,
+                            isM4aContainer = s.isM4aContainer,
+                            itag = s.itag
+                        )
+                    }
+
+                if (audioOnly.isEmpty()) {
+                    throw IllegalStateException("No audio-only progressive streams available from yt-dlp.")
+                }
+
+                val ranked = OnlineStreamResolver.rankAudioCandidates(audioOnly, quality)
+                YtDlpExtractionResult(
+                    streams = ranked,
+                    durationMs = parsed.durationMs,
+                    title = parsed.title?.takeIf { it.isNotBlank() },
+                    artist = parsed.artist?.takeIf { it.isNotBlank() },
+                    artworkUrl = parsed.artworkUrl?.takeIf { it.isNotBlank() }
+                )
+            } finally {
+                if (prevPriority != null) {
+                    runCatching { Process.setThreadPriority(prevPriority) }
+                }
+            }
         }
     }
 

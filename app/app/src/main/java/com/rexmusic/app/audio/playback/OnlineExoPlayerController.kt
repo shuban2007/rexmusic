@@ -87,6 +87,9 @@ class OnlineExoPlayerController @Inject constructor(
     private val _durationMs = MutableStateFlow(0L)
     val durationMs: StateFlow<Long> = _durationMs.asStateFlow()
 
+    private val _playbackReadySignal = MutableStateFlow(0L)
+    val playbackReadySignal: StateFlow<Long> = _playbackReadySignal.asStateFlow()
+
     private val _events = MutableSharedFlow<Event>(extraBufferCapacity = 16)
     val events: SharedFlow<Event> = _events.asSharedFlow()
 
@@ -106,6 +109,7 @@ class OnlineExoPlayerController @Inject constructor(
     private var hasReachedReadyForAttempt = false
     private var pendingVolume = 1.0f
     private var requestedAutoPlay = true
+    @Volatile private var userPausedExplicitly = false
     private val loadGeneration = AtomicLong(0L)
     private var streamDiskCache: SimpleCache? = null
 
@@ -205,10 +209,10 @@ class OnlineExoPlayerController @Inject constructor(
 
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(
-                /* minBufferMs = */ LOAD_CONTROL_TIMEOUT_MS,
+                /* minBufferMs = */ LOAD_CONTROL_MIN_BUFFER_MS,
                 /* maxBufferMs = */ 150_000,
-                /* bufferForPlaybackMs = */ 500,
-                /* bufferForPlaybackAfterRebufferMs = */ 1_500
+                /* bufferForPlaybackMs = */ 250,
+                /* bufferForPlaybackAfterRebufferMs = */ 900
             )
             .setBackBuffer(
                 /* backBufferDurationMs = */ 30_000,
@@ -250,7 +254,13 @@ class OnlineExoPlayerController @Inject constructor(
                     if (dur != null) {
                         _durationMs.value = dur
                     }
-                    syncPlayingState(exo.isPlaying)
+                    // Ensure newly switched songs never stay silently paused in STATE_READY
+                    if (requestedAutoPlay && !userPausedExplicitly && !exo.playWhenReady) {
+                        exo.playWhenReady = true
+                        exo.play()
+                    }
+                    _playbackReadySignal.value = _playbackReadySignal.value + 1L
+                    syncPlayingState(exo.isPlaying || (requestedAutoPlay && !userPausedExplicitly && exo.playWhenReady))
                 }
                 Player.STATE_ENDED -> {
                     cancelBufferingWatchdog()
@@ -331,6 +341,37 @@ class OnlineExoPlayerController @Inject constructor(
         bufferingWatchdogJob = null
     }
 
+    /**
+     * Immediately halts any previous playback/load synchronously BEFORE off-thread track lookup
+     * so rapid track switches never leave a stale track resolving or stalling auto-play.
+     */
+    fun prepareForIncomingTrack(track: Track, autoPlay: Boolean = true) {
+        loadGeneration.incrementAndGet()
+        activeLoadJob?.cancel()
+        cancelBufferingWatchdog()
+        stopTicker()
+        activeTrack = track
+        activeResolved = null
+        activeUrl = null
+        requestedAutoPlay = autoPlay
+        userPausedExplicitly = !autoPlay
+        fallbackCursor = 0
+        hasReachedReadyForAttempt = false
+        freshReextractAttempts = 0
+        failedClientsThisTrack.clear()
+        _positionMs.value = 0L
+        _durationMs.value = track.durationMs
+        _isPlaying.value = false
+        _isBuffering.value = true
+        scope.launch(Dispatchers.Main.immediate) {
+            player?.let { exo ->
+                exo.playWhenReady = false
+                exo.stop()
+                exo.clearMediaItems()
+            }
+        }
+    }
+
     suspend fun loadTrack(
         track: Track,
         quality: OnlineStreamQuality,
@@ -346,6 +387,7 @@ class OnlineExoPlayerController @Inject constructor(
         activeResolved = null
         activeUrl = null
         requestedAutoPlay = autoPlay
+        userPausedExplicitly = !autoPlay
         fallbackCursor = 0
         hasReachedReadyForAttempt = false
         freshReextractAttempts = 0
@@ -371,8 +413,16 @@ class OnlineExoPlayerController @Inject constructor(
             return
         }
 
-        activeLoadJob = scope.launch {
-            val resolvedRes = streamResolver.resolveAudioStream(videoId, quality, forceRefresh = false)
+        val resolverJob = scope.launch(Dispatchers.IO) {
+            val prevPriority = runCatching { android.os.Process.getThreadPriority(android.os.Process.myTid()) }.getOrNull()
+            runCatching { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_AUDIO) }
+            val resolvedRes = try {
+                streamResolver.resolveAudioStream(videoId, quality, forceRefresh = false)
+            } finally {
+                if (prevPriority != null) {
+                    runCatching { android.os.Process.setThreadPriority(prevPriority) }
+                }
+            }
             if (loadGeneration.get() != myGen) return@launch
             val resolved = resolvedRes.getOrElse { err ->
                 _isBuffering.value = false
@@ -394,6 +444,7 @@ class OnlineExoPlayerController @Inject constructor(
             _events.tryEmit(Event.StreamInfoReady(track, resolved))
             playUrlOnExo(resolved.url, resolved.mimeType, startPositionMs, autoPlay, myGen)
         }
+        activeLoadJob = resolverJob
     }
 
     private suspend fun tryRecoverFromStreamError(
@@ -535,10 +586,14 @@ class OnlineExoPlayerController @Inject constructor(
                 }
             }
         ) {
-            exo.playWhenReady = autoPlay
+            val shouldPlay = !userPausedExplicitly && autoPlay
+            exo.playWhenReady = shouldPlay
             exo.setMediaSource(progressiveMediaSource, startPositionMs.coerceAtLeast(0L))
             exo.prepare()
-            syncPlayingState(autoPlay)
+            if (shouldPlay && !exo.playWhenReady) {
+                exo.playWhenReady = true
+            }
+            syncPlayingState(shouldPlay)
         }
     }
 
@@ -549,6 +604,8 @@ class OnlineExoPlayerController @Inject constructor(
     }
 
     fun play() {
+        userPausedExplicitly = false
+        requestedAutoPlay = true
         scope.launch {
             player?.let { exo ->
                 exo.playWhenReady = true
@@ -559,6 +616,8 @@ class OnlineExoPlayerController @Inject constructor(
     }
 
     fun pause() {
+        userPausedExplicitly = true
+        requestedAutoPlay = false
         scope.launch {
             player?.let { exo ->
                 exo.playWhenReady = false
@@ -572,6 +631,8 @@ class OnlineExoPlayerController @Inject constructor(
         loadGeneration.incrementAndGet()
         activeLoadJob?.cancel()
         cancelBufferingWatchdog()
+        requestedAutoPlay = false
+        userPausedExplicitly = true
         activeTrack = null
         activeResolved = null
         activeUrl = null
@@ -655,7 +716,7 @@ class OnlineExoPlayerController @Inject constructor(
         internal const val HIGH_QUALITY_FAST_FALLBACK_MS = 1_800L
         internal const val INITIAL_BUFFER_TIMEOUT_MS = 5_000L
         private const val BUFFER_STALL_TIMEOUT_MS = 5_000L
-        private const val LOAD_CONTROL_TIMEOUT_MS = 30_000
+        private const val LOAD_CONTROL_MIN_BUFFER_MS = 20_000
         private const val MAX_LOAD_RETRY_COUNT = 4
         private const val MAX_IN_BUNDLE_FALLBACKS = 2
         private const val MAX_FRESH_REEXTRACT_ATTEMPTS = 3

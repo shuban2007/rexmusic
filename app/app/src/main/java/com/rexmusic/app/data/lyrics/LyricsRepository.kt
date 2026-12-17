@@ -73,12 +73,23 @@ class LyricsRepository @Inject constructor(
                 }
                 if (cacheMatchesPreference) {
                     if (!cached.rawLrc.isNullOrBlank()) {
-                        return@withContext LrcParser.parse(
+                        val parsed = LrcParser.parse(
                             rawLrc = cached.rawLrc,
                             trackKey = trackKey,
                             source = cachedSource,
                             fallbackDurationMs = track.durationMs
                         )
+                        return@withContext if (cachedSource == LyricsSource.YOUTUBE_MUSIC &&
+                            !LyricsSyncValidator.isVerifiedSynced(parsed, track.durationMs)
+                        ) {
+                            parsed.copy(
+                                synced = false,
+                                lines = emptyList(),
+                                isWordTimingEstimated = true
+                            )
+                        } else {
+                            parsed
+                        }
                     } else if (!cached.plainLyrics.isNullOrBlank()) {
                         return@withContext LyricsDocument(
                             trackKey = trackKey,

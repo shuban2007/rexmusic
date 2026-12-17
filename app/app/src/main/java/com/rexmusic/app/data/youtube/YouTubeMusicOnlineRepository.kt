@@ -651,6 +651,42 @@ class YouTubeMusicOnlineRepository @Inject constructor(
         return youtubeRepo.ratePlaylistOrAlbum(playlistOrAlbumId, liked)
     }
 
+    suspend fun syncArtistSubscription(
+        card: OnlineCatalogCard,
+        subscribed: Boolean
+    ): Result<Boolean> = withContext(Dispatchers.IO) {
+        val canonicalId = YouTubeMusicOnlineParser.canonicalArtistBrowseId(card.browseId)
+            ?: card.browseId?.trim().orEmpty()
+        val normalizedCard = if (canonicalId.isNotBlank() && card.browseId != canonicalId) {
+            card.copy(browseId = canonicalId)
+        } else card
+
+        val curList = _savedArtists.value.toMutableList()
+        if (subscribed) {
+            val alreadyPresent = curList.any { existing ->
+                val exId = YouTubeMusicOnlineParser.canonicalArtistBrowseId(existing.browseId) ?: existing.browseId.orEmpty()
+                (canonicalId.isNotBlank() && exId == canonicalId) ||
+                    existing.title.equals(normalizedCard.title, ignoreCase = true)
+            }
+            if (!alreadyPresent) {
+                curList.add(0, normalizedCard)
+                _savedArtists.value = curList
+            }
+        } else {
+            curList.removeAll { existing ->
+                val exId = YouTubeMusicOnlineParser.canonicalArtistBrowseId(existing.browseId) ?: existing.browseId.orEmpty()
+                (canonicalId.isNotBlank() && exId == canonicalId) ||
+                    existing.title.equals(normalizedCard.title, ignoreCase = true)
+            }
+            _savedArtists.value = curList
+        }
+
+        if (!canonicalId.startsWith("UC")) {
+            return@withContext Result.success(false)
+        }
+        youtubeRepo.subscribeToChannel(canonicalId, subscribed)
+    }
+
     private val fastInnerTubePlayerClient: OkHttpClient by lazy {
         val ipv4FirstDns = Dns { host ->
             val all = Dns.SYSTEM.lookup(host)

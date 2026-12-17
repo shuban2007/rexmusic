@@ -97,6 +97,10 @@ class LibraryViewModel @Inject constructor(
         .map { it.savedOnlineCollections }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    val subscribedArtists: StateFlow<Set<String>> = prefsRepo.preferences
+        .map { it.subscribedArtists }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptySet())
+
     val lastSelectedFolderUri: StateFlow<String?> = prefsRepo.preferences
         .map { it.lastSelectedFolderUri }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
@@ -368,22 +372,50 @@ class LibraryViewModel @Inject constructor(
     }
 
     fun setOnlineArtistPinned(channelId: String, name: String, subtitle: String, artworkUrl: String?, pinned: Boolean) {
-        val key = artistPinKey(name).ifBlank { "yt_art_${channelId.trim()}" }
-        val colKey = "yt_art_${channelId.ifBlank { key }}"
+        val canonicalId = com.rexmusic.app.data.youtube.YouTubeMusicOnlineParser.canonicalArtistBrowseId(channelId)
+            ?: channelId.trim()
+        val key = artistPinKey(name).ifBlank { "yt_art_$canonicalId" }
+        val colKey = "yt_art_${canonicalId.ifBlank { key }}"
+        val isSubscribed = key in subscribedArtists.value
         viewModelScope.launch {
             prefsRepo.setArtistPinned(key, pinned, if (pinned) System.currentTimeMillis() else 0L)
-            if (pinned && channelId.isNotBlank()) {
+            if (pinned) {
                 prefsRepo.upsertSavedOnlineCollection(
                     SavedOnlineCollection(
                         key = colKey,
                         kind = com.rexmusic.app.domain.model.OnlineCollectionKind.ARTIST,
-                        browseId = channelId,
+                        browseId = canonicalId,
                         title = name,
                         subtitle = subtitle,
                         artworkUrl = artworkUrl
                     )
                 )
-            } else if (!pinned) {
+            } else if (!isSubscribed) {
+                prefsRepo.removeSavedOnlineCollection(colKey)
+            }
+        }
+    }
+
+    fun setOnlineArtistSubscribed(channelId: String, name: String, subtitle: String, artworkUrl: String?, subscribed: Boolean) {
+        val canonicalId = com.rexmusic.app.data.youtube.YouTubeMusicOnlineParser.canonicalArtistBrowseId(channelId)
+            ?: channelId.trim()
+        val key = artistPinKey(name).ifBlank { "yt_art_$canonicalId" }
+        val colKey = "yt_art_${canonicalId.ifBlank { key }}"
+        val isPinned = pinnedArtists.value.containsKey(key)
+        viewModelScope.launch {
+            prefsRepo.setArtistSubscribed(key, subscribed)
+            if (subscribed) {
+                prefsRepo.upsertSavedOnlineCollection(
+                    SavedOnlineCollection(
+                        key = colKey,
+                        kind = com.rexmusic.app.domain.model.OnlineCollectionKind.ARTIST,
+                        browseId = canonicalId,
+                        title = name,
+                        subtitle = subtitle,
+                        artworkUrl = artworkUrl
+                    )
+                )
+            } else if (!isPinned) {
                 prefsRepo.removeSavedOnlineCollection(colKey)
             }
         }
