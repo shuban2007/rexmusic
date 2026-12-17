@@ -12,7 +12,6 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.database.StandaloneDatabaseProvider
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
-import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.datasource.cache.CacheKeyFactory
 import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
@@ -22,7 +21,9 @@ import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
-import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.source.ProgressiveMediaSource
+import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
+import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import androidx.media3.extractor.DefaultExtractorsFactory
 import java.io.File
 import com.rexmusic.app.audio.dsp.RexDspAudioProcessor
@@ -90,6 +91,7 @@ class OnlineExoPlayerController @Inject constructor(
     val events: SharedFlow<Event> = _events.asSharedFlow()
 
     private var player: ExoPlayer? = null
+    private var progressiveSourceFactory: ProgressiveMediaSource.Factory? = null
     private var positionTickerJob: Job? = null
     private var activeLoadJob: Job? = null
     private var bufferingWatchdogJob: Job? = null
@@ -115,6 +117,10 @@ class OnlineExoPlayerController @Inject constructor(
             val dbProvider = StandaloneDatabaseProvider(context)
             SimpleCache(cacheDir, evictor, dbProvider).also { streamDiskCache = it }
         }.getOrNull()
+    }
+
+    suspend fun warmUpExtractor() {
+        streamResolver.warmUp()
     }
 
     suspend fun prefetchTrackStream(track: Track, quality: OnlineStreamQuality) {
@@ -182,12 +188,27 @@ class OnlineExoPlayerController @Inject constructor(
         val extractorsFactory = DefaultExtractorsFactory()
             .setConstantBitrateSeekingEnabled(true)
 
+        // Exponential retry (4 retries on transient I/O/socket timeouts), soft immediate handoff on 403/410
+        val loadErrorPolicy = object : DefaultLoadErrorHandlingPolicy(MAX_LOAD_RETRY_COUNT) {
+            override fun getRetryDelayMsFor(loadErrorInfo: LoadErrorHandlingPolicy.LoadErrorInfo): Long {
+                if (PlaybackExceptionHandler.isHttp403Or410(loadErrorInfo.exception)) {
+                    return C.TIME_UNSET // Soft failure: skip retry loop & trigger dynamic URL refresh immediately
+                }
+                val shift = (loadErrorInfo.errorCount - 1).coerceIn(0, 5)
+                return minOf(500L shl shift, 10_000L)
+            }
+        }
+
+        // ProgressiveMediaSource only — disable HLS/DASH adaptive manifests for stable single-file audio streaming
+        progressiveSourceFactory = ProgressiveMediaSource.Factory(mediaDataSourceFactory, extractorsFactory)
+            .setLoadErrorHandlingPolicy(loadErrorPolicy)
+
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(
-                /* minBufferMs = */ 45_000,
+                /* minBufferMs = */ LOAD_CONTROL_TIMEOUT_MS,
                 /* maxBufferMs = */ 150_000,
-                /* bufferForPlaybackMs = */ 350,
-                /* bufferForPlaybackAfterRebufferMs = */ 900
+                /* bufferForPlaybackMs = */ 500,
+                /* bufferForPlaybackAfterRebufferMs = */ 1_500
             )
             .setBackBuffer(
                 /* backBufferDurationMs = */ 30_000,
@@ -201,7 +222,6 @@ class OnlineExoPlayerController @Inject constructor(
             .build()
 
         return ExoPlayer.Builder(context, renderersFactory)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(mediaDataSourceFactory, extractorsFactory))
             .setLoadControl(loadControl)
             .setWakeMode(C.WAKE_MODE_NETWORK)
             .setAudioAttributes(audioAttrs, /* handleAudioFocus = */ true)
@@ -258,15 +278,16 @@ class OnlineExoPlayerController @Inject constructor(
             cancelBufferingWatchdog()
             val track = activeTrack ?: return
             val gen = loadGeneration.get()
-            val httpCode = findHttpResponseCode(error)
-            val isExpiredOrBlocked = httpCode == 403 || httpCode == 410 || httpCode == 416
+            val httpCode = PlaybackExceptionHandler.findHttpResponseCode(error)
+            val isSoftHttpOrTimeout = httpCode == 403 || httpCode == 410 || httpCode == 416 || hasReachedReadyForAttempt
             scope.launch {
                 if (loadGeneration.get() == gen) {
                     tryRecoverFromStreamError(
                         track = track,
                         expectedGen = gen,
-                        reason = error.localizedMessage ?: "Audio stream failed",
-                        forceFreshDueToExpiry = isExpiredOrBlocked || hasReachedReadyForAttempt
+                        error = error,
+                        httpCode = httpCode,
+                        forceFreshDueToExpiry = isSoftHttpOrTimeout
                     )
                 }
             }
@@ -297,8 +318,9 @@ class OnlineExoPlayerController @Inject constructor(
                 tryRecoverFromStreamError(
                     track = watchedTrack,
                     expectedGen = watchedGen,
-                    reason = "Stream timed out while buffering (${currentQuality.label})",
-                    forceFreshDueToExpiry = hasReachedReadyForAttempt
+                    error = IllegalStateException("Stream stalled > 5s while buffering (${currentQuality.label})"),
+                    httpCode = null,
+                    forceFreshDueToExpiry = true
                 )
             }
         }
@@ -377,7 +399,8 @@ class OnlineExoPlayerController @Inject constructor(
     private suspend fun tryRecoverFromStreamError(
         track: Track,
         expectedGen: Long,
-        reason: String,
+        error: Throwable,
+        httpCode: Int?,
         forceFreshDueToExpiry: Boolean = false
     ) {
         if (loadGeneration.get() != expectedGen) return
@@ -386,27 +409,35 @@ class OnlineExoPlayerController @Inject constructor(
         val resumePos = exo?.currentPosition?.coerceAtLeast(0L) ?: _positionMs.value
         val shouldPlay = if (resumePos == 0L) requestedAutoPlay else (exo?.playWhenReady ?: requestedAutoPlay)
         val resolved = activeResolved
-        val failedUrl = activeUrl
-        val failedClient = failedUrl?.let { OnlineStreamResolver.clientTagFromUrl(it) }.orEmpty()
-        if (failedClient.isNotBlank()) {
-            failedClientsThisTrack.add(failedClient)
+        val decision = PlaybackExceptionHandler.classifyFailure(
+            error = error,
+            httpCode = httpCode,
+            activeUrl = activeUrl,
+            refreshAttemptsUsed = freshReextractAttempts,
+            maxRefreshAttempts = MAX_FRESH_REEXTRACT_ATTEMPTS
+        )
+        if (decision is PlaybackExceptionHandler.RecoveryDecision.RefreshStreamUrl) {
+            decision.clientTagToExclude?.let { failedClientsThisTrack.add(it) }
         }
 
-        // 1. Try any candidate in the current bundle belonging to a DIFFERENT, non-failed InnerTube client
-        // (e.g. switch off 1MB-capped IOS immediately onto VISIONOS / TVHTML5 / VR) even if mid-song 403 happened.
-        if (resolved != null && fallbackCursor < minOf(resolved.fallbackUrls.size, MAX_IN_BUNDLE_FALLBACKS + 2)) {
+        // Discard stalled/expired MediaItem cleanly before swapping source without recreating ExoPlayer
+        withContext(Dispatchers.Main.immediate) {
+            player?.let { activeExo ->
+                activeExo.stop()
+                activeExo.clearMediaItems()
+            }
+        }
+
+        // 1. Try any non-failed candidate in the current bundle if we didn't get a hard expiry/stall
+        if (!forceFreshDueToExpiry && resolved != null && fallbackCursor < minOf(resolved.fallbackUrls.size, MAX_IN_BUNDLE_FALLBACKS + 2)) {
             var chosenIndex = -1
             for (idx in fallbackCursor until resolved.fallbackUrls.size) {
                 val (candUrl, _) = resolved.fallbackUrls[idx]
                 val candClient = OnlineStreamResolver.clientTagFromUrl(candUrl)
-                val sameBrokenClient = candClient.isNotBlank() && candClient in failedClientsThisTrack
-                if (!sameBrokenClient) {
+                if (candClient.isBlank() || candClient !in failedClientsThisTrack) {
                     chosenIndex = idx
                     break
                 }
-            }
-            if (chosenIndex < 0 && !forceFreshDueToExpiry && fallbackCursor < resolved.fallbackUrls.size) {
-                chosenIndex = fallbackCursor
             }
             if (chosenIndex >= 0) {
                 val (nextUrl, nextMime) = resolved.fallbackUrls[chosenIndex]
@@ -424,6 +455,7 @@ class OnlineExoPlayerController @Inject constructor(
             }
         }
 
+        // 2. Dynamic Stream URL Refresh: re-run yt-dlp extractor for the same videoId and swap ProgressiveMediaSource
         val videoId = track.resolvedYoutubeVideoId
         if (!videoId.isNullOrBlank() && freshReextractAttempts < MAX_FRESH_REEXTRACT_ATTEMPTS) {
             val attemptIdx = freshReextractAttempts
@@ -440,8 +472,8 @@ class OnlineExoPlayerController @Inject constructor(
                 videoId = videoId,
                 quality = fallbackQuality,
                 forceRefresh = true,
-                preferFallbackClients = attemptIdx > 0 || forceFreshDueToExpiry,
-                skipInnerTubePrimary = attemptIdx > 1,
+                preferFallbackClients = true,
+                skipPrimaryExtractor = attemptIdx > 1,
                 excludedClients = failedClientsThisTrack.toSet()
             ).getOrNull()
             if (loadGeneration.get() != expectedGen) return
@@ -457,25 +489,12 @@ class OnlineExoPlayerController @Inject constructor(
         if (loadGeneration.get() != expectedGen) return
         _isBuffering.value = false
         syncPlayingState(false)
-        _events.tryEmit(
-            Event.PlaybackError(
-                reason.ifBlank { "Stream interrupted on ${track.title}." },
-                track
-            )
-        )
-    }
-
-    private fun findHttpResponseCode(error: Throwable): Int? {
-        var cur: Throwable? = error
-        var depth = 0
-        while (cur != null && depth < 6) {
-            if (cur is HttpDataSource.InvalidResponseCodeException) {
-                return cur.responseCode
-            }
-            cur = cur.cause
-            depth++
+        val fatalMsg = if (decision is PlaybackExceptionHandler.RecoveryDecision.FatalError) {
+            decision.message
+        } else {
+            error.localizedMessage ?: "Stream interrupted on ${track.title}."
         }
-        return null
+        _events.tryEmit(Event.PlaybackError(fatalMsg, track))
     }
 
     private suspend fun playUrlOnExo(
@@ -489,16 +508,38 @@ class OnlineExoPlayerController @Inject constructor(
         hasReachedReadyForAttempt = false
         activeUrl = url
         val exo = ensurePlayerOnMain()
+        val sourceFactory = progressiveSourceFactory
+            ?: return@withContext
         val cacheKey = stableCacheKeyFromUri(Uri.parse(url))
         val mediaItem = MediaItem.Builder()
-            .setUri(url)
+            .setUri(Uri.parse(url))
             .setMimeType(mimeType)
             .setCustomCacheKey(cacheKey)
             .build()
-        exo.playWhenReady = autoPlay
-        exo.setMediaItem(mediaItem, startPositionMs.coerceAtLeast(0L))
-        exo.prepare()
-        syncPlayingState(autoPlay)
+        val progressiveMediaSource = sourceFactory.createMediaSource(mediaItem)
+
+        PlaybackExceptionHandler.safeExecutePlayerOp(
+            onRecoverableException = { ex ->
+                activeTrack?.let { tr ->
+                    scope.launch {
+                        if (loadGeneration.get() == expectedGen) {
+                            tryRecoverFromStreamError(
+                                track = tr,
+                                expectedGen = expectedGen,
+                                error = ex,
+                                httpCode = PlaybackExceptionHandler.findHttpResponseCode(ex),
+                                forceFreshDueToExpiry = true
+                            )
+                        }
+                    }
+                }
+            }
+        ) {
+            exo.playWhenReady = autoPlay
+            exo.setMediaSource(progressiveMediaSource, startPositionMs.coerceAtLeast(0L))
+            exo.prepare()
+            syncPlayingState(autoPlay)
+        }
     }
 
     private fun stableCacheKeyFromUri(uri: Uri): String {
@@ -568,6 +609,7 @@ class OnlineExoPlayerController @Inject constructor(
             player?.removeListener(playerListener)
             player?.release()
             player = null
+            progressiveSourceFactory = null
             runCatching { streamDiskCache?.release() }
             streamDiskCache = null
         }
@@ -611,8 +653,10 @@ class OnlineExoPlayerController @Inject constructor(
 
     companion object {
         internal const val HIGH_QUALITY_FAST_FALLBACK_MS = 1_800L
-        internal const val INITIAL_BUFFER_TIMEOUT_MS = 2_500L
-        private const val BUFFER_STALL_TIMEOUT_MS = 6_000L
+        internal const val INITIAL_BUFFER_TIMEOUT_MS = 5_000L
+        private const val BUFFER_STALL_TIMEOUT_MS = 5_000L
+        private const val LOAD_CONTROL_TIMEOUT_MS = 30_000
+        private const val MAX_LOAD_RETRY_COUNT = 4
         private const val MAX_IN_BUNDLE_FALLBACKS = 2
         private const val MAX_FRESH_REEXTRACT_ATTEMPTS = 3
         private const val STREAM_USER_AGENT =

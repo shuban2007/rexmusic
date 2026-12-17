@@ -3,10 +3,13 @@ package com.rexmusic.app.service
 import android.app.PendingIntent
 import android.content.Intent
 import android.net.Uri
+import android.net.wifi.WifiManager
+import android.os.Build
 import android.os.Bundle
 import android.os.Looper
 import android.os.PowerManager
 import androidx.annotation.OptIn
+import androidx.core.app.ServiceCompat
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.util.UnstableApi
@@ -58,20 +61,46 @@ class MusicPlaybackService : MediaLibraryService() {
     private var player: RexSimpleBasePlayer? = null
     private var mediaLibrarySession: MediaLibrarySession? = null
     private var playbackWakeLock: PowerManager.WakeLock? = null
+    private var playbackWifiLock: WifiManager.WifiLock? = null
 
     private fun updateWakeLock(keepAlive: Boolean) {
-        val pm = getSystemService(POWER_SERVICE) as? PowerManager ?: return
-        val lock = playbackWakeLock ?: pm.newWakeLock(
-            PowerManager.PARTIAL_WAKE_LOCK,
-            "rexmusic:playback_service"
-        ).apply { setReferenceCounted(false) }.also { playbackWakeLock = it }
+        val pm = getSystemService(POWER_SERVICE) as? PowerManager
+        val cpuLock = pm?.let {
+            playbackWakeLock ?: it.newWakeLock(
+                PowerManager.PARTIAL_WAKE_LOCK,
+                "rexmusic:playback_service"
+            ).apply { setReferenceCounted(false) }.also { created -> playbackWakeLock = created }
+        }
+
+        val wm = applicationContext.getSystemService(WIFI_SERVICE) as? WifiManager
+        val netLock = wm?.let {
+            playbackWifiLock ?: runCatching {
+                val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    WifiManager.WIFI_MODE_FULL_LOW_LATENCY
+                } else {
+                    @Suppress("DEPRECATION")
+                    WifiManager.WIFI_MODE_FULL_HIGH_PERF
+                }
+                it.createWifiLock(mode, "rexmusic:wifi_stream_lock").apply {
+                    setReferenceCounted(false)
+                }
+            }.getOrNull()?.also { created -> playbackWifiLock = created }
+        }
 
         if (keepAlive) {
-            if (!lock.isHeld) {
-                runCatching { lock.acquire(2L * 60L * 60L * 1000L) }
+            if (cpuLock != null && !cpuLock.isHeld) {
+                runCatching { cpuLock.acquire(2L * 60L * 60L * 1000L) }
             }
-        } else if (lock.isHeld) {
-            runCatching { lock.release() }
+            if (netLock != null && !netLock.isHeld) {
+                runCatching { netLock.acquire() }
+            }
+        } else {
+            if (cpuLock != null && cpuLock.isHeld) {
+                runCatching { cpuLock.release() }
+            }
+            if (netLock != null && netLock.isHeld) {
+                runCatching { netLock.release() }
+            }
         }
     }
 
@@ -157,8 +186,7 @@ class MusicPlaybackService : MediaLibraryService() {
     override fun onTaskRemoved(rootIntent: Intent?) {
         if (playbackManager.killMusicOnExitEnabled) {
             playbackManager.stopPlaybackOnAppExit()
-            @Suppress("DEPRECATION")
-            stopForeground(STOP_FOREGROUND_REMOVE)
+            ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
             stopSelf()
         } else {
             val isPlaying = playbackManager.uiState.value.isPlaying
@@ -171,6 +199,7 @@ class MusicPlaybackService : MediaLibraryService() {
     override fun onDestroy() {
         updateWakeLock(false)
         playbackWakeLock = null
+        playbackWifiLock = null
         mediaLibrarySession?.release()
         mediaLibrarySession = null
         player?.release()

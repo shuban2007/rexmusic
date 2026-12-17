@@ -14,11 +14,13 @@ import androidx.test.core.app.ApplicationProvider
 import com.rexmusic.app.audio.dsp.RexDspAudioProcessor
 import com.rexmusic.app.audio.dsp.RexDspEngine
 import com.rexmusic.app.audio.playback.OnlineExoPlayerController
+import com.rexmusic.app.audio.playback.PlaybackExceptionHandler
 import com.rexmusic.app.audio.playback.UnifiedTrackResolver
 import com.rexmusic.app.audio.streaming.AudioCandidateDescriptor
 import com.rexmusic.app.audio.streaming.OnlineStreamResolver
-import com.rexmusic.app.audio.streaming.RexNewPipeDownloader
 import com.rexmusic.app.audio.streaming.YoutubeChunkedOkHttpDataSource
+import com.rexmusic.app.audio.streaming.YtDlpExtractionResult
+import com.rexmusic.app.audio.streaming.YtDlpStreamExtractor
 import com.rexmusic.app.core.preferences.UserPreferencesRepository
 import com.rexmusic.app.core.preferences.UserPreferencesSnapshot
 import com.rexmusic.app.data.database.RexMusicDatabase
@@ -749,8 +751,7 @@ class YouTubeMusicOnlineModeTest {
         assertFalse(expiringSoon.isExpired(nowMs = 1_879_000L))
         assertTrue(expiringSoon.isExpired(nowMs = 1_880_000L))
 
-        val downloader = RexNewPipeDownloader(OkHttpClient())
-        val resolver = OnlineStreamResolver(downloader)
+        val resolver = OnlineStreamResolver(noOpYtDlpExtractor())
         val extractCount = AtomicInteger(0)
         resolver.extractorOverride = { videoId, _ ->
             val n = extractCount.incrementAndGet()
@@ -2056,8 +2057,7 @@ class YouTubeMusicOnlineModeTest {
         assertTrue(vrUa.contains("vr.oculus"))
         assertEquals(defaultUa, webUa)
 
-        val downloader = RexNewPipeDownloader(OkHttpClient())
-        val resolver = OnlineStreamResolver(downloader)
+        val resolver = OnlineStreamResolver(noOpYtDlpExtractor())
         val innerTubeCalled = AtomicInteger(0)
         resolver.registerFallbackProviders(
             innerTubeProvider = { vid ->
@@ -2620,8 +2620,7 @@ class YouTubeMusicOnlineModeTest {
         )
         assertTrue(ranked.first().url.contains("c=VISIONOS"))
 
-        val downloader = RexNewPipeDownloader(OkHttpClient())
-        val resolver = OnlineStreamResolver(downloader)
+        val resolver = OnlineStreamResolver(noOpYtDlpExtractor())
         resolver.registerFallbackProviders(
             innerTubeProvider = { vid ->
                 listOf(
@@ -2658,6 +2657,102 @@ class YouTubeMusicOnlineModeTest {
         ).getOrThrow()
         assertTrue(picked.url.contains("c=VISIONOS"))
         assertTrue(picked.fallbackUrls.none { it.first.contains("c=IOS") })
+    }
+
+    @Test
+    fun chaquopyYtDlpInterfacePrefersAudioOnlyOpusAacAndPlaybackExceptionHandlerTriggersSoftRefresh() = runTest {
+        val fakeExtractor = object : YtDlpStreamExtractor {
+            override suspend fun extractAudioStreams(
+                videoId: String,
+                quality: OnlineStreamQuality,
+                cookieHeader: String,
+                preferFallbackClients: Boolean
+            ): Result<YtDlpExtractionResult> = Result.success(
+                YtDlpExtractionResult(
+                    durationMs = 158_000L,
+                    title = "FREAKED OUT",
+                    artist = "Fat Papi",
+                    streams = listOf(
+                        AudioCandidateDescriptor(
+                            url = "https://rr1---sn.googlevideo.com/videoplayback?id=$videoId&itag=18&c=WEB",
+                            formatName = "Video MP4",
+                            mimeType = "video/mp4",
+                            bitrateKbps = 400,
+                            isProgressiveHttp = true,
+                            isOpusContainer = false,
+                            isM4aContainer = false,
+                            itag = 18
+                        ),
+                        AudioCandidateDescriptor(
+                            url = "https://rr1---sn.googlevideo.com/videoplayback?id=$videoId&itag=251&c=VISIONOS&expire=9999999999",
+                            formatName = "WebM Opus",
+                            mimeType = "audio/webm",
+                            bitrateKbps = 137,
+                            isProgressiveHttp = true,
+                            isOpusContainer = true,
+                            isM4aContainer = false,
+                            itag = 251
+                        ),
+                        AudioCandidateDescriptor(
+                            url = "https://rr1---sn.googlevideo.com/videoplayback?id=$videoId&itag=140&c=VISIONOS&expire=9999999999",
+                            formatName = "M4A AAC",
+                            mimeType = "audio/mp4",
+                            bitrateKbps = 130,
+                            isProgressiveHttp = true,
+                            isOpusContainer = false,
+                            isM4aContainer = true,
+                            itag = 140
+                        )
+                    )
+                )
+            )
+        }
+        val resolver = OnlineStreamResolver(fakeExtractor)
+        val opusStream = resolver.resolveAudioStream("kFeYV_QO2oo", OnlineStreamQuality.HIGH_OPUS).getOrThrow()
+        assertEquals("audio/webm", opusStream.mimeType)
+        assertTrue(opusStream.url.contains("itag=251"))
+        assertTrue(opusStream.fallbackUrls.none { it.second.startsWith("video/") })
+
+        val aacStream = resolver.resolveAudioStream("kFeYV_QO2oo", OnlineStreamQuality.HIGH_AAC, forceRefresh = true).getOrThrow()
+        assertEquals("audio/mp4", aacStream.mimeType)
+        assertTrue(aacStream.url.contains("itag=140"))
+
+        val err403 = PlaybackExceptionHandler.classifyFailure(
+            error = java.io.IOException("HTTP 403"),
+            httpCode = 403,
+            activeUrl = "https://rr1---sn.googlevideo.com/videoplayback?c=IOS&itag=140",
+            refreshAttemptsUsed = 0,
+            maxRefreshAttempts = 3
+        )
+        assertTrue(err403 is PlaybackExceptionHandler.RecoveryDecision.RefreshStreamUrl)
+        assertEquals("IOS", (err403 as PlaybackExceptionHandler.RecoveryDecision.RefreshStreamUrl).clientTagToExclude)
+
+        val errSocket = PlaybackExceptionHandler.classifyFailure(
+            error = java.net.SocketTimeoutException("read timed out"),
+            httpCode = null,
+            activeUrl = "https://rr1---sn.googlevideo.com/videoplayback?c=VISIONOS&itag=251",
+            refreshAttemptsUsed = 1,
+            maxRefreshAttempts = 3
+        )
+        assertTrue(errSocket is PlaybackExceptionHandler.RecoveryDecision.RefreshStreamUrl)
+
+        val exhausted = PlaybackExceptionHandler.classifyFailure(
+            error = javax.net.ssl.SSLException("SSL closed"),
+            httpCode = 410,
+            activeUrl = "https://rr1---sn.googlevideo.com/videoplayback?c=VISIONOS&itag=251",
+            refreshAttemptsUsed = 3,
+            maxRefreshAttempts = 3
+        )
+        assertTrue(exhausted is PlaybackExceptionHandler.RecoveryDecision.FatalError)
+    }
+
+    private fun noOpYtDlpExtractor(): YtDlpStreamExtractor = object : YtDlpStreamExtractor {
+        override suspend fun extractAudioStreams(
+            videoId: String,
+            quality: OnlineStreamQuality,
+            cookieHeader: String,
+            preferFallbackClients: Boolean
+        ): Result<YtDlpExtractionResult> = Result.failure(UnsupportedOperationException("Use test fallback provider"))
     }
 
     private fun parseJson(raw: String): JsonObject = json.parseToJsonElement(raw).jsonObject

@@ -562,8 +562,8 @@ class YoutubeDlAudioAcquirer @Inject constructor(
     }
 
     /**
-     * Resolves direct playable audio stream descriptors via in-app yt-dlp (`--dump-single-json --force-ipv4`)
-     * as a resilient fallback whenever NewPipe / direct InnerTube extraction hits Wi-Fi IP or bot challenges.
+     * Resolves direct playable audio stream descriptors via CLI yt-dlp (`--dump-single-json --force-ipv4`)
+     * as a secondary fallback whenever Chaquopy / InnerTube extraction hits Wi-Fi IP or bot challenges.
      */
     suspend fun resolveStreamDescriptorsViaYtDlp(
         videoId: String,

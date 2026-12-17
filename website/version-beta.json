@@ -1,20 +1,20 @@
 {
-  "versionCode": 35,
-  "versionName": "1.0.23-beta.12",
-  "publishedAt": "2026-12-16",
+  "versionCode": 36,
+  "versionName": "1.0.23-beta.13",
+  "publishedAt": "2026-12-17",
   "downloadPageUrl": "https://rexmusic.antideploy.app/download#beta-release",
-  "apkUrl": "https://github.com/shuban2007/rexmusic/releases/download/v1.0.23-beta.12/RexMusic-1.0.23-beta.12.apk",
-  "githubReleaseUrl": "https://github.com/shuban2007/rexmusic/releases/tag/v1.0.23-beta.12",
-  "fileName": "RexMusic-1.0.23-beta.12.apk",
-  "fileSizeLabel": "85.7 MB",
+  "apkUrl": "https://github.com/shuban2007/rexmusic/releases/download/v1.0.23-beta.13/RexMusic-1.0.23-beta.13.apk",
+  "githubReleaseUrl": "https://github.com/shuban2007/rexmusic/releases/tag/v1.0.23-beta.13",
+  "fileName": "RexMusic-1.0.23-beta.13.apk",
+  "fileSizeLabel": "103.6 MB",
   "channelLabel": "Side-by-Side Prerelease",
   "minAndroid": "Android 8.0 – 15",
   "targetSdk": 35,
-  "sha256": "1c9771bf040e69ea6b622393b0a24a96c24ff0d856b5619cfb8c6782a4ca5c03",
+  "sha256": "bac7d64c46368c8d11af63d3f6ea06149121ee3d471680b23c96527944077e69",
   "releaseNotes": [
-    "Eliminated mid-song HTTP 403 Source errors around the 1 MB mark on free accounts by integrating anonymous VISIONOS + live /visitor_id InnerTube resolution alongside client-exclusion fallback recovery",
-    "Added 180 MB Media3 SimpleCache local disk audio caching keyed by video ID and audio itag, 150s max buffer / 30s back-buffer, and constant-bitrate MP4 seeking for zero-stall MP4 & Opus playback",
-    "Pre-selected open-source LRCLIB as the default lyrics source (with automatic YouTube Music fallback if missing) and simplified the 3-dots lyrics menu to LRCLIB vs YouTube Music without an extra Auto option",
-    "Reduced APK size from 136.5 MB down to 85.7 MB (under 100 MB) by defaulting builds to arm64-v8a mobile binaries while preserving full in-app audio features"
+    "Replaced NewPipeExtractor completely with bundled yt-dlp (2026.12.12) via Chaquopy Python 3.14, extracting fresh audio-only progressive Opus (itag=251) & AAC (itag=140) streams off the main thread",
+    "Added dynamic stream URL refresh on HTTP 403/410 soft failures, SocketTimeout/SSL/IO errors, or >5s buffering stalls via ProgressiveMediaSource.setMediaSource() without recreating ExoPlayer",
+    "Configured 30s connect/read timeouts, exponential retry backoff (4 retries via DefaultLoadErrorHandlingPolicy), PlaybackExceptionHandler safety wrapper, and disabled HLS/DASH adaptive manifests for pure audio stability",
+    "Upgraded MusicPlaybackService keep-alive with ServiceCompat.stopForeground and WifiLock alongside Partial WakeLock for reliable background streaming when the screen turns off"
   ]
 }

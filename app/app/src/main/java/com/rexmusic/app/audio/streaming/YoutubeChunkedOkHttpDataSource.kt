@@ -455,9 +455,9 @@ class YoutubeChunkedOkHttpDataSource(
                 .dns(ipv4FirstDns)
                 .connectionPool(ConnectionPool(12, 2, TimeUnit.MINUTES))
                 .retryOnConnectionFailure(true)
-                .connectTimeout(3, TimeUnit.SECONDS)
-                .readTimeout(4, TimeUnit.SECONDS)
-                .callTimeout(7, TimeUnit.SECONDS)
+                .connectTimeout(30, TimeUnit.SECONDS)
+                .readTimeout(30, TimeUnit.SECONDS)
+                .callTimeout(60, TimeUnit.SECONDS)
                 .followRedirects(true)
                 .followSslRedirects(true)
                 .build()
@@ -472,9 +472,9 @@ class YoutubeChunkedOkHttpDataSource(
                 .apply { interceptors().clear() }
                 .dns(strictV4Dns)
                 .retryOnConnectionFailure(true)
-                .connectTimeout(3, TimeUnit.SECONDS)
-                .readTimeout(4, TimeUnit.SECONDS)
-                .callTimeout(7, TimeUnit.SECONDS)
+                .connectTimeout(30, TimeUnit.SECONDS)
+                .readTimeout(30, TimeUnit.SECONDS)
+                .callTimeout(60, TimeUnit.SECONDS)
                 .build()
         }
 

@@ -1339,9 +1339,9 @@ fun SettingsScreen(
                                                     "• Chris Banes Haze: Apache-2.0\n" +
                                                     "• Coil, OkHttp, Retrofit, Hilt: Apache-2.0\n" +
                                                     "• jaudiotagger: LGPL-2.1\n" +
-                                                    "• TeamNewPipe NewPipeExtractor (v0.27.1): GPL-3.0-or-later\n" +
+                                                    "• Chaquopy Python SDK (MIT) + bundled yt-dlp (Unlicense): audio stream extraction\n" +
                                                     "• sigma67 ytmusicapi reference & InnerTube catalog schema: MIT\n" +
-                                                    "• youtubedl-android & yt-dlp + FFmpeg (on-device acquisition): GPL-3.0 / LGPL\n" +
+                                                    "• youtubedl-android & FFmpeg (on-device acquisition): GPL-3.0 / LGPL\n" +
                                                     "• Architectural References: YumaPlayer (GPL-3.0) and JamesDSPManager (GPL-2.0). RexMusic's DSP & Dual-Deck Auto DJ engines are clean-room original implementations avoiding GPL-2.0/GPL-3.0 conflicts.",
                                                 style = MaterialTheme.typography.bodyMedium,
                                                 color = RexColors.TextSecondary
