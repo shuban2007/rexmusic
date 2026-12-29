@@ -57,6 +57,7 @@ class SpotifyAndDownloadsViewModel @Inject constructor(
     private val spotifyAuth: SpotifyPkceAuthManager,
     private val spotifyRepo: SpotifyImportRepository,
     private val spotifyLifecycle: SpotifySessionLifecycleManager,
+    private val spotifySource: com.rexmusic.app.data.spotify.SpotifySource,
     private val youtubeRepo: YouTubeMusicRepository,
     private val downloadRepo: DownloadRepository,
     private val libraryRepo: LibraryRepository,
@@ -229,6 +230,7 @@ class SpotifyAndDownloadsViewModel @Inject constructor(
 
     fun disconnectSpotify() {
         viewModelScope.launch {
+            spotifySource.clearCachedSession()
             spotifyAuth.disconnect()
             _statusBanner.value = "Disconnected Spotify account"
         }

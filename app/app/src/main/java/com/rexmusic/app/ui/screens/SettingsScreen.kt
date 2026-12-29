@@ -1064,6 +1064,12 @@ fun SettingsScreen(
 
                                         SettingsPearlCategory.SPOTIFY_LOGIN -> {
                                             val spSession = prefs.spotifySession
+                                            val webReadiness by viewModel.spotifyWebPlaybackReadiness.collectAsStateWithLifecycle()
+                                            LaunchedEffect(spSession.isConnected, spSession.productTier) {
+                                                viewModel.refreshSpotifyPlaybackReadiness(
+                                                    spSession.productTier == com.rexmusic.app.domain.model.SpotifyAccountTier.PREMIUM
+                                                )
+                                            }
                                             var showOptionalSetup by rememberSaveable { mutableStateOf(!viewModel.hasBuiltInSpotifyClientId && prefs.spotifyClientId.isBlank()) }
                                             var clientIdDraft by remember(prefs.spotifyClientId) { mutableStateOf(prefs.spotifyClientId) }
 
@@ -1153,6 +1159,16 @@ fun SettingsScreen(
                                                             text = com.rexmusic.app.core.error.RexErrorTranslator.SPOTIFY_SETUP_INFO_MESSAGE,
                                                             style = MaterialTheme.typography.labelSmall,
                                                             color = RexColors.TextSecondary
+                                                        )
+                                                        Text(
+                                                            text = webReadiness.summary,
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = RexColors.IceCyan
+                                                        )
+                                                        Text(
+                                                            text = "Upgraded from v1.0.23? Tap Disconnect & reconnect once to enable Top Tracks, Wrapped Highlights & Followed Artists.",
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = RexColors.WarmAmber
                                                         )
                                                         if (spotifyProgress.isImporting) {
                                                             androidx.compose.material3.LinearProgressIndicator(
@@ -1264,6 +1280,20 @@ fun SettingsScreen(
                                                     }
                                                 }
                                             }
+
+                                            SettingsLinkRow(
+                                                title = "Setup Guide (Step-by-Step)",
+                                                subtitle = "Open rexmusic.antideploy.app/spotify-guide for Client ID, Redirect URI & Development Mode steps",
+                                                icon = Icons.Rounded.Info,
+                                                onClick = {
+                                                    runCatching {
+                                                        context.startActivity(
+                                                            Intent(Intent.ACTION_VIEW, Uri.parse("https://rexmusic.antideploy.app/spotify-guide"))
+                                                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                                        )
+                                                    }
+                                                }
+                                            )
 
                                             SettingsLinkRow(
                                                 title = "Download Spotify Playlists & Links",

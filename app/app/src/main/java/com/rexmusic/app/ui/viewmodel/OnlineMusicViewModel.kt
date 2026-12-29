@@ -90,6 +90,7 @@ class OnlineMusicViewModel @Inject constructor(
 
     private val _spotifyHomeFeed = MutableStateFlow(OnlineHomeFeed())
     private val _isLoadingSpotifyHome = MutableStateFlow(false)
+    private val _spotifyHomeError = MutableStateFlow<String?>(null)
 
     val homeFeed: StateFlow<OnlineHomeFeed> = combine(
         activeOnlineSource,
@@ -107,10 +108,43 @@ class OnlineMusicViewModel @Inject constructor(
         if (source == "SPOTIFY") spLoading else ytLoading
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
 
-    val homeError: StateFlow<String?> = onlineRepo.homeError
+    val homeError: StateFlow<String?> = combine(
+        activeOnlineSource,
+        onlineRepo.homeError,
+        _spotifyHomeError
+    ) { source, ytErr, spErr ->
+        if (source == "SPOTIFY") spErr else ytErr
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
 
-    val savedAlbums: StateFlow<List<OnlineCatalogCard>> = onlineRepo.savedAlbums
-    val savedArtists: StateFlow<List<OnlineCatalogCard>> = onlineRepo.savedArtists
+    val savedAlbums: StateFlow<List<OnlineCatalogCard>> = combine(
+        activeOnlineSource,
+        onlineRepo.savedAlbums,
+        spotifySource.savedAlbums
+    ) { source, ytAlb, spAlb ->
+        if (source == "SPOTIFY") spAlb else ytAlb
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val savedArtists: StateFlow<List<OnlineCatalogCard>> = combine(
+        activeOnlineSource,
+        onlineRepo.savedArtists,
+        spotifySource.followedArtists
+    ) { source, ytArt, spArt ->
+        if (source == "SPOTIFY") spArt else ytArt
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val syncedSpotifyPlaylists: StateFlow<List<com.rexmusic.app.domain.model.SpotifyPlaylist>> =
+        spotifyImportRepo.playlists
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val syncedSpotifyCandidates: StateFlow<List<com.rexmusic.app.domain.model.SpotifyTrackCandidate>> =
+        spotifyImportRepo.allCandidates
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val spotifyImportProgress: StateFlow<com.rexmusic.app.data.spotify.SpotifyImportProgress> =
+        spotifyImportRepo.importProgress
+
+    val ytImportProgress: StateFlow<com.rexmusic.app.domain.model.YouTubeImportProgress> =
+        youtubeRepo.importProgress
 
     val syncedYouTubePlaylists: StateFlow<List<YouTubePlaylist>> = youtubeDao.observePlaylists()
         .map { list -> list.map { it.toDomain() } }
@@ -268,6 +302,14 @@ class OnlineMusicViewModel @Inject constructor(
         }
 
         viewModelScope.launch {
+            spotifyImportRepo.syncEpoch.collect { epoch ->
+                if (epoch > 0L) {
+                    loadSpotifyHomeInternal(forceRefresh = false)
+                }
+            }
+        }
+
+        viewModelScope.launch {
             combine(onlineModeEnabled, activeOnlineSource) { online, source -> online to source }
                 .distinctUntilChanged()
                 .collect { (online, source) ->
@@ -309,10 +351,28 @@ class OnlineMusicViewModel @Inject constructor(
 
     private suspend fun loadSpotifyHomeInternal(forceRefresh: Boolean) {
         _isLoadingSpotifyHome.value = true
+        _spotifyHomeError.value = null
         spotifySource.loadHomeFeed(forceRefresh = forceRefresh).onSuccess { feed ->
             _spotifyHomeFeed.value = feed
+        }.onFailure { err ->
+            _spotifyHomeError.value = err.message ?: "Couldn't load your Spotify feed right now."
         }
         _isLoadingSpotifyHome.value = false
+    }
+
+    fun syncSpotifyLibrary() {
+        if (spotifyImportRepo.importProgress.value.isImporting) return
+        viewModelScope.launch {
+            _spotifyHomeError.value = null
+            spotifyImportRepo.syncLibraryMetadata(includeLikedSongs = true).onSuccess { count ->
+                _statusMessage.value = "Synced $count Spotify songs"
+                loadSpotifyHomeInternal(forceRefresh = false)
+            }.onFailure { err ->
+                val msg = err.message ?: "Couldn't sync Spotify library right now."
+                _spotifyHomeError.value = msg
+                _statusMessage.value = msg
+            }
+        }
     }
 
     fun refreshOnlineHome(forceRefresh: Boolean = true) {
@@ -530,6 +590,33 @@ class OnlineMusicViewModel @Inject constructor(
         pushHistory: Boolean = false,
         artistNameHint: String = ""
     ) {
+        if (channelId.startsWith("spotify:artist:")) {
+            _detailModal.value = null
+            if (!pushHistory) artistBackStack.clear()
+            else _artistScreenState.value?.let { existing ->
+                if (existing.channelId != channelId) artistBackStack.addLast(existing)
+            }
+            _canPopArtistHistory.value = artistBackStack.isNotEmpty()
+            _artistAllSongsExpanded.value = false
+            _artistAllSongsList.value = emptyList()
+            _artistError.value = null
+            _artistLoadingHint.value = (artistNameHint.ifBlank { "Artist" }) to fallbackArtworkUrl
+            _artistScreenState.value = null
+            _isLoadingArtist.value = true
+            _artistNavigationNonce.value = _artistNavigationNonce.value + 1L
+            viewModelScope.launch {
+                spotifySource.fetchArtistDetail(channelId).onSuccess { detail ->
+                    _artistLoadingHint.value = null
+                    _artistScreenState.value = detail.copy(artworkUrl = detail.artworkUrl ?: fallbackArtworkUrl)
+                }.onFailure { err ->
+                    _artistLoadingHint.value = null
+                    _artistError.value = com.rexmusic.app.core.error.RexErrorTranslator
+                        .translatePlaybackFailure(artistNameHint.ifBlank { "this artist" }, err).message
+                }
+                _isLoadingArtist.value = false
+            }
+            return
+        }
         val cleanChannel = com.rexmusic.app.data.youtube.YouTubeMusicOnlineParser.canonicalArtistBrowseId(channelId)
             ?: channelId.trim()
         if (cleanChannel.isBlank()) {

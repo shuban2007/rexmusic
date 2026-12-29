@@ -999,6 +999,65 @@ fun RexAppShell(
                 )
             }
 
+            if (!showStartupSplash &&
+                !updateState.showPopupPrompt &&
+                !prefs.firstLaunchSourcePickerDone &&
+                warmedTracks.isEmpty() &&
+                !prefs.youtubeMusicSession.isConnected &&
+                !prefs.spotifySession.isConnected
+            ) {
+                AlertDialog(
+                    onDismissRequest = { settingsViewModel.chooseInitialMusicSource("OFFLINE") },
+                    title = {
+                        Text(
+                            text = "Choose How You Listen",
+                            fontWeight = FontWeight.Bold
+                        )
+                    },
+                    text = {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(
+                                text = "Pick your starting mode. You can switch anytime or keep both YouTube Music and Spotify connected in Settings.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = RexColors.TextSecondary
+                            )
+                            Button(
+                                onClick = { settingsViewModel.chooseInitialMusicSource("OFFLINE") },
+                                modifier = Modifier.fillMaxWidth(),
+                                colors = ButtonDefaults.buttonColors(containerColor = dynamicAccent)
+                            ) {
+                                Text("Offline Local Music", color = Color.White, fontWeight = FontWeight.SemiBold)
+                            }
+                            Button(
+                                onClick = {
+                                    settingsViewModel.chooseInitialMusicSource("YOUTUBE_MUSIC")
+                                    navController.navigate(RexRoutes.SETTINGS) { launchSingleTop = true }
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                                colors = ButtonDefaults.buttonColors(containerColor = RexColors.CrimsonRose)
+                            ) {
+                                Text("YouTube Music Online", color = Color.White, fontWeight = FontWeight.SemiBold)
+                            }
+                            Button(
+                                onClick = {
+                                    settingsViewModel.chooseInitialMusicSource("SPOTIFY")
+                                    navController.navigate(RexRoutes.SETTINGS) { launchSingleTop = true }
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                                colors = ButtonDefaults.buttonColors(containerColor = RexColors.EmeraldGlow)
+                            ) {
+                                Text("Spotify Online", color = Color.Black, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                    },
+                    confirmButton = {
+                        TextButton(onClick = { settingsViewModel.chooseInitialMusicSource("OFFLINE") }) {
+                            Text("Skip for now")
+                        }
+                    }
+                )
+            }
+
             if (updateState.showPopupPrompt && updateState.hasUpdate && !showStartupSplash) {
                 AlertDialog(
                     onDismissRequest = { settingsViewModel.dismissUpdatePopup() },

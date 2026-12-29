@@ -11,7 +11,13 @@ import com.rexmusic.app.domain.model.MatchStatus
 import com.rexmusic.app.domain.model.SpotifyPlaylist
 import com.rexmusic.app.domain.model.SpotifyTrackCandidate
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -98,6 +104,9 @@ class SpotifyImportRepository @Inject constructor(
 
     private val _importProgress = MutableStateFlow(SpotifyImportProgress())
     val importProgress: StateFlow<SpotifyImportProgress> = _importProgress.asStateFlow()
+
+    private val _syncEpoch = MutableStateFlow(0L)
+    val syncEpoch: StateFlow<Long> = _syncEpoch.asStateFlow()
 
     val playlists: Flow<List<SpotifyPlaylist>> = spotifyDao.observePlaylists()
         .map { list -> list.map { it.toDomain() } }
@@ -193,80 +202,94 @@ class SpotifyImportRepository @Inject constructor(
             }
 
             val localTracks = libraryRepository.allTracks.first()
-            var totalFetchedTracks = 0
-            var matchedCount = 0
-            var readyCount = 0
-            var failedPlaylists = 0
-            var lastPlaylistError: String? = savedErrorNote
-
-            val stagedPlaylists = mutableListOf<com.rexmusic.app.data.entity.SpotifyPlaylistEntity>()
-            val stagedCandidates = mutableListOf<com.rexmusic.app.data.entity.SpotifyTrackCandidateEntity>()
-
             val accountId = authManager.activeAccountId().orEmpty()
-            for ((index, playlist) in enriched.withIndex()) {
-                _importProgress.value = SpotifyImportProgress(
-                    isImporting = true,
-                    statusText = "Importing ${playlist.name} (${index + 1}/${enriched.size})...",
-                    completedPlaylists = index,
-                    totalPlaylists = enriched.size,
-                    totalTracksFetched = totalFetchedTracks,
-                    matchedLocalCount = matchedCount,
-                    readyToDownloadCount = readyCount,
-                    failedCount = failedPlaylists,
-                    lastError = lastPlaylistError
-                )
+            val totalPlaylistsCount = enriched.size
+            val completedCounter = AtomicInteger(0)
+            val fetchedTracksCounter = AtomicInteger(0)
+            val matchedCounter = AtomicInteger(0)
+            val readyCounter = AtomicInteger(0)
+            val failedCounter = AtomicInteger(0)
+            val lastErrorRef = java.util.concurrent.atomic.AtomicReference<String?>(savedErrorNote)
+            val semaphore = Semaphore(PARALLEL_PLAYLIST_CONCURRENCY)
 
-                val fetchOutcome = fetchPlaylistTracksInternal(
-                    bearer = bearer,
-                    playlistSpotifyId = playlist.spotifyId,
-                    expectedTotal = playlist.totalTracks,
-                    isPrivate = playlist.isPrivate
-                )
-                val tracks = fetchOutcome.tracks
-                if (fetchOutcome.errorNote != null && tracks.isEmpty()) {
-                    failedPlaylists++
-                    lastPlaylistError = "${playlist.name}: ${fetchOutcome.errorNote}"
-                    stagedPlaylists.add(
-                        playlist.copy(
-                            selectedForImport = false,
-                            lastSyncedAtMs = System.currentTimeMillis()
-                        ).toEntity().copy(sourceType = "SPOTIFY", accountId = accountId)
-                    )
-                    continue
-                }
+            // Sync all playlists in parallel (bounded concurrency) for ~5-6x faster library loading
+            val results = coroutineScope {
+                enriched.map { playlist ->
+                    async {
+                        semaphore.withPermit {
+                            val fetchOutcome = fetchPlaylistTracksInternal(
+                                bearer = bearer,
+                                playlistSpotifyId = playlist.spotifyId,
+                                expectedTotal = playlist.totalTracks,
+                                isPrivate = playlist.isPrivate
+                            )
+                            val tracks = fetchOutcome.tracks
+                            val pair: Pair<com.rexmusic.app.data.entity.SpotifyPlaylistEntity, List<com.rexmusic.app.data.entity.SpotifyTrackCandidateEntity>> =
+                                if (fetchOutcome.errorNote != null && tracks.isEmpty()) {
+                                    failedCounter.incrementAndGet()
+                                    lastErrorRef.set("${playlist.name}: ${fetchOutcome.errorNote}")
+                                    playlist.copy(
+                                        selectedForImport = false,
+                                        lastSyncedAtMs = System.currentTimeMillis()
+                                    ).toEntity().copy(sourceType = "SPOTIFY", accountId = accountId) to emptyList()
+                                } else {
+                                    var localMatchedInPl = 0
+                                    var readyInPl = 0
+                                    val evaluated = tracks.map { cand ->
+                                        val eval = SpotifyTrackMatcher.evaluateAgainstLocalLibrary(cand, localTracks)
+                                        if (eval.status == MatchStatus.EXACT_LOCAL || eval.status == MatchStatus.FUZZY_LOCAL) {
+                                            localMatchedInPl++
+                                        } else {
+                                            readyInPl++
+                                        }
+                                        cand.copy(
+                                            matchedLocalTrackId = eval.matchedTrack?.id,
+                                            matchStatus = eval.status,
+                                            matchConfidence = eval.confidence,
+                                            matchNotes = eval.notes,
+                                            approvedForDownload = false
+                                        )
+                                    }
+                                    matchedCounter.addAndGet(localMatchedInPl)
+                                    readyCounter.addAndGet(readyInPl)
+                                    fetchedTracksCounter.addAndGet(evaluated.size)
+                                    val plEntity = playlist.copy(
+                                        totalTracks = evaluated.size,
+                                        importedTracks = localMatchedInPl,
+                                        selectedForImport = false,
+                                        lastSyncedAtMs = System.currentTimeMillis()
+                                    ).toEntity().copy(sourceType = "SPOTIFY", accountId = accountId)
+                                    val candEntities = evaluated.map {
+                                        it.toEntity().copy(sourceType = "SPOTIFY", accountId = accountId)
+                                    }
+                                    plEntity to candEntities
+                                }
 
-                val evaluated = tracks.map { cand ->
-                    val eval = SpotifyTrackMatcher.evaluateAgainstLocalLibrary(cand, localTracks)
-                    if (eval.status == MatchStatus.EXACT_LOCAL || eval.status == MatchStatus.FUZZY_LOCAL) {
-                        matchedCount++
-                    } else {
-                        readyCount++
+                            val doneNow = completedCounter.incrementAndGet()
+                            _importProgress.value = SpotifyImportProgress(
+                                isImporting = true,
+                                statusText = "Synced ${playlist.name} ($doneNow/$totalPlaylistsCount)",
+                                completedPlaylists = doneNow,
+                                totalPlaylists = totalPlaylistsCount,
+                                totalTracksFetched = fetchedTracksCounter.get(),
+                                matchedLocalCount = matchedCounter.get(),
+                                readyToDownloadCount = readyCounter.get(),
+                                failedCount = failedCounter.get(),
+                                lastError = lastErrorRef.get()
+                            )
+                            pair
+                        }
                     }
-                    cand.copy(
-                        matchedLocalTrackId = eval.matchedTrack?.id,
-                        matchStatus = eval.status,
-                        matchConfidence = eval.confidence,
-                        matchNotes = eval.notes,
-                        approvedForDownload = false
-                    )
-                }
-
-                val matchedLocalInPl = evaluated.count { it.matchedLocalTrackId != null }
-                stagedPlaylists.add(
-                    playlist.copy(
-                        totalTracks = evaluated.size,
-                        importedTracks = matchedLocalInPl,
-                        selectedForImport = false,
-                        lastSyncedAtMs = System.currentTimeMillis()
-                    ).toEntity().copy(sourceType = "SPOTIFY", accountId = accountId)
-                )
-                evaluated.forEach {
-                    stagedCandidates.add(
-                        it.toEntity().copy(sourceType = "SPOTIFY", accountId = accountId)
-                    )
-                }
-                totalFetchedTracks += evaluated.size
+                }.awaitAll()
             }
+
+            val stagedPlaylists = results.map { it.first }
+            val stagedCandidates = results.flatMap { it.second }
+            val totalFetchedTracks = fetchedTracksCounter.get()
+            val matchedCount = matchedCounter.get()
+            val readyCount = readyCounter.get()
+            val failedPlaylists = failedCounter.get()
+            val lastPlaylistError = lastErrorRef.get()
 
             // Single atomic account-scoped DB transaction after all playlists finish importing
             if (accountId.isNotBlank()) {
@@ -281,6 +304,7 @@ class SpotifyImportRepository @Inject constructor(
             }
 
             prefsRepo.updateSpotifySyncTimestamp(System.currentTimeMillis())
+            _syncEpoch.value += 1L
             _importProgress.value = SpotifyImportProgress(
                 isImporting = false,
                 statusText = "Imported $totalFetchedTracks tracks across ${enriched.size} playlists",
@@ -928,6 +952,7 @@ class SpotifyImportRepository @Inject constructor(
 
     companion object {
         const val LIKED_SONGS_PLAYLIST_ID = "__liked_songs__"
+        private const val PARALLEL_PLAYLIST_CONCURRENCY = 6
 
         private val NEXT_DATA_REGEX = Regex(
             """<script\s+id="__NEXT_DATA__"[^>]*>(.*?)</script>""",

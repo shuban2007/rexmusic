@@ -1,40 +1,23 @@
 import { initAcousticStage } from '/js/acoustic-scene.js?v=1.0.22';
 
 const DEFAULT_RELEASE = {
-  versionCode: 40,
-  versionName: '1.0.23',
+  versionCode: 41,
+  versionName: '1.0.24',
   publishedAt: '2026-12-29',
   downloadPageUrl: 'https://rexmusic.antideploy.app/download',
-  apkUrl: 'https://github.com/shuban2007/rexmusic/releases/download/v1.0.23/RexMusic-1.0.23.apk',
-  githubReleaseUrl: 'https://github.com/shuban2007/rexmusic/releases/tag/v1.0.23',
-  fileName: 'RexMusic-1.0.23.apk',
+  apkUrl: 'https://github.com/shuban2007/rexmusic/releases/download/v1.0.24/RexMusic-1.0.24.apk',
+  githubReleaseUrl: 'https://github.com/shuban2007/rexmusic/releases/tag/v1.0.24',
+  fileName: 'RexMusic-1.0.24.apk',
   fileSizeLabel: '86.0 MB',
   minAndroid: 'Android 8.0 – 15',
-  sha256: '2ba4891d16c11c2d9bc7711809728159dfb45f5d1f8a46a5b322bb6ee1bfc8bc',
+  sha256: '22a1ac7af6f3008bbffb2d2fe7e66c9be0f5d967bec7550e243e9f2017ec67fb',
   releaseNotes: [
-    'Added Online Mode with dual streaming sources — switch cleanly between YouTube Music and Spotify right from Settings → Go Online',
-    'Added a dedicated top-level Spotify Account pearl card in Settings with automated OAuth 2.0 PKCE login, auto Free/Premium tier detection, library sync, 6-month renewal info card, and optional custom Client ID setup',
-    'Isolated Spotify, YouTube Music, and Local accounts in Room v6 with Android Keystore AES-256-GCM encrypted token storage, silent 401 refresh, HTTP 429/5xx retry backoff, and human-friendly error translation',
-    'Expanded Downloads → Link to preview and download songs, albums, and playlists from Spotify, YouTube Music, and YouTube with storage checks and one-tap Album/Playlist offline saving',
-    'Added source-matched Android notification & lock-screen controls (Spotify, YouTube Music, and Local) plus tap-to-open Now Playing',
-    'Preserved fast Direct InnerTube + NewPipeExtractor v0.27.1 streaming, glowing word-by-word inline karaoke lyrics, Artist Subscribe, Auto DJ, and 12-stage DSP',
-  ],
-};
-
-const SCREEN_CHAPTERS = [
-  {
-    id: 'home-feed',
-    title: 'Home Feed',
-    moodPrimary: '#10b981',
-    moodSecondary: '#3b82f6',
-    energy: 0.36,
-    variants: [
-      {
-        label: 'Home View',
-        src: '/assets/screenshots/HomePage.jpeg',
-        caption: 'Quick Auto DJ & Device pills, Recently Added, Recently Played, Spotify-imported playlists, and quick-like mini player.',
-        landscape: false,
-      },
+      "Note: Current Beta matches Stable v1.0.24 until a newer beta build is uploaded.",
+      "Added a dedicated Spotify Setup Guide at rexmusic.antideploy.app/spotify-guide with one-tap Setup Guide buttons inside Settings → Spotify Account and Downloads → Spotify Account",
+      "Upgraded Spotify Home, Library & Search with full Web API integration: Recently Played, Top Tracks (Wrapped Highlights), Top Artists, All-Time Favorites, Your Playlists, Saved Albums, Followed Artists, New Releases, and Spotify Artist pages",
+      "Added true two-session isolation so both YouTube Music and Spotify stay connected & persisted simultaneously — switching modes swaps Home, Library, Search, Artist/Album/Playlist views, and notification controls with zero cross-session mixing",
+      "Converted Spotify (Semaphore 6) and YouTube Music (Semaphore 5) playlist syncing from sequential loops to bounded parallel syncing with live progress bars across Home, Library & Search",
+      "Added a clean optional First-Launch Source Picker (Offline Local / YouTube Music / Spotify) and a policy-compliant Widevine DRM readiness checker for the official Spotify Web Playback SDK"
     ],
   },
   {
@@ -203,6 +186,7 @@ const THEME_STORAGE_KEY = 'rexmusic_theme_v1';
 
 const CLEAN_SUBPAGE_SOURCES = {
   '/download': '/download/index.html',
+  '/spotify-guide': '/spotify-guide/index.html',
   '/terms': '/terms/index.html',
   '/privacy': '/privacy/index.html',
   '/cookies': '/cookies/index.html',
@@ -443,16 +427,16 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   // Hydrate optional Beta Testing Channel card strictly from /version-beta.json cleanly without touching Stable card metadata
   const DEFAULT_BETA_RELEASE = {
-    versionCode: 40,
-    versionName: '1.0.23',
+    versionCode: 41,
+    versionName: '1.0.24',
     publishedAt: '2026-12-29',
-    apkUrl: 'https://github.com/shuban2007/rexmusic/releases/download/v1.0.23/RexMusic-1.0.23.apk',
-    githubReleaseUrl: 'https://github.com/shuban2007/rexmusic/releases/tag/v1.0.23',
+    apkUrl: 'https://github.com/shuban2007/rexmusic/releases/download/v1.0.24/RexMusic-1.0.24.apk',
+    githubReleaseUrl: 'https://github.com/shuban2007/rexmusic/releases/tag/v1.0.24',
     fileSizeLabel: '86.0 MB',
-    channelLabel: 'Matches Stable v1.0.23',
-    sha256: '2ba4891d16c11c2d9bc7711809728159dfb45f5d1f8a46a5b322bb6ee1bfc8bc',
+    channelLabel: 'Matches Stable v1.0.24',
+    sha256: '22a1ac7af6f3008bbffb2d2fe7e66c9be0f5d967bec7550e243e9f2017ec67fb',
     releaseNotes: [
-      'Note: Current Beta matches Stable v1.0.23 until a newer beta build is uploaded.',
+      'Note: Current Beta matches Stable v1.0.24 until a newer beta build is uploaded.',
       'Online Mode with dual streaming sources (YouTube Music and Spotify) directly inside Settings → Go Online.',
       'Dedicated top-level Spotify Account pearl card in Settings with automated OAuth 2.0 PKCE login, tier detection, sync, and optional Client ID setup.',
       'Expanded Downloads → Link supporting Spotify, YouTube Music, and YouTube songs, albums, and playlists.',
@@ -548,6 +532,14 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (!hashText) return;
     const ok = await copyTextWithFallback(hashText);
     showToast(ok ? 'Beta SHA-256 checksum copied to clipboard' : 'Select and copy the Beta SHA-256 checksum manually');
+  });
+
+  // Copy Spotify Redirect URI button on /spotify-guide
+  const copyRedirectBtn = document.getElementById('copyRedirectUriBtn');
+  copyRedirectBtn?.addEventListener('click', async () => {
+    const uriText = document.getElementById('spotifyRedirectUriValue')?.textContent?.trim() || 'rexmusic://spotify-callback';
+    const ok = await copyTextWithFallback(uriText);
+    showToast(ok ? 'Spotify Redirect URI copied to clipboard' : 'Copy rexmusic://spotify-callback manually');
   });
 
   // Share icon triggers direct link copy cleanly (with Share API fallback if clipboard unavailable)

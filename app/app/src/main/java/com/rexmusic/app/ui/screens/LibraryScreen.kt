@@ -74,6 +74,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -226,7 +227,7 @@ private sealed interface UnifiedLibraryEntry {
     ) : UnifiedLibraryEntry {
         override val stableKey = "entry_ytpl_${ytPlaylist.youtubePlaylistId}"
         override val sortTitle = ytPlaylist.title
-        override val sortCreator = "YouTube Music"
+        override val sortCreator = if (ytPlaylist.youtubePlaylistId.startsWith("spotify:")) "Spotify" else "YouTube Music"
         override val sortUpdatedMs = ytPlaylist.lastSyncedAtMs
     }
 
@@ -360,22 +361,74 @@ fun LibraryScreen(
     val pendingNavigation by libraryViewModel.pendingNavigation.collectAsStateWithLifecycle()
 
     val onlineModeEnabled by onlineMusicViewModel.onlineModeEnabled.collectAsStateWithLifecycle()
+    val activeOnlineSource by onlineMusicViewModel.activeOnlineSource.collectAsStateWithLifecycle()
+    val spotifySession by onlineMusicViewModel.spotifySession.collectAsStateWithLifecycle()
+    val syncedSpotifyPlaylists by onlineMusicViewModel.syncedSpotifyPlaylists.collectAsStateWithLifecycle()
+    val syncedSpotifyCandidates by onlineMusicViewModel.syncedSpotifyCandidates.collectAsStateWithLifecycle()
+    val spotifyImportProgress by onlineMusicViewModel.spotifyImportProgress.collectAsStateWithLifecycle()
+    val ytImportProgress by onlineMusicViewModel.ytImportProgress.collectAsStateWithLifecycle()
     val ytSession by onlineMusicViewModel.youtubeSession.collectAsStateWithLifecycle()
     val ytPlaylists by onlineMusicViewModel.syncedYouTubePlaylists.collectAsStateWithLifecycle()
     val ytCandidates by onlineMusicViewModel.syncedYouTubeCandidates.collectAsStateWithLifecycle()
     val savedOnlineAlbums by onlineMusicViewModel.savedAlbums.collectAsStateWithLifecycle()
     val savedOnlineArtists by onlineMusicViewModel.savedArtists.collectAsStateWithLifecycle()
 
+    val isSpotifyActive = onlineModeEnabled && activeOnlineSource == "SPOTIFY"
+    val isSpotifySignedIn = spotifySession.isConnected && !spotifySession.needsReauth
     val isYtSignedIn = ytSession.isConnected && !ytSession.needsReauth
-    val visibleYtPlaylists = remember(ytPlaylists, isYtSignedIn) {
-        if (isYtSignedIn) {
+    val isActiveOnlineSignedIn = if (isSpotifyActive) isSpotifySignedIn else isYtSignedIn
+    val sourceSavedCollections = remember(savedOnlineCollections, isSpotifyActive) {
+        savedOnlineCollections.filter { col ->
+            if (isSpotifyActive) col.browseId.startsWith("spotify:") else !col.browseId.startsWith("spotify:")
+        }
+    }
+    val visibleYtPlaylists = remember(ytPlaylists, isYtSignedIn, syncedSpotifyPlaylists, isSpotifyActive, isSpotifySignedIn) {
+        if (isSpotifyActive) {
+            if (isSpotifySignedIn) {
+                syncedSpotifyPlaylists
+                    .filterNot { it.spotifyId == com.rexmusic.app.data.spotify.SpotifyImportRepository.LIKED_SONGS_PLAYLIST_ID }
+                    .map { sp ->
+                        YouTubePlaylist(
+                            youtubePlaylistId = "spotify:playlist:${sp.spotifyId}",
+                            browseId = "spotify:playlist:${sp.spotifyId}",
+                            title = sp.name,
+                            artworkUrl = sp.artworkUrl,
+                            totalTracks = sp.totalTracks,
+                            isLikedSongs = false,
+                            lastSyncedAtMs = sp.lastSyncedAtMs
+                        )
+                    }
+            } else {
+                emptyList()
+            }
+        } else if (isYtSignedIn) {
             ytPlaylists.filterNot { it.isLikedSongs || it.youtubePlaylistId == "ytm_liked_songs" }
         } else {
             emptyList()
         }
     }
-    val ytLikedCandidates = remember(ytCandidates, isYtSignedIn) {
-        if (isYtSignedIn) {
+    val ytLikedCandidates = remember(ytCandidates, isYtSignedIn, syncedSpotifyCandidates, isSpotifyActive, isSpotifySignedIn) {
+        if (isSpotifyActive) {
+            if (isSpotifySignedIn) {
+                syncedSpotifyCandidates
+                    .filter { it.playlistSpotifyId == com.rexmusic.app.data.spotify.SpotifyImportRepository.LIKED_SONGS_PLAYLIST_ID }
+                    .mapIndexed { idx, c ->
+                        YouTubeTrackCandidate(
+                            playlistId = "spotify_liked_songs",
+                            videoId = "sp:${c.spotifyTrackId}",
+                            title = c.title,
+                            artist = c.artist,
+                            album = c.album,
+                            durationMs = c.durationMs,
+                            artworkUrl = c.artworkUrl,
+                            positionInPlaylist = idx,
+                            matchedLocalTrackId = c.matchedLocalTrackId
+                        )
+                    }
+            } else {
+                emptyList()
+            }
+        } else if (isYtSignedIn) {
             ytCandidates.filter { it.playlistId == "ytm_liked_songs" }
         } else {
             emptyList()
@@ -433,9 +486,10 @@ fun LibraryScreen(
             tracks = tracks,
             artists = artists,
             playlists = playlists,
-            ytCandidates = ytCandidates,
+            ytCandidates = if (isSpotifyActive) ytLikedCandidates else ytCandidates,
             onlineModeEnabled = onlineModeEnabled,
-            isYtSignedIn = isYtSignedIn,
+            isYtSignedIn = isActiveOnlineSignedIn,
+            isSpotifyActive = isSpotifyActive,
             spotifyFolderPlaylists = playlists.filter { it.isSpotifySynced && it.trackCount > 0 },
             playbackState = playbackState,
             libraryViewModel = libraryViewModel,
@@ -540,7 +594,7 @@ fun LibraryScreen(
             downloadedSpotifyPlaylists,
             visibleYtPlaylists,
             ytLikedCandidates,
-            isYtSignedIn,
+            isActiveOnlineSignedIn,
             onlineModeEnabled,
             sortOption,
             likedPinned,
@@ -549,10 +603,10 @@ fun LibraryScreen(
             deviceFolderPinnedAt,
             pinnedYtPlaylists,
             favoritePlaylistKeys,
-            savedOnlineCollections
+            sourceSavedCollections
         ) {
-            val onlineLikedCount = if (onlineModeEnabled && isYtSignedIn) ytLikedCandidates.size else 0
-            val onlineLikedDuration = if (onlineModeEnabled && isYtSignedIn) ytLikedCandidates.sumOf { it.durationMs } else 0L
+            val onlineLikedCount = if (onlineModeEnabled && isActiveOnlineSignedIn) ytLikedCandidates.size else 0
+            val onlineLikedDuration = if (onlineModeEnabled && isActiveOnlineSignedIn) ytLikedCandidates.sumOf { it.durationMs } else 0L
             val likedEntry = UnifiedLibraryEntry.LikedSongsEntry(
                 trackCount = favorites.size + onlineLikedCount,
                 totalDurationMs = favorites.sumOf { it.durationMs } + onlineLikedDuration,
@@ -562,7 +616,7 @@ fun LibraryScreen(
             val mergedOnlinePlaylists = buildList {
                 addAll(visibleYtPlaylists)
                 val existingIds = visibleYtPlaylists.map { it.youtubePlaylistId.trim().removePrefix("VL") }.toHashSet()
-                savedOnlineCollections
+                sourceSavedCollections
                     .filter { it.kind == OnlineCollectionKind.PLAYLIST }
                     .forEach { saved ->
                         val rawId = (saved.playlistId ?: saved.browseId).trim().removePrefix("VL")
@@ -683,7 +737,8 @@ fun LibraryScreen(
 
         val unifiedEntries = remember(
             onlineModeEnabled,
-            isYtSignedIn,
+            isActiveOnlineSignedIn,
+            isSpotifyActive,
             tracks,
             folders.size,
             favorites,
@@ -712,10 +767,10 @@ fun LibraryScreen(
             pinnedYtPlaylists,
             favoriteAlbumKeys,
             favoritePlaylistKeys,
-            savedOnlineCollections
+            sourceSavedCollections
         ) {
-            val onlineLikedCount = if (onlineModeEnabled && isYtSignedIn) ytLikedCandidates.size else 0
-            val onlineLikedDuration = if (onlineModeEnabled && isYtSignedIn) ytLikedCandidates.sumOf { it.durationMs } else 0L
+            val onlineLikedCount = if (onlineModeEnabled && isActiveOnlineSignedIn) ytLikedCandidates.size else 0
+            val onlineLikedDuration = if (onlineModeEnabled && isActiveOnlineSignedIn) ytLikedCandidates.sumOf { it.durationMs } else 0L
             val allEntries = buildList {
                 add(
                     UnifiedLibraryEntry.LikedSongsEntry(
@@ -759,7 +814,7 @@ fun LibraryScreen(
                     val mergedYtPl = buildList {
                         addAll(visibleYtPlaylists)
                         val seenIds = visibleYtPlaylists.map { it.youtubePlaylistId.trim().removePrefix("VL") }.toHashSet()
-                        savedOnlineCollections
+                        sourceSavedCollections
                             .filter { it.kind == OnlineCollectionKind.PLAYLIST }
                             .forEach { saved ->
                                 val cleanId = (saved.playlistId ?: saved.browseId).trim().removePrefix("VL")
@@ -792,9 +847,9 @@ fun LibraryScreen(
                         )
                     }
                     val mergedAlbums = buildList {
-                        if (isYtSignedIn) addAll(savedOnlineAlbums)
+                        if (isActiveOnlineSignedIn) addAll(savedOnlineAlbums)
                         val seenAlb = mapNotNull { it.browseId?.trim() }.toHashSet()
-                        savedOnlineCollections
+                        sourceSavedCollections
                             .filter { it.kind == OnlineCollectionKind.ALBUM }
                             .forEach { saved ->
                                 if (saved.browseId.isNotBlank() && saved.browseId !in seenAlb) {
@@ -819,10 +874,10 @@ fun LibraryScreen(
                         val normId = { id: String? ->
                             com.rexmusic.app.data.youtube.YouTubeMusicOnlineParser.canonicalArtistBrowseId(id) ?: id?.trim().orEmpty()
                         }
-                        if (isYtSignedIn) addAll(savedOnlineArtists)
+                        if (isActiveOnlineSignedIn) addAll(savedOnlineArtists)
                         val seenArtIds = mapNotNull { normId(it.browseId).takeIf { s -> s.isNotBlank() } }.toHashSet()
                         val seenArtNames = map { com.rexmusic.app.domain.library.LibraryMetadataEngine.normalizeMatchKey(it.title) }.toHashSet()
-                        savedOnlineCollections
+                        sourceSavedCollections
                             .filter { it.kind == OnlineCollectionKind.ARTIST }
                             .forEach { saved ->
                                 val cid = normId(saved.browseId)
@@ -1055,6 +1110,41 @@ fun LibraryScreen(
                     }
                 }
 
+                val activeLibSync = if (isSpotifyActive) spotifyImportProgress.isImporting else (onlineModeEnabled && ytImportProgress.isSyncing)
+                if (activeLibSync) {
+                    val completed = if (isSpotifyActive) spotifyImportProgress.completedPlaylists else ytImportProgress.completedPlaylists
+                    val total = if (isSpotifyActive) spotifyImportProgress.totalPlaylists else ytImportProgress.totalPlaylists
+                    val frac = if (total > 0) (completed.toFloat() / total.toFloat()).coerceIn(0f, 1f) else null
+                    val accent = if (isSpotifyActive) RexColors.EmeraldGlow else env.accentColor
+                    val msg = if (isSpotifyActive) {
+                        spotifyImportProgress.statusText.ifBlank { "Syncing Spotify playlists..." }
+                    } else {
+                        ytImportProgress.statusText.ifBlank { "Syncing YouTube Music playlists..." }
+                    }
+                    Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
+                        RexGlassCard(tint = accent.copy(alpha = 0.14f), contentPadding = PaddingValues(12.dp)) {
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                    Text(
+                                        if (isSpotifyActive) "Syncing Spotify Library" else "Syncing YouTube Music Library",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = RexColors.TextPrimary
+                                    )
+                                    if (frac != null) {
+                                        Text("${(frac * 100).toInt()}%", style = MaterialTheme.typography.labelMedium, color = accent)
+                                    }
+                                }
+                                if (frac != null) {
+                                    LinearProgressIndicator(progress = { frac }, modifier = Modifier.fillMaxWidth(), color = accent)
+                                } else {
+                                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = accent)
+                                }
+                                Text(msg, style = MaterialTheme.typography.labelSmall, color = RexColors.TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    }
+                }
+
                 // Content Body (Responsive dynamic column count across Portrait & Landscape)
                 BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                     val gridColumns = ((maxWidth.value - 12f) / 116f).toInt().coerceIn(3, 7)
@@ -1069,11 +1159,18 @@ fun LibraryScreen(
                                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                                     verticalArrangement = Arrangement.spacedBy(14.dp)
                                 ) {
-                                    if (onlineModeEnabled && !isYtSignedIn) {
+                                    if (onlineModeEnabled && !isActiveOnlineSignedIn) {
                                         item(span = { GridItemSpan(gridColumns) }) {
-                                            RexGlassCard(tint = RexColors.IceCyan.copy(alpha = 0.14f), onClick = onOpenSettings) {
+                                            RexGlassCard(
+                                                tint = (if (isSpotifyActive) RexColors.EmeraldGlow else RexColors.IceCyan).copy(alpha = 0.14f),
+                                                onClick = onOpenSettings
+                                            ) {
                                                 Text(
-                                                    "Sign in to Google in Settings → YouTube Login to load your YT Music playlists, albums & Liked Songs.",
+                                                    if (isSpotifyActive) {
+                                                        "Connect Spotify in Settings → Spotify Account to load your playlists, Saved Albums, Followed Artists & Liked Songs."
+                                                    } else {
+                                                        "Sign in to Google in Settings → YouTube Login to load your YT Music playlists, albums & Liked Songs."
+                                                    },
                                                     style = MaterialTheme.typography.bodySmall,
                                                     color = RexColors.TextSecondary
                                                 )
@@ -1404,9 +1501,9 @@ fun LibraryScreen(
                         LibraryTab.ALBUMS -> {
                             val unifiedAlbumEntries = remember(
                                 onlineModeEnabled,
-                                isYtSignedIn,
+                                isActiveOnlineSignedIn,
                                 savedOnlineAlbums,
-                                savedOnlineCollections,
+                                sourceSavedCollections,
                                 sortedAlbums,
                                 pinnedAlbums,
                                 favoriteAlbumKeys
@@ -1414,11 +1511,11 @@ fun LibraryScreen(
                                 val list = mutableListOf<UnifiedLibraryEntry>()
                                 val seenTitleKeys = HashSet<String>()
                                 if (onlineModeEnabled) {
-                                    val base = if (isYtSignedIn) savedOnlineAlbums else emptyList()
+                                    val base = if (isActiveOnlineSignedIn) savedOnlineAlbums else emptyList()
                                     val combined = buildList {
                                         addAll(base)
                                         val seen = base.mapNotNull { it.browseId?.trim() }.toHashSet()
-                                        savedOnlineCollections
+                                        sourceSavedCollections
                                             .filter { it.kind == OnlineCollectionKind.ALBUM }
                                             .forEach { saved ->
                                                 if (saved.browseId.isNotBlank() && saved.browseId !in seen) {
@@ -1533,9 +1630,9 @@ fun LibraryScreen(
                         LibraryTab.ARTISTS -> {
                             val unifiedArtistEntries = remember(
                                 onlineModeEnabled,
-                                isYtSignedIn,
+                                isActiveOnlineSignedIn,
                                 savedOnlineArtists,
-                                savedOnlineCollections,
+                                sourceSavedCollections,
                                 sortedArtists,
                                 pinnedArtists
                             ) {
@@ -1545,12 +1642,12 @@ fun LibraryScreen(
                                     val normId = { id: String? ->
                                         com.rexmusic.app.data.youtube.YouTubeMusicOnlineParser.canonicalArtistBrowseId(id) ?: id?.trim().orEmpty()
                                     }
-                                    val base = if (isYtSignedIn) savedOnlineArtists else emptyList()
+                                    val base = if (isActiveOnlineSignedIn) savedOnlineArtists else emptyList()
                                     val combined = buildList {
                                         addAll(base)
                                         val seen = base.mapNotNull { normId(it.browseId).takeIf { s -> s.isNotBlank() } }.toHashSet()
                                         val seenNames = base.map { com.rexmusic.app.domain.library.LibraryMetadataEngine.normalizeMatchKey(it.title) }.toHashSet()
-                                        savedOnlineCollections
+                                        sourceSavedCollections
                                             .filter { it.kind == OnlineCollectionKind.ARTIST }
                                             .forEach { saved ->
                                                 val cid = normId(saved.browseId)
@@ -1989,7 +2086,7 @@ fun LibraryScreen(
                             val favEntries = remember(
                                 favorites,
                                 onlineModeEnabled,
-                                isYtSignedIn,
+                                isActiveOnlineSignedIn,
                                 ytLikedCandidates,
                                 likedPinned,
                                 likedPinnedAt,
@@ -2000,11 +2097,11 @@ fun LibraryScreen(
                                 pinnedAlbums,
                                 favoritePlaylistKeys,
                                 favoriteAlbumKeys,
-                                savedOnlineCollections
+                                sourceSavedCollections
                             ) {
                                 buildList {
-                                    val onlineLikedCount = if (onlineModeEnabled && isYtSignedIn) ytLikedCandidates.size else 0
-                                    val onlineLikedDuration = if (onlineModeEnabled && isYtSignedIn) ytLikedCandidates.sumOf { it.durationMs } else 0L
+                                    val onlineLikedCount = if (onlineModeEnabled && isActiveOnlineSignedIn) ytLikedCandidates.size else 0
+                                    val onlineLikedDuration = if (onlineModeEnabled && isActiveOnlineSignedIn) ytLikedCandidates.sumOf { it.durationMs } else 0L
                                     add(
                                         UnifiedLibraryEntry.LikedSongsEntry(
                                             trackCount = favorites.size + onlineLikedCount,
@@ -2029,7 +2126,7 @@ fun LibraryScreen(
                                             )
                                         )
                                     }
-                                    savedOnlineCollections
+                                    sourceSavedCollections
                                         .filter { it.kind == OnlineCollectionKind.PLAYLIST && it.key in favoritePlaylistKeys }
                                         .forEach { saved ->
                                             val cleanId = (saved.playlistId ?: saved.browseId).trim().removePrefix("VL")
@@ -2066,7 +2163,7 @@ fun LibraryScreen(
                                                 )
                                             )
                                         }
-                                    savedOnlineCollections
+                                    sourceSavedCollections
                                         .filter { it.kind == OnlineCollectionKind.ALBUM && it.key in favoriteAlbumKeys }
                                         .forEach { saved ->
                                             val pinAt = pinnedAlbums[saved.key]
@@ -2639,7 +2736,7 @@ fun LibraryScreen(
                                                 Column(Modifier.weight(1f)) {
                                                     Text(ytPl.title, style = MaterialTheme.typography.titleMedium, color = RexColors.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                                     Text(
-                                                        "YT Music Playlist" +
+                                                        (if (ytPl.youtubePlaylistId.startsWith("spotify:")) "Spotify Playlist" else "YT Music Playlist") +
                                                             (if (isPinned) " • Pinned" else "") +
                                                             (if (isFav) " • Favorite" else ""),
                                                         style = MaterialTheme.typography.labelSmall,
@@ -2743,7 +2840,7 @@ fun LibraryScreen(
                                                 Column(Modifier.weight(1f)) {
                                                     Text(card.title, style = MaterialTheme.typography.titleMedium, color = RexColors.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                                     Text(
-                                                        "YouTube Music Artist" +
+                                                        (if (card.browseId.orEmpty().startsWith("spotify:")) "Spotify Artist" else "YouTube Music Artist") +
                                                             (if (isSubscribed) " • Subscribed" else "") +
                                                             (if (isPinned) " • Pinned" else ""),
                                                         style = MaterialTheme.typography.labelSmall,
@@ -3103,9 +3200,13 @@ private fun UnifiedGridTile(
                         Spacer(Modifier.width(4.dp))
                     }
                     Text(
-                        if (entry.ytPlaylist.totalTracks > 0) "YT Music • ${entry.ytPlaylist.totalTracks} tracks" else "YT Music Playlist",
+                        if (entry.ytPlaylist.youtubePlaylistId.startsWith("spotify:")) {
+                            if (entry.ytPlaylist.totalTracks > 0) "Spotify • ${entry.ytPlaylist.totalTracks} tracks" else "Spotify Playlist"
+                        } else {
+                            if (entry.ytPlaylist.totalTracks > 0) "YT Music • ${entry.ytPlaylist.totalTracks} tracks" else "YT Music Playlist"
+                        },
                         style = MaterialTheme.typography.labelSmall,
-                        color = RexColors.IceCyan,
+                        color = if (entry.ytPlaylist.youtubePlaylistId.startsWith("spotify:")) RexColors.EmeraldGlow else RexColors.IceCyan,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -3141,7 +3242,7 @@ private fun UnifiedGridTile(
                         Spacer(Modifier.width(4.dp))
                     }
                     Text(
-                        "YT Artist",
+                        if (entry.card.browseId.orEmpty().startsWith("spotify:")) "Spotify Artist" else "YT Artist",
                         style = MaterialTheme.typography.labelSmall,
                         color = RexColors.TextSecondary,
                         maxLines = 1,
@@ -3277,9 +3378,13 @@ private fun UnifiedListRow(
                             Spacer(Modifier.width(4.dp))
                         }
                         Text(
-                            if (entry.ytPlaylist.totalTracks > 0) "YouTube Music • ${entry.ytPlaylist.totalTracks} tracks" else "YouTube Music Playlist",
+                            if (entry.ytPlaylist.youtubePlaylistId.startsWith("spotify:")) {
+                                if (entry.ytPlaylist.totalTracks > 0) "Spotify • ${entry.ytPlaylist.totalTracks} tracks" else "Spotify Playlist"
+                            } else {
+                                if (entry.ytPlaylist.totalTracks > 0) "YouTube Music • ${entry.ytPlaylist.totalTracks} tracks" else "YouTube Music Playlist"
+                            },
                             style = MaterialTheme.typography.bodyMedium,
-                            color = RexColors.IceCyan
+                            color = if (entry.ytPlaylist.youtubePlaylistId.startsWith("spotify:")) RexColors.EmeraldGlow else RexColors.IceCyan
                         )
                     }
                     is UnifiedLibraryEntry.OnlineAlbumCardEntry -> Row(verticalAlignment = Alignment.CenterVertically) {
@@ -3303,7 +3408,7 @@ private fun UnifiedListRow(
                             Spacer(Modifier.width(4.dp))
                         }
                         Text(
-                            "YouTube Music Artist",
+                            if (entry.card.browseId.orEmpty().startsWith("spotify:")) "Spotify Artist" else "YouTube Music Artist",
                             style = MaterialTheme.typography.bodyMedium,
                             color = RexColors.TextSecondary
                         )
@@ -3350,6 +3455,7 @@ private fun LibraryDetailContainer(
     ytCandidates: List<YouTubeTrackCandidate>,
     onlineModeEnabled: Boolean,
     isYtSignedIn: Boolean,
+    isSpotifyActive: Boolean = false,
     spotifyFolderPlaylists: List<Playlist>,
     playbackState: com.rexmusic.app.domain.model.PlaybackUiState,
     libraryViewModel: LibraryViewModel,
@@ -3371,11 +3477,12 @@ private fun LibraryDetailContainer(
         playlists.firstOrNull { it.id == detailView.playlist.id } ?: detailView.playlist
     } else null
 
-    val ytLikedCatalogTracks = remember(detailView, onlineModeEnabled, isYtSignedIn, ytCandidates, tracks) {
+    val ytLikedCatalogTracks = remember(detailView, onlineModeEnabled, isYtSignedIn, isSpotifyActive, ytCandidates, tracks) {
         if (detailView is LibraryDetailView.LikedSongs && onlineModeEnabled && isYtSignedIn) {
             val byId = tracks.associateBy { it.id }
+            val targetPlId = if (isSpotifyActive) "spotify_liked_songs" else "ytm_liked_songs"
             ytCandidates
-                .filter { it.playlistId == "ytm_liked_songs" }
+                .filter { it.playlistId == targetPlId }
                 .sortedBy { it.positionInPlaylist }
                 .map { cand ->
                     val matchedLocal = cand.matchedLocalTrackId?.let { byId[it] }
@@ -3619,7 +3726,7 @@ private fun LibraryDetailContainer(
                                     val count = detailTracks.size + ytLikedCatalogTracks.size
                                     val dur = detailTracks.sumOf { it.durationMs } + ytLikedCatalogTracks.sumOf { it.durationMs }
                                     val sourceNote = if (onlineModeEnabled && isYtSignedIn && ytLikedCatalogTracks.isNotEmpty()) {
-                                        " • Local + YT Music"
+                                        if (isSpotifyActive) " • Local + Spotify" else " • Local + YT Music"
                                     } else {
                                         " • Local Liked"
                                     }
@@ -3826,10 +3933,14 @@ private fun LibraryDetailContainer(
                 if (ytLikedCatalogTracks.isNotEmpty()) {
                     item(key = "yt_liked_hdr") {
                         Text(
-                            "YouTube Music Liked Songs (${ytLikedCatalogTracks.size})",
+                            if (isSpotifyActive) {
+                                "Spotify Liked Songs (${ytLikedCatalogTracks.size})"
+                            } else {
+                                "YouTube Music Liked Songs (${ytLikedCatalogTracks.size})"
+                            },
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.SemiBold,
-                            color = RexColors.IceCyan,
+                            color = if (isSpotifyActive) RexColors.EmeraldGlow else RexColors.IceCyan,
                             modifier = Modifier.padding(top = 4.dp)
                         )
                     }

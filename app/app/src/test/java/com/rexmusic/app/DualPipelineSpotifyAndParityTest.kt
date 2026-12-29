@@ -37,10 +37,12 @@ import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.runTest
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
+import retrofit2.converter.kotlinx.serialization.asConverterFactory
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -406,6 +408,126 @@ class DualPipelineSpotifyAndParityTest {
             assertEquals("dQw4w9WgXcQ", ytCatalog.resolvedYoutubeVideoId)
         } finally {
             player.release()
+        }
+    }
+
+    @Test
+    fun spotifyWebPlaybackEngineReportsFallbackCleanlyForFreeAccounts() {
+        val engine = com.rexmusic.app.data.spotify.SpotifyWebPlaybackEngine()
+        val freeState = engine.checkWidevineCompatibility(isPremiumAccount = false)
+        assertFalse(freeState.isReady)
+        assertTrue(freeState.usingFallbackBridge)
+        assertTrue(freeState.summary.contains("Free", ignoreCase = true))
+        assertEquals(
+            com.rexmusic.app.data.spotify.SpotifyWebPlaybackEngine.OFFICIAL_SDK_URL,
+            freeState.sdkUrl
+        )
+    }
+
+    @Test
+    fun spotifyScopesIncludeWrappedTopAndFollowEndpoints() {
+        val scopes = com.rexmusic.app.data.spotify.SpotifyPkceAuthManager.SPOTIFY_SCOPES
+        assertTrue(scopes.contains("user-follow-read"))
+        assertTrue(scopes.contains("user-top-read"))
+        assertTrue(scopes.contains("user-read-recently-played"))
+        assertTrue(scopes.contains("user-library-read"))
+        assertTrue(scopes.contains("playlist-read-private"))
+    }
+
+    @Test
+    fun spotifySourcePopulatesRichHomeFeedSearchAndArtistDetail() = runTest {
+        val server = MockWebServer()
+        server.dispatcher = object : okhttp3.mockwebserver.Dispatcher() {
+            override fun dispatch(request: okhttp3.mockwebserver.RecordedRequest): MockResponse {
+                val p = request.path.orEmpty()
+                return when {
+                    p.startsWith("/v1/me/player/recently-played") -> MockResponse().setResponseCode(200).setBody(
+                        """{"items":[{"track":{"id":"t1","name":"Starboy","duration_ms":230000,"artists":[{"id":"a1","name":"The Weeknd"}],"album":{"id":"alb1","name":"Starboy","images":[{"url":"https://img/1.jpg"}]}}}]}"""
+                    )
+                    p.startsWith("/v1/me/top/tracks") -> MockResponse().setResponseCode(200).setBody(
+                        """{"items":[{"id":"t2","name":"Blinding Lights","duration_ms":200000,"artists":[{"id":"a1","name":"The Weeknd"}],"album":{"id":"alb2","name":"After Hours","images":[{"url":"https://img/2.jpg"}]}}]}"""
+                    )
+                    p.startsWith("/v1/me/top/artists") -> MockResponse().setResponseCode(200).setBody(
+                        """{"items":[{"id":"a1","name":"The Weeknd","images":[{"url":"https://img/a1.jpg"}],"genres":["synth-pop"]}]}"""
+                    )
+                    p.startsWith("/v1/me/albums") -> MockResponse().setResponseCode(200).setBody(
+                        """{"items":[{"album":{"id":"alb2","name":"After Hours","release_date":"2020-03-20","artists":[{"name":"The Weeknd"}],"images":[{"url":"https://img/2.jpg"}]}}]}"""
+                    )
+                    p.startsWith("/v1/me/following") -> MockResponse().setResponseCode(200).setBody(
+                        """{"artists":{"items":[{"id":"a1","name":"The Weeknd","images":[{"url":"https://img/a1.jpg"}]}]}}"""
+                    )
+                    p.startsWith("/v1/browse/new-releases") -> MockResponse().setResponseCode(200).setBody(
+                        """{"albums":{"items":[{"id":"alb3","name":"New Drop","release_date":"2026-12-01","artists":[{"name":"Synth Kid"}],"images":[{"url":"https://img/3.jpg"}]}]}}"""
+                    )
+                    p.startsWith("/v1/search") -> MockResponse().setResponseCode(200).setBody(
+                        """{"tracks":{"items":[{"id":"t2","name":"Blinding Lights","duration_ms":200000,"artists":[{"id":"a1","name":"The Weeknd"}],"album":{"id":"alb2","name":"After Hours","images":[{"url":"https://img/2.jpg"}]}}]},"artists":{"items":[{"id":"a1","name":"The Weeknd","images":[{"url":"https://img/a1.jpg"}]}]},"albums":{"items":[{"id":"alb2","name":"After Hours","artists":[{"name":"The Weeknd"}],"images":[{"url":"https://img/2.jpg"}]}]},"playlists":{"items":[]}}"""
+                    )
+                    p.startsWith("/v1/artists/a1/top-tracks") -> MockResponse().setResponseCode(200).setBody(
+                        """{"tracks":[{"id":"t2","name":"Blinding Lights","duration_ms":200000,"artists":[{"id":"a1","name":"The Weeknd"}],"album":{"id":"alb2","name":"After Hours","images":[{"url":"https://img/2.jpg"}]}}]}"""
+                    )
+                    p.startsWith("/v1/artists/a1/albums") -> MockResponse().setResponseCode(200).setBody(
+                        """{"items":[{"id":"alb2","name":"After Hours","album_group":"album","artists":[{"name":"The Weeknd"}],"images":[{"url":"https://img/2.jpg"}]},{"id":"s1","name":"Heartless","album_group":"single","artists":[{"name":"The Weeknd"}],"images":[{"url":"https://img/s1.jpg"}]}]}"""
+                    )
+                    p == "/v1/artists/a1" -> MockResponse().setResponseCode(200).setBody(
+                        """{"id":"a1","name":"The Weeknd","followers":{"total":125000000},"genres":["canadian pop","r&b"],"images":[{"url":"https://img/a1.jpg"}]}"""
+                    )
+                    else -> MockResponse().setResponseCode(404)
+                }
+            }
+        }
+        server.start()
+        val db = Room.inMemoryDatabaseBuilder(context, RexMusicDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        try {
+            val json = kotlinx.serialization.json.Json { ignoreUnknownKeys = true; isLenient = true }
+            val api = retrofit2.Retrofit.Builder()
+                .baseUrl(server.url("/"))
+                .addConverterFactory(json.asConverterFactory("application/json".toMediaType()))
+                .build()
+                .create(com.rexmusic.app.data.spotify.SpotifyWebApiService::class.java)
+            val authMock = mockk<com.rexmusic.app.data.spotify.SpotifyPkceAuthManager>(relaxed = true)
+            io.mockk.coEvery { authMock.getValidAccessToken() } returns Result.success("fake_tok")
+            io.mockk.coEvery { authMock.activeAccountId() } returns "acct_1"
+            every { authMock.authenticatedWebApi } returns api
+
+            val source = com.rexmusic.app.data.spotify.SpotifySource(
+                authManager = authMock,
+                spotifyImportRepo = mockk(relaxed = true),
+                spotifyDao = db.spotifyImportDao(),
+                audioBridge = mockk(relaxed = true)
+            )
+            val feed = source.loadHomeFeed(forceRefresh = false).getOrThrow()
+            assertTrue(feed.isAuthenticatedFeed)
+            assertTrue(feed.historyTracks.any { it.title == "Starboy" })
+            assertTrue(feed.shelves.any { it.id == "sp_wrapped_tracks" })
+            assertTrue(feed.shelves.any { it.id == "sp_wrapped_artists" })
+            assertTrue(feed.shelves.any { it.id == "sp_saved_albums" })
+            assertTrue(feed.shelves.any { it.id == "sp_followed_artists" })
+            assertTrue(feed.shelves.any { it.id == "sp_all_time" })
+            assertTrue(feed.shelves.any { it.id == "sp_new_releases" })
+            assertEquals(1, source.savedAlbums.value.size)
+            assertEquals(1, source.followedArtists.value.size)
+
+            val search = source.search("weeknd", com.rexmusic.app.domain.model.OnlineSearchFilter.ALL).getOrThrow()
+            assertEquals(1, search.songs.size)
+            assertEquals(1, search.artists.size)
+            assertEquals("spotify:artist:a1", search.artists.first().browseId)
+            assertEquals(1, search.albums.size)
+
+            val detail = source.fetchArtistDetail("spotify:artist:a1").getOrThrow()
+            assertEquals("The Weeknd", detail.name)
+            assertEquals(1, detail.topSongs.size)
+            assertEquals(1, detail.albums.size)
+            assertEquals(1, detail.singles.size)
+            assertTrue(detail.subscribersText.contains("followers"))
+
+            source.clearCachedSession()
+            assertTrue(source.savedAlbums.value.isEmpty())
+            assertTrue(source.followedArtists.value.isEmpty())
+        } finally {
+            db.close()
+            server.shutdown()
         }
     }
 }

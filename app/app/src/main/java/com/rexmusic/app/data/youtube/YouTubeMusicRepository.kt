@@ -17,7 +17,14 @@ import com.rexmusic.app.domain.model.YouTubeMusicCredentials
 import com.rexmusic.app.domain.model.YouTubePlaylist
 import com.rexmusic.app.domain.model.YouTubeTrackCandidate
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -314,98 +321,105 @@ class YouTubeMusicRepository @Inject constructor(
 
             val totalPlaylists = normalizedList.size
             val localTracks = libraryRepository.allTracks.first()
-            val stagedPlaylists = ArrayList<YouTubePlaylistEntity>(totalPlaylists)
-            val stagedCandidates = ArrayList<YouTubeTrackCandidateEntity>()
+            val completedCounter = AtomicInteger(0)
+            val fetchedTracksCounter = AtomicInteger(0)
+            val matchedCounter = AtomicInteger(0)
+            val readyCounter = AtomicInteger(0)
+            val failedCounter = AtomicInteger(0)
+            val lastErrorRef = AtomicReference<String?>(null)
+            val semaphore = Semaphore(PARALLEL_PLAYLIST_CONCURRENCY)
 
-            var completedCount = 0
-            var totalFetchedTracks = 0
-            var matchedCount = 0
-            var readyCount = 0
-            var failedPlaylists = 0
-            var lastPlaylistError: String? = null
+            val entries = normalizedList.entries.toList()
+            val syncedPairs = coroutineScope {
+                entries.map { (storageId, summary) ->
+                    async {
+                        semaphore.withPermit {
+                            val tracksResult = if (summary.isLikedSongs) {
+                                fetchLikedSongsTracksWithFallback(creds)
+                            } else {
+                                fetchPlaylistTracks(creds, summary.browseId)
+                            }
+                            val rawItems = tracksResult.getOrElse { err ->
+                                failedCounter.incrementAndGet()
+                                lastErrorRef.set("${summary.title}: ${err.message ?: "Failed to load"}")
+                                emptyList()
+                            }
 
-            for ((storageId, summary) in normalizedList) {
-                _importProgress.value = _importProgress.value.copy(
-                    statusText = "Loading \"${summary.title}\" (${completedCount + 1}/$totalPlaylists)...",
-                    completedPlaylists = completedCount,
-                    totalPlaylists = totalPlaylists,
-                    totalTracksFetched = totalFetchedTracks
-                )
+                            var matchedInPlaylist = 0
+                            var readyInPlaylist = 0
+                            val candidatesInPlaylist = rawItems.mapIndexed { index, item ->
+                                val probe = SpotifyTrackCandidate(
+                                    spotifyTrackId = item.videoId,
+                                    playlistSpotifyId = storageId,
+                                    positionInPlaylist = index,
+                                    title = item.title,
+                                    artist = item.artist,
+                                    album = item.album,
+                                    durationMs = item.durationMs,
+                                    artworkUrl = item.artworkUrl
+                                )
+                                val eval = SpotifyTrackMatcher.evaluateAgainstLocalLibrary(probe, localTracks)
+                                if (eval.matchedTrack != null) {
+                                    matchedInPlaylist++
+                                } else {
+                                    readyInPlaylist++
+                                }
+                                YouTubeTrackCandidate(
+                                    id = "${storageId}_${item.videoId}_$index",
+                                    videoId = item.videoId,
+                                    playlistId = storageId,
+                                    positionInPlaylist = index,
+                                    title = item.title,
+                                    artist = item.artist,
+                                    album = item.album,
+                                    durationMs = item.durationMs,
+                                    artworkUrl = item.artworkUrl,
+                                    matchedLocalTrackId = eval.matchedTrack?.id,
+                                    matchStatus = eval.status,
+                                    matchConfidence = eval.confidence,
+                                    matchNotes = eval.notes,
+                                    selectedForDownload = false
+                                ).toEntity()
+                            }
 
-                val tracksResult = if (summary.isLikedSongs) {
-                    fetchLikedSongsTracksWithFallback(creds)
-                } else {
-                    fetchPlaylistTracks(creds, summary.browseId)
-                }
+                            val playlistArt = summary.artworkUrl
+                                ?: candidatesInPlaylist.firstOrNull { !it.artworkUrl.isNullOrBlank() }?.artworkUrl
+                            val plEntity = YouTubePlaylist(
+                                youtubePlaylistId = storageId,
+                                browseId = summary.browseId,
+                                title = summary.title,
+                                subtitle = summary.subtitle,
+                                artworkUrl = playlistArt,
+                                totalTracks = if (candidatesInPlaylist.isNotEmpty()) candidatesInPlaylist.size else summary.trackCountHint,
+                                importedTracks = matchedInPlaylist,
+                                selectedForImport = false,
+                                isLikedSongs = summary.isLikedSongs,
+                                lastSyncedAtMs = System.currentTimeMillis()
+                            ).toEntity()
 
-                val rawItems = tracksResult.getOrElse { err ->
-                    failedPlaylists++
-                    lastPlaylistError = "${summary.title}: ${err.message ?: "Failed to load"}"
-                    emptyList()
-                }
-
-                var matchedInPlaylist = 0
-                val candidatesInPlaylist = rawItems.mapIndexed { index, item ->
-                    val probe = SpotifyTrackCandidate(
-                        spotifyTrackId = item.videoId,
-                        playlistSpotifyId = storageId,
-                        positionInPlaylist = index,
-                        title = item.title,
-                        artist = item.artist,
-                        album = item.album,
-                        durationMs = item.durationMs,
-                        artworkUrl = item.artworkUrl
-                    )
-                    val eval = SpotifyTrackMatcher.evaluateAgainstLocalLibrary(probe, localTracks)
-                    if (eval.matchedTrack != null) {
-                        matchedCount++
-                        matchedInPlaylist++
-                    } else {
-                        readyCount++
+                            matchedCounter.addAndGet(matchedInPlaylist)
+                            readyCounter.addAndGet(readyInPlaylist)
+                            fetchedTracksCounter.addAndGet(candidatesInPlaylist.size)
+                            val done = completedCounter.incrementAndGet()
+                            _importProgress.value = _importProgress.value.copy(
+                                statusText = "Synced \"${summary.title}\" ($done/$totalPlaylists)",
+                                completedPlaylists = done,
+                                totalPlaylists = totalPlaylists,
+                                totalTracksFetched = fetchedTracksCounter.get()
+                            )
+                            plEntity to candidatesInPlaylist
+                        }
                     }
-                    YouTubeTrackCandidate(
-                        id = "${storageId}_${item.videoId}_$index",
-                        videoId = item.videoId,
-                        playlistId = storageId,
-                        positionInPlaylist = index,
-                        title = item.title,
-                        artist = item.artist,
-                        album = item.album,
-                        durationMs = item.durationMs,
-                        artworkUrl = item.artworkUrl,
-                        matchedLocalTrackId = eval.matchedTrack?.id,
-                        matchStatus = eval.status,
-                        matchConfidence = eval.confidence,
-                        matchNotes = eval.notes,
-                        selectedForDownload = false
-                    ).toEntity()
-                }
-
-                val playlistArt = summary.artworkUrl
-                    ?: candidatesInPlaylist.firstOrNull { !it.artworkUrl.isNullOrBlank() }?.artworkUrl
-
-                stagedPlaylists.add(
-                    YouTubePlaylist(
-                        youtubePlaylistId = storageId,
-                        browseId = summary.browseId,
-                        title = summary.title,
-                        subtitle = summary.subtitle,
-                        artworkUrl = playlistArt,
-                        totalTracks = if (candidatesInPlaylist.isNotEmpty()) candidatesInPlaylist.size else summary.trackCountHint,
-                        importedTracks = matchedInPlaylist,
-                        selectedForImport = false,
-                        isLikedSongs = summary.isLikedSongs,
-                        lastSyncedAtMs = System.currentTimeMillis()
-                    ).toEntity()
-                )
-                stagedCandidates.addAll(candidatesInPlaylist)
-                totalFetchedTracks += candidatesInPlaylist.size
-                completedCount++
-
-                if (completedCount < totalPlaylists) {
-                    delay(PAGE_PACING_MS)
-                }
+                }.awaitAll()
             }
+
+            val stagedPlaylists = syncedPairs.map { it.first }
+            val stagedCandidates = syncedPairs.flatMap { it.second }
+            val totalFetchedTracks = fetchedTracksCounter.get()
+            val matchedCount = matchedCounter.get()
+            val readyCount = readyCounter.get()
+            val failedPlaylists = failedCounter.get()
+            val lastPlaylistError = lastErrorRef.get()
 
             // Atomic database replacement prevents list flicker while importing
             youtubeDao.replaceSyncedLibrarySnapshot(stagedPlaylists, stagedCandidates)
@@ -940,6 +954,7 @@ class YouTubeMusicRepository @Inject constructor(
 
     companion object {
         const val YTM_LIKED_SONGS_ID = "ytm_liked_songs"
+        private const val PARALLEL_PLAYLIST_CONCURRENCY = 5
         private const val AUTO_SYNC_FRESH_MS = 8L * 60L * 1000L
         private const val MAX_PLAYLIST_PAGES = 12
         private const val MAX_TRACK_PAGES = 20

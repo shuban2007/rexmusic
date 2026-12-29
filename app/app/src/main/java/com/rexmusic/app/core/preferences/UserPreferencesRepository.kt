@@ -90,6 +90,7 @@ data class UserPreferencesSnapshot(
     val autoCheckUpdates: Boolean = true,
     val onlineModeEnabled: Boolean = false,
     val activeOnlineSource: String = "YOUTUBE_MUSIC",
+    val firstLaunchSourcePickerDone: Boolean = false,
     val onlineStreamQuality: OnlineStreamQuality = OnlineStreamQuality.HIGH_AAC,
     val lyricsProvider: LyricsProviderPreference = LyricsProviderPreference.LRCLIB,
     val deviceFolderPinned: Boolean = true,
@@ -164,6 +165,7 @@ class UserPreferencesRepository @Inject constructor(
         val SPOTIFY_NEEDS_REAUTH = booleanPreferencesKey("spotify_needs_reauth")
         val SPOTIFY_LAST_SYNC = longPreferencesKey("spotify_last_sync")
         val ACTIVE_ONLINE_SOURCE = stringPreferencesKey("active_online_source")
+        val FIRST_LAUNCH_SOURCE_PICKER_DONE = booleanPreferencesKey("first_launch_source_picker_done")
 
         val YTM_COOKIE_HEADER = stringPreferencesKey("ytm_cookie_header")
         val YTM_SAPISID = stringPreferencesKey("ytm_sapisid")
@@ -329,6 +331,7 @@ class UserPreferencesRepository @Inject constructor(
             autoCheckUpdates = prefs[Keys.AUTO_CHECK_UPDATES] ?: true,
             onlineModeEnabled = prefs[Keys.ONLINE_MODE_ENABLED] ?: false,
             activeOnlineSource = prefs[Keys.ACTIVE_ONLINE_SOURCE]?.takeIf { it.isNotBlank() } ?: "YOUTUBE_MUSIC",
+            firstLaunchSourcePickerDone = prefs[Keys.FIRST_LAUNCH_SOURCE_PICKER_DONE] ?: false,
             onlineStreamQuality = OnlineStreamQuality.fromPreferenceName(prefs[Keys.ONLINE_STREAM_QUALITY]),
             lyricsProvider = prefs[Keys.LYRICS_PROVIDER]?.let { p ->
                 val parsed = runCatching { LyricsProviderPreference.valueOf(p) }.getOrNull()
@@ -545,6 +548,12 @@ class UserPreferencesRepository @Inject constructor(
     suspend fun setActiveOnlineSource(sourceId: String) {
         context.rexDataStore.edit {
             it[Keys.ACTIVE_ONLINE_SOURCE] = sourceId.ifBlank { "YOUTUBE_MUSIC" }
+        }
+    }
+
+    suspend fun setFirstLaunchSourcePickerDone(done: Boolean) {
+        context.rexDataStore.edit {
+            it[Keys.FIRST_LAUNCH_SOURCE_PICKER_DONE] = done
         }
     }
 

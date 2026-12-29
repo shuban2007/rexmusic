@@ -49,14 +49,41 @@ class SettingsViewModel @Inject constructor(
     private val youtubeRepo: YouTubeMusicRepository,
     private val spotifyAuth: SpotifyPkceAuthManager,
     private val spotifyLifecycle: SpotifySessionLifecycleManager,
-    private val spotifyRepo: SpotifyImportRepository
+    private val spotifyRepo: SpotifyImportRepository,
+    private val spotifySource: com.rexmusic.app.data.spotify.SpotifySource,
+    private val spotifyWebPlaybackEngine: com.rexmusic.app.data.spotify.SpotifyWebPlaybackEngine
 ) : ViewModel() {
 
     val spotifyReloginNotice = spotifyLifecycle.reloginNotice
     val spotifyPlaylists: StateFlow<List<SpotifyPlaylist>> = spotifyRepo.playlists
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
     val spotifyImportProgress: StateFlow<SpotifyImportProgress> = spotifyRepo.importProgress
+    val spotifyWebPlaybackReadiness: StateFlow<com.rexmusic.app.data.spotify.WebPlaybackReadiness> =
+        spotifyWebPlaybackEngine.readiness
     val hasBuiltInSpotifyClientId: Boolean = spotifyAuth.hasBuiltInClientId()
+
+    fun refreshSpotifyPlaybackReadiness(isPremium: Boolean) {
+        spotifyWebPlaybackEngine.checkWidevineCompatibility(isPremium)
+    }
+
+    fun chooseInitialMusicSource(sourceMode: String) {
+        viewModelScope.launch {
+            prefsRepo.setFirstLaunchSourcePickerDone(true)
+            when (sourceMode) {
+                "YOUTUBE_MUSIC" -> {
+                    prefsRepo.setActiveOnlineSource("YOUTUBE_MUSIC")
+                    prefsRepo.setOnlineModeEnabled(true)
+                }
+                "SPOTIFY" -> {
+                    prefsRepo.setActiveOnlineSource("SPOTIFY")
+                    prefsRepo.setOnlineModeEnabled(true)
+                }
+                else -> {
+                    prefsRepo.setOnlineModeEnabled(false)
+                }
+            }
+        }
+    }
 
     private val _spotifyBanner = MutableStateFlow<String?>(null)
     val spotifyBanner: StateFlow<String?> = _spotifyBanner.asStateFlow()
@@ -108,6 +135,7 @@ class SettingsViewModel @Inject constructor(
 
     fun disconnectSpotify() {
         viewModelScope.launch {
+            spotifySource.clearCachedSession()
             spotifyAuth.disconnect()
             if (preferences.value.activeOnlineSource == "SPOTIFY") {
                 prefsRepo.setActiveOnlineSource("YOUTUBE_MUSIC")

@@ -1373,6 +1373,25 @@ fun DownloadsScreen(
                                         OutlinedButton(onClick = { viewModel.saveSpotifyClientId(clientIdInput) }) {
                                             Text("Save Optional ID")
                                         }
+                                        TextButton(
+                                            onClick = {
+                                                runCatching {
+                                                    context.startActivity(
+                                                        android.content.Intent(
+                                                            android.content.Intent.ACTION_VIEW,
+                                                            android.net.Uri.parse("https://rexmusic.antideploy.app/spotify-guide")
+                                                        ).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                                                    )
+                                                }
+                                            },
+                                            contentPadding = PaddingValues(0.dp)
+                                        ) {
+                                            Text(
+                                                "Setup Guide (Step-by-Step) →",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = RexColors.IceCyan
+                                            )
+                                        }
                                     }
                                 }
                             } else {

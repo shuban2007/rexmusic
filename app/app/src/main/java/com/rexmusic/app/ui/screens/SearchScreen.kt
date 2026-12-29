@@ -627,10 +627,17 @@ private fun OnlineSearchContent(
         }
 
         if (isSearching) {
-            LinearProgressIndicator(
-                modifier = Modifier.fillMaxWidth(),
-                color = env.accentColor
-            )
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                LinearProgressIndicator(
+                    modifier = Modifier.fillMaxWidth(),
+                    color = if (activeOnlineSource == "SPOTIFY") RexColors.EmeraldGlow else env.accentColor
+                )
+                Text(
+                    text = if (activeOnlineSource == "SPOTIFY") "Searching Spotify..." else "Searching YouTube Music...",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = RexColors.TextSecondary
+                )
+            }
         }
 
         if (suggestions.isNotEmpty() && query.isNotBlank()) {
@@ -789,7 +796,11 @@ private fun OnlineSearchContent(
                     RexGlassCard(tint = env.accentColor.copy(alpha = 0.12f)) {
                         Text(
                             text = if (query.isBlank() && !showDeviceOnly) {
-                                "Search any song, artist, album, or playlist on YouTube Music — or tap \"Device Folder\" to browse your saved local tracks."
+                                if (activeOnlineSource == "SPOTIFY") {
+                                    "Search any song, artist, album, or playlist on Spotify — or tap \"Device Folder\" to browse your saved local tracks."
+                                } else {
+                                    "Search any song, artist, album, or playlist on YouTube Music — or tap \"Device Folder\" to browse your saved local tracks."
+                                }
                             } else {
                                 "No matches found for \"${query.trim()}\"."
                             },

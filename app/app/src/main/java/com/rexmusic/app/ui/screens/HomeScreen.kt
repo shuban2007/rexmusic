@@ -40,6 +40,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -115,6 +116,8 @@ fun HomeScreen(
     val onlineHomeError by onlineMusicViewModel.homeError.collectAsStateWithLifecycle()
     val ytSession by onlineMusicViewModel.youtubeSession.collectAsStateWithLifecycle()
     val likedVideoIds by onlineMusicViewModel.likedVideoIds.collectAsStateWithLifecycle()
+    val spotifyImportProgress by onlineMusicViewModel.spotifyImportProgress.collectAsStateWithLifecycle()
+    val ytImportProgress by onlineMusicViewModel.ytImportProgress.collectAsStateWithLifecycle()
 
     val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE &&
         LocalConfiguration.current.screenWidthDp >= 540
@@ -339,16 +342,86 @@ fun HomeScreen(
                 }
             }
 
-            if (isLoadingOnlineHome && onlineFeed.shelves.isEmpty() && onlineFeed.exploreShelves.isEmpty()) {
+            val activeSyncing = if (activeOnlineSource == "SPOTIFY") {
+                spotifyImportProgress.isImporting
+            } else {
+                ytImportProgress.isSyncing
+            }
+            if (activeSyncing || (isLoadingOnlineHome && onlineFeed.shelves.isEmpty() && onlineFeed.exploreShelves.isEmpty())) {
                 item(key = "online_home_loading") {
-                    RexGlassCard(contentPadding = PaddingValues(20.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            CircularProgressIndicator(modifier = Modifier.size(24.dp), color = env.accentColor, strokeWidth = 2.5.dp)
-                            Text("Loading YouTube Music Home & Explore...", style = MaterialTheme.typography.bodyMedium, color = RexColors.TextSecondary)
+                    val isSp = activeOnlineSource == "SPOTIFY"
+                    val completed = if (isSp) spotifyImportProgress.completedPlaylists else ytImportProgress.completedPlaylists
+                    val total = if (isSp) spotifyImportProgress.totalPlaylists else ytImportProgress.totalPlaylists
+                    val fetched = if (isSp) spotifyImportProgress.totalTracksFetched else ytImportProgress.totalTracksFetched
+                    val progressFraction = if (activeSyncing && total > 0) (completed.toFloat() / total.toFloat()).coerceIn(0f, 1f) else null
+                    val accent = if (isSp) RexColors.EmeraldGlow else env.accentColor
+                    val headline = when {
+                        activeSyncing && isSp -> "Syncing Spotify Library..."
+                        activeSyncing -> "Syncing YouTube Music Library..."
+                        isSp -> "Loading Spotify Home & Highlights..."
+                        else -> "Loading YouTube Music Home & Explore..."
+                    }
+                    val detailLine = when {
+                        activeSyncing && isSp -> spotifyImportProgress.statusText.ifBlank {
+                            if (total > 0) "$completed / $total playlists • $fetched tracks" else "Connecting to Spotify..."
+                        }
+                        activeSyncing -> ytImportProgress.statusText.ifBlank {
+                            if (total > 0) "$completed / $total playlists • $fetched tracks" else "Fetching playlists..."
+                        }
+                        isSp -> "Fetching Recently Played, Top Tracks & Wrapped highlights"
+                        else -> "Fetching Listen Again, mixes & new releases"
+                    }
+                    RexGlassCard(
+                        tint = accent.copy(alpha = 0.14f),
+                        contentPadding = PaddingValues(16.dp)
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(headline, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = RexColors.TextPrimary)
+                                if (progressFraction != null) {
+                                    Text("${(progressFraction * 100).toInt()}%", style = MaterialTheme.typography.labelLarge, color = accent)
+                                }
+                            }
+                            if (progressFraction != null) {
+                                LinearProgressIndicator(
+                                    progress = { progressFraction },
+                                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(50)),
+                                    color = accent,
+                                    trackColor = RexColors.TextSecondary.copy(alpha = 0.2f)
+                                )
+                            } else {
+                                LinearProgressIndicator(
+                                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(50)),
+                                    color = accent,
+                                    trackColor = RexColors.TextSecondary.copy(alpha = 0.2f)
+                                )
+                            }
+                            Text(detailLine, style = MaterialTheme.typography.bodySmall, color = RexColors.TextSecondary)
+                        }
+                    }
+                }
+            }
+
+            if (activeOnlineSource == "SPOTIFY" && spotifySession.isConnected && !spotifyImportProgress.isImporting && !isLoadingOnlineHome && onlineFeed.shelves.isEmpty() && onlineFeed.historyTracks.isEmpty() && onlineHomeError.isNullOrBlank()) {
+                item(key = "spotify_empty_sync_cta") {
+                    RexGlassCard(tint = RexColors.EmeraldGlow.copy(alpha = 0.14f)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("Your Spotify feed is ready to sync", style = MaterialTheme.typography.titleMedium, color = RexColors.TextPrimary)
+                            Text(
+                                "Tap Sync Now to fetch your playlists, Liked Songs, Top Tracks, Saved Albums, and Followed Artists. If you upgraded from v1.0.23, reconnect once in Settings → Spotify Account for Wrapped & Followed Artist access.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = RexColors.TextSecondary
+                            )
+                            Button(
+                                onClick = { onlineMusicViewModel.syncSpotifyLibrary() },
+                                colors = ButtonDefaults.buttonColors(containerColor = RexColors.EmeraldGlow)
+                            ) {
+                                Text("Sync Spotify Library", color = Color.Black, fontWeight = FontWeight.SemiBold)
+                            }
                         }
                     }
                 }
@@ -373,7 +446,10 @@ fun HomeScreen(
 
             if (onlineFeed.isAuthenticatedFeed && onlineFeed.historyTracks.isNotEmpty()) {
                 item(key = "online_history_hdr") {
-                    SectionHeader(title = "Listen Again (YT History)", actionText = "Play All") {
+                    SectionHeader(
+                        title = if (activeOnlineSource == "SPOTIFY") "Recently Played & Top Picks" else "Listen Again (YT History)",
+                        actionText = "Play All"
+                    ) {
                         onlineMusicViewModel.playCatalogTracks(onlineFeed.historyTracks, 0)
                     }
                 }

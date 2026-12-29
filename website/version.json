@@ -1,22 +1,22 @@
 {
-  "versionCode": 40,
-  "versionName": "1.0.23",
+  "versionCode": 41,
+  "versionName": "1.0.24",
   "publishedAt": "2026-12-29",
   "downloadPageUrl": "https://rexmusic.antideploy.app/download",
-  "apkUrl": "https://github.com/shuban2007/rexmusic/releases/download/v1.0.23/RexMusic-1.0.23.apk",
-  "githubReleaseUrl": "https://github.com/shuban2007/rexmusic/releases/tag/v1.0.23",
-  "fileName": "RexMusic-1.0.23.apk",
+  "apkUrl": "https://github.com/shuban2007/rexmusic/releases/download/v1.0.24/RexMusic-1.0.24.apk",
+  "githubReleaseUrl": "https://github.com/shuban2007/rexmusic/releases/tag/v1.0.24",
+  "fileName": "RexMusic-1.0.24.apk",
   "fileSizeLabel": "86.0 MB",
   "minAndroid": "Android 8.0 – 15",
   "targetSdk": 35,
-  "sha256": "2ba4891d16c11c2d9bc7711809728159dfb45f5d1f8a46a5b322bb6ee1bfc8bc",
+  "sha256": "22a1ac7af6f3008bbffb2d2fe7e66c9be0f5d967bec7550e243e9f2017ec67fb",
   "releaseNotes": [
-    "Added Online Mode with dual streaming sources — switch cleanly between YouTube Music and Spotify right from Settings → Go Online",
-    "Added a dedicated top-level Spotify Account pearl card in Settings with automated OAuth 2.0 PKCE login, auto Free/Premium tier detection, library sync, 6-month renewal info card, and optional custom Client ID setup",
-    "Isolated Spotify, YouTube Music, and Local accounts in Room v6 with Android Keystore AES-256-GCM encrypted token storage, silent 401 refresh, HTTP 429/5xx retry backoff, and human-friendly error translation",
-    "Expanded Downloads → Link to preview and download songs, albums, and playlists from Spotify, YouTube Music, and YouTube with storage checks and one-tap Album/Playlist offline saving",
-    "Added source-matched Android notification & lock-screen controls (Spotify: Heart + Shuffle + Repeat; YouTube Music: Thumbs Down + Thumbs Up + Shuffle; Local: Heart + Shuffle + Repeat) plus tap-to-open Now Playing",
-    "Preserved fast Direct InnerTube + NewPipeExtractor v0.27.1 streaming, glowing word-by-word inline karaoke lyrics, Artist Subscribe, Auto DJ, and 12-stage DSP (shrinking Stable APK from 134.0 MB to 86.0 MB)"
+    "Added a dedicated Spotify Setup Guide at rexmusic.antideploy.app/spotify-guide with one-tap Setup Guide buttons inside Settings → Spotify Account and Downloads → Spotify Account",
+    "Upgraded Spotify Home, Library & Search with full Web API integration: Recently Played, Top Tracks (Wrapped Highlights), Top Artists, All-Time Favorites, Your Playlists, Saved Albums, Followed Artists, New Releases, and Spotify Artist pages",
+    "Added true two-session isolation so both YouTube Music and Spotify stay connected & persisted simultaneously — switching modes swaps Home, Library, Search, Artist/Album/Playlist views, and notification controls with zero cross-session mixing",
+    "Converted Spotify (Semaphore 6) and YouTube Music (Semaphore 5) playlist syncing from sequential loops to bounded parallel syncing with live progress bars across Home, Library & Search",
+    "Added a clean optional First-Launch Source Picker (Offline Local / YouTube Music / Spotify) and a policy-compliant Widevine DRM readiness checker for the official Spotify Web Playback SDK",
+    "Preserved fast Direct InnerTube + NewPipeExtractor v0.27.1 streaming, glowing word-by-word inline karaoke lyrics, Artist Subscribe, Auto DJ, and 12-stage DSP (86.0 MB APK)"
   ],
   "archived": [
     {
@@ -32,25 +32,25 @@
     }
   ],
   "beta": {
-    "versionCode": 40,
-    "versionName": "1.0.23",
+    "versionCode": 41,
+    "versionName": "1.0.24",
     "publishedAt": "2026-12-29",
     "downloadPageUrl": "https://rexmusic.antideploy.app/download#beta-release",
-    "apkUrl": "https://github.com/shuban2007/rexmusic/releases/download/v1.0.23/RexMusic-1.0.23.apk",
-    "githubReleaseUrl": "https://github.com/shuban2007/rexmusic/releases/tag/v1.0.23",
-    "fileName": "RexMusic-1.0.23.apk",
+    "apkUrl": "https://github.com/shuban2007/rexmusic/releases/download/v1.0.24/RexMusic-1.0.24.apk",
+    "githubReleaseUrl": "https://github.com/shuban2007/rexmusic/releases/tag/v1.0.24",
+    "fileName": "RexMusic-1.0.24.apk",
     "fileSizeLabel": "86.0 MB",
-    "channelLabel": "Matches Stable v1.0.23",
+    "channelLabel": "Matches Stable v1.0.24",
     "minAndroid": "Android 8.0 – 15",
     "targetSdk": 35,
-    "sha256": "2ba4891d16c11c2d9bc7711809728159dfb45f5d1f8a46a5b322bb6ee1bfc8bc",
+    "sha256": "22a1ac7af6f3008bbffb2d2fe7e66c9be0f5d967bec7550e243e9f2017ec67fb",
     "releaseNotes": [
-      "Note: Current Beta matches Stable v1.0.23 until a newer beta build is uploaded.",
-      "Added Online Mode with dual streaming sources (YouTube Music and Spotify) directly inside Settings → Go Online",
-      "Added dedicated top-level Spotify Account pearl card in Settings with automated OAuth 2.0 PKCE login, tier detection, sync, and optional Client ID setup",
-      "Migrated to Room v6 strict source/account isolation with Android Keystore AES-256-GCM encrypted token storage and silent refresh",
-      "Expanded Downloads → Link to preview and download Spotify, YouTube Music, and YouTube songs, albums, and playlists with one-tap offline saving",
-      "Added source-matched Android notification controls for Spotify, YouTube Music, and Local playback"
+      "Note: Current Beta matches Stable v1.0.24 until a newer beta build is uploaded.",
+      "Added a dedicated Spotify Setup Guide at rexmusic.antideploy.app/spotify-guide with one-tap Setup Guide buttons inside Settings → Spotify Account and Downloads → Spotify Account",
+      "Upgraded Spotify Home, Library & Search with full Web API integration: Recently Played, Top Tracks (Wrapped Highlights), Top Artists, All-Time Favorites, Your Playlists, Saved Albums, Followed Artists, New Releases, and Spotify Artist pages",
+      "Added true two-session isolation so both YouTube Music and Spotify stay connected & persisted simultaneously — switching modes swaps Home, Library, Search, Artist/Album/Playlist views, and notification controls with zero cross-session mixing",
+      "Converted Spotify (Semaphore 6) and YouTube Music (Semaphore 5) playlist syncing from sequential loops to bounded parallel syncing with live progress bars across Home, Library & Search",
+      "Added a clean optional First-Launch Source Picker (Offline Local / YouTube Music / Spotify) and a policy-compliant Widevine DRM readiness checker for the official Spotify Web Playback SDK"
     ]
   }
 }

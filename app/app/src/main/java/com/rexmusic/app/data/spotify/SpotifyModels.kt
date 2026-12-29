@@ -255,4 +255,58 @@ interface SpotifyWebApiService {
         @Query("limit") limit: Int = 50,
         @Query("offset") offset: Int = 0
     ): Response<kotlinx.serialization.json.JsonObject>
+
+    @GET("v1/me/following")
+    suspend fun getFollowedArtists(
+        @Header("Authorization") bearer: String,
+        @Query("type") type: String = "artist",
+        @Query("limit") limit: Int = 50,
+        @Query("after") after: String? = null
+    ): Response<kotlinx.serialization.json.JsonObject>
+
+    @GET("v1/me/top/tracks")
+    suspend fun getTopTracks(
+        @Header("Authorization") bearer: String,
+        @Query("time_range") timeRange: String = "short_term",
+        @Query("limit") limit: Int = 25
+    ): Response<kotlinx.serialization.json.JsonObject>
+
+    @GET("v1/me/top/artists")
+    suspend fun getTopArtists(
+        @Header("Authorization") bearer: String,
+        @Query("time_range") timeRange: String = "short_term",
+        @Query("limit") limit: Int = 25
+    ): Response<kotlinx.serialization.json.JsonObject>
+
+    @GET("v1/me/player/recently-played")
+    suspend fun getRecentlyPlayed(
+        @Header("Authorization") bearer: String,
+        @Query("limit") limit: Int = 30
+    ): Response<kotlinx.serialization.json.JsonObject>
+
+    @GET("v1/browse/new-releases")
+    suspend fun getNewReleases(
+        @Header("Authorization") bearer: String,
+        @Query("limit") limit: Int = 20
+    ): Response<kotlinx.serialization.json.JsonObject>
+
+    @GET("v1/artists/{artist_id}")
+    suspend fun getArtist(
+        @Header("Authorization") bearer: String,
+        @Path("artist_id") artistId: String
+    ): Response<kotlinx.serialization.json.JsonObject>
+
+    @GET("v1/artists/{artist_id}/top-tracks")
+    suspend fun getArtistTopTracks(
+        @Header("Authorization") bearer: String,
+        @Path("artist_id") artistId: String
+    ): Response<kotlinx.serialization.json.JsonObject>
+
+    @GET("v1/artists/{artist_id}/albums")
+    suspend fun getArtistAlbums(
+        @Header("Authorization") bearer: String,
+        @Path("artist_id") artistId: String,
+        @Query("include_groups") includeGroups: String = "album,single",
+        @Query("limit") limit: Int = 30
+    ): Response<kotlinx.serialization.json.JsonObject>
 }
