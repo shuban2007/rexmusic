@@ -87,7 +87,10 @@ object SpotifyTrackMatcher {
     }
 
     internal fun normalizeForMatch(text: String): String {
-        return text.lowercase()
+        val decomposed = java.text.Normalizer.normalize(text, java.text.Normalizer.Form.NFD)
+        return decomposed
+            .replace(Regex("""\p{InCombiningDiacriticalMarks}+"""), "")
+            .lowercase()
             .replace(Regex("""[^a-z0-9\s]"""), " ")
             .replace(Regex("""\s+"""), " ")
             .trim()

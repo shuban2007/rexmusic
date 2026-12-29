@@ -1,23 +1,23 @@
 import { initAcousticStage } from '/js/acoustic-scene.js?v=1.0.22';
 
 const DEFAULT_RELEASE = {
-  versionCode: 46,
-  versionName: '1.0.29',
+  versionCode: 47,
+  versionName: '1.0.30',
   publishedAt: '2026-12-29',
   downloadPageUrl: 'https://rexmusic.antideploy.app/download',
-  apkUrl: 'https://github.com/shuban2007/rexmusic/releases/download/v1.0.29/RexMusic-1.0.29.apk',
-  githubReleaseUrl: 'https://github.com/shuban2007/rexmusic/releases/tag/v1.0.29',
-  fileName: 'RexMusic-1.0.29.apk',
+  apkUrl: 'https://github.com/shuban2007/rexmusic/releases/download/v1.0.30/RexMusic-1.0.30.apk',
+  githubReleaseUrl: 'https://github.com/shuban2007/rexmusic/releases/tag/v1.0.30',
+  fileName: 'RexMusic-1.0.30.apk',
   fileSizeLabel: '86.1 MB',
   minAndroid: 'Android 8.0 – 15',
-  sha256: '340d79ad796a985cabb8c7ada8fdb70b918695ce0dd33968c287039f6c2729e0',
+  sha256: '3df6ef2b42561632da40f8027147abb9f81079c507365ab8c71973b90bd9253b',
   releaseNotes: [
-      "Note: Current Beta matches Stable v1.0.29 until a newer beta build is uploaded.",
-      "Added dynamic global bottom padding (LocalRexBottomChromeInset) measured directly from the live floating mini-player and navigation dock so bottom cards (like About on Artist pages and App Updates in Settings) always scroll cleanly above the mini-player across tablets, phones, portrait, and landscape",
-      "Added ArtistCompletenessEngine with Deezer catalog fallback for Spotify Artist pages: when Spotify Dev Mode omits or rate-limits an artist's songs, albums, singles/EPs, photo, or fan count (e.g. The Weeknd), RexMusic automatically fills missing sections via Deezer's open API",
-      "Added full album detail modal support for Deezer-backed fallback albums (spotify:dz_album:*) with complete tracklists and playback through RexMusic's audio matcher",
-      "Guarded Deezer-backed fallback tracks (sp:dz_*) and albums from sending invalid URIs to Spotify's /v1/me/library endpoint",
-      "Replaced LibraryScreen's hardcoded landscape bottom padding with the shared dynamic rexChromeBottomPadding() inset"
+      "Note: Current Beta matches Stable v1.0.30 until a newer beta build is uploaded.",
+      "Added 3-tier ArtistCompletenessEngine fallback (Spotify -> Deezer -> iTunes Search API): rescues artists like The Weeknd, Doja Cat, Rihanna & Dua Lipa whose Deezer catalog returns empty regionally, restoring full Top Songs, Albums, Singles & EPs, Collaborations, and 600px covers",
+      "Added full album detail modal tracklist loading for iTunes fallback albums (spotify:it_album:*) via itunes.apple.com/lookup, with playback seamlessly routed through RexMusic's audio matcher",
+      "Fixed diacritic title matching in SpotifyTrackMatcher and SpotifyAudioMatchBridge (e.g. 'São Paulo' previously normalized to 's o paulo' instead of 'sao paulo'), added ASCII-folded search queries",
+      "Tightened SpotifyAudioMatchBridge confidence scoring (MIN_ACCEPTABLE_SCORE = 0.62, stricter artist-mismatch and beat/prod rejection, official Topic/VEVO channel bonus) and bumped cache keys to sp_v3 so wrong cached matches are discarded immediately",
+      "Guarded iTunes/Deezer fallback items (sp:it_*, sp:dz_*) from sending invalid URIs to Spotify /v1/me/library"
     ],
   },
   {
@@ -427,16 +427,16 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   // Hydrate optional Beta Testing Channel card strictly from /version-beta.json cleanly without touching Stable card metadata
   const DEFAULT_BETA_RELEASE = {
-    versionCode: 46,
-    versionName: '1.0.29',
+    versionCode: 47,
+    versionName: '1.0.30',
     publishedAt: '2026-12-29',
-    apkUrl: 'https://github.com/shuban2007/rexmusic/releases/download/v1.0.29/RexMusic-1.0.29.apk',
-    githubReleaseUrl: 'https://github.com/shuban2007/rexmusic/releases/tag/v1.0.29',
+    apkUrl: 'https://github.com/shuban2007/rexmusic/releases/download/v1.0.30/RexMusic-1.0.30.apk',
+    githubReleaseUrl: 'https://github.com/shuban2007/rexmusic/releases/tag/v1.0.30',
     fileSizeLabel: '86.1 MB',
-    channelLabel: 'Matches Stable v1.0.29',
-    sha256: '340d79ad796a985cabb8c7ada8fdb70b918695ce0dd33968c287039f6c2729e0',
+    channelLabel: 'Matches Stable v1.0.30',
+    sha256: '3df6ef2b42561632da40f8027147abb9f81079c507365ab8c71973b90bd9253b',
     releaseNotes: [
-      'Note: Current Beta matches Stable v1.0.29 until a newer beta build is uploaded.',
+      'Note: Current Beta matches Stable v1.0.30 until a newer beta build is uploaded.',
       'Online Mode with dual streaming sources (YouTube Music and Spotify) directly inside Settings → Go Online.',
       'Dedicated top-level Spotify Account pearl card in Settings with automated OAuth 2.0 PKCE login, tier detection, sync, and optional Client ID setup.',
       'Expanded Downloads → Link supporting Spotify, YouTube Music, and YouTube songs, albums, and playlists.',

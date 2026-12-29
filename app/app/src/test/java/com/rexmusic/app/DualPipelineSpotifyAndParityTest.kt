@@ -320,7 +320,41 @@ class DualPipelineSpotifyAndParityTest {
         assertTrue(wrongArtistScore < SpotifyAudioMatchBridge.MIN_ACCEPTABLE_SCORE)
         assertTrue(target.matchesCatalogVideoId("sp:abc"))
         assertFalse(target.matchesCatalogVideoId("abc"))
-        assertTrue(bridge.buildCacheKey(target).startsWith("sp_v2:"))
+        assertTrue(bridge.buildCacheKey(target).startsWith("sp_v3:"))
+
+        // Regression: diacritics ("São Paulo") must fold cleanly to ASCII & reject wrong artists/beats
+        val saoPaulo = Track(
+            id = 2L,
+            contentUri = "rexstream://sp/sp_sao",
+            title = "São Paulo (feat. Anitta)",
+            artist = "The Weeknd, Anitta",
+            album = "Hurry Up Tomorrow",
+            durationMs = 301_623L,
+            sourceType = TrackSource.SPOTIFY_STREAM,
+            spotifyTrackId = "sp_sao"
+        )
+        assertEquals("sao paulo", com.rexmusic.app.data.spotify.SpotifyTrackMatcher.normalizeForMatch("São Paulo"))
+        val realSaoPaulo = bridge.scoreCandidate(
+            saoPaulo,
+            OnlineCatalogTrack(
+                videoId = "yt_real",
+                title = "Sao Paulo",
+                artist = "The Weeknd - Topic",
+                album = "Hurry Up Tomorrow",
+                durationMs = 301_000L
+            )
+        )
+        val wrongBeatSaoPaulo = bridge.scoreCandidate(
+            saoPaulo,
+            OnlineCatalogTrack(
+                videoId = "yt_beat",
+                title = "Sao Paulo (Prod. By BeatMaker)",
+                artist = "RandomBeats",
+                durationMs = 301_000L
+            )
+        )
+        assertTrue("Expected real Sao Paulo >= 0.85, got $realSaoPaulo", realSaoPaulo >= 0.85f)
+        assertTrue("Expected wrong beat rejected (< 0.62), got $wrongBeatSaoPaulo", wrongBeatSaoPaulo < SpotifyAudioMatchBridge.MIN_ACCEPTABLE_SCORE)
     }
 
     @Test
@@ -912,19 +946,24 @@ class DualPipelineSpotifyAndParityTest {
                     mockk(relaxed = true)
                 )
                 wSource.publicMetadataFetcher = { "14.9M fans" to "Abel Tesfaye is a Canadian singer." }
+                // Mirror live regional Deezer response: nb_fan present, but top/albums empty -> iTunes rescues!
                 wSource.deezerCatalogFallbackFetcher = {
                     com.rexmusic.app.data.spotify.DeezerArtistCatalogFallback(
                         artistId = 4050205L,
                         fansText = "14.9M fans",
-                        artworkUrl = "https://img/dz_wknd.jpg",
+                        artworkUrl = "https://img/dz_wknd.jpg"
+                    )
+                }
+                wSource.itunesCatalogFallbackFetcher = {
+                    com.rexmusic.app.data.spotify.DeezerArtistCatalogFallback(
                         topSongs = listOf(
                             OnlineCatalogTrack(
-                                videoId = "sp:dz_111",
+                                videoId = "sp:it_1499386250",
                                 title = "Blinding Lights",
                                 artist = "The Weeknd",
                                 album = "After Hours",
-                                durationMs = 200_000L,
-                                albumBrowseId = "spotify:dz_album:137"
+                                durationMs = 200_040L,
+                                albumBrowseId = "spotify:it_album:1499385848"
                             )
                         ),
                         albums = listOf(
@@ -932,7 +971,7 @@ class DualPipelineSpotifyAndParityTest {
                                 itemType = com.rexmusic.app.domain.model.OnlineItemType.ALBUM,
                                 title = "After Hours",
                                 subtitle = "The Weeknd • 2020",
-                                browseId = "spotify:dz_album:137"
+                                browseId = "spotify:it_album:1499385848"
                             )
                         ),
                         singles = listOf(
@@ -940,7 +979,7 @@ class DualPipelineSpotifyAndParityTest {
                                 itemType = com.rexmusic.app.domain.model.OnlineItemType.ALBUM,
                                 title = "Heartless",
                                 subtitle = "The Weeknd • 2019",
-                                browseId = "spotify:dz_album:138"
+                                browseId = "spotify:it_album:1488408555"
                             )
                         )
                     )
@@ -948,16 +987,16 @@ class DualPipelineSpotifyAndParityTest {
                 val wknd = wSource.fetchArtistDetail("spotify:artist:wknd1").getOrThrow()
                 assertEquals("The Weeknd", wknd.name)
                 assertEquals(1, wknd.topSongs.size)
-                assertEquals("sp:dz_111", wknd.topSongs.first().videoId)
+                assertEquals("sp:it_1499386250", wknd.topSongs.first().videoId)
                 assertEquals(1, wknd.albums.size)
-                assertEquals("spotify:dz_album:137", wknd.albums.first().browseId)
+                assertEquals("spotify:it_album:1499385848", wknd.albums.first().browseId)
                 assertEquals(1, wknd.singles.size)
                 assertEquals("14.9M fans", wknd.subscribersText)
                 assertTrue(wknd.description.contains("Abel Tesfaye"))
-                // Deezer fallback tracks do not send invalid spotify:track:dz_* URIs to Spotify /v1/me/library
-                val dzTrack = wknd.topSongs.first().toPlayableStreamTrack()
-                assertEquals(com.rexmusic.app.domain.model.TrackSource.SPOTIFY_STREAM, dzTrack.sourceType)
-                assertFalse(wSource.setTrackFavorite(dzTrack, true).getOrThrow())
+                // Fallback tracks never send invalid spotify:track:it_* URIs to Spotify /v1/me/library
+                val itTrack = wknd.topSongs.first().toPlayableStreamTrack()
+                assertEquals(com.rexmusic.app.domain.model.TrackSource.SPOTIFY_STREAM, itTrack.sourceType)
+                assertFalse(wSource.setTrackFavorite(itTrack, true).getOrThrow())
             } finally {
                 weekndServer.shutdown()
             }

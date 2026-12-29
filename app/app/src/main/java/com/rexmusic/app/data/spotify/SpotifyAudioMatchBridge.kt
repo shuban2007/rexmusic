@@ -40,6 +40,8 @@ class SpotifyAudioMatchBridge @Inject constructor(
 
             val primaryArtist = LibraryMetadataEngine.extractPrimaryArtist(track.artist)
             val cleanTitle = MetadataNormalizer.normalizeTitle(track.title).ifBlank { track.title.trim() }
+            val asciiArtist = foldDiacritics(primaryArtist)
+            val asciiTitle = foldDiacritics(cleanTitle)
             val cleanAlbum = track.album.trim().takeIf {
                 it.isNotBlank() && !it.equals("Unknown Album", ignoreCase = true)
             }
@@ -48,13 +50,17 @@ class SpotifyAudioMatchBridge @Inject constructor(
             val queryPlans = buildList<Pair<String, OnlineSearchFilter>> {
                 if (hasArtist) {
                     add("$primaryArtist - $cleanTitle" to OnlineSearchFilter.SONGS)
+                    if (asciiTitle != cleanTitle || asciiArtist != primaryArtist) {
+                        add("$asciiArtist - $asciiTitle" to OnlineSearchFilter.SONGS)
+                    }
                     add("$primaryArtist ${track.title}" to OnlineSearchFilter.ALL)
                     if (cleanAlbum != null) {
-                        add("$primaryArtist $cleanTitle $cleanAlbum" to OnlineSearchFilter.SONGS)
+                        add("$asciiArtist $asciiTitle ${foldDiacritics(cleanAlbum)}" to OnlineSearchFilter.SONGS)
                     }
-                    add("$primaryArtist $cleanTitle official audio" to OnlineSearchFilter.SONGS)
+                    add("$asciiArtist $asciiTitle official audio" to OnlineSearchFilter.SONGS)
                 } else {
                     add(cleanTitle to OnlineSearchFilter.SONGS)
+                    if (asciiTitle != cleanTitle) add(asciiTitle to OnlineSearchFilter.SONGS)
                     add(track.title to OnlineSearchFilter.ALL)
                 }
             }.distinct()
@@ -66,8 +72,10 @@ class SpotifyAudioMatchBridge @Inject constructor(
                 val res = youtubeOnlineRepo.searchOnline(q, filter).getOrNull() ?: continue
                 val pool = buildList {
                     addAll(res.songs)
-                    res.topResult?.track?.let { topTr ->
-                        if (none { it.videoId == topTr.videoId }) add(topTr)
+                    if (filter != OnlineSearchFilter.SONGS || res.songs.isEmpty()) {
+                        res.topResult?.track?.let { topTr ->
+                            if (none { it.videoId == topTr.videoId }) add(topTr)
+                        }
                     }
                 }
                 if (pool.isEmpty()) continue
@@ -131,14 +139,14 @@ class SpotifyAudioMatchBridge @Inject constructor(
         val durationScore = if (target.durationMs > 0L && candidate.durationMs > 0L) {
             val diff = abs(target.durationMs - candidate.durationMs)
             when {
-                diff <= 2_000L -> 1.0f
+                diff <= 2_500L -> 1.0f
                 diff <= 5_000L -> 0.86f
                 diff <= 10_000L -> 0.56f
-                diff <= 16_000L -> 0.25f
-                else -> -0.25f
+                diff <= 16_000L -> 0.15f
+                else -> -0.35f
             }
         } else {
-            0.60f
+            0.55f
         }
 
         val albumBonus = if (target.album.isNotBlank() &&
@@ -154,35 +162,49 @@ class SpotifyAudioMatchBridge @Inject constructor(
             0f
         }
 
+        val officialChannelBonus = if (
+            candidate.artist.contains("- topic", ignoreCase = true) ||
+            candidate.artist.contains("vevo", ignoreCase = true) ||
+            artistSim >= 0.94f
+        ) 0.07f else 0f
+
         // Strongly reject beats, type beats, covers, karaoke, sped-up/slowed edits, remixes & tributes
         // unless the Spotify track title itself asks for that version.
-        val targetLower = "${target.title} ${target.album}".lowercase()
-        val candLower = "${candidate.title} ${candidate.artist}".lowercase()
+        val targetLower = foldDiacritics("${target.title} ${target.album}").lowercase()
+        val candLower = foldDiacritics("${candidate.title} ${candidate.artist}").lowercase()
         val unwantedTags = listOf(
             "karaoke", "cover", "instrumental", "type beat", "free beat", "beat", "remake",
-            "reprod", "live at", "8d audio", "sped up", "speed up", "slowed", "reverb",
-            "nightcore", "bass boosted", "mashup", "parody", "acoustic", "piano version",
+            "reprod", "prod.", "prod by", "live at", "8d audio", "sped up", "speed up",
+            "slowed + reverb", "slowed and reverb", "ultra slowed", "super slowed", "slowed",
+            "reverb", "nightcore", "bass boosted", "mashup", "parody", "acoustic", "piano version",
             "guitar cover", "lo-fi", "lofi", "phonk", "drill remix", "remix", "bootleg",
             "tribute", "made famous", "in the style", "reaction", "tutorial", "1 hour", "loop",
-            "tiktok version", "chipmunk", "pitch shifted", "acapella", "a cappella"
+            "tiktok version", "chipmunk", "pitch shifted", "acapella", "a cappella", "chopped",
+            "freestyle", "rework", "flip"
         )
         var penalty = 0f
         for (tag in unwantedTags) {
             if (tag in candLower && tag !in targetLower) {
                 penalty += when (tag) {
                     "type beat", "free beat", "instrumental", "karaoke", "remake", "cover",
-                    "tribute", "made famous", "in the style", "sped up", "slowed", "reverb" -> 0.45f
-                    else -> 0.28f
+                    "tribute", "made famous", "in the style", "sped up", "slowed", "reverb",
+                    "slowed + reverb", "ultra slowed", "super slowed", "prod by", "prod." -> 0.50f
+                    else -> 0.30f
                 }
             }
         }
 
-        // Penalize completely mismatched artists so a random upload with the same song name never wins
-        val artistMismatchPenalty = if (targetArtists.isNotEmpty() && artistSim < 0.42f) 0.35f else 0f
+        // Strongly reject completely mismatched artists so a random beat/upload with the same title never wins
+        val artistMismatchPenalty = if (targetArtists.isNotEmpty() && artistSim < 0.52f) 0.65f else 0f
 
-        return (titleSim * 0.44f + artistSim * 0.32f + durationScore * 0.24f + albumBonus - penalty - artistMismatchPenalty)
+        return (titleSim * 0.44f + artistSim * 0.32f + durationScore * 0.24f + albumBonus + officialChannelBonus - penalty - artistMismatchPenalty)
             .coerceIn(0f, 1f)
     }
+
+    private fun foldDiacritics(raw: String): String =
+        java.text.Normalizer.normalize(raw, java.text.Normalizer.Form.NFD)
+            .replace(Regex("""\p{InCombiningDiacriticalMarks}+"""), "")
+            .trim()
 
     private fun splitArtists(raw: String): List<String> =
         raw.split(Regex("""\s*(?:,|&|\bfeat\.?\b|\bft\.?\b|\bwith\b|\bx\b)\s*""", RegexOption.IGNORE_CASE))
@@ -192,9 +214,9 @@ class SpotifyAudioMatchBridge @Inject constructor(
 
     fun buildCacheKey(track: Track): String {
         val spId = track.resolvedSpotifyTrackId
-        if (!spId.isNullOrBlank()) return "sp_v2:$spId"
-        if (!track.isrc.isNullOrBlank()) return "isrc_v2:${track.isrc.uppercase()}"
-        return "txt_v2:${SpotifyTrackMatcher.normalizeForMatch(track.artist)}::${SpotifyTrackMatcher.normalizeForMatch(track.title)}"
+        if (!spId.isNullOrBlank()) return "sp_v3:$spId"
+        if (!track.isrc.isNullOrBlank()) return "isrc_v3:${track.isrc.uppercase()}"
+        return "txt_v3:${SpotifyTrackMatcher.normalizeForMatch(track.artist)}::${SpotifyTrackMatcher.normalizeForMatch(track.title)}"
     }
 
     fun clearCache() {
@@ -202,8 +224,8 @@ class SpotifyAudioMatchBridge @Inject constructor(
     }
 
     companion object {
-        const val MIN_ACCEPTABLE_SCORE = 0.56f
-        const val EARLY_EXIT_CONFIDENCE = 0.88f
+        const val MIN_ACCEPTABLE_SCORE = 0.62f
+        const val EARLY_EXIT_CONFIDENCE = 0.90f
 
         fun attachMatchedVideoId(spotifyTrack: Track, matchedVideoId: String): Track = spotifyTrack.copy(
             sourceType = TrackSource.SPOTIFY_STREAM,
