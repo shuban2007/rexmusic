@@ -178,6 +178,8 @@ class OnlineMusicViewModel @Inject constructor(
     private val _searchError = MutableStateFlow<String?>(null)
     val searchError: StateFlow<String?> = _searchError.asStateFlow()
 
+    private var detailLoadJob: kotlinx.coroutines.Job? = null
+    private var artistLoadJob: kotlinx.coroutines.Job? = null
     private val _detailModal = MutableStateFlow<OnlineDetailModalState?>(null)
     val detailModal: StateFlow<OnlineDetailModalState?> = _detailModal.asStateFlow()
 
@@ -276,6 +278,15 @@ class OnlineMusicViewModel @Inject constructor(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     init {
+        viewModelScope.launch {
+            spotifySource.attachDiskCacheDir(appContext.filesDir)
+            spotifySource.hydrateDiskCacheIfAvailable()
+        }
+        viewModelScope.launch {
+            spotifySource.cachedHomeFeed.collect { feed ->
+                _spotifyHomeFeed.value = feed
+            }
+        }
         viewModelScope.launch {
             var isFirstEmission = true
             youtubeRepo.sessionEpoch.collect {
@@ -579,11 +590,14 @@ class OnlineMusicViewModel @Inject constructor(
     }
 
     fun openAlbumDetail(browseId: String, fallbackArtworkUrl: String? = null) {
+        detailLoadJob?.cancel()
         if (browseId.startsWith("spotify:album:")) {
-            viewModelScope.launch {
+            detailLoadJob = viewModelScope.launch {
                 _isLoadingDetail.value = true
-                val res = spotifyImportRepo.resolveShareLinkWithUserToken(browseId)
-                    .recoverCatching { spotifyImportRepo.resolveShareLinkAnyMethod(browseId).getOrThrow() }
+                val res = kotlinx.coroutines.withTimeoutOrNull(10_000L) {
+                    spotifyImportRepo.resolveShareLinkWithUserToken(browseId)
+                        .recoverCatching { spotifyImportRepo.resolveShareLinkAnyMethod(browseId).getOrThrow() }
+                } ?: Result.failure(IllegalStateException("Spotify timed out — try again in a moment."))
                 res.onSuccess { col ->
                     val resolvedArt = col.artworkUrl ?: fallbackArtworkUrl
                     val tracks = col.tracks.map { c ->
@@ -616,9 +630,12 @@ class OnlineMusicViewModel @Inject constructor(
             }
             return
         }
-        viewModelScope.launch {
+        detailLoadJob = viewModelScope.launch {
             _isLoadingDetail.value = true
-            onlineRepo.fetchAlbumDetail(browseId).onSuccess { detail ->
+            val res = kotlinx.coroutines.withTimeoutOrNull(10_000L) {
+                onlineRepo.fetchAlbumDetail(browseId)
+            } ?: Result.failure(IllegalStateException("Request timed out — please try again."))
+            res.onSuccess { detail ->
                 val resolvedArt = detail.artworkUrl ?: fallbackArtworkUrl
                 val repaired = detail.copy(
                     artworkUrl = resolvedArt,
@@ -643,6 +660,7 @@ class OnlineMusicViewModel @Inject constructor(
         artistNameHint: String = ""
     ) {
         if (channelId.startsWith("spotify:artist:")) {
+            artistLoadJob?.cancel()
             _detailModal.value = null
             if (!pushHistory) artistBackStack.clear()
             else _artistScreenState.value?.let { existing ->
@@ -656,14 +674,16 @@ class OnlineMusicViewModel @Inject constructor(
             _artistScreenState.value = null
             _isLoadingArtist.value = true
             _artistNavigationNonce.value = _artistNavigationNonce.value + 1L
-            viewModelScope.launch {
-                spotifySource.fetchArtistDetail(channelId).onSuccess { detail ->
+            artistLoadJob = viewModelScope.launch {
+                val res = kotlinx.coroutines.withTimeoutOrNull(10_000L) {
+                    spotifySource.fetchArtistDetail(channelId)
+                } ?: Result.failure(IllegalStateException("Spotify took too long — please retry."))
+                res.onSuccess { detail ->
                     _artistLoadingHint.value = null
                     _artistScreenState.value = detail.copy(artworkUrl = detail.artworkUrl ?: fallbackArtworkUrl)
                 }.onFailure { err ->
                     _artistLoadingHint.value = null
-                    _artistError.value = com.rexmusic.app.core.error.RexErrorTranslator
-                        .translatePlaybackFailure(artistNameHint.ifBlank { "this artist" }, err).message
+                    _artistError.value = err.message ?: "Couldn't load artist right now."
                 }
                 _isLoadingArtist.value = false
             }
@@ -812,14 +832,17 @@ class OnlineMusicViewModel @Inject constructor(
         _artistNavigationNonce.value = _artistNavigationNonce.value + 1L
 
         val isSpotifyMode = onlineModeEnabled.value && activeOnlineSource.value == "SPOTIFY"
-        viewModelScope.launch {
+        artistLoadJob?.cancel()
+        artistLoadJob = viewModelScope.launch {
             val result = if (isSpotifyMode) {
-                val spKnown = knownOnlineArtist?.browseId?.takeIf { it.startsWith("spotify:artist:") }
-                if (spKnown != null) {
-                    spotifySource.fetchArtistDetail(spKnown)
-                } else {
-                    spotifySource.resolveAndFetchArtistByName(cleanName)
-                }
+                kotlinx.coroutines.withTimeoutOrNull(10_000L) {
+                    val spKnown = knownOnlineArtist?.browseId?.takeIf { it.startsWith("spotify:artist:") }
+                    if (spKnown != null) {
+                        spotifySource.fetchArtistDetail(spKnown)
+                    } else {
+                        spotifySource.resolveAndFetchArtistByName(cleanName)
+                    }
+                } ?: Result.failure(IllegalStateException("Spotify took too long — please retry."))
             } else {
                 val knownBrowseId = com.rexmusic.app.data.youtube.YouTubeMusicOnlineParser
                     .canonicalArtistBrowseId(knownOnlineArtist?.browseId)
@@ -970,8 +993,9 @@ class OnlineMusicViewModel @Inject constructor(
         cachedTracksHint: List<OnlineCatalogTrack> = emptyList()
     ) {
         if (browseId.startsWith("spotify:playlist:")) {
+            detailLoadJob?.cancel()
             val spPlaylistId = browseId.removePrefix("spotify:playlist:")
-            viewModelScope.launch {
+            detailLoadJob = viewModelScope.launch {
                 _isLoadingDetail.value = true
                 val localMap = deviceFolderTracks.value.associateBy { it.id }
                 val cached = spotifyDao.getCandidatesForPlaylistSnapshot(spPlaylistId)
@@ -1000,8 +1024,12 @@ class OnlineMusicViewModel @Inject constructor(
                             }
                         )
                     )
+                    // Instant open for synced playlists without blocking on slow network
+                    _isLoadingDetail.value = false
                 }
-                val live = spotifyImportRepo.resolveShareLinkWithUserToken(browseId).getOrNull()
+                val live = kotlinx.coroutines.withTimeoutOrNull(9_000L) {
+                    spotifyImportRepo.resolveShareLinkWithUserToken(browseId).getOrNull()
+                }
                 if (live != null && live.tracks.isNotEmpty()) {
                     val resolvedArt = live.artworkUrl ?: fallbackArtworkUrl ?: cachedPl?.artworkUrl
                     _detailModal.value = OnlineDetailModalState.Playlist(
@@ -1028,7 +1056,7 @@ class OnlineMusicViewModel @Inject constructor(
                         )
                     )
                 } else if (_detailModal.value == null) {
-                    _statusMessage.value = "Couldn’t load that Spotify playlist right now."
+                    _statusMessage.value = "Spotify doesn't share tracks for this curated mix in Personal API mode. Try one of your own playlists or Artist Radio!"
                 }
                 _isLoadingDetail.value = false
             }
@@ -1504,6 +1532,9 @@ class OnlineMusicViewModel @Inject constructor(
     }
 
     fun dismissDetailModal() {
+        detailLoadJob?.cancel()
+        detailLoadJob = null
+        _isLoadingDetail.value = false
         _detailModal.value = null
     }
 

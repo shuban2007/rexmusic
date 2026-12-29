@@ -167,6 +167,7 @@ class UserPreferencesRepository @Inject constructor(
         val SPOTIFY_LAST_SYNC = longPreferencesKey("spotify_last_sync")
         val ACTIVE_ONLINE_SOURCE = stringPreferencesKey("active_online_source")
         val FIRST_LAUNCH_SOURCE_PICKER_DONE = booleanPreferencesKey("first_launch_source_picker_done")
+        val SPOTIFY_LYRICS_DEFAULTS_APPLIED = booleanPreferencesKey("spotify_lyrics_defaults_applied")
 
         val YTM_COOKIE_HEADER = stringPreferencesKey("ytm_cookie_header")
         val YTM_SAPISID = stringPreferencesKey("ytm_sapisid")
@@ -549,7 +550,13 @@ class UserPreferencesRepository @Inject constructor(
 
     suspend fun setActiveOnlineSource(sourceId: String) {
         context.rexDataStore.edit {
-            it[Keys.ACTIVE_ONLINE_SOURCE] = sourceId.ifBlank { "YOUTUBE_MUSIC" }
+            val resolved = sourceId.ifBlank { "YOUTUBE_MUSIC" }
+            it[Keys.ACTIVE_ONLINE_SOURCE] = resolved
+            if (resolved == "SPOTIFY" && it[Keys.SPOTIFY_LYRICS_DEFAULTS_APPLIED] != true) {
+                it[Keys.SPOTIFY_LYRICS_DEFAULTS_APPLIED] = true
+                it[Keys.LYRICS_PROVIDER] = com.rexmusic.app.domain.model.LyricsProviderPreference.SESSION_PROVIDER.name
+                it[Keys.KARAOKE_MODE_ENABLED] = false
+            }
         }
     }
 

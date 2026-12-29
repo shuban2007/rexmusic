@@ -410,7 +410,7 @@ fun VinylPlayerContent(
     }
 }
 
-private data class VinylDeckPalette(
+internal data class VinylDeckPalette(
     val isLight: Boolean,
     val chassisTop: Color,
     val chassisMid: Color,
@@ -427,7 +427,7 @@ private data class VinylDeckPalette(
     val activeLedColor: Color
 )
 
-private fun vinylDeckPalette(isLight: Boolean): VinylDeckPalette = if (isLight) {
+internal fun vinylDeckPalette(isLight: Boolean): VinylDeckPalette = if (isLight) {
     VinylDeckPalette(
         isLight = true,
         chassisTop = Color(0xFFF6F4EF),
@@ -504,7 +504,7 @@ private fun VinylTopChromeRow(
 }
 
 @Composable
-private fun TurntableStage(
+internal fun TurntableStage(
     artworkUri: String?,
     trackTitle: String,
     isPlaying: Boolean,

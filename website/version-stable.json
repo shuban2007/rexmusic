@@ -1,21 +1,21 @@
 {
-  "versionCode": 43,
-  "versionName": "1.0.26",
+  "versionCode": 44,
+  "versionName": "1.0.27",
   "publishedAt": "2026-12-29",
   "downloadPageUrl": "https://rexmusic.antideploy.app/download",
-  "apkUrl": "https://github.com/shuban2007/rexmusic/releases/download/v1.0.26/RexMusic-1.0.26.apk",
-  "githubReleaseUrl": "https://github.com/shuban2007/rexmusic/releases/tag/v1.0.26",
-  "fileName": "RexMusic-1.0.26.apk",
+  "apkUrl": "https://github.com/shuban2007/rexmusic/releases/download/v1.0.27/RexMusic-1.0.27.apk",
+  "githubReleaseUrl": "https://github.com/shuban2007/rexmusic/releases/tag/v1.0.27",
+  "fileName": "RexMusic-1.0.27.apk",
   "fileSizeLabel": "86.1 MB",
   "minAndroid": "Android 8.0 – 15",
   "targetSdk": 35,
-  "sha256": "84b5209be95ff5dfab7ace6d18d9652fc09bc09ff71c05f56b2163896f18a875",
+  "sha256": "2deded2746ac71e652e6add5f0c47c14ed103d70961a73486d9f1e24f39aff13",
   "releaseNotes": [
-    "Fixed Spotify Artist pages (e.g. Don Toliver) showing empty Albums/Singles and only ~4 songs: fixed GET /v1/artists/{id}/albums to comply with Spotify's Feb 2026 limit=10 cap and added parallel pagination across albums, singles/EPs, and appears_on",
-    "Enriched Spotify Artist Top Songs fallback using paginated artist search, broad artist-matched tracks, user history matches, and latest album tracks when /top-tracks is restricted",
-    "Rebuilt SpotifyAudioMatchBridge to eliminate random beats and wrong songs on Spotify tracks: removed raw ISRC text searches, added multi-artist matching, strict beat/cover/remix/slowed/sped-up rejection, duration checks, and a 0.56 minimum confidence floor with fresh sp_v2 cache keys",
-    "Replaced 'Subscribe / Subscribed' with 'Follow / Following' (and 'Unfollow') across Spotify Artist pages and Library long-press menus",
-    "Fixed active-track highlighting (isCurrent) for Spotify tracks across Home, Library, Search, and Artist views using Track.matchesCatalogVideoId(), and preserved ISRC metadata across Spotify albums and playlists",
-    "Kept full Spotify/YouTube Music session isolation, rich Spotify Home mixes/stations, 2-option lyrics, and archived 100% offline-only v1.0.22"
+    "Kept the interactive spinning vinyl turntable and tonearm visible inside the full-page Lyrics view in Turntable Mode (portrait and landscape) while leaving Liquid Glass mode untouched",
+    "Persisted the active Library playlist, album, or folder view across the full-page Player so tapping Back or the top-left arrow returns straight to where you left off",
+    "Silently pre-selected Spotify Lyrics and turned off word-by-word karaoke on first entering Spotify mode, removing redundant 'default' / 'Pre-selected default' labels from Lyrics and Settings",
+    "Added atomic per-account disk caching for Spotify Home, Saved Albums, and Followed Artists so reopening the app displays your feed immediately instead of blocking on a loading screen",
+    "Eliminated Spotify Home and Artist page hangs (e.g. Don Toliver): slashed cold Home requests to a lean 6-call Stage 1 with instant publish, switched artist discography pagination to lazy next-page fetching, and bounded calls with explicit timeouts",
+    "Updated retry handling to fail fast on long HTTP 429 Retry-After windows, added OkHttp call timeouts, cancelled in-flight modal requests on close, and added a Cancel button while loading playlist or album details"
   ]
 }

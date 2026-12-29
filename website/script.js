@@ -1,23 +1,23 @@
 import { initAcousticStage } from '/js/acoustic-scene.js?v=1.0.22';
 
 const DEFAULT_RELEASE = {
-  versionCode: 43,
-  versionName: '1.0.26',
+  versionCode: 44,
+  versionName: '1.0.27',
   publishedAt: '2026-12-29',
   downloadPageUrl: 'https://rexmusic.antideploy.app/download',
-  apkUrl: 'https://github.com/shuban2007/rexmusic/releases/download/v1.0.26/RexMusic-1.0.26.apk',
-  githubReleaseUrl: 'https://github.com/shuban2007/rexmusic/releases/tag/v1.0.26',
-  fileName: 'RexMusic-1.0.26.apk',
+  apkUrl: 'https://github.com/shuban2007/rexmusic/releases/download/v1.0.27/RexMusic-1.0.27.apk',
+  githubReleaseUrl: 'https://github.com/shuban2007/rexmusic/releases/tag/v1.0.27',
+  fileName: 'RexMusic-1.0.27.apk',
   fileSizeLabel: '86.1 MB',
   minAndroid: 'Android 8.0 – 15',
-  sha256: '84b5209be95ff5dfab7ace6d18d9652fc09bc09ff71c05f56b2163896f18a875',
+  sha256: '2deded2746ac71e652e6add5f0c47c14ed103d70961a73486d9f1e24f39aff13',
   releaseNotes: [
-      "Note: Current Beta matches Stable v1.0.26 until a newer beta build is uploaded.",
-      "Fixed Spotify Artist pages (e.g. Don Toliver) showing empty Albums/Singles and only ~4 songs: fixed GET /v1/artists/{id}/albums to comply with Spotify's Feb 2026 limit=10 cap and added parallel pagination across albums, singles/EPs, and appears_on",
-      "Enriched Spotify Artist Top Songs fallback using paginated artist search, broad artist-matched tracks, user history matches, and latest album tracks when /top-tracks is restricted",
-      "Rebuilt SpotifyAudioMatchBridge to eliminate random beats and wrong songs on Spotify tracks: removed raw ISRC text searches, added multi-artist matching, strict beat/cover/remix/slowed/sped-up rejection, duration checks, and a 0.56 minimum confidence floor with fresh sp_v2 cache keys",
-      "Replaced 'Subscribe / Subscribed' with 'Follow / Following' (and 'Unfollow') across Spotify Artist pages and Library long-press menus",
-      "Fixed active-track highlighting (isCurrent) for Spotify tracks across Home, Library, Search, and Artist views using Track.matchesCatalogVideoId(), and preserved ISRC metadata across Spotify albums and playlists"
+      "Note: Current Beta matches Stable v1.0.27 until a newer beta build is uploaded.",
+      "Kept the interactive spinning vinyl turntable and tonearm visible inside the full-page Lyrics view in Turntable Mode (portrait and landscape) while leaving Liquid Glass mode untouched",
+      "Persisted the active Library playlist, album, or folder view across the full-page Player so tapping Back or the top-left arrow returns straight to where you left off",
+      "Silently pre-selected Spotify Lyrics and turned off word-by-word karaoke on first entering Spotify mode, removing redundant 'default' / 'Pre-selected default' labels from Lyrics and Settings",
+      "Added atomic per-account disk caching for Spotify Home, Saved Albums, and Followed Artists so reopening the app displays your feed immediately instead of blocking on a loading screen",
+      "Eliminated Spotify Home and Artist page hangs (e.g. Don Toliver): slashed cold Home requests to a lean 6-call Stage 1 with instant publish, switched artist discography pagination to lazy next-page fetching, and bounded calls with explicit timeouts"
     ],
   },
   {
@@ -427,16 +427,16 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   // Hydrate optional Beta Testing Channel card strictly from /version-beta.json cleanly without touching Stable card metadata
   const DEFAULT_BETA_RELEASE = {
-    versionCode: 43,
-    versionName: '1.0.26',
+    versionCode: 44,
+    versionName: '1.0.27',
     publishedAt: '2026-12-29',
-    apkUrl: 'https://github.com/shuban2007/rexmusic/releases/download/v1.0.26/RexMusic-1.0.26.apk',
-    githubReleaseUrl: 'https://github.com/shuban2007/rexmusic/releases/tag/v1.0.26',
+    apkUrl: 'https://github.com/shuban2007/rexmusic/releases/download/v1.0.27/RexMusic-1.0.27.apk',
+    githubReleaseUrl: 'https://github.com/shuban2007/rexmusic/releases/tag/v1.0.27',
     fileSizeLabel: '86.1 MB',
-    channelLabel: 'Matches Stable v1.0.26',
-    sha256: '84b5209be95ff5dfab7ace6d18d9652fc09bc09ff71c05f56b2163896f18a875',
+    channelLabel: 'Matches Stable v1.0.27',
+    sha256: '2deded2746ac71e652e6add5f0c47c14ed103d70961a73486d9f1e24f39aff13',
     releaseNotes: [
-      'Note: Current Beta matches Stable v1.0.26 until a newer beta build is uploaded.',
+      'Note: Current Beta matches Stable v1.0.27 until a newer beta build is uploaded.',
       'Online Mode with dual streaming sources (YouTube Music and Spotify) directly inside Settings → Go Online.',
       'Dedicated top-level Spotify Account pearl card in Settings with automated OAuth 2.0 PKCE login, tier detection, sync, and optional Client ID setup.',
       'Expanded Downloads → Link supporting Spotify, YouTube Music, and YouTube songs, albums, and playlists.',

@@ -68,6 +68,9 @@ class SpotifyPkceAuthManager @Inject constructor(
 
     val authenticatedOkHttpClient: OkHttpClient by lazy {
         okHttpClient.newBuilder()
+            .connectTimeout(6, java.util.concurrent.TimeUnit.SECONDS)
+            .readTimeout(8, java.util.concurrent.TimeUnit.SECONDS)
+            .callTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
             .addInterceptor(ResilientRetryInterceptor())
             .authenticator(
                 SpotifyAuthAuthenticator(

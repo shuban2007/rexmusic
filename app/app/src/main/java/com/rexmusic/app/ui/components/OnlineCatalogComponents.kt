@@ -45,6 +45,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -348,6 +349,9 @@ fun OnlineDetailModalDialog(
                     ) {
                         CircularProgressIndicator(color = env.accentColor)
                         Text("Loading details...", color = RexColors.TextSecondary)
+                        TextButton(onClick = onDismiss) {
+                            Text("Cancel", color = RexColors.IceCyan)
+                        }
                     }
                 } else if (detailState != null) {
                     val headerTitle: String

@@ -1480,7 +1480,7 @@ fun SettingsScreen(
                                                 else -> com.rexmusic.app.domain.model.LyricsProviderPreference.LRCLIB
                                             }
                                             Text(
-                                                text = "Default Lyrics Provider",
+                                                text = "Lyrics Provider",
                                                 style = MaterialTheme.typography.labelLarge,
                                                 color = RexColors.TextSecondary
                                             )

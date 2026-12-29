@@ -11,9 +11,9 @@ import kotlin.random.Random
  * Never leaks retry counters or HTTP status codes to the UI.
  */
 class ResilientRetryInterceptor(
-    private val maxRetries: Int = 3,
-    private val baseDelayMs: Long = 800L,
-    private val maxDelayMs: Long = 15_000L,
+    private val maxRetries: Int = 2,
+    private val baseDelayMs: Long = 500L,
+    private val maxDelayMs: Long = 3_000L,
     private val sleeper: (Long) -> Unit = { ms -> Thread.sleep(ms) },
     private val jitterProvider: (Long) -> Long = { bound ->
         if (bound <= 0L) 0L else Random.nextLong(0L, bound + 1L)
@@ -30,9 +30,15 @@ class ResilientRetryInterceptor(
         var response = chain.proceed(request)
 
         while (canRetryMethod && attempt < maxRetries && isRetryableStatus(response.code)) {
+            val retryAfterHeader = response.header("Retry-After")
+            val retryAfterSec = retryAfterHeader?.trim()?.toLongOrNull()
+            // Fail fast when rate-limited with a long Retry-After window so UI never hangs for 30-90s.
+            if (response.code == 429 && retryAfterSec != null && retryAfterSec > 3L) {
+                return response
+            }
             val delayMs = computeBackoffDelayMs(
                 attempt = attempt,
-                retryAfterHeader = response.header("Retry-After")
+                retryAfterHeader = retryAfterHeader
             )
             response.close()
             try {

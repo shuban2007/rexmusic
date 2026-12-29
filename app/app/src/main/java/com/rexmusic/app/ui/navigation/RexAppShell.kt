@@ -942,7 +942,9 @@ fun RexAppShell(
             OnlineDetailModalDialog(
                 detailState = onlineDetailModal,
                 isLoading = isLoadingOnlineDetail,
-                currentVideoId = playbackState.currentTrack?.resolvedYoutubeVideoId,
+                currentVideoId = playbackState.currentTrack?.let { cur ->
+                    if (cur.isSpotifyStream) cur.resolvedSpotifyTrackId?.let { "sp:$it" } else cur.resolvedYoutubeVideoId
+                },
                 onDismiss = { onlineMusicViewModel.dismissDetailModal() },
                 onPlayTracks = { list, idx ->
                     onlineMusicViewModel.playCatalogTracks(list, idx)

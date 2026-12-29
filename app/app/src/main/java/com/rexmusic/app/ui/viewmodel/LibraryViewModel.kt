@@ -105,6 +105,14 @@ class LibraryViewModel @Inject constructor(
         .map { it.lastSelectedFolderUri }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
 
+    // Persisted across navigation (e.g. Library -> Playlist -> Full-Page Player -> Back stays inside that exact playlist!)
+    private val _persistedDetailView = MutableStateFlow<Any?>(null)
+    val persistedDetailView: StateFlow<Any?> = _persistedDetailView.asStateFlow()
+
+    fun setPersistedDetailView(detail: Any?) {
+        _persistedDetailView.value = detail
+    }
+
     @OptIn(ExperimentalCoroutinesApi::class)
     val sortedTracks: StateFlow<List<Track>> = sortOrder
         .flatMapLatest { order -> libraryRepository.observeTracksSorted(order) }

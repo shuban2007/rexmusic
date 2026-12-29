@@ -329,7 +329,11 @@ fun LibraryScreen(
     var showCreatePlaylistDialog by remember { mutableStateOf(false) }
     var newPlaylistName by remember { mutableStateOf("") }
     var addToPlaylistTrack by remember { mutableStateOf<Track?>(null) }
-    var detailView by remember { mutableStateOf<LibraryDetailView?>(null) }
+    val rawPersistedDetail by libraryViewModel.persistedDetailView.collectAsStateWithLifecycle()
+    val detailView: LibraryDetailView? = rawPersistedDetail as? LibraryDetailView
+    val setDetailView: (LibraryDetailView?) -> Unit = { target ->
+        libraryViewModel.setPersistedDetailView(target)
+    }
 
     val tracks by libraryViewModel.sortedTracks.collectAsStateWithLifecycle()
     val albums by libraryViewModel.albums.collectAsStateWithLifecycle()
@@ -458,22 +462,22 @@ fun LibraryScreen(
             }
             is LibraryPendingNavigation.OpenAlbum -> {
                 selectedTab = LibraryTab.ALBUMS
-                detailView = LibraryDetailView.AlbumDetail(pending.album)
+                setDetailView(LibraryDetailView.AlbumDetail(pending.album))
                 libraryViewModel.consumePendingNavigation()
             }
             is LibraryPendingNavigation.OpenPlaylist -> {
                 selectedTab = LibraryTab.PLAYLISTS
-                detailView = LibraryDetailView.PlaylistDetail(pending.playlist)
+                setDetailView(LibraryDetailView.PlaylistDetail(pending.playlist))
                 libraryViewModel.consumePendingNavigation()
             }
             is LibraryPendingNavigation.OpenDeviceFolders -> {
                 selectedTab = LibraryTab.PLAYLISTS
-                detailView = LibraryDetailView.DeviceFolders
+                setDetailView(LibraryDetailView.DeviceFolders)
                 libraryViewModel.consumePendingNavigation()
             }
             is LibraryPendingNavigation.OpenSpotifyFolder -> {
                 selectedTab = LibraryTab.PLAYLISTS
-                detailView = LibraryDetailView.SpotifyFolderDetail
+                setDetailView(LibraryDetailView.SpotifyFolderDetail)
                 libraryViewModel.consumePendingNavigation()
             }
             null -> Unit
@@ -481,7 +485,7 @@ fun LibraryScreen(
     }
 
     BackHandler(enabled = detailView != null && !showSortSheet && playlistSheetTarget == null) {
-        detailView = null
+        setDetailView(null)
     }
 
     val currentDetail = detailView
@@ -503,7 +507,7 @@ fun LibraryScreen(
             onlineMusicViewModel = onlineMusicViewModel,
             listBottomPad = listBottomPad,
             isLandscape = isLandscape,
-            onBack = { detailView = null },
+            onBack = { setDetailView(null) },
             onNavigateArtist = { artistSummary ->
                 onlineMusicViewModel.openArtistByName(
                     rawArtist = artistSummary.artist,
@@ -511,10 +515,10 @@ fun LibraryScreen(
                 )
             },
             onNavigateAlbum = { albumSummary ->
-                detailView = LibraryDetailView.AlbumDetail(albumSummary)
+                setDetailView(LibraryDetailView.AlbumDetail(albumSummary))
             },
             onOpenPlaylist = { playlistItem ->
-                detailView = LibraryDetailView.PlaylistDetail(playlistItem)
+                setDetailView(LibraryDetailView.PlaylistDetail(playlistItem))
             },
             onAddToPlaylistRequest = { addToPlaylistTrack = it },
             onOpenFolders = onOpenFolders
@@ -1205,9 +1209,9 @@ fun LibraryScreen(
                                             entry = entry,
                                             onClick = {
                                                 when (entry) {
-                                                    is UnifiedLibraryEntry.LikedSongsEntry -> detailView = LibraryDetailView.LikedSongs
-                                                    is UnifiedLibraryEntry.DeviceFolderEntry -> detailView = LibraryDetailView.DeviceFolders
-                                                    is UnifiedLibraryEntry.SpotifyFolderEntry -> detailView = LibraryDetailView.SpotifyFolderDetail
+                                                    is UnifiedLibraryEntry.LikedSongsEntry -> setDetailView(LibraryDetailView.LikedSongs)
+                                                    is UnifiedLibraryEntry.DeviceFolderEntry -> setDetailView(LibraryDetailView.DeviceFolders)
+                                                    is UnifiedLibraryEntry.SpotifyFolderEntry -> setDetailView(LibraryDetailView.SpotifyFolderDetail)
                                                     is UnifiedLibraryEntry.YouTubePlaylistEntry -> {
                                                         val cleanId = entry.ytPlaylist.youtubePlaylistId
                                                         onlineMusicViewModel.openPlaylistDetail(
@@ -1222,9 +1226,9 @@ fun LibraryScreen(
                                                         fallbackArtworkUrl = entry.card.artworkUrl,
                                                         artistNameHint = entry.card.title
                                                     )
-                                                    is UnifiedLibraryEntry.PlaylistEntry -> detailView = LibraryDetailView.PlaylistDetail(entry.playlist)
+                                                    is UnifiedLibraryEntry.PlaylistEntry -> setDetailView(LibraryDetailView.PlaylistDetail(entry.playlist))
                                                     is UnifiedLibraryEntry.DownloadedEntry -> selectedTab = LibraryTab.DOWNLOADED
-                                                    is UnifiedLibraryEntry.AlbumEntry -> detailView = LibraryDetailView.AlbumDetail(entry.album)
+                                                    is UnifiedLibraryEntry.AlbumEntry -> setDetailView(LibraryDetailView.AlbumDetail(entry.album))
                                                     is UnifiedLibraryEntry.ArtistEntry -> onlineMusicViewModel.openArtistByName(
                                                         rawArtist = entry.artist.artist,
                                                         fallbackArtworkUrl = entry.artist.artworkUri
@@ -1302,9 +1306,9 @@ fun LibraryScreen(
                                             entry = entry,
                                             onClick = {
                                                 when (entry) {
-                                                    is UnifiedLibraryEntry.LikedSongsEntry -> detailView = LibraryDetailView.LikedSongs
-                                                    is UnifiedLibraryEntry.DeviceFolderEntry -> detailView = LibraryDetailView.DeviceFolders
-                                                    is UnifiedLibraryEntry.SpotifyFolderEntry -> detailView = LibraryDetailView.SpotifyFolderDetail
+                                                    is UnifiedLibraryEntry.LikedSongsEntry -> setDetailView(LibraryDetailView.LikedSongs)
+                                                    is UnifiedLibraryEntry.DeviceFolderEntry -> setDetailView(LibraryDetailView.DeviceFolders)
+                                                    is UnifiedLibraryEntry.SpotifyFolderEntry -> setDetailView(LibraryDetailView.SpotifyFolderDetail)
                                                     is UnifiedLibraryEntry.YouTubePlaylistEntry -> {
                                                         val cleanId = entry.ytPlaylist.youtubePlaylistId
                                                         onlineMusicViewModel.openPlaylistDetail(
@@ -1319,9 +1323,9 @@ fun LibraryScreen(
                                                         fallbackArtworkUrl = entry.card.artworkUrl,
                                                         artistNameHint = entry.card.title
                                                     )
-                                                    is UnifiedLibraryEntry.PlaylistEntry -> detailView = LibraryDetailView.PlaylistDetail(entry.playlist)
+                                                    is UnifiedLibraryEntry.PlaylistEntry -> setDetailView(LibraryDetailView.PlaylistDetail(entry.playlist))
                                                     is UnifiedLibraryEntry.DownloadedEntry -> selectedTab = LibraryTab.DOWNLOADED
-                                                    is UnifiedLibraryEntry.AlbumEntry -> detailView = LibraryDetailView.AlbumDetail(entry.album)
+                                                    is UnifiedLibraryEntry.AlbumEntry -> setDetailView(LibraryDetailView.AlbumDetail(entry.album))
                                                     is UnifiedLibraryEntry.ArtistEntry -> onlineMusicViewModel.openArtistByName(
                                                         rawArtist = entry.artist.artist,
                                                         fallbackArtworkUrl = entry.artist.artworkUri
@@ -1405,9 +1409,9 @@ fun LibraryScreen(
                                             entry = entry,
                                             onClick = {
                                                 when (entry) {
-                                                    is UnifiedLibraryEntry.LikedSongsEntry -> detailView = LibraryDetailView.LikedSongs
-                                                    is UnifiedLibraryEntry.DeviceFolderEntry -> detailView = LibraryDetailView.DeviceFolders
-                                                    is UnifiedLibraryEntry.SpotifyFolderEntry -> detailView = LibraryDetailView.SpotifyFolderDetail
+                                                    is UnifiedLibraryEntry.LikedSongsEntry -> setDetailView(LibraryDetailView.LikedSongs)
+                                                    is UnifiedLibraryEntry.DeviceFolderEntry -> setDetailView(LibraryDetailView.DeviceFolders)
+                                                    is UnifiedLibraryEntry.SpotifyFolderEntry -> setDetailView(LibraryDetailView.SpotifyFolderDetail)
                                                     is UnifiedLibraryEntry.YouTubePlaylistEntry -> {
                                                         val cleanId = entry.ytPlaylist.youtubePlaylistId
                                                         onlineMusicViewModel.openPlaylistDetail(
@@ -1421,7 +1425,7 @@ fun LibraryScreen(
                                                         fallbackArtworkUrl = entry.card.artworkUrl,
                                                         artistNameHint = entry.card.title
                                                     )
-                                                    is UnifiedLibraryEntry.PlaylistEntry -> detailView = LibraryDetailView.PlaylistDetail(entry.playlist)
+                                                    is UnifiedLibraryEntry.PlaylistEntry -> setDetailView(LibraryDetailView.PlaylistDetail(entry.playlist))
                                                     else -> Unit
                                                 }
                                             },
@@ -1481,9 +1485,9 @@ fun LibraryScreen(
                                             entry = entry,
                                             onClick = {
                                                 when (entry) {
-                                                    is UnifiedLibraryEntry.LikedSongsEntry -> detailView = LibraryDetailView.LikedSongs
-                                                    is UnifiedLibraryEntry.DeviceFolderEntry -> detailView = LibraryDetailView.DeviceFolders
-                                                    is UnifiedLibraryEntry.SpotifyFolderEntry -> detailView = LibraryDetailView.SpotifyFolderDetail
+                                                    is UnifiedLibraryEntry.LikedSongsEntry -> setDetailView(LibraryDetailView.LikedSongs)
+                                                    is UnifiedLibraryEntry.DeviceFolderEntry -> setDetailView(LibraryDetailView.DeviceFolders)
+                                                    is UnifiedLibraryEntry.SpotifyFolderEntry -> setDetailView(LibraryDetailView.SpotifyFolderDetail)
                                                     is UnifiedLibraryEntry.YouTubePlaylistEntry -> {
                                                         val cleanId = entry.ytPlaylist.youtubePlaylistId
                                                         onlineMusicViewModel.openPlaylistDetail(
@@ -1497,7 +1501,7 @@ fun LibraryScreen(
                                                         fallbackArtworkUrl = entry.card.artworkUrl,
                                                         artistNameHint = entry.card.title
                                                     )
-                                                    is UnifiedLibraryEntry.PlaylistEntry -> detailView = LibraryDetailView.PlaylistDetail(entry.playlist)
+                                                    is UnifiedLibraryEntry.PlaylistEntry -> setDetailView(LibraryDetailView.PlaylistDetail(entry.playlist))
                                                     else -> Unit
                                                 }
                                             },
@@ -1624,7 +1628,7 @@ fun LibraryScreen(
                                             onClick = {
                                                 when (entry) {
                                                     is UnifiedLibraryEntry.OnlineAlbumCardEntry -> onlineMusicViewModel.openCatalogCard(entry.card)
-                                                    is UnifiedLibraryEntry.AlbumEntry -> detailView = LibraryDetailView.AlbumDetail(entry.album)
+                                                    is UnifiedLibraryEntry.AlbumEntry -> setDetailView(LibraryDetailView.AlbumDetail(entry.album))
                                                     else -> Unit
                                                 }
                                             },
@@ -1651,7 +1655,7 @@ fun LibraryScreen(
                                             onClick = {
                                                 when (entry) {
                                                     is UnifiedLibraryEntry.OnlineAlbumCardEntry -> onlineMusicViewModel.openCatalogCard(entry.card)
-                                                    is UnifiedLibraryEntry.AlbumEntry -> detailView = LibraryDetailView.AlbumDetail(entry.album)
+                                                    is UnifiedLibraryEntry.AlbumEntry -> setDetailView(LibraryDetailView.AlbumDetail(entry.album))
                                                     else -> Unit
                                                 }
                                             },
@@ -1910,7 +1914,7 @@ fun LibraryScreen(
                                 items(folders, key = { it.uri }) { folder ->
                                     RexGlassCard(
                                         contentPadding = PaddingValues(14.dp),
-                                        onClick = { detailView = LibraryDetailView.FolderDetail(folder) }
+                                        onClick = { setDetailView(LibraryDetailView.FolderDetail(folder)) }
                                     ) {
                                         Column {
                                             Text(folder.displayName, style = MaterialTheme.typography.titleMedium, color = RexColors.TextPrimary)
@@ -2239,8 +2243,8 @@ fun LibraryScreen(
                                         entry = entry,
                                         onClick = {
                                             when (entry) {
-                                                is UnifiedLibraryEntry.LikedSongsEntry -> detailView = LibraryDetailView.LikedSongs
-                                                is UnifiedLibraryEntry.PlaylistEntry -> detailView = LibraryDetailView.PlaylistDetail(entry.playlist)
+                                                is UnifiedLibraryEntry.LikedSongsEntry -> setDetailView(LibraryDetailView.LikedSongs)
+                                                is UnifiedLibraryEntry.PlaylistEntry -> setDetailView(LibraryDetailView.PlaylistDetail(entry.playlist))
                                                 is UnifiedLibraryEntry.YouTubePlaylistEntry -> {
                                                     val cleanId = entry.ytPlaylist.youtubePlaylistId
                                                     onlineMusicViewModel.openPlaylistDetail(
@@ -2249,7 +2253,7 @@ fun LibraryScreen(
                                                         titleHint = entry.ytPlaylist.title
                                                     )
                                                 }
-                                                is UnifiedLibraryEntry.AlbumEntry -> detailView = LibraryDetailView.AlbumDetail(entry.album)
+                                                is UnifiedLibraryEntry.AlbumEntry -> setDetailView(LibraryDetailView.AlbumDetail(entry.album))
                                                 is UnifiedLibraryEntry.OnlineAlbumCardEntry -> onlineMusicViewModel.openCatalogCard(entry.card)
                                                 else -> Unit
                                             }
@@ -2619,7 +2623,7 @@ fun LibraryScreen(
                                                 tint = RexColors.TextPrimary
                                             ) {
                                                 playlistSheetTarget = null
-                                                detailView = LibraryDetailView.PlaylistDetail(pl)
+                                                setDetailView(LibraryDetailView.PlaylistDetail(pl))
                                             }
                                             PlaylistSheetActionRow(
                                                 icon = Icons.Rounded.Delete,

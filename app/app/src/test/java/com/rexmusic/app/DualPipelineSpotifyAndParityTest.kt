@@ -486,12 +486,13 @@ class DualPipelineSpotifyAndParityTest {
                         """{"tracks":[{"id":"t2","name":"Blinding Lights","duration_ms":200000,"artists":[{"id":"a1","name":"The Weeknd"}],"album":{"id":"alb2","name":"After Hours","images":[{"url":"https://img/2.jpg"}]}}]}"""
                     )
                     p.startsWith("/v1/artists/a1/albums") -> {
-                        assertTrue("Expected limit=10 on /artists/albums but got $p", p.contains("limit=10"))
+                        val limitVal = Regex("limit=(\\d+)").find(p)?.groupValues?.get(1)?.toIntOrNull() ?: -1
+                        assertTrue("Expected limit in 1..10 on /artists/albums but got $p", limitVal in 1..10)
                         when {
-                            p.contains("include_groups=single") -> MockResponse().setResponseCode(200).setBody(
+                            Regex("include_groups=single(&|$)").containsMatchIn(p) -> MockResponse().setResponseCode(200).setBody(
                                 """{"items":[{"id":"s1","name":"Heartless","album_group":"single","release_date":"2019-11-27","artists":[{"name":"The Weeknd"}],"images":[{"url":"https://img/s1.jpg"}]}]}"""
                             )
-                            p.contains("include_groups=appears_on") -> MockResponse().setResponseCode(200).setBody(
+                            Regex("include_groups=appears_on(&|$)").containsMatchIn(p) -> MockResponse().setResponseCode(200).setBody(
                                 """{"items":[{"id":"ap1","name":"Metro Boomin Heroes","album_group":"appears_on","release_date":"2022-12-02","artists":[{"name":"Metro Boomin"}],"images":[{"url":"https://img/ap1.jpg"}]}]}"""
                             )
                             else -> MockResponse().setResponseCode(200).setBody(
@@ -634,6 +635,122 @@ class DualPipelineSpotifyAndParityTest {
         } finally {
             db.close()
             server.shutdown()
+        }
+    }
+
+    @Test
+    fun resilientRetryInterceptorFailsFastOnLongRetryAfter429() {
+        val server = MockWebServer()
+        server.start()
+        try {
+            server.enqueue(MockResponse().setResponseCode(429).addHeader("Retry-After", "30"))
+            val recordedDelays = mutableListOf<Long>()
+            val client = OkHttpClient.Builder()
+                .addInterceptor(
+                    ResilientRetryInterceptor(
+                        maxRetries = 2,
+                        baseDelayMs = 500L,
+                        maxDelayMs = 3_000L,
+                        sleeper = { recordedDelays.add(it) },
+                        jitterProvider = { 0L }
+                    )
+                )
+                .build()
+
+            val resp = client.newCall(Request.Builder().url(server.url("/v1/me/top/tracks")).build()).execute()
+            assertEquals(429, resp.code)
+            resp.close()
+            assertTrue("Expected zero sleeps on Retry-After: 30", recordedDelays.isEmpty())
+        } finally {
+            server.shutdown()
+        }
+    }
+
+    @Test
+    fun spotifySourceHydratesAndClearsDiskCacheAndRespectsLazyRateLimitBudget() = runTest {
+        val cacheDir = java.io.File(context.cacheDir, "sp_cache_test_${System.currentTimeMillis()}")
+        cacheDir.mkdirs()
+        val requestPaths = java.util.Collections.synchronizedList(mutableListOf<String>())
+        val server = MockWebServer()
+        server.dispatcher = object : okhttp3.mockwebserver.Dispatcher() {
+            override fun dispatch(req: okhttp3.mockwebserver.RecordedRequest): MockResponse {
+                val p = req.path.orEmpty()
+                requestPaths.add(p)
+                return when {
+                    p.startsWith("/v1/me/player/recently-played") -> MockResponse().setResponseCode(200).setBody(
+                        """{"items":[{"track":{"id":"t1","name":"Tore Up","duration_ms":130000,"artists":[{"id":"dt1","name":"Don Toliver"}],"album":{"id":"hp","name":"HARDSTONE PSYCHO","images":[{"url":"https://img/hp.jpg"}]}}}]}"""
+                    )
+                    p.startsWith("/v1/me/top/tracks") -> MockResponse().setResponseCode(200).setBody(
+                        """{"items":[{"id":"t2","name":"Bandit","duration_ms":148000,"artists":[{"id":"dt1","name":"Don Toliver"}],"album":{"id":"hp","name":"HARDSTONE PSYCHO","images":[{"url":"https://img/hp.jpg"}]}}]}"""
+                    )
+                    p.startsWith("/v1/me/top/artists") -> MockResponse().setResponseCode(200).setBody(
+                        """{"items":[{"id":"dt1","name":"Don Toliver","images":[{"url":"https://img/dt.jpg"}]}]}"""
+                    )
+                    p.startsWith("/v1/me/albums") -> MockResponse().setResponseCode(200).setBody(
+                        """{"items":[{"album":{"id":"hp","name":"HARDSTONE PSYCHO","release_date":"2024-06-14","artists":[{"name":"Don Toliver"}],"images":[{"url":"https://img/hp.jpg"}]}}]}"""
+                    )
+                    p.startsWith("/v1/me/following") -> MockResponse().setResponseCode(200).setBody(
+                        """{"artists":{"items":[{"id":"dt1","name":"Don Toliver","images":[{"url":"https://img/dt.jpg"}]}]}}"""
+                    )
+                    p.startsWith("/v1/search") -> MockResponse().setResponseCode(200).setBody(
+                        """{"playlists":{"items":[]},"tracks":{"items":[]}}"""
+                    )
+                    p.startsWith("/v1/artists/dt1/albums") -> MockResponse().setResponseCode(200).setBody(
+                        """{"items":[{"id":"hp","name":"HARDSTONE PSYCHO","release_date":"2024-06-14","artists":[{"name":"Don Toliver"}],"images":[{"url":"https://img/hp.jpg"}]}],"next":null}"""
+                    )
+                    else -> MockResponse().setResponseCode(200).setBody("{}")
+                }
+            }
+        }
+        server.start()
+        val db = Room.inMemoryDatabaseBuilder(context, RexMusicDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        try {
+            val json = kotlinx.serialization.json.Json { ignoreUnknownKeys = true; isLenient = true }
+            val api = retrofit2.Retrofit.Builder()
+                .baseUrl(server.url("/"))
+                .addConverterFactory(json.asConverterFactory("application/json".toMediaType()))
+                .build()
+                .create(com.rexmusic.app.data.spotify.SpotifyWebApiService::class.java)
+            val authMock = mockk<com.rexmusic.app.data.spotify.SpotifyPkceAuthManager>(relaxed = true)
+            io.mockk.coEvery { authMock.getValidAccessToken() } returns Result.success("tok_cache")
+            io.mockk.coEvery { authMock.activeAccountId() } returns "acct_cache_1"
+            every { authMock.authenticatedWebApi } returns api
+
+            val writer = com.rexmusic.app.data.spotify.SpotifySource(
+                authMock,
+                mockk(relaxed = true),
+                db.spotifyImportDao(),
+                mockk(relaxed = true)
+            )
+            writer.attachDiskCacheDir(cacheDir)
+            val fresh = writer.loadHomeFeed(forceRefresh = false).getOrThrow()
+            assertTrue(fresh.shelves.isNotEmpty())
+            assertTrue("Expected lean <= 12 total calls on cold Home load, got ${requestPaths.size}: $requestPaths", requestPaths.size <= 12)
+
+            // Hydrate a brand-new instance from disk without hitting the network!
+            val reader = com.rexmusic.app.data.spotify.SpotifySource(
+                authMock,
+                mockk(relaxed = true),
+                db.spotifyImportDao(),
+                mockk(relaxed = true)
+            )
+            reader.attachDiskCacheDir(cacheDir)
+            reader.hydrateDiskCacheIfAvailable()
+            assertTrue(reader.cachedHomeFeed.value.historyTracks.any { it.title == "Tore Up" })
+            assertEquals(1, reader.savedAlbums.value.size)
+            assertEquals(1, reader.followedArtists.value.size)
+
+            // Clearing session wipes memory AND disk cache files
+            reader.clearCachedSession()
+            val afterClear = cacheDir.listFiles { f -> f.name.startsWith("spotify_home_cache_") }.orEmpty()
+            assertTrue("Expected disk cache deleted on clearCachedSession()", afterClear.isEmpty())
+            assertTrue(reader.cachedHomeFeed.value.shelves.isEmpty())
+        } finally {
+            db.close()
+            server.shutdown()
+            cacheDir.deleteRecursively()
         }
     }
 }

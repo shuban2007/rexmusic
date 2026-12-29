@@ -70,9 +70,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.BlurredEdgeTreatment
@@ -128,6 +130,7 @@ fun LyricsScreen(
     val isYouTubeConnected by playbackViewModel.isYouTubeConnected.collectAsStateWithLifecycle()
     val activeOnlineSource by playbackViewModel.activeOnlineSource.collectAsStateWithLifecycle()
     val liveKaraokeMode by playbackViewModel.karaokeModeEnabled.collectAsStateWithLifecycle()
+    val positionMs by playbackViewModel.positionMs.collectAsStateWithLifecycle()
     val effectiveKaraokeEnabled = liveKaraokeMode && karaokeModeEnabled
 
     val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
@@ -181,7 +184,191 @@ fun LyricsScreen(
         else -> "No Lyrics Found"
     }
 
-    Box(
+    if (env.isVinylStudio && track != null) {
+        val vinylPalette = remember(env.isLightTheme) { vinylDeckPalette(env.isLightTheme) }
+        var lyricsTurntableAngle by remember { mutableFloatStateOf(0f) }
+        var isLyricsScrubbing by remember { mutableStateOf(false) }
+        LaunchedEffect(uiState.isPlaying, track.id, env.reducedMotion, isLyricsScrubbing) {
+            if (!uiState.isPlaying || env.reducedMotion || isLyricsScrubbing) return@LaunchedEffect
+            var lastNs = 0L
+            while (true) {
+                withFrameNanos { frameNs ->
+                    if (lastNs != 0L) {
+                        val dtSec = ((frameNs - lastNs).coerceIn(0L, 64_000_000L)) / 1_000_000_000f
+                        lyricsTurntableAngle = (lyricsTurntableAngle + dtSec * 22f) % 360f
+                    }
+                    lastNs = frameNs
+                }
+            }
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        listOf(vinylPalette.chassisTop, vinylPalette.chassisMid, vinylPalette.chassisBottom)
+                    )
+                )
+        ) {
+            if (isLandscape) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .statusBarsPadding()
+                        .navigationBarsPadding()
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(16.dp)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .weight(0.42f)
+                            .fillMaxHeight(),
+                        verticalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(onClick = onBack) {
+                                Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back", tint = vinylPalette.textPrimary)
+                            }
+                            Text(
+                                text = track.title,
+                                style = MaterialTheme.typography.titleMedium,
+                                color = vinylPalette.textPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                            TurntableStage(
+                                artworkUri = track.artworkUri,
+                                trackTitle = track.title,
+                                isPlaying = uiState.isPlaying,
+                                rotationDeg = lyricsTurntableAngle,
+                                positionMs = positionMs,
+                                durationMs = uiState.durationMs.coerceAtLeast(1L),
+                                isLightTheme = env.isLightTheme,
+                                reducedMotion = env.reducedMotion,
+                                isLandscape = true,
+                                palette = vinylPalette,
+                                onTonearmClick = { playbackViewModel.togglePlayPause() },
+                                onScrubStateChange = { isLyricsScrubbing = it },
+                                onApplyVisualSpinDelta = { d -> lyricsTurntableAngle = (lyricsTurntableAngle + d) % 360f },
+                                onScrubSeekTo = playbackViewModel::seekTo
+                            )
+                        }
+                        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
+                            Text(track.artist, style = MaterialTheme.typography.bodySmall, color = vinylPalette.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            if (sourceBadge.isNotEmpty()) {
+                                Text(sourceBadge, style = MaterialTheme.typography.labelSmall, color = RexColors.EmeraldGlow, maxLines = 1)
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                IconButton(onClick = { playbackViewModel.skipPrevious() }) {
+                                    Icon(Icons.Rounded.SkipPrevious, "Previous", tint = vinylPalette.textPrimary)
+                                }
+                                IconButton(onClick = { playbackViewModel.togglePlayPause() }) {
+                                    Icon(if (uiState.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, "Play/Pause", tint = vinylPalette.textPrimary, modifier = Modifier.size(30.dp))
+                                }
+                                IconButton(onClick = { playbackViewModel.skipNext() }) {
+                                    Icon(Icons.Rounded.SkipNext, "Next", tint = vinylPalette.textPrimary)
+                                }
+                            }
+                        }
+                    }
+                    Box(modifier = Modifier.weight(0.58f).fillMaxHeight()) {
+                        KaraokeLyricsBody(
+                            lines = effectiveLines,
+                            plainLyrics = plainLyricsForDisplay,
+                            isLoading = isFetching,
+                            positionFlow = playbackViewModel.positionMs,
+                            largeFont = largeFont,
+                            karaokeModeEnabled = effectiveKaraokeEnabled && hasVerifiedSync,
+                            reducedMotion = env.reducedMotion,
+                            onSeekToMs = playbackViewModel::seekTo,
+                            onRetryFetch = playbackViewModel::refreshLyrics,
+                            onOpenPasteLrc = { customLrcInput = ""; showEditLrcDialog = true }
+                        )
+                        LyricsProviderMenuButton(
+                            selectedProvider = lyricsProvider,
+                            isYouTubeConnected = isYouTubeConnected,
+                            isSpotifySession = isSpotifySession,
+                            karaokeEnabled = liveKaraokeMode,
+                            onToggleKaraoke = playbackViewModel::setKaraokeModeEnabled,
+                            onSelectProvider = playbackViewModel::setLyricsProvider,
+                            onRefreshLyrics = playbackViewModel::refreshLyrics,
+                            onOpenPasteLrc = { customLrcInput = ""; showEditLrcDialog = true },
+                            modifier = Modifier.align(Alignment.TopEnd).padding(top = 4.dp, end = 4.dp)
+                        )
+                    }
+                }
+            } else {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .statusBarsPadding()
+                        .navigationBarsPadding()
+                        .padding(horizontal = 16.dp, vertical = 6.dp)
+                ) {
+                    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(onClick = onBack) {
+                            Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back", tint = vinylPalette.textPrimary)
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(track.title, style = MaterialTheme.typography.titleMedium, color = vinylPalette.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(
+                                text = listOfNotNull(track.artist, sourceBadge.takeIf { it.isNotEmpty() }).joinToString(" • "),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = vinylPalette.textSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        LyricsProviderMenuButton(
+                            selectedProvider = lyricsProvider,
+                            isYouTubeConnected = isYouTubeConnected,
+                            isSpotifySession = isSpotifySession,
+                            karaokeEnabled = liveKaraokeMode,
+                            onToggleKaraoke = playbackViewModel::setKaraokeModeEnabled,
+                            onSelectProvider = playbackViewModel::setLyricsProvider,
+                            onRefreshLyrics = playbackViewModel::refreshLyrics,
+                            onOpenPasteLrc = { customLrcInput = ""; showEditLrcDialog = true }
+                        )
+                    }
+                    Box(modifier = Modifier.fillMaxWidth().height(232.dp)) {
+                        TurntableStage(
+                            artworkUri = track.artworkUri,
+                            trackTitle = track.title,
+                            isPlaying = uiState.isPlaying,
+                            rotationDeg = lyricsTurntableAngle,
+                            positionMs = positionMs,
+                            durationMs = uiState.durationMs.coerceAtLeast(1L),
+                            isLightTheme = env.isLightTheme,
+                            reducedMotion = env.reducedMotion,
+                            isLandscape = true,
+                            palette = vinylPalette,
+                            onTonearmClick = { playbackViewModel.togglePlayPause() },
+                            onScrubStateChange = { isLyricsScrubbing = it },
+                            onApplyVisualSpinDelta = { d -> lyricsTurntableAngle = (lyricsTurntableAngle + d) % 360f },
+                            onScrubSeekTo = playbackViewModel::seekTo
+                        )
+                    }
+                    Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                        KaraokeLyricsBody(
+                            lines = effectiveLines,
+                            plainLyrics = plainLyricsForDisplay,
+                            isLoading = isFetching,
+                            positionFlow = playbackViewModel.positionMs,
+                            largeFont = largeFont,
+                            karaokeModeEnabled = effectiveKaraokeEnabled && hasVerifiedSync,
+                            reducedMotion = env.reducedMotion,
+                            onSeekToMs = playbackViewModel::seekTo,
+                            onRetryFetch = playbackViewModel::refreshLyrics,
+                            onOpenPasteLrc = { customLrcInput = ""; showEditLrcDialog = true }
+                        )
+                    }
+                }
+            }
+        }
+    } else Box(
         modifier = Modifier
             .fillMaxSize()
             .background(Color(0xFF040710))
@@ -485,7 +672,7 @@ private fun LyricsProviderMenuButton(
                     Triple(
                         LyricsProviderPreference.LRCLIB,
                         "LRCLIB (Open Source)",
-                        "Pre-selected default • Synced community lyrics with YT fallback"
+                        "Synced community lyrics with YT fallback"
                     ),
                     Triple(
                         LyricsProviderPreference.SESSION_PROVIDER,
