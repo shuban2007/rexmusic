@@ -417,7 +417,12 @@ class OnlineExoPlayerController @Inject constructor(
             val prevPriority = runCatching { android.os.Process.getThreadPriority(android.os.Process.myTid()) }.getOrNull()
             runCatching { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_AUDIO) }
             val resolvedRes = try {
-                streamResolver.resolveAudioStream(videoId, quality, forceRefresh = false)
+                streamResolver.resolveAudioStream(
+                    videoId = videoId,
+                    quality = quality,
+                    forceRefresh = false,
+                    preferYtDlpPrimary = track.isSpotifyStream
+                )
             } finally {
                 if (prevPriority != null) {
                     runCatching { android.os.Process.setThreadPriority(prevPriority) }

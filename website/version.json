@@ -1,22 +1,21 @@
 {
-  "versionCode": 47,
-  "versionName": "1.0.30",
+  "versionCode": 48,
+  "versionName": "1.0.31",
   "publishedAt": "2026-12-30",
   "downloadPageUrl": "https://rexmusic.antideploy.app/download",
-  "apkUrl": "https://github.com/shuban2007/rexmusic/releases/download/v1.0.30/RexMusic-1.0.30.apk",
-  "githubReleaseUrl": "https://github.com/shuban2007/rexmusic/releases/tag/v1.0.30",
-  "fileName": "RexMusic-1.0.30.apk",
+  "apkUrl": "https://github.com/shuban2007/rexmusic/releases/download/v1.0.31/RexMusic-1.0.31.apk",
+  "githubReleaseUrl": "https://github.com/shuban2007/rexmusic/releases/tag/v1.0.31",
+  "fileName": "RexMusic-1.0.31.apk",
   "fileSizeLabel": "86.2 MB",
   "minAndroid": "Android 8.0 – 15",
   "targetSdk": 35,
-  "sha256": "3df6ef2b42561632da40f8027147abb9f81079c507365ab8c71973b90bd9253b",
+  "sha256": "723da895bc2c1834dc4b01b15195b84835f8ae7450ff62d40ca4af8600b0afcf",
   "releaseNotes": [
-    "Added 3-tier ArtistCompletenessEngine fallback (Spotify -> Deezer -> iTunes Search API): rescues artists like The Weeknd, Doja Cat, Rihanna & Dua Lipa whose Deezer catalog returns empty regionally, restoring full Top Songs, Albums, Singles & EPs, Collaborations, and 600px covers",
-    "Added full album detail modal tracklist loading for iTunes fallback albums (spotify:it_album:*) via itunes.apple.com/lookup, with playback seamlessly routed through RexMusic's audio matcher",
-    "Fixed diacritic title matching in SpotifyTrackMatcher and SpotifyAudioMatchBridge (e.g. 'São Paulo' previously normalized to 's o paulo' instead of 'sao paulo'), added ASCII-folded search queries",
-    "Tightened SpotifyAudioMatchBridge confidence scoring (MIN_ACCEPTABLE_SCORE = 0.62, stricter artist-mismatch and beat/prod rejection, official Topic/VEVO channel bonus) and bumped cache keys to sp_v3 so wrong cached matches are discarded immediately",
-    "Guarded iTunes/Deezer fallback items (sp:it_*, sp:dz_*) from sending invalid URIs to Spotify /v1/me/library",
-    "Kept dynamic global tablet/phone mini-player bottom inset, /v1/me/library Follow/Unfollow, Recents sorting, Turntable lyrics, and archived offline-only v1.0.22"
+    "Switched Spotify-session audio playback to in-app yt-dlp first (fast --flat-playlist ytsearch6 + --dump-single-json bestaudio extraction, with InnerTube/NewPipe fallback only on timeout or failure) while keeping all metadata, playlists, likes/unlikes, follows & library management on Spotify",
+    "Added strict SpotifyMatchValidationEngine: hard-rejects sped-up, slowed, reverb, live, acoustic, remix, cover, karaoke, instrumental, type beat, prod-by, music video, and mismatched-artist uploads while preserving version modifiers (fixes MetadataNormalizer previously stripping Live/Radio Edit)",
+    "Enforced tight duration parity (hard reject >14s mismatch; 10-14s allowed only for verified Topic/VEVO exact title+artist matches), diacritic-folded exact title checks (no blind startsWith boost), and bumped playback match cache keys to sp_v4",
+    "Fixed RexMusic local-track matching to fold diacritics cleanly while preserving version modifiers in UnifiedTrackResolver",
+    "Kept YouTube Music session playback untouched, dynamic tablet/phone mini-player bottom inset, 3-tier ArtistCompletenessEngine (Spotify -> Deezer -> iTunes), and archived offline-only v1.0.22"
   ],
   "archived": [
     {
@@ -32,25 +31,24 @@
     }
   ],
   "beta": {
-    "versionCode": 47,
-    "versionName": "1.0.30",
+    "versionCode": 48,
+    "versionName": "1.0.31",
     "publishedAt": "2026-12-30",
     "downloadPageUrl": "https://rexmusic.antideploy.app/download#beta-release",
-    "apkUrl": "https://github.com/shuban2007/rexmusic/releases/download/v1.0.30/RexMusic-1.0.30.apk",
-    "githubReleaseUrl": "https://github.com/shuban2007/rexmusic/releases/tag/v1.0.30",
-    "fileName": "RexMusic-1.0.30.apk",
+    "apkUrl": "https://github.com/shuban2007/rexmusic/releases/download/v1.0.31/RexMusic-1.0.31.apk",
+    "githubReleaseUrl": "https://github.com/shuban2007/rexmusic/releases/tag/v1.0.31",
+    "fileName": "RexMusic-1.0.31.apk",
     "fileSizeLabel": "86.2 MB",
-    "channelLabel": "Matches Stable v1.0.30",
+    "channelLabel": "Matches Stable v1.0.31",
     "minAndroid": "Android 8.0 – 15",
     "targetSdk": 35,
-    "sha256": "3df6ef2b42561632da40f8027147abb9f81079c507365ab8c71973b90bd9253b",
+    "sha256": "723da895bc2c1834dc4b01b15195b84835f8ae7450ff62d40ca4af8600b0afcf",
     "releaseNotes": [
-      "Note: Current Beta matches Stable v1.0.30 until a newer beta build is uploaded.",
-      "Added 3-tier ArtistCompletenessEngine fallback (Spotify -> Deezer -> iTunes Search API): rescues artists like The Weeknd, Doja Cat, Rihanna & Dua Lipa whose Deezer catalog returns empty regionally, restoring full Top Songs, Albums, Singles & EPs, Collaborations, and 600px covers",
-      "Added full album detail modal tracklist loading for iTunes fallback albums (spotify:it_album:*) via itunes.apple.com/lookup, with playback seamlessly routed through RexMusic's audio matcher",
-      "Fixed diacritic title matching in SpotifyTrackMatcher and SpotifyAudioMatchBridge (e.g. 'São Paulo' previously normalized to 's o paulo' instead of 'sao paulo'), added ASCII-folded search queries",
-      "Tightened SpotifyAudioMatchBridge confidence scoring (MIN_ACCEPTABLE_SCORE = 0.62, stricter artist-mismatch and beat/prod rejection, official Topic/VEVO channel bonus) and bumped cache keys to sp_v3 so wrong cached matches are discarded immediately",
-      "Guarded iTunes/Deezer fallback items (sp:it_*, sp:dz_*) from sending invalid URIs to Spotify /v1/me/library"
+      "Note: Current Beta matches Stable v1.0.31 until a newer beta build is uploaded.",
+      "Switched Spotify-session audio playback to in-app yt-dlp first (fast --flat-playlist ytsearch6 + --dump-single-json bestaudio extraction, with InnerTube/NewPipe fallback only on timeout or failure) while keeping all metadata, playlists, likes/unlikes, follows & library management on Spotify",
+      "Added strict SpotifyMatchValidationEngine: hard-rejects sped-up, slowed, reverb, live, acoustic, remix, cover, karaoke, instrumental, type beat, prod-by, music video, and mismatched-artist uploads while preserving version modifiers (fixes MetadataNormalizer previously stripping Live/Radio Edit)",
+      "Enforced tight duration parity (hard reject >14s mismatch; 10-14s allowed only for verified Topic/VEVO exact title+artist matches), diacritic-folded exact title checks (no blind startsWith boost), and bumped playback match cache keys to sp_v4",
+      "Fixed RexMusic local-track matching to fold diacritics cleanly while preserving version modifiers in UnifiedTrackResolver"
     ]
   }
 }

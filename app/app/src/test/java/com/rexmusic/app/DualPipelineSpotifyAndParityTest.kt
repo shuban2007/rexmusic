@@ -320,9 +320,9 @@ class DualPipelineSpotifyAndParityTest {
         assertTrue(wrongArtistScore < SpotifyAudioMatchBridge.MIN_ACCEPTABLE_SCORE)
         assertTrue(target.matchesCatalogVideoId("sp:abc"))
         assertFalse(target.matchesCatalogVideoId("abc"))
-        assertTrue(bridge.buildCacheKey(target).startsWith("sp_v3:"))
+        assertTrue(bridge.buildCacheKey(target).startsWith("sp_v4:"))
 
-        // Regression: diacritics ("São Paulo") must fold cleanly to ASCII & reject wrong artists/beats
+        // Regression: diacritics ("São Paulo") must fold cleanly to ASCII & reject wrong artists/beats/versions
         val saoPaulo = Track(
             id = 2L,
             contentUri = "rexstream://sp/sp_sao",
@@ -337,24 +337,144 @@ class DualPipelineSpotifyAndParityTest {
         val realSaoPaulo = bridge.scoreCandidate(
             saoPaulo,
             OnlineCatalogTrack(
-                videoId = "yt_real",
+                videoId = "p8_ugAjWI5I",
                 title = "Sao Paulo",
                 artist = "The Weeknd - Topic",
                 album = "Hurry Up Tomorrow",
-                durationMs = 301_000L
+                durationMs = 302_000L
             )
         )
         val wrongBeatSaoPaulo = bridge.scoreCandidate(
             saoPaulo,
             OnlineCatalogTrack(
                 videoId = "yt_beat",
-                title = "Sao Paulo (Prod. By BeatMaker)",
+                title = "The Weeknd - Sao Paulo TYPE BEAT",
                 artist = "RandomBeats",
                 durationMs = 301_000L
             )
         )
-        assertTrue("Expected real Sao Paulo >= 0.85, got $realSaoPaulo", realSaoPaulo >= 0.85f)
-        assertTrue("Expected wrong beat rejected (< 0.62), got $wrongBeatSaoPaulo", wrongBeatSaoPaulo < SpotifyAudioMatchBridge.MIN_ACCEPTABLE_SCORE)
+        val spedUpSaoPaulo = bridge.scoreCandidate(
+            saoPaulo,
+            OnlineCatalogTrack(
+                videoId = "Cn6Y1Z__jAg",
+                title = "Sao Paulo (sped up to perfection)",
+                artist = "Luke Muzzic",
+                durationMs = 236_000L
+            )
+        )
+        val liveStarboy = com.rexmusic.app.data.spotify.SpotifyMatchValidationEngine.validate(
+            Track(
+                id = 3L,
+                contentUri = "rexstream://sp/sp_sb",
+                title = "Starboy",
+                artist = "The Weeknd, Daft Punk",
+                album = "Starboy",
+                durationMs = 230_000L,
+                sourceType = TrackSource.SPOTIFY_STREAM,
+                spotifyTrackId = "sp_sb"
+            ),
+            com.rexmusic.app.data.spotify.MatchValidationCandidate(
+                videoId = "ozgN42sQZ1k",
+                title = "Starboy (Live)",
+                artist = "The Weeknd",
+                uploader = "The Weeknd - Topic",
+                durationMs = 230_000L
+            )
+        )
+        assertTrue("Expected real Sao Paulo >= 0.90, got $realSaoPaulo", realSaoPaulo >= 0.90f)
+        assertEquals(0f, wrongBeatSaoPaulo, 0.001f)
+        assertEquals(0f, spedUpSaoPaulo, 0.001f)
+        assertFalse("Expected Live version hard-rejected", liveStarboy.accepted)
+    }
+
+    @Test
+    fun spotifyAudioBridgeUsesYtDlpPrimaryAndValidationEngineAndOnlineStreamResolverPrioritizesYtDlp() = runTest {
+        val ytRepo = mockk<com.rexmusic.app.data.youtube.YouTubeMusicOnlineRepository>(relaxed = true)
+        val bridge = SpotifyAudioMatchBridge(ytRepo)
+        var ytDlpSearched = false
+        bridge.registerYtDlpCandidateSearcher { _, _ ->
+            ytDlpSearched = true
+            listOf(
+                com.rexmusic.app.data.downloader.YtDlpSearchCandidate(
+                    videoId = "bad_beat",
+                    title = "The Weeknd - Sao Paulo (Prod. By Random)",
+                    uploader = "TypeBeats",
+                    durationMs = 301_000L
+                ),
+                com.rexmusic.app.data.downloader.YtDlpSearchCandidate(
+                    videoId = "bad_sped",
+                    title = "Sao Paulo (sped up to perfection)",
+                    uploader = "Luke Muzzic",
+                    durationMs = 236_000L
+                ),
+                com.rexmusic.app.data.downloader.YtDlpSearchCandidate(
+                    videoId = "p8_ugAjWI5I",
+                    title = "São Paulo",
+                    uploader = "The Weeknd - Topic",
+                    artist = "The Weeknd, Anitta",
+                    album = "Hurry Up Tomorrow",
+                    durationMs = 302_000L,
+                    description = "Provided to YouTube by Universal Music Group"
+                )
+            )
+        }
+        val target = Track(
+            id = 20L,
+            contentUri = "rexstream://sp/sao_paulo",
+            title = "São Paulo (feat. Anitta)",
+            artist = "The Weeknd, Anitta",
+            album = "Hurry Up Tomorrow",
+            durationMs = 301_623L,
+            sourceType = TrackSource.SPOTIFY_STREAM,
+            spotifyTrackId = "sao_paulo"
+        )
+        val matched = bridge.resolveAudioVideoIdForSpotifyTrack(target).getOrThrow()
+        assertTrue(ytDlpSearched)
+        assertEquals("p8_ugAjWI5I", matched)
+
+        // OnlineStreamResolver with preferYtDlpPrimary=true calls yt-dlp BEFORE InnerTube
+        val resolver = com.rexmusic.app.audio.streaming.OnlineStreamResolver(mockk(relaxed = true))
+        val callOrder = mutableListOf<String>()
+        resolver.registerFallbackProviders(
+            innerTubeProvider = {
+                callOrder.add("innertube")
+                listOf(
+                    com.rexmusic.app.audio.streaming.AudioCandidateDescriptor(
+                        url = "https://example.com/it.m4a",
+                        formatName = "M4A AAC",
+                        mimeType = "audio/mp4",
+                        bitrateKbps = 128,
+                        isProgressiveHttp = true,
+                        isOpusContainer = false,
+                        isM4aContainer = true,
+                        itag = 140
+                    )
+                )
+            },
+            ytDlpProvider = {
+                callOrder.add("ytdlp")
+                listOf(
+                    com.rexmusic.app.audio.streaming.AudioCandidateDescriptor(
+                        url = "https://example.com/ytdlp.webm",
+                        formatName = "WebM Opus",
+                        mimeType = "audio/webm",
+                        bitrateKbps = 160,
+                        isProgressiveHttp = true,
+                        isOpusContainer = true,
+                        isM4aContainer = false,
+                        itag = 251
+                    )
+                )
+            }
+        )
+        val stream = resolver.resolveAudioStream(
+            videoId = "p8_ugAjWI5I",
+            quality = com.rexmusic.app.domain.model.OnlineStreamQuality.HIGH_OPUS,
+            forceRefresh = true,
+            preferYtDlpPrimary = true
+        ).getOrThrow()
+        assertEquals(listOf("ytdlp"), callOrder)
+        assertEquals("https://example.com/ytdlp.webm", stream.url)
     }
 
     @Test

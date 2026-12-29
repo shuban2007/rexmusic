@@ -99,12 +99,12 @@ class UnifiedTrackResolver @Inject constructor(
                 val bridgedTrack = requestedTrack.copy(
                     sourceType = TrackSource.SPOTIFY_STREAM,
                     youtubeVideoId = matchedVid,
-                    streamOriginNote = "Spotify"
+                    streamOriginNote = "Spotify • yt-dlp Verified"
                 )
                 return@withContext ResolvedPlaybackTarget(
                     track = bridgedTrack,
                     originType = PlaybackOriginType.ONLINE_STREAM,
-                    sourceLabel = "Spotify",
+                    sourceLabel = "Spotify • yt-dlp Verified",
                     useOnlineExoEngine = true
                 )
             }
@@ -171,7 +171,8 @@ class UnifiedTrackResolver @Inject constructor(
         }
 
         private fun normalizeVariantPreserving(raw: String): String {
-            return raw.lowercase()
+            return com.rexmusic.app.data.spotify.SpotifyMatchValidationEngine.foldDiacritics(raw)
+                .lowercase()
                 .replace(Regex("""\s+(?:feat\.?|ft\.?|featuring)\s+.*""", RegexOption.IGNORE_CASE), "")
                 .replace(Regex("""[^a-z0-9\s]"""), " ")
                 .replace(Regex("""\s+"""), " ")

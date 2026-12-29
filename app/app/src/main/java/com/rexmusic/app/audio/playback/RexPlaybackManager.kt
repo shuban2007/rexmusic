@@ -121,6 +121,13 @@ class RexPlaybackManager @Inject constructor(
         spotifySource = source
     }
 
+    @Inject
+    fun attachSpotifyAudioBridge(bridge: com.rexmusic.app.data.spotify.SpotifyAudioMatchBridge) {
+        bridge.registerYtDlpCandidateSearcher { query, limit ->
+            youtubeDlAcquirer.searchCandidatesViaYtDlp(query, limit, latestYtCookieHeader)
+        }
+    }
+
     fun setActivePlaylistContext(playlistId: String?, playlistTitle: String?) {
         _activePlaylistId.value = playlistId?.takeIf { it.isNotBlank() }
         _activePlaylistTitle.value = playlistTitle?.takeIf { it.isNotBlank() }
@@ -604,6 +611,7 @@ class RexPlaybackManager @Inject constructor(
                     shuffleEnabled = shuffle,
                     repeatMode = repeat,
                     activeEngineLabel = when {
+                        online && current?.isSpotifyStream == true -> "yt-dlp + Media3 ExoPlayer"
                         online -> "NewPipe + Media3 ExoPlayer"
                         !currentAutoDjSettings.automixEnabled -> "Direct PCM"
                         currentAutoDjSettings.autoDjEnabled -> "Auto DJ Dual-Deck"

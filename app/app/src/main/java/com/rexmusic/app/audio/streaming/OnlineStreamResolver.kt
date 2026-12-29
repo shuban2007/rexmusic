@@ -87,7 +87,8 @@ class OnlineStreamResolver @Inject constructor(
         forceRefresh: Boolean = false,
         preferFallbackClients: Boolean = false,
         skipInnerTubePrimary: Boolean = false,
-        excludedClients: Set<String> = emptySet()
+        excludedClients: Set<String> = emptySet(),
+        preferYtDlpPrimary: Boolean = false
     ): Result<ResolvedAudioStream> = withContext(Dispatchers.IO) {
         val cleanId = videoId.trim()
         if (cleanId.isBlank()) {
@@ -117,7 +118,7 @@ class OnlineStreamResolver @Inject constructor(
 
             runCatching {
                 val resolved = extractorOverride?.invoke(cleanId, quality)
-                    ?: resolveMultiTier(cleanId, quality, skipInnerTubePrimary, excludedClients)
+                    ?: resolveMultiTier(cleanId, quality, skipInnerTubePrimary, excludedClients, preferYtDlpPrimary)
                 synchronized(cache) {
                     cache.put(cacheKey, resolved)
                 }
@@ -157,11 +158,24 @@ class OnlineStreamResolver @Inject constructor(
         videoId: String,
         quality: OnlineStreamQuality,
         skipInnerTubePrimary: Boolean,
-        excludedClients: Set<String>
+        excludedClients: Set<String>,
+        preferYtDlpPrimary: Boolean = false
     ): ResolvedAudioStream = coroutineScope {
         var lastErr: Throwable? = null
         var firstSuccessMeta: ResolvedAudioStream? = null
         val collectedDescriptors = mutableListOf<AudioCandidateDescriptor>()
+
+        // Spotify mode primary path: resolve actual audio stream through in-app yt-dlp first
+        if (preferYtDlpPrimary) {
+            val ytDlpDescs = kotlinx.coroutines.withTimeoutOrNull(10_000L) {
+                runCatching { ytDlpFallbackProvider?.invoke(videoId).orEmpty() }
+                    .onFailure { if (lastErr == null) lastErr = it }
+                    .getOrDefault(emptyList())
+            }.orEmpty()
+            if (ytDlpDescs.isNotEmpty()) {
+                collectedDescriptors.addAll(ytDlpDescs)
+            }
+        }
 
         fun extractNewPipeWithOptionalIpv4(): Pair<ResolvedAudioStream, List<AudioCandidateDescriptor>>? {
             return runCatching {
@@ -184,8 +198,8 @@ class OnlineStreamResolver @Inject constructor(
             }.getOrNull()
         }
 
-        // Tier 1 (Fastest path, ~200-450ms): Direct racing InnerTube player clients (VISIONOS, ANDROID_MUSIC, TVHTML5, ANDROID_VR, IOS).
-        if (!skipInnerTubePrimary) {
+        // Tier 1 (Fastest path for YouTube Music, or fallback when Spotify yt-dlp timed out)
+        if (collectedDescriptors.isEmpty() && !skipInnerTubePrimary) {
             val innerDescs = innerTubeFallbackProvider?.let { provider ->
                 runCatching { provider.invoke(videoId) }
                     .onFailure { if (lastErr == null) lastErr = it }

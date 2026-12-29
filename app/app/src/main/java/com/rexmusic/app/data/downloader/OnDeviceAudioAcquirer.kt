@@ -39,6 +39,19 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 /**
+ * Structured candidate metadata returned by fast `yt-dlp --flat-playlist --dump-json ytsearchN:` queries.
+ */
+data class YtDlpSearchCandidate(
+    val videoId: String,
+    val title: String,
+    val uploader: String,
+    val artist: String = "",
+    val album: String = "",
+    val durationMs: Long = 0L,
+    val description: String = ""
+)
+
+/**
  * Abstracts on-device audio acquisition & transcoding so Android hardware builds run
  * native yt-dlp + QuickJS + FFmpeg locally while Robolectric unit tests can inject test doubles.
  */
@@ -559,6 +572,71 @@ class YoutubeDlAudioAcquirer @Inject constructor(
 
     override fun cancelAcquisition(jobId: String) {
         runCatching { YoutubeDL.getInstance().destroyProcessById(jobId) }
+    }
+
+    /**
+     * Searches YouTube rapidly using bundled `yt-dlp` (`--flat-playlist --dump-json ytsearchN:`)
+     * so Spotify-mode tracks can validate exact studio audio versions via [com.rexmusic.app.data.spotify.SpotifyMatchValidationEngine].
+     */
+    suspend fun searchCandidatesViaYtDlp(
+        query: String,
+        limit: Int = 6,
+        cookieHeader: String = ""
+    ): List<YtDlpSearchCandidate> = withContext(Dispatchers.IO) {
+        val cleanQuery = query.trim()
+        if (cleanQuery.isBlank()) return@withContext emptyList()
+        ensureInitialized(forceExtractorCheck = false)
+        val cacheDir = File(context.cacheDir, "rex_ytdlp_cache").apply { mkdirs() }
+        val cookieFile = writeNetscapeCookieTempFile(cookieHeader)
+        try {
+            val request = YoutubeDLRequest("ytsearch${limit.coerceIn(1, 10)}:$cleanQuery").apply {
+                addOption("--flat-playlist")
+                addOption("--dump-json")
+                addOption("--no-playlist")
+                addOption("--no-update")
+                addOption("--skip-download")
+                addOption("--force-ipv4")
+                addOption("--socket-timeout", "6")
+                addOption("--cache-dir", cacheDir.absolutePath)
+                if (cookieFile != null) {
+                    addOption("--cookies", cookieFile.absolutePath)
+                }
+            }
+            val resp = YoutubeDL.getInstance().execute(request, "srch_${cleanQuery.hashCode()}")
+            val rawOut = resp.out.orEmpty()
+            rawOut.lineSequence()
+                .map { it.trim() }
+                .filter { it.startsWith("{") }
+                .mapNotNull { line ->
+                    runCatching {
+                        val obj = json.parseToJsonElement(line).jsonObject
+                        val id = obj["id"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+                        if (id.isBlank()) return@runCatching null
+                        val title = (obj["track"]?.jsonPrimitive?.contentOrNull
+                            ?: obj["title"]?.jsonPrimitive?.contentOrNull).orEmpty().trim()
+                        val rawTitle = obj["title"]?.jsonPrimitive?.contentOrNull.orEmpty().trim().ifBlank { title }
+                        val uploader = (obj["channel"]?.jsonPrimitive?.contentOrNull
+                            ?: obj["uploader"]?.jsonPrimitive?.contentOrNull).orEmpty().trim()
+                        val artist = obj["artist"]?.jsonPrimitive?.contentOrNull.orEmpty().trim()
+                        val album = obj["album"]?.jsonPrimitive?.contentOrNull.orEmpty().trim()
+                        val durSec = obj["duration"]?.jsonPrimitive?.contentOrNull?.toDoubleOrNull() ?: 0.0
+                        val desc = obj["description"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                        YtDlpSearchCandidate(
+                            videoId = id,
+                            title = rawTitle,
+                            uploader = uploader,
+                            artist = artist,
+                            album = album,
+                            durationMs = (durSec * 1000.0).toLong().coerceAtLeast(0L),
+                            description = desc
+                        )
+                    }.getOrNull()
+                }
+                .distinctBy { it.videoId }
+                .toList()
+        } finally {
+            runCatching { cookieFile?.delete() }
+        }
     }
 
     /**
