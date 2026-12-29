@@ -2705,7 +2705,7 @@ fun LibraryScreen(
                                                     Text(art.artist, style = MaterialTheme.typography.titleMedium, color = RexColors.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                                     Text(
                                                         "Artist • ${art.trackCount} tracks" +
-                                                            (if (isSubscribed) " • Subscribed" else "") +
+                                                            (if (isSubscribed) (if (isSpotifyActive) " • Following" else " • Subscribed") else "") +
                                                             (if (isPinned) " • Pinned" else ""),
                                                         style = MaterialTheme.typography.labelSmall,
                                                         color = RexColors.TextSecondary,
@@ -2725,7 +2725,12 @@ fun LibraryScreen(
                                             }
                                             PlaylistSheetActionRow(
                                                 icon = Icons.Rounded.PersonAddAlt1,
-                                                label = if (isSubscribed) "Unsubscribe artist" else "Subscribe to artist",
+                                                label = when {
+                                                    isSpotifyActive && isSubscribed -> "Unfollow artist"
+                                                    isSpotifyActive -> "Follow artist"
+                                                    isSubscribed -> "Unsubscribe artist"
+                                                    else -> "Subscribe to artist"
+                                                },
                                                 tint = RexColors.IceCyan
                                             ) {
                                                 libraryViewModel.setOnlineArtistSubscribed(
@@ -2869,12 +2874,21 @@ fun LibraryScreen(
                                             val card = target.card
                                             val artKey = libraryViewModel.artistPinKey(card.title)
                                             val isPinned = pinnedArtists[artKey] != null
-                                            val chId = com.rexmusic.app.data.youtube.YouTubeMusicOnlineParser.canonicalArtistBrowseId(card.browseId)
-                                                ?: card.browseId.orEmpty()
-                                            val inAccount = isYtSignedIn && savedOnlineArtists.any { sa ->
-                                                val sId = com.rexmusic.app.data.youtube.YouTubeMusicOnlineParser.canonicalArtistBrowseId(sa.browseId)
-                                                    ?: sa.browseId.orEmpty()
-                                                (chId.isNotBlank() && sId == chId) || sa.title.equals(card.title, ignoreCase = true)
+                                            val isSpArt = card.browseId.orEmpty().startsWith("spotify:") || isSpotifyActive
+                                            val chId = if (isSpArt) {
+                                                card.browseId.orEmpty()
+                                            } else {
+                                                com.rexmusic.app.data.youtube.YouTubeMusicOnlineParser.canonicalArtistBrowseId(card.browseId)
+                                                    ?: card.browseId.orEmpty()
+                                            }
+                                            val inAccount = isActiveOnlineSignedIn && savedOnlineArtists.any { sa ->
+                                                if (isSpArt) {
+                                                    (chId.isNotBlank() && sa.browseId == chId) || sa.title.equals(card.title, ignoreCase = true)
+                                                } else {
+                                                    val sId = com.rexmusic.app.data.youtube.YouTubeMusicOnlineParser.canonicalArtistBrowseId(sa.browseId)
+                                                        ?: sa.browseId.orEmpty()
+                                                    (chId.isNotBlank() && sId == chId) || sa.title.equals(card.title, ignoreCase = true)
+                                                }
                                             }
                                             val isSubscribed = (artKey in subscribedArtists) || inAccount
                                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -2882,8 +2896,8 @@ fun LibraryScreen(
                                                 Column(Modifier.weight(1f)) {
                                                     Text(card.title, style = MaterialTheme.typography.titleMedium, color = RexColors.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                                     Text(
-                                                        (if (card.browseId.orEmpty().startsWith("spotify:")) "Spotify Artist" else "YouTube Music Artist") +
-                                                            (if (isSubscribed) " • Subscribed" else "") +
+                                                        (if (isSpArt) "Spotify Artist" else "YouTube Music Artist") +
+                                                            (if (isSubscribed) (if (isSpArt) " • Following" else " • Subscribed") else "") +
                                                             (if (isPinned) " • Pinned" else ""),
                                                         style = MaterialTheme.typography.labelSmall,
                                                         color = RexColors.TextSecondary
@@ -2893,8 +2907,13 @@ fun LibraryScreen(
                                             Spacer(Modifier.height(6.dp))
                                             PlaylistSheetActionRow(
                                                 icon = Icons.Rounded.PersonAddAlt1,
-                                                label = if (isSubscribed) "Unsubscribe" else "Subscribe to Artist",
-                                                tint = RexColors.IceCyan
+                                                label = when {
+                                                    isSpArt && isSubscribed -> "Unfollow Artist"
+                                                    isSpArt -> "Follow Artist"
+                                                    isSubscribed -> "Unsubscribe"
+                                                    else -> "Subscribe to Artist"
+                                                },
+                                                tint = if (isSpArt) RexColors.EmeraldGlow else RexColors.IceCyan
                                             ) {
                                                 onlineMusicViewModel.toggleOnlineArtistSubscribed(
                                                     com.rexmusic.app.domain.model.OnlineArtistDetail(
@@ -3993,7 +4012,7 @@ private fun LibraryDetailContainer(
                     itemsIndexed(ytLikedCatalogTracks, key = { idx, t -> "yt_liked_${t.videoId}_$idx" }) { idx, tr ->
                         OnlineCatalogTrackRow(
                             track = tr,
-                            isCurrent = playbackState.currentTrack?.resolvedYoutubeVideoId == tr.videoId,
+                            isCurrent = playbackState.currentTrack?.matchesCatalogVideoId(tr.videoId) == true,
                             onClick = {
                                 if (combinedLikedPlayables.isNotEmpty()) {
                                     playbackViewModel.playTracks(combinedLikedPlayables, idx)
@@ -4056,7 +4075,7 @@ private fun LibraryDetailContainer(
                 itemsIndexed(ytPlaylistCatalogTracks, key = { idx, t -> "ytd_${t.videoId}_$idx" }) { idx, tr ->
                     OnlineCatalogTrackRow(
                         track = tr,
-                        isCurrent = playbackState.currentTrack?.resolvedYoutubeVideoId == tr.videoId,
+                        isCurrent = playbackState.currentTrack?.matchesCatalogVideoId(tr.videoId) == true,
                         onClick = { onlineMusicViewModel.playCatalogTracks(ytPlaylistCatalogTracks, idx) },
                         onPlayNext = { onlineMusicViewModel.enqueueNext(tr) },
                         onAddToQueue = { onlineMusicViewModel.addToQueue(tr) },

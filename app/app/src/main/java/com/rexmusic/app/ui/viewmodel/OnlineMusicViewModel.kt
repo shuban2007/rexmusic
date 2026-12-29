@@ -594,6 +594,7 @@ class OnlineMusicViewModel @Inject constructor(
                             album = c.album.ifBlank { col.collectionName },
                             durationMs = c.durationMs,
                             artworkUrl = c.artworkUrl ?: resolvedArt,
+                            isrc = c.isrc,
                             matchedLocalTrackId = c.matchedLocalTrackId
                         )
                     }
@@ -991,6 +992,7 @@ class OnlineMusicViewModel @Inject constructor(
                                     album = c.album,
                                     durationMs = c.durationMs,
                                     artworkUrl = c.artworkUrl ?: fallbackArtworkUrl ?: cachedPl?.artworkUrl,
+                                    isrc = c.isrc,
                                     matchedLocalTrackId = local?.id,
                                     isLocalDownloaded = local?.isDownloadedFile == true,
                                     localFolderName = local?.folderName
@@ -1017,6 +1019,7 @@ class OnlineMusicViewModel @Inject constructor(
                                     album = c.album,
                                     durationMs = c.durationMs,
                                     artworkUrl = c.artworkUrl ?: resolvedArt,
+                                    isrc = c.isrc,
                                     matchedLocalTrackId = local?.id,
                                     isLocalDownloaded = local?.isDownloadedFile == true,
                                     localFolderName = local?.folderName

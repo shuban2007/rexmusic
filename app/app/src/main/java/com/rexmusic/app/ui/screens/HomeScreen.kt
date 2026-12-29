@@ -485,7 +485,7 @@ fun HomeScreen(
                 itemsIndexed(onlineFeed.historyTracks.take(10), key = { idx, tr -> "oh_${tr.videoId}_$idx" }) { idx, tr ->
                     OnlineCatalogTrackRow(
                         track = tr,
-                        isCurrent = playbackState.currentTrack?.resolvedYoutubeVideoId == tr.videoId,
+                        isCurrent = playbackState.currentTrack?.matchesCatalogVideoId(tr.videoId) == true,
                         onClick = { onlineMusicViewModel.playCatalogTracks(onlineFeed.historyTracks, idx) },
                         onPlayNext = { onlineMusicViewModel.enqueueNext(tr) },
                         onAddToQueue = { onlineMusicViewModel.addToQueue(tr) },

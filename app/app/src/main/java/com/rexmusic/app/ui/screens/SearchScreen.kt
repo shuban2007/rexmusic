@@ -715,7 +715,7 @@ private fun OnlineSearchContent(
                     itemsIndexed(bundle.songs, key = { idx, tr -> "os_s_${tr.videoId}_$idx" }) { idx, tr ->
                         OnlineCatalogTrackRow(
                             track = tr,
-                            isCurrent = playbackState.currentTrack?.resolvedYoutubeVideoId == tr.videoId,
+                            isCurrent = playbackState.currentTrack?.matchesCatalogVideoId(tr.videoId) == true,
                             onClick = { onlineMusicViewModel.playSingleTrackWithRadio(tr) },
                             onPlayNext = { onlineMusicViewModel.enqueueNext(tr) },
                             onAddToQueue = { onlineMusicViewModel.addToQueue(tr) },

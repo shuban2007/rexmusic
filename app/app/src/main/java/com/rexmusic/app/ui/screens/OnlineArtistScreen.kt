@@ -190,13 +190,20 @@ fun OnlineArtistScreen(
 
             onlineModeEnabled || currentArtist.topSongs.isNotEmpty() || currentArtist.albums.isNotEmpty() || currentArtist.singles.isNotEmpty() -> {
                 val subKey = onlineMusicViewModel.onlineArtistSubKey(currentArtist.channelId, currentArtist.name)
-                val canonicalId = com.rexmusic.app.data.youtube.YouTubeMusicOnlineParser.canonicalArtistBrowseId(currentArtist.channelId)
-                    ?: currentArtist.channelId.trim()
+                val isSpArtist = currentArtist.channelId.startsWith("spotify:artist:") ||
+                    (onlineModeEnabled && activeOnlineSource == "SPOTIFY")
                 val inAccountList = savedOnlineArtists.any { card ->
-                    val cid = com.rexmusic.app.data.youtube.YouTubeMusicOnlineParser.canonicalArtistBrowseId(card.browseId)
-                        ?: card.browseId.orEmpty()
-                    (canonicalId.isNotBlank() && cid == canonicalId) ||
-                        card.title.equals(currentArtist.name, ignoreCase = true)
+                    if (isSpArtist) {
+                        (currentArtist.channelId.isNotBlank() && card.browseId == currentArtist.channelId) ||
+                            card.title.equals(currentArtist.name, ignoreCase = true)
+                    } else {
+                        val cid = com.rexmusic.app.data.youtube.YouTubeMusicOnlineParser.canonicalArtistBrowseId(card.browseId)
+                            ?: card.browseId.orEmpty()
+                        val canonicalId = com.rexmusic.app.data.youtube.YouTubeMusicOnlineParser.canonicalArtistBrowseId(currentArtist.channelId)
+                            ?: currentArtist.channelId.trim()
+                        (canonicalId.isNotBlank() && cid == canonicalId) ||
+                            card.title.equals(currentArtist.name, ignoreCase = true)
+                    }
                 }
                 val isArtistSubscribed = (subKey in subscribedArtists) || currentArtist.isSubscribed || inAccountList
                 YouTubeMusicArtistPageContent(
@@ -637,13 +644,23 @@ private fun YouTubeMusicArtistPageContent(
                 ) {
                     Icon(
                         imageVector = if (isSubscribed) Icons.Rounded.HowToReg else Icons.Rounded.PersonAddAlt1,
-                        contentDescription = if (isSubscribed) "Subscribed" else "Subscribe",
+                        contentDescription = when {
+                            isSpotifyMode && isSubscribed -> "Following"
+                            isSpotifyMode -> "Follow"
+                            isSubscribed -> "Subscribed"
+                            else -> "Subscribe"
+                        },
                         tint = if (isSubscribed) RexColors.EmeraldGlow else RexColors.TextPrimary,
                         modifier = Modifier.size(17.dp)
                     )
                     Spacer(Modifier.width(5.dp))
                     Text(
-                        text = if (isSubscribed) "Subscribed" else "Subscribe",
+                        text = when {
+                            isSpotifyMode && isSubscribed -> "Following"
+                            isSpotifyMode -> "Follow"
+                            isSubscribed -> "Subscribed"
+                            else -> "Subscribe"
+                        },
                         color = if (isSubscribed) RexColors.EmeraldGlow else RexColors.TextPrimary,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1
@@ -1108,13 +1125,23 @@ private fun LocalLibraryArtistContent(
                         ) {
                             Icon(
                                 imageVector = if (isSubscribed) Icons.Rounded.HowToReg else Icons.Rounded.PersonAddAlt1,
-                                contentDescription = if (isSubscribed) "Subscribed" else "Subscribe",
+                                contentDescription = when {
+                                    isSpotifyMode && isSubscribed -> "Following"
+                                    isSpotifyMode -> "Follow"
+                                    isSubscribed -> "Subscribed"
+                                    else -> "Subscribe"
+                                },
                                 tint = if (isSubscribed) RexColors.EmeraldGlow else RexColors.TextSecondary,
                                 modifier = Modifier.size(18.dp)
                             )
                             Spacer(Modifier.width(5.dp))
                             Text(
-                                text = if (isSubscribed) "Subscribed" else "Subscribe",
+                                text = when {
+                                    isSpotifyMode && isSubscribed -> "Following"
+                                    isSpotifyMode -> "Follow"
+                                    isSubscribed -> "Subscribed"
+                                    else -> "Subscribe"
+                                },
                                 color = if (isSubscribed) RexColors.EmeraldGlow else RexColors.TextPrimary,
                                 maxLines = 1
                             )
@@ -1211,7 +1238,7 @@ fun mergeUnifiedArtistTracks(
         val matchedLocal = online.matchedLocalTrackId?.let { id -> localTracks.firstOrNull { it.id == id } }
             ?: localTracks.firstOrNull { cand ->
                 val vid = online.videoId
-                (vid.isNotBlank() && cand.resolvedYoutubeVideoId == vid) ||
+                (vid.isNotBlank() && cand.matchesCatalogVideoId(vid)) ||
                     LibraryMetadataEngine.normalizeMatchKey(cand.title) == LibraryMetadataEngine.normalizeMatchKey(online.title)
             }
         if (matchedLocal != null) {

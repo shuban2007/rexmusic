@@ -294,14 +294,32 @@ class DualPipelineSpotifyAndParityTest {
         )
         val studioScore = bridge.scoreCandidate(
             target,
-            OnlineCatalogTrack(videoId = "v1", title = "Blinding Lights", artist = "The Weeknd", durationMs = 201_000L)
+            OnlineCatalogTrack(videoId = "v1", title = "Blinding Lights", artist = "The Weeknd", album = "After Hours", durationMs = 201_000L)
         )
         val karaokeScore = bridge.scoreCandidate(
             target,
             OnlineCatalogTrack(videoId = "v2", title = "Blinding Lights (Karaoke)", artist = "Karaoke Band", durationMs = 201_000L)
         )
-        assertTrue(studioScore > 0.90f)
+        val beatScore = bridge.scoreCandidate(
+            target,
+            OnlineCatalogTrack(videoId = "v3", title = "Blinding Lights (Type Beat) Instrumental", artist = "ProdByX", durationMs = 150_000L)
+        )
+        val slowedScore = bridge.scoreCandidate(
+            target,
+            OnlineCatalogTrack(videoId = "v4", title = "Blinding Lights (Slowed + Reverb)", artist = "The Weeknd", durationMs = 240_000L)
+        )
+        val wrongArtistScore = bridge.scoreCandidate(
+            target,
+            OnlineCatalogTrack(videoId = "v5", title = "Blinding Lights", artist = "Random Cover Guy", durationMs = 200_000L)
+        )
+        assertTrue(studioScore > 0.92f)
         assertTrue(studioScore > karaokeScore + 0.3f)
+        assertTrue(beatScore < SpotifyAudioMatchBridge.MIN_ACCEPTABLE_SCORE)
+        assertTrue(slowedScore < SpotifyAudioMatchBridge.MIN_ACCEPTABLE_SCORE)
+        assertTrue(wrongArtistScore < SpotifyAudioMatchBridge.MIN_ACCEPTABLE_SCORE)
+        assertTrue(target.matchesCatalogVideoId("sp:abc"))
+        assertFalse(target.matchesCatalogVideoId("abc"))
+        assertTrue(bridge.buildCacheKey(target).startsWith("sp_v2:"))
     }
 
     @Test
@@ -467,9 +485,20 @@ class DualPipelineSpotifyAndParityTest {
                     p.startsWith("/v1/artists/a1/top-tracks") -> MockResponse().setResponseCode(200).setBody(
                         """{"tracks":[{"id":"t2","name":"Blinding Lights","duration_ms":200000,"artists":[{"id":"a1","name":"The Weeknd"}],"album":{"id":"alb2","name":"After Hours","images":[{"url":"https://img/2.jpg"}]}}]}"""
                     )
-                    p.startsWith("/v1/artists/a1/albums") -> MockResponse().setResponseCode(200).setBody(
-                        """{"items":[{"id":"alb2","name":"After Hours","album_group":"album","artists":[{"name":"The Weeknd"}],"images":[{"url":"https://img/2.jpg"}]},{"id":"s1","name":"Heartless","album_group":"single","artists":[{"name":"The Weeknd"}],"images":[{"url":"https://img/s1.jpg"}]}]}"""
-                    )
+                    p.startsWith("/v1/artists/a1/albums") -> {
+                        assertTrue("Expected limit=10 on /artists/albums but got $p", p.contains("limit=10"))
+                        when {
+                            p.contains("include_groups=single") -> MockResponse().setResponseCode(200).setBody(
+                                """{"items":[{"id":"s1","name":"Heartless","album_group":"single","release_date":"2019-11-27","artists":[{"name":"The Weeknd"}],"images":[{"url":"https://img/s1.jpg"}]}]}"""
+                            )
+                            p.contains("include_groups=appears_on") -> MockResponse().setResponseCode(200).setBody(
+                                """{"items":[{"id":"ap1","name":"Metro Boomin Heroes","album_group":"appears_on","release_date":"2022-12-02","artists":[{"name":"Metro Boomin"}],"images":[{"url":"https://img/ap1.jpg"}]}]}"""
+                            )
+                            else -> MockResponse().setResponseCode(200).setBody(
+                                """{"items":[{"id":"alb2","name":"After Hours","album_group":"album","release_date":"2020-03-20","artists":[{"name":"The Weeknd"}],"images":[{"url":"https://img/2.jpg"}]}]}"""
+                            )
+                        }
+                    }
                     p == "/v1/artists/a1" -> MockResponse().setResponseCode(200).setBody(
                         """{"id":"a1","name":"The Weeknd","followers":{"total":125000000},"genres":["canadian pop","r&b"],"images":[{"url":"https://img/a1.jpg"}]}"""
                     )
@@ -521,9 +550,10 @@ class DualPipelineSpotifyAndParityTest {
 
             val detail = source.fetchArtistDetail("spotify:artist:a1").getOrThrow()
             assertEquals("The Weeknd", detail.name)
-            assertEquals(1, detail.topSongs.size)
+            assertEquals(2, detail.topSongs.size)
             assertEquals(1, detail.albums.size)
             assertEquals(1, detail.singles.size)
+            assertEquals(1, detail.featuredOn.size)
             assertTrue(detail.subscribersText.contains("followers"))
 
             // Two-way Spotify Liked Songs snapshot updates optimistically even offline/unmocked PUT

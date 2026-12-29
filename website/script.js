@@ -1,23 +1,23 @@
 import { initAcousticStage } from '/js/acoustic-scene.js?v=1.0.22';
 
 const DEFAULT_RELEASE = {
-  versionCode: 42,
-  versionName: '1.0.25',
+  versionCode: 43,
+  versionName: '1.0.26',
   publishedAt: '2026-12-29',
   downloadPageUrl: 'https://rexmusic.antideploy.app/download',
-  apkUrl: 'https://github.com/shuban2007/rexmusic/releases/download/v1.0.25/RexMusic-1.0.25.apk',
-  githubReleaseUrl: 'https://github.com/shuban2007/rexmusic/releases/tag/v1.0.25',
-  fileName: 'RexMusic-1.0.25.apk',
+  apkUrl: 'https://github.com/shuban2007/rexmusic/releases/download/v1.0.26/RexMusic-1.0.26.apk',
+  githubReleaseUrl: 'https://github.com/shuban2007/rexmusic/releases/tag/v1.0.26',
+  fileName: 'RexMusic-1.0.26.apk',
   fileSizeLabel: '86.1 MB',
   minAndroid: 'Android 8.0 – 15',
-  sha256: '29926e17c0465b0d0be1f3cd7e333b2773aa7b1ad6e9575703f36b5c097a2726',
+  sha256: '84b5209be95ff5dfab7ace6d18d9652fc09bc09ff71c05f56b2163896f18a875',
   releaseNotes: [
-      "Note: Current Beta matches Stable v1.0.25 until a newer beta build is uploaded.",
-      "Rebuilt Spotify Home feed using Feb 2026 official Web API endpoints: Your Top Mixes, Recommended Stations (Artist Radio), On Repeat, Jump Back In, Heavy Rotation, Top Artists, Followed Artists, Saved Albums, All-Time Favorites & New Drops From Your Artists — auto-refreshing on Home revisit & app reopen",
-      "Added cursor-paginated Followed Artists (up to 200) and paginated Saved Albums directly into Library → All, Artists, and Playlists with one-tap Spotify Artist pages",
-      "Fixed Player Page & Notification Like state sync for Spotify Liked Songs (with user-library-modify & user-follow-modify scopes) and replaced 'Streaming Online • High AAC' with an emerald 'Spotify Playback • Matched Audio' badge in Spotify mode",
-      "Simplified Lyrics Provider to strictly 2 options (LRCLIB Open Source vs. Session Provider: Spotify Lyrics or YouTube Music) and enforced zero YouTube Music leakage across Search suggestions, Artist pages, Radio, Favorites, Downloads & Lyrics in Spotify mode",
-      "Updated Spotify Search to comply with Feb 2026's limit=10 cap using parallel page 1 + page 2 merging (zero artificial filtering) and clear error notices"
+      "Note: Current Beta matches Stable v1.0.26 until a newer beta build is uploaded.",
+      "Fixed Spotify Artist pages (e.g. Don Toliver) showing empty Albums/Singles and only ~4 songs: fixed GET /v1/artists/{id}/albums to comply with Spotify's Feb 2026 limit=10 cap and added parallel pagination across albums, singles/EPs, and appears_on",
+      "Enriched Spotify Artist Top Songs fallback using paginated artist search, broad artist-matched tracks, user history matches, and latest album tracks when /top-tracks is restricted",
+      "Rebuilt SpotifyAudioMatchBridge to eliminate random beats and wrong songs on Spotify tracks: removed raw ISRC text searches, added multi-artist matching, strict beat/cover/remix/slowed/sped-up rejection, duration checks, and a 0.56 minimum confidence floor with fresh sp_v2 cache keys",
+      "Replaced 'Subscribe / Subscribed' with 'Follow / Following' (and 'Unfollow') across Spotify Artist pages and Library long-press menus",
+      "Fixed active-track highlighting (isCurrent) for Spotify tracks across Home, Library, Search, and Artist views using Track.matchesCatalogVideoId(), and preserved ISRC metadata across Spotify albums and playlists"
     ],
   },
   {
@@ -427,16 +427,16 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   // Hydrate optional Beta Testing Channel card strictly from /version-beta.json cleanly without touching Stable card metadata
   const DEFAULT_BETA_RELEASE = {
-    versionCode: 42,
-    versionName: '1.0.25',
+    versionCode: 43,
+    versionName: '1.0.26',
     publishedAt: '2026-12-29',
-    apkUrl: 'https://github.com/shuban2007/rexmusic/releases/download/v1.0.25/RexMusic-1.0.25.apk',
-    githubReleaseUrl: 'https://github.com/shuban2007/rexmusic/releases/tag/v1.0.25',
+    apkUrl: 'https://github.com/shuban2007/rexmusic/releases/download/v1.0.26/RexMusic-1.0.26.apk',
+    githubReleaseUrl: 'https://github.com/shuban2007/rexmusic/releases/tag/v1.0.26',
     fileSizeLabel: '86.1 MB',
-    channelLabel: 'Matches Stable v1.0.25',
-    sha256: '29926e17c0465b0d0be1f3cd7e333b2773aa7b1ad6e9575703f36b5c097a2726',
+    channelLabel: 'Matches Stable v1.0.26',
+    sha256: '84b5209be95ff5dfab7ace6d18d9652fc09bc09ff71c05f56b2163896f18a875',
     releaseNotes: [
-      'Note: Current Beta matches Stable v1.0.25 until a newer beta build is uploaded.',
+      'Note: Current Beta matches Stable v1.0.26 until a newer beta build is uploaded.',
       'Online Mode with dual streaming sources (YouTube Music and Spotify) directly inside Settings → Go Online.',
       'Dedicated top-level Spotify Account pearl card in Settings with automated OAuth 2.0 PKCE login, tier detection, sync, and optional Client ID setup.',
       'Expanded Downloads → Link supporting Spotify, YouTube Music, and YouTube songs, albums, and playlists.',

@@ -107,6 +107,7 @@ data class OnlineCatalogTrack(
     val artworkUrl: String? = null,
     val isExplicit: Boolean = false,
     val matchedLocalTrackId: Long? = null,
+    val isrc: String? = null,
     val isLocalDownloaded: Boolean = false,
     val localFolderName: String? = null
 ) {
@@ -128,6 +129,7 @@ data class OnlineCatalogTrack(
             sourceType = if (isSpotify) TrackSource.SPOTIFY_STREAM else TrackSource.ONLINE_STREAM,
             youtubeVideoId = if (isSpotify) null else videoId,
             spotifyTrackId = spId,
+            isrc = isrc,
             streamOriginNote = when {
                 isLocalDownloaded -> "Downloaded"
                 matchedLocalTrackId != null -> "Saved Folder"

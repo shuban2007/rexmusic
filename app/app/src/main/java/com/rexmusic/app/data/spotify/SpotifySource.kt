@@ -562,9 +562,11 @@ class SpotifySource @Inject constructor(
                     val topDef = async {
                         runCatching { authManager.authenticatedWebApi.getArtistTopTracks(bearer, artistId) }.getOrNull()
                     }
-                    val albumsDef = async {
-                        runCatching { authManager.authenticatedWebApi.getArtistAlbums(bearer, artistId) }.getOrNull()
-                    }
+                    // Feb 2026 Personal/Dev Mode cap: /artists/{id}/albums requires limit 1..10.
+                    // Fetch albums, singles/EPs, and appears_on in parallel across pages!
+                    val albumsDef = async { fetchArtistReleasesPaginated(bearer, artistId, "album", maxPages = 3) }
+                    val singlesDef = async { fetchArtistReleasesPaginated(bearer, artistId, "single", maxPages = 3) }
+                    val appearsOnDef = async { fetchArtistReleasesPaginated(bearer, artistId, "appears_on", maxPages = 1) }
 
                     val profileBody = profileDef.await().body()
                         ?: error("Artist details unavailable on Spotify")
@@ -580,38 +582,107 @@ class SpotifySource @Inject constructor(
                         ?.joinToString(" • ")
                         .orEmpty()
 
-                    val topResp = topDef.await()
-                    var topSongs = if (topResp?.isSuccessful == true) {
-                        parseTrackArray(topResp.body()?.get("tracks") as? JsonArray)
-                    } else emptyList()
+                    val albums = albumsDef.await()
+                    val singles = singlesDef.await()
+                    val appearsOn = appearsOnDef.await()
 
-                    // Feb 2026 Dev Mode fallback: if /top-tracks is restricted, query Spotify Search for the artist's tracks
-                    if (topSongs.isEmpty()) {
-                        val fallbackResp = runCatching {
-                            authManager.authenticatedWebApi.searchCatalog(
-                                bearer = bearer,
-                                query = "artist:\"$name\"",
-                                type = "track",
-                                limit = SPOTIFY_SEARCH_MAX_LIMIT,
-                                offset = 0
-                            )
-                        }.getOrNull()
-                        if (fallbackResp?.isSuccessful == true) {
-                            topSongs = parseSpotifySearchTracks(fallbackResp.body()?.get("tracks") as? JsonObject)
+                    val topResp = topDef.await()
+                    val collectedSongs = mutableListOf<OnlineCatalogTrack>()
+                    if (topResp?.isSuccessful == true) {
+                        collectedSongs.addAll(parseTrackArray(topResp.body()?.get("tracks") as? JsonArray))
+                    }
+
+                    // Feb 2026 Dev Mode fallback / enrichment: if top-tracks returned empty or < 10 songs,
+                    // combine paginated Spotify Search (`artist:"<name>"` + plain `<name>` filtered to this artist),
+                    // user's synced Spotify tracks by this artist, and newest album tracks so pages like Don Toliver feel complete.
+                    if (collectedSongs.size < 10) {
+                        val normTarget = LibraryMetadataEngine.normalizeMatchKey(name)
+                        val artistSearchTracks = coroutineScope {
+                            val strictP1 = async {
+                                runCatching {
+                                    authManager.authenticatedWebApi.searchCatalog(
+                                        bearer = bearer,
+                                        query = "artist:\"$name\"",
+                                        type = "track",
+                                        limit = SPOTIFY_SEARCH_MAX_LIMIT,
+                                        offset = 0
+                                    )
+                                }.getOrNull()
+                            }
+                            val strictP2 = async {
+                                runCatching {
+                                    authManager.authenticatedWebApi.searchCatalog(
+                                        bearer = bearer,
+                                        query = "artist:\"$name\"",
+                                        type = "track",
+                                        limit = SPOTIFY_SEARCH_MAX_LIMIT,
+                                        offset = SPOTIFY_SEARCH_MAX_LIMIT
+                                    )
+                                }.getOrNull()
+                            }
+                            val broadP1 = async {
+                                runCatching {
+                                    authManager.authenticatedWebApi.searchCatalog(
+                                        bearer = bearer,
+                                        query = name,
+                                        type = "track",
+                                        limit = SPOTIFY_SEARCH_MAX_LIMIT,
+                                        offset = 0
+                                    )
+                                }.getOrNull()
+                            }
+                            listOfNotNull(strictP1.await(), strictP2.await(), broadP1.await())
+                                .filter { it.isSuccessful }
+                                .flatMap { parseSpotifySearchTracks(it.body()?.get("tracks") as? JsonObject) }
+                                .filter { tr ->
+                                    tr.artistBrowseId == "spotify:artist:$artistId" ||
+                                        LibraryMetadataEngine.normalizeMatchKey(tr.artist).contains(normTarget)
+                                }
+                        }
+                        collectedSongs.addAll(artistSearchTracks)
+
+                        // Include tracks from the user's own cached Spotify history / library matching this artist
+                        val historyMatches = _cachedHomeFeed.value.historyTracks.filter { tr ->
+                            tr.artistBrowseId == "spotify:artist:$artistId" ||
+                                LibraryMetadataEngine.normalizeMatchKey(tr.artist).contains(normTarget)
+                        }
+                        collectedSongs.addAll(historyMatches)
+
+                        // Still fewer than 10? Pull tracks from the artist's latest album!
+                        if (collectedSongs.distinctBy { it.videoId }.size < 10 && albums.isNotEmpty()) {
+                            val latestAlbId = albums.first().browseId?.removePrefix("spotify:album:").orEmpty()
+                            if (latestAlbId.isNotBlank()) {
+                                val albTracksResp = runCatching {
+                                    authManager.authenticatedWebApi.getAlbumTracks(bearer, latestAlbId, limit = 20, offset = 0)
+                                }.getOrNull()
+                                if (albTracksResp?.isSuccessful == true) {
+                                    val albArt = albums.first().artworkUrl
+                                    val albTitle = albums.first().title
+                                    albTracksResp.body()?.items.orEmpty().forEach { dto ->
+                                        val artStr = dto.artists.joinToString(", ") { it.name }.ifBlank { name }
+                                        collectedSongs.add(
+                                            OnlineCatalogTrack(
+                                                videoId = "sp:${dto.id}",
+                                                title = dto.name,
+                                                artist = artStr,
+                                                album = albTitle,
+                                                durationMs = dto.durationMs,
+                                                artworkUrl = albArt,
+                                                artistBrowseId = "spotify:artist:$artistId",
+                                                albumBrowseId = "spotify:album:$latestAlbId",
+                                                isrc = dto.externalIds?.isrc
+                                            )
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
 
-                    val albumsBody = albumsDef.await()?.takeIf { it.isSuccessful }?.body()
-                    val releaseItems = (albumsBody?.get("items") as? JsonArray).orEmpty()
-                    val albums = mutableListOf<OnlineCatalogCard>()
-                    val singles = mutableListOf<OnlineCatalogCard>()
-                    releaseItems.forEach { el ->
-                        val obj = el as? JsonObject ?: return@forEach
-                        val card = parseSingleAlbumObject(obj) ?: return@forEach
-                        val grp = obj["album_group"]?.jsonPrimitive?.contentOrNull
-                            ?: obj["album_type"]?.jsonPrimitive?.contentOrNull.orEmpty()
-                        if (grp.equals("single", ignoreCase = true)) singles.add(card) else albums.add(card)
-                    }
+                    val topSongs = collectedSongs
+                        .distinctBy { it.videoId }
+                        .distinctBy { "${LibraryMetadataEngine.normalizeMatchKey(it.title)}|${it.durationMs / 2000L}" }
+                        .take(25)
 
                     val isFollowed = _followedArtists.value.any { it.browseId == "spotify:artist:$artistId" }
                     val subText = if (followers > 0L) "${formatFollowerCount(followers)} followers" else ""
@@ -625,11 +696,42 @@ class SpotifySource @Inject constructor(
                         radioPlaylistId = "spotify:radio:$artistId:$name",
                         topSongs = topSongs,
                         albums = albums,
-                        singles = singles
+                        singles = singles,
+                        featuredOn = appearsOn
                     )
                 }
             }
         }
+
+    private suspend fun fetchArtistReleasesPaginated(
+        bearer: String,
+        artistId: String,
+        includeGroup: String,
+        maxPages: Int
+    ): List<OnlineCatalogCard> {
+        val pages = coroutineScope {
+            (0 until maxPages).map { pageIdx ->
+                async {
+                    runCatching {
+                        authManager.authenticatedWebApi.getArtistAlbums(
+                            bearer = bearer,
+                            artistId = artistId,
+                            includeGroups = includeGroup,
+                            limit = SPOTIFY_SEARCH_MAX_LIMIT,
+                            offset = pageIdx * SPOTIFY_SEARCH_MAX_LIMIT
+                        )
+                    }.getOrNull()
+                }
+            }.awaitAll()
+        }
+        return pages
+            .filterNotNull()
+            .filter { it.isSuccessful }
+            .flatMap { resp -> parseAlbumCardsWithDates(resp.body()?.get("items") as? JsonArray) }
+            .distinctBy { LibraryMetadataEngine.normalizeMatchKey(it.first.title) }
+            .sortedByDescending { it.second }
+            .map { it.first }
+    }
 
     suspend fun fetchArtistRadioTracks(artistId: String, artistName: String): Result<List<OnlineCatalogTrack>> =
         withContext(Dispatchers.IO) {
@@ -914,6 +1016,7 @@ class SpotifySource @Inject constructor(
             ?.firstOrNull()
             ?.let { (it as? JsonObject)?.get("url")?.jsonPrimitive?.contentOrNull }
         val durationMs = obj["duration_ms"]?.jsonPrimitive?.longOrNull ?: 0L
+        val isrc = (obj["external_ids"] as? JsonObject)?.get("isrc")?.jsonPrimitive?.contentOrNull
         return OnlineCatalogTrack(
             videoId = "sp:$id",
             title = title,
@@ -922,7 +1025,8 @@ class SpotifySource @Inject constructor(
             durationMs = durationMs,
             artworkUrl = artUrl,
             artistBrowseId = primaryArtistId,
-            albumBrowseId = albumId
+            albumBrowseId = albumId,
+            isrc = isrc
         )
     }
 

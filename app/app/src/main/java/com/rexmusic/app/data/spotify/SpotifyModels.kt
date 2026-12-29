@@ -340,6 +340,7 @@ interface SpotifyWebApiService {
         @Header("Authorization") bearer: String,
         @Path("artist_id") artistId: String,
         @Query("include_groups") includeGroups: String = "album,single",
-        @Query("limit") limit: Int = 30
+        @Query("limit") limit: Int = 10,
+        @Query("offset") offset: Int = 0
     ): Response<kotlinx.serialization.json.JsonObject>
 }

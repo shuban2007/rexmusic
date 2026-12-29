@@ -81,6 +81,15 @@ data class Track(
                 null
             }
 
+    fun matchesCatalogVideoId(catalogVideoId: String): Boolean {
+        if (catalogVideoId.isBlank()) return false
+        return if (catalogVideoId.startsWith("sp:")) {
+            resolvedSpotifyTrackId == catalogVideoId.removePrefix("sp:")
+        } else {
+            !isSpotifyStream && resolvedYoutubeVideoId == catalogVideoId
+        }
+    }
+
     fun shortOriginBadgeLabel(): String = when {
         isSpotifyStream -> streamOriginNote?.takeIf { it.isNotBlank() } ?: "Spotify"
         isOnlineStream -> streamOriginNote?.takeIf { it.isNotBlank() } ?: "Streaming Online"
