@@ -233,25 +233,27 @@ private sealed interface UnifiedLibraryEntry {
 
     data class OnlineAlbumCardEntry(
         val card: OnlineCatalogCard,
+        val activityMs: Long = 0L,
         override val isPinned: Boolean = false,
         override val pinnedAtMs: Long = 0L,
         override val isFavorite: Boolean = false
     ) : UnifiedLibraryEntry {
         override val stableKey = "entry_onalb_${card.browseId ?: card.title}"
         override val sortTitle = card.title
-        override val sortCreator = card.subtitle.ifBlank { "YouTube Music" }
-        override val sortUpdatedMs = 0L
+        override val sortCreator = card.subtitle.ifBlank { if (card.browseId?.startsWith("spotify:") == true) "Spotify" else "YouTube Music" }
+        override val sortUpdatedMs = activityMs
     }
 
     data class OnlineArtistCardEntry(
         val card: OnlineCatalogCard,
+        val activityMs: Long = 0L,
         override val isPinned: Boolean = false,
         override val pinnedAtMs: Long = 0L
     ) : UnifiedLibraryEntry {
         override val stableKey = "entry_onart_${card.browseId ?: card.title}"
         override val sortTitle = card.title
         override val sortCreator = card.title
-        override val sortUpdatedMs = 0L
+        override val sortUpdatedMs = activityMs
     }
 
     data class PlaylistEntry(
@@ -376,6 +378,7 @@ fun LibraryScreen(
     val ytCandidates by onlineMusicViewModel.syncedYouTubeCandidates.collectAsStateWithLifecycle()
     val savedOnlineAlbums by onlineMusicViewModel.savedAlbums.collectAsStateWithLifecycle()
     val savedOnlineArtists by onlineMusicViewModel.savedArtists.collectAsStateWithLifecycle()
+    val spotifyRecency by onlineMusicViewModel.spotifyRecency.collectAsStateWithLifecycle()
 
     val isSpotifyActive = onlineModeEnabled && activeOnlineSource == "SPOTIFY"
     val isSpotifySignedIn = spotifySession.isConnected && !spotifySession.needsReauth
@@ -606,6 +609,8 @@ fun LibraryScreen(
             ytLikedCandidates,
             isActiveOnlineSignedIn,
             onlineModeEnabled,
+            isSpotifyActive,
+            spotifyRecency,
             sortOption,
             likedPinned,
             likedPinnedAt,
@@ -672,10 +677,20 @@ fun LibraryScreen(
                     }
                     mergedOnlinePlaylists.forEach { ytPl ->
                         val cleanId = ytPl.youtubePlaylistId.trim().removePrefix("VL")
+                        val rawSpId = cleanId.removePrefix("spotify:playlist:")
+                        val recTs = if (isSpotifyActive) {
+                            maxOf(
+                                spotifyRecency.playlistsMs[cleanId] ?: 0L,
+                                spotifyRecency.playlistsMs[rawSpId] ?: 0L
+                            )
+                        } else 0L
+                        val effectivePl = if (isSpotifyActive && recTs > 0L) {
+                            ytPl.copy(lastSyncedAtMs = recTs)
+                        } else ytPl
                         val pinAt = pinnedYtPlaylists[cleanId]
                         add(
                             UnifiedLibraryEntry.YouTubePlaylistEntry(
-                                ytPlaylist = ytPl,
+                                ytPlaylist = effectivePl,
                                 isPinned = pinAt != null,
                                 pinnedAtMs = pinAt ?: 0L,
                                 isFavorite = libraryViewModel.ytPlaylistFavKey(cleanId) in favoritePlaylistKeys
@@ -695,10 +710,15 @@ fun LibraryScreen(
                     if (isSpotifyActive && isSpotifySignedIn && savedOnlineArtists.isNotEmpty()) {
                         savedOnlineArtists.forEach { card ->
                             val k = libraryViewModel.artistPinKey(card.title)
+                            val artRec = maxOf(
+                                spotifyRecency.artistsMs[card.browseId.orEmpty()] ?: 0L,
+                                spotifyRecency.artistsMs[k] ?: 0L
+                            )
                             val pinAt = pinnedArtists[k]
                             add(
                                 UnifiedLibraryEntry.OnlineArtistCardEntry(
                                     card = card,
+                                    activityMs = artRec,
                                     isPinned = pinAt != null,
                                     pinnedAtMs = pinAt ?: 0L
                                 )
@@ -763,6 +783,7 @@ fun LibraryScreen(
             onlineModeEnabled,
             isActiveOnlineSignedIn,
             isSpotifyActive,
+            spotifyRecency,
             tracks,
             folders.size,
             favorites,
@@ -860,10 +881,20 @@ fun LibraryScreen(
                     }
                     mergedYtPl.forEach { ytPl ->
                         val cleanId = ytPl.youtubePlaylistId.trim().removePrefix("VL")
+                        val rawSpId = cleanId.removePrefix("spotify:playlist:")
+                        val recTs = if (isSpotifyActive) {
+                            maxOf(
+                                spotifyRecency.playlistsMs[cleanId] ?: 0L,
+                                spotifyRecency.playlistsMs[rawSpId] ?: 0L
+                            )
+                        } else 0L
+                        val effectivePl = if (isSpotifyActive && recTs > 0L) {
+                            ytPl.copy(lastSyncedAtMs = recTs)
+                        } else ytPl
                         val pinAt = pinnedYtPlaylists[cleanId]
                         add(
                             UnifiedLibraryEntry.YouTubePlaylistEntry(
-                                ytPlaylist = ytPl,
+                                ytPlaylist = effectivePl,
                                 isPinned = pinAt != null,
                                 pinnedAtMs = pinAt ?: 0L,
                                 isFavorite = libraryViewModel.ytPlaylistFavKey(cleanId) in favoritePlaylistKeys
@@ -883,11 +914,20 @@ fun LibraryScreen(
                             }
                     }
                     mergedAlbums.forEach { card ->
-                        val k = "yt_alb_${card.browseId?.trim().orEmpty()}"
+                        val bid = card.browseId?.trim().orEmpty()
+                        val k = if (bid.startsWith("spotify:album:")) "sp_alb_${bid.removePrefix("spotify:album:")}" else "yt_alb_$bid"
+                        val normAlb = com.rexmusic.app.domain.library.LibraryMetadataEngine.normalizeMatchKey(card.title)
+                        val albRec = if (isSpotifyActive) {
+                            maxOf(
+                                spotifyRecency.albumsMs[bid] ?: 0L,
+                                if (normAlb.isNotBlank()) spotifyRecency.albumsMs["album_name:$normAlb"] ?: 0L else 0L
+                            )
+                        } else 0L
                         val pinAt = pinnedAlbums[k]
                         add(
                             UnifiedLibraryEntry.OnlineAlbumCardEntry(
                                 card = card,
+                                activityMs = albRec,
                                 isPinned = pinAt != null,
                                 pinnedAtMs = pinAt ?: 0L,
                                 isFavorite = k in favoriteAlbumKeys
@@ -920,10 +960,17 @@ fun LibraryScreen(
                     mergedArtists.forEach { card ->
                         val k = libraryViewModel.artistPinKey(card.title)
                         if (k.isNotBlank()) seenArtistKeys.add(k)
+                        val artRec = if (isSpotifyActive) {
+                            maxOf(
+                                spotifyRecency.artistsMs[card.browseId.orEmpty()] ?: 0L,
+                                spotifyRecency.artistsMs[k] ?: 0L
+                            )
+                        } else 0L
                         val pinAt = pinnedArtists[k]
                         add(
                             UnifiedLibraryEntry.OnlineArtistCardEntry(
                                 card = card,
+                                activityMs = artRec,
                                 isPinned = pinAt != null,
                                 pinnedAtMs = pinAt ?: 0L
                             )
@@ -1548,6 +1595,9 @@ fun LibraryScreen(
                             val unifiedAlbumEntries = remember(
                                 onlineModeEnabled,
                                 isActiveOnlineSignedIn,
+                                isSpotifyActive,
+                                spotifyRecency,
+                                sortOption,
                                 savedOnlineAlbums,
                                 sourceSavedCollections,
                                 sortedAlbums,
@@ -1571,13 +1621,21 @@ fun LibraryScreen(
                                             }
                                     }
                                     combined.forEach { card ->
+                                        val bid = card.browseId?.trim().orEmpty()
                                         val kTitle = com.rexmusic.app.domain.library.LibraryMetadataEngine.normalizeMatchKey(card.title)
                                         if (kTitle.isNotBlank()) seenTitleKeys.add(kTitle)
-                                        val k = "yt_alb_${card.browseId?.trim().orEmpty()}"
+                                        val k = if (bid.startsWith("spotify:album:")) "sp_alb_${bid.removePrefix("spotify:album:")}" else "yt_alb_$bid"
+                                        val albRec = if (isSpotifyActive) {
+                                            maxOf(
+                                                spotifyRecency.albumsMs[bid] ?: 0L,
+                                                if (kTitle.isNotBlank()) spotifyRecency.albumsMs["album_name:$kTitle"] ?: 0L else 0L
+                                            )
+                                        } else 0L
                                         val pinAt = pinnedAlbums[k]
                                         list.add(
                                             UnifiedLibraryEntry.OnlineAlbumCardEntry(
                                                 card = card,
+                                                activityMs = albRec,
                                                 isPinned = pinAt != null,
                                                 pinnedAtMs = pinAt ?: 0L,
                                                 isFavorite = k in favoriteAlbumKeys
@@ -1593,7 +1651,7 @@ fun LibraryScreen(
                                         list.add(
                                             UnifiedLibraryEntry.AlbumEntry(
                                                 album = alb,
-                                                activityMs = 0L,
+                                                activityMs = albumLastPlayedMap[kTitle] ?: 0L,
                                                 isPinned = pinAt != null,
                                                 pinnedAtMs = pinAt ?: 0L,
                                                 isFavorite = key in favoriteAlbumKeys
@@ -1601,7 +1659,15 @@ fun LibraryScreen(
                                         )
                                     }
                                 }
-                                list.filter { it.isPinned }.sortedBy { it.pinnedAtMs } + list.filterNot { it.isPinned }
+                                val pinnedFirst = list.filter { it.isPinned }.sortedBy { it.pinnedAtMs }
+                                val unpinnedSorted = when (sortOption) {
+                                    LibrarySortOption.RECENTS, LibrarySortOption.RECENTLY_ADDED ->
+                                        if (isSpotifyActive) list.filterNot { it.isPinned }.sortedByDescending { it.sortUpdatedMs }
+                                        else list.filterNot { it.isPinned }
+                                    LibrarySortOption.ALPHABETICAL -> list.filterNot { it.isPinned }.sortedBy { it.sortTitle.lowercase() }
+                                    LibrarySortOption.CREATOR -> list.filterNot { it.isPinned }.sortedBy { it.sortCreator.lowercase() }
+                                }
+                                pinnedFirst + unpinnedSorted
                             }
                             if (isGridView) {
                                 LazyVerticalGrid(
@@ -1677,6 +1743,9 @@ fun LibraryScreen(
                             val unifiedArtistEntries = remember(
                                 onlineModeEnabled,
                                 isActiveOnlineSignedIn,
+                                isSpotifyActive,
+                                spotifyRecency,
+                                sortOption,
                                 savedOnlineArtists,
                                 sourceSavedCollections,
                                 sortedArtists,
@@ -1711,10 +1780,17 @@ fun LibraryScreen(
                                     combined.forEach { card ->
                                         val k = libraryViewModel.artistPinKey(card.title)
                                         if (k.isNotBlank()) seenKeys.add(k)
+                                        val artRec = if (isSpotifyActive) {
+                                            maxOf(
+                                                spotifyRecency.artistsMs[card.browseId.orEmpty()] ?: 0L,
+                                                spotifyRecency.artistsMs[k] ?: 0L
+                                            )
+                                        } else 0L
                                         val pinAt = pinnedArtists[k]
                                         list.add(
                                             UnifiedLibraryEntry.OnlineArtistCardEntry(
                                                 card = card,
+                                                activityMs = artRec,
                                                 isPinned = pinAt != null,
                                                 pinnedAtMs = pinAt ?: 0L
                                             )
@@ -1736,7 +1812,15 @@ fun LibraryScreen(
                                         }
                                     }
                                 }
-                                list.filter { it.isPinned }.sortedBy { it.pinnedAtMs } + list.filterNot { it.isPinned }
+                                val pinnedFirst = list.filter { it.isPinned }.sortedBy { it.pinnedAtMs }
+                                val unpinnedSorted = when (sortOption) {
+                                    LibrarySortOption.RECENTS, LibrarySortOption.RECENTLY_ADDED ->
+                                        if (isSpotifyActive) list.filterNot { it.isPinned }.sortedByDescending { it.sortUpdatedMs }
+                                        else list.filterNot { it.isPinned }
+                                    LibrarySortOption.ALPHABETICAL, LibrarySortOption.CREATOR ->
+                                        list.filterNot { it.isPinned }.sortedBy { it.sortTitle.lowercase() }
+                                }
+                                pinnedFirst + unpinnedSorted
                             }
                             if (isGridView) {
                                 LazyVerticalGrid(
@@ -2829,7 +2913,7 @@ fun LibraryScreen(
                                         is PlaylistSheetTarget.OnlineAlbumTarget -> {
                                             val card = target.card
                                             val bid = card.browseId ?: card.title
-                                            val albKey = "yt_alb_${bid.trim()}"
+                                            val albKey = if (bid.startsWith("spotify:album:")) "sp_alb_${bid.removePrefix("spotify:album:").trim()}" else "yt_alb_${bid.trim()}"
                                             val isPinned = pinnedAlbums[albKey] != null
                                             val isFav = albKey in favoriteAlbumKeys
                                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {

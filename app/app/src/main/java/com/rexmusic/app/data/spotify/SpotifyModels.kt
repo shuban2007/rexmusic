@@ -238,6 +238,24 @@ interface SpotifyWebApiService {
         @Query("offset") offset: Int = 0
     ): Response<kotlinx.serialization.json.JsonObject>
 
+    @PUT("v1/me/library")
+    suspend fun saveLibraryUris(
+        @Header("Authorization") bearer: String,
+        @Query("uris") urisCsv: String
+    ): Response<Unit>
+
+    @DELETE("v1/me/library")
+    suspend fun removeLibraryUris(
+        @Header("Authorization") bearer: String,
+        @Query("uris") urisCsv: String
+    ): Response<Unit>
+
+    @GET("v1/me/library/contains")
+    suspend fun checkLibraryUrisContains(
+        @Header("Authorization") bearer: String,
+        @Query("uris") urisCsv: String
+    ): Response<List<Boolean>>
+
     @PUT("v1/me/tracks")
     suspend fun saveTracks(
         @Header("Authorization") bearer: String,
@@ -339,7 +357,7 @@ interface SpotifyWebApiService {
     suspend fun getArtistAlbums(
         @Header("Authorization") bearer: String,
         @Path("artist_id") artistId: String,
-        @Query("include_groups") includeGroups: String = "album,single",
+        @Query("include_groups") includeGroups: String? = "album,single",
         @Query("limit") limit: Int = 10,
         @Query("offset") offset: Int = 0
     ): Response<kotlinx.serialization.json.JsonObject>

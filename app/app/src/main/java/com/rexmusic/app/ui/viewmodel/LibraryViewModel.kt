@@ -338,7 +338,8 @@ class LibraryViewModel @Inject constructor(
     }
 
     fun setOnlineAlbumPinned(browseId: String, title: String, subtitle: String, artworkUrl: String?, pinned: Boolean) {
-        val key = "yt_alb_${browseId.trim()}"
+        val key = if (browseId.startsWith("spotify:album:")) "sp_alb_${browseId.removePrefix("spotify:album:").trim()}"
+        else "yt_alb_${browseId.trim()}"
         viewModelScope.launch {
             prefsRepo.setAlbumPinned(key, pinned, if (pinned) System.currentTimeMillis() else 0L)
             if (pinned) {
@@ -359,7 +360,8 @@ class LibraryViewModel @Inject constructor(
     }
 
     fun setOnlineAlbumFavorite(browseId: String, title: String, subtitle: String, artworkUrl: String?, favorite: Boolean) {
-        val key = "yt_alb_${browseId.trim()}"
+        val key = if (browseId.startsWith("spotify:album:")) "sp_alb_${browseId.removePrefix("spotify:album:").trim()}"
+        else "yt_alb_${browseId.trim()}"
         viewModelScope.launch {
             prefsRepo.setAlbumFavorite(key, favorite)
             if (favorite) {

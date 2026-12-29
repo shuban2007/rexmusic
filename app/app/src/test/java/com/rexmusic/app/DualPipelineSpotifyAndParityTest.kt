@@ -576,7 +576,7 @@ class DualPipelineSpotifyAndParityTest {
 
             // Verify strict search cap limit=10 & pagination error propagation
             val searchLimitServer = MockWebServer()
-            val capturedPaths = mutableListOf<String>()
+            val capturedPaths = java.util.Collections.synchronizedList(mutableListOf<String>())
             searchLimitServer.dispatcher = object : okhttp3.mockwebserver.Dispatcher() {
                 override fun dispatch(req: okhttp3.mockwebserver.RecordedRequest): MockResponse {
                     val p = req.path.orEmpty()
@@ -747,6 +747,133 @@ class DualPipelineSpotifyAndParityTest {
             val afterClear = cacheDir.listFiles { f -> f.name.startsWith("spotify_home_cache_") }.orEmpty()
             assertTrue("Expected disk cache deleted on clearCachedSession()", afterClear.isEmpty())
             assertTrue(reader.cachedHomeFeed.value.shelves.isEmpty())
+        } finally {
+            db.close()
+            server.shutdown()
+            cacheDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun spotifyV1028UnfollowLibraryEndpointRecencyAndArtistFallback() = runTest {
+        val cacheDir = java.io.File(context.cacheDir, "sp_v1028_test_${System.currentTimeMillis()}")
+        cacheDir.mkdirs()
+        val seenRequests = java.util.Collections.synchronizedList(mutableListOf<String>())
+        val server = MockWebServer()
+        server.dispatcher = object : okhttp3.mockwebserver.Dispatcher() {
+            override fun dispatch(request: okhttp3.mockwebserver.RecordedRequest): MockResponse {
+                val m = request.method.orEmpty()
+                val p = request.path.orEmpty()
+                seenRequests.add("$m $p")
+                return when {
+                    p.startsWith("/v1/me/library") && m == "DELETE" && p.contains("spotify%3Aartist%3Alegacy404") ->
+                        MockResponse().setResponseCode(404)
+                    p.startsWith("/v1/me/following") && m == "DELETE" && p.contains("legacy404") ->
+                        MockResponse().setResponseCode(200)
+                    p.startsWith("/v1/me/library") && (m == "PUT" || m == "DELETE") ->
+                        MockResponse().setResponseCode(200)
+                    p.startsWith("/v1/me/player/recently-played") -> MockResponse().setResponseCode(200).setBody(
+                        """{"items":[{"played_at":"2026-12-29T18:00:00Z","context":{"uri":"spotify:playlist:pl_recent_1"},"track":{"id":"t1","name":"E85","duration_ms":153000,"artists":[{"id":"dt1","name":"Don Toliver"}],"album":{"id":"alb_oct","name":"OCTANE","images":[{"url":"https://img/oct.jpg"}]}}}]}"""
+                    )
+                    p.startsWith("/v1/me/albums") -> MockResponse().setResponseCode(200).setBody(
+                        """{"items":[{"added_at":"2026-12-28T10:00:00Z","album":{"id":"alb_oct","name":"OCTANE","release_date":"2026-01-10","artists":[{"id":"dt1","name":"Don Toliver"}],"images":[{"url":"https://img/oct.jpg"}]}}]}"""
+                    )
+                    p.startsWith("/v1/me/following") -> MockResponse().setResponseCode(200).setBody(
+                        """{"artists":{"items":[{"id":"dt1","name":"Don Toliver","images":[{"url":"https://img/dt.jpg"}]}]}}"""
+                    )
+                    p.startsWith("/v1/me/top/") -> MockResponse().setResponseCode(200).setBody("""{"items":[]}""")
+                    p == "/v1/artists/dt1" -> MockResponse().setResponseCode(200).setBody(
+                        """{"id":"dt1","name":"Don Toliver","images":[{"url":"https://img/dt.jpg"}]}"""
+                    )
+                    p.startsWith("/v1/artists/dt1/top-tracks") -> MockResponse().setResponseCode(403)
+                    p.startsWith("/v1/artists/dt1/albums") && p.contains("include_groups=") ->
+                        MockResponse().setResponseCode(400)
+                    p.startsWith("/v1/artists/dt1/albums") ->
+                        MockResponse().setResponseCode(200).setBody(
+                            """{"items":[
+                                {"id":"alb_hp","name":"HARDSTONE PSYCHO","album_group":"album","release_date":"2024-06-14","artists":[{"id":"dt1","name":"Don Toliver"}],"images":[{"url":"https://img/hp.jpg"}]},
+                                {"id":"sgl_1","name":"Bandit","album_group":"single","release_date":"2024-02-01","artists":[{"id":"dt1","name":"Don Toliver"}],"images":[{"url":"https://img/b.jpg"}]},
+                                {"id":"ap_1","name":"HEROES & VILLAINS","album_group":"appears_on","release_date":"2022-12-02","artists":[{"id":"mb1","name":"Metro Boomin"}],"images":[{"url":"https://img/hv.jpg"}]}
+                            ]}"""
+                        )
+                    p.startsWith("/v1/search") && p.contains("type=track") -> MockResponse().setResponseCode(200).setBody(
+                        """{"tracks":{"items":[
+                            {"id":"tr_1","name":"No Pole","duration_ms":187000,"artists":[{"id":"dt1","name":"Don Toliver"}],"album":{"id":"alb_ls","name":"Love Sick (Deluxe)","images":[{"url":"https://img/ls.jpg"}]}},
+                            {"id":"tr_2","name":"No Idea","duration_ms":154000,"artists":[{"id":"dt1","name":"Don Toliver"}],"album":{"id":"alb_hh","name":"Heaven Or Hell","images":[{"url":"https://img/hh.jpg"}]}}
+                        ]}}"""
+                    )
+                    p.startsWith("/v1/albums/alb_hp/tracks") -> MockResponse().setResponseCode(200).setBody(
+                        """{"items":[{"id":"tr_3","name":"Tore Up","duration_ms":130000,"artists":[{"id":"dt1","name":"Don Toliver"}]}]}"""
+                    )
+                    else -> MockResponse().setResponseCode(200).setBody("{}")
+                }
+            }
+        }
+        server.start()
+        val db = Room.inMemoryDatabaseBuilder(context, RexMusicDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        try {
+            val json = kotlinx.serialization.json.Json { ignoreUnknownKeys = true; isLenient = true }
+            val api = retrofit2.Retrofit.Builder()
+                .baseUrl(server.url("/"))
+                .addConverterFactory(json.asConverterFactory("application/json".toMediaType()))
+                .build()
+                .create(com.rexmusic.app.data.spotify.SpotifyWebApiService::class.java)
+            val authMock = mockk<com.rexmusic.app.data.spotify.SpotifyPkceAuthManager>(relaxed = true)
+            io.mockk.coEvery { authMock.getValidAccessToken() } returns Result.success("tok_28")
+            io.mockk.coEvery { authMock.activeAccountId() } returns "acct_28"
+            every { authMock.authenticatedWebApi } returns api
+            every { authMock.apiBaseUrlOverride } returns server.url("/").toString()
+
+            val source = com.rexmusic.app.data.spotify.SpotifySource(
+                authMock,
+                mockk(relaxed = true),
+                db.spotifyImportDao(),
+                mockk(relaxed = true)
+            )
+            source.attachDiskCacheDir(cacheDir)
+            source.publicMetadataFetcher = { "3.4M fans" to "American rapper and singer from Houston." }
+
+            source.loadHomeFeed(forceRefresh = false).getOrThrow()
+            assertEquals(1, source.followedArtists.value.size)
+            assertTrue((source.recencyIndex.value.playlistsMs["pl_recent_1"] ?: 0L) > 0L)
+            assertTrue((source.recencyIndex.value.albumsMs["spotify:album:alb_oct"] ?: 0L) > 0L)
+            assertTrue((source.recencyIndex.value.artistsMs["don toliver"] ?: 0L) > 0L)
+
+            // Artist detail recovers Albums, Singles, Featured On, Songs, Fans & Bio even when filtered /albums returns 400 and /top-tracks returns 403
+            val detail = source.fetchArtistDetail("spotify:artist:dt1").getOrThrow()
+            assertEquals("Don Toliver", detail.name)
+            assertTrue(detail.isSubscribed)
+            assertEquals("3.4M fans", detail.subscribersText)
+            assertTrue(detail.description.contains("Houston"))
+            assertEquals(1, detail.albums.size)
+            assertEquals(1, detail.singles.size)
+            assertEquals(1, detail.featuredOn.size)
+            assertTrue(detail.topSongs.size >= 3)
+
+            // Unfollow uses unified DELETE /v1/me/library?uris=spotify:artist:dt1 and persists removal immediately
+            assertTrue(source.setArtistFollowed("spotify:artist:dt1", false).getOrThrow())
+            assertTrue(source.followedArtists.value.isEmpty())
+            assertTrue(seenRequests.any { it.startsWith("DELETE /v1/me/library?uris=") && it.contains("dt1") })
+            val detailAfter = source.fetchArtistDetail("spotify:artist:dt1").getOrThrow()
+            assertFalse(detailAfter.isSubscribed)
+
+            // Disk cache also reflects unfollow AND recency index on cold restart!
+            val reloaded = com.rexmusic.app.data.spotify.SpotifySource(
+                authMock,
+                mockk(relaxed = true),
+                db.spotifyImportDao(),
+                mockk(relaxed = true)
+            )
+            reloaded.attachDiskCacheDir(cacheDir)
+            reloaded.hydrateDiskCacheIfAvailable()
+            assertTrue(reloaded.followedArtists.value.isEmpty())
+            assertTrue((reloaded.recencyIndex.value.playlistsMs["pl_recent_1"] ?: 0L) > 0L)
+
+            // Legacy fallback when /v1/me/library returns 404
+            assertTrue(source.setArtistFollowed("spotify:artist:legacy404", false).getOrThrow())
+            assertTrue(seenRequests.any { it.startsWith("DELETE /v1/me/following") && it.contains("legacy404") })
         } finally {
             db.close()
             server.shutdown()

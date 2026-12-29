@@ -132,6 +132,9 @@ class OnlineMusicViewModel @Inject constructor(
         if (source == "SPOTIFY") spArt else ytArt
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    val spotifyRecency: StateFlow<com.rexmusic.app.data.spotify.SpotifyRecencyIndex> =
+        spotifySource.recencyIndex
+
     val syncedSpotifyPlaylists: StateFlow<List<com.rexmusic.app.domain.model.SpotifyPlaylist>> =
         spotifyImportRepo.playlists
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -675,7 +678,7 @@ class OnlineMusicViewModel @Inject constructor(
             _isLoadingArtist.value = true
             _artistNavigationNonce.value = _artistNavigationNonce.value + 1L
             artistLoadJob = viewModelScope.launch {
-                val res = kotlinx.coroutines.withTimeoutOrNull(10_000L) {
+                val res = kotlinx.coroutines.withTimeoutOrNull(13_000L) {
                     spotifySource.fetchArtistDetail(channelId)
                 } ?: Result.failure(IllegalStateException("Spotify took too long — please retry."))
                 res.onSuccess { detail ->
@@ -835,7 +838,7 @@ class OnlineMusicViewModel @Inject constructor(
         artistLoadJob?.cancel()
         artistLoadJob = viewModelScope.launch {
             val result = if (isSpotifyMode) {
-                kotlinx.coroutines.withTimeoutOrNull(10_000L) {
+                kotlinx.coroutines.withTimeoutOrNull(13_000L) {
                     val spKnown = knownOnlineArtist?.browseId?.takeIf { it.startsWith("spotify:artist:") }
                     if (spKnown != null) {
                         spotifySource.fetchArtistDetail(spKnown)
