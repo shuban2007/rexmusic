@@ -1011,7 +1011,10 @@ fun RexAppShell(
                     null -> null
                 },
                 likedVideoIds = likedVideoIds,
-                onToggleLikeTrack = { onlineMusicViewModel.toggleOnlineTrackFavorite(it) }
+                onToggleLikeTrack = { onlineMusicViewModel.toggleOnlineTrackFavorite(it) },
+                onPrefetchSpotifyTracks = { visible, scope ->
+                    onlineMusicViewModel.prefetchVisibleSpotifyTracks(visible, scope)
+                }
             )
 
             AnimatedVisibility(

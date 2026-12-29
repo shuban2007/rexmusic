@@ -235,6 +235,66 @@ class YouTubeMusicOnlineRepository @Inject constructor(
         )
     }
 
+    /**
+     * Ultra-fast anonymous InnerTube `SONGS` search used exclusively by Spotify track matching
+     * and bounded on-screen `videoId` pre-caching:
+     * - Reuses [fastInnerTubePlayerClient] (IPv4-first DNS, warm keep-alive pool, 4s call cap)
+     * - Sends zero Google cookies and performs zero Room DB queries or 429 retry sleeps
+     * - Leaves YouTube Music sessions, feeds, and caches completely untouched
+     */
+    suspend fun searchSongsFastForMatching(
+        query: String,
+        maxResults: Int = 8
+    ): Result<List<OnlineCatalogTrack>> = withContext(Dispatchers.IO) {
+        val trimmed = query.trim()
+        if (trimmed.isBlank()) return@withContext Result.success(emptyList())
+
+        val visitorData = getOrRefreshPublicVisitorData()
+        val body = buildJsonObject {
+            put(
+                "context",
+                YouTubeMusicInnerTubeParser.buildInnerTubeContext(
+                    YouTubeMusicInnerTubeParser.DEFAULT_WEB_REMIX_VERSION,
+                    visitorData
+                )
+            )
+            put("query", trimmed)
+            YouTubeMusicOnlineParser.searchParamsFor(OnlineSearchFilter.SONGS)?.let { put("params", it) }
+        }
+
+        val reqBuilder = Request.Builder()
+            .url("${YouTubeMusicInnerTubeParser.YTM_ORIGIN}/youtubei/v1/search?prettyPrint=false")
+            .post(body.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
+            .header("Origin", YouTubeMusicInnerTubeParser.YTM_ORIGIN)
+            .header("Referer", "${YouTubeMusicInnerTubeParser.YTM_ORIGIN}/")
+            .header("X-Origin", YouTubeMusicInnerTubeParser.YTM_ORIGIN)
+            .header("X-Youtube-Client-Name", "67")
+            .header("X-Youtube-Client-Version", YouTubeMusicInnerTubeParser.DEFAULT_WEB_REMIX_VERSION)
+            .header("User-Agent", ANDROID_MOBILE_CHROME_UA)
+            .header("Accept", "application/json")
+        if (visitorData.isNotBlank()) {
+            reqBuilder.header("X-Goog-Visitor-Id", visitorData)
+        }
+
+        runCatching {
+            fastInnerTubePlayerClient.newCall(reqBuilder.build()).execute().use { resp ->
+                if (!resp.isSuccessful) {
+                    throw IllegalStateException("Fast InnerTube search HTTP ${resp.code}")
+                }
+                val raw = resp.body.string()
+                if (raw.isBlank()) return@use emptyList()
+                val root = fastInnerTubeJsonParser.parseToJsonElement(raw).jsonObject
+                val parsed = YouTubeMusicOnlineParser.parseSearchResults(root, trimmed)
+                buildList {
+                    addAll(parsed.songs)
+                    if (parsed.songs.isEmpty()) {
+                        parsed.topResult?.track?.let { topTr -> add(topTr) }
+                    }
+                }.distinctBy { it.videoId }.take(maxResults.coerceIn(1, 20))
+            }
+        }
+    }
+
     suspend fun fetchSearchSuggestions(query: String): List<String> = withContext(Dispatchers.IO) {
         val trimmed = query.trim()
         if (trimmed.length < 2) return@withContext emptyList()

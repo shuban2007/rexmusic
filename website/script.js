@@ -1,22 +1,22 @@
 import { initAcousticStage } from '/js/acoustic-scene.js?v=1.0.22';
 
 const DEFAULT_RELEASE = {
-  versionCode: 48,
-  versionName: '1.0.31',
+  versionCode: 49,
+  versionName: '1.0.32',
   publishedAt: '2026-12-29',
   downloadPageUrl: 'https://rexmusic.antideploy.app/download',
-  apkUrl: 'https://github.com/shuban2007/rexmusic/releases/download/v1.0.31/RexMusic-1.0.31.apk',
-  githubReleaseUrl: 'https://github.com/shuban2007/rexmusic/releases/tag/v1.0.31',
-  fileName: 'RexMusic-1.0.31.apk',
+  apkUrl: 'https://github.com/shuban2007/rexmusic/releases/download/v1.0.32/RexMusic-1.0.32.apk',
+  githubReleaseUrl: 'https://github.com/shuban2007/rexmusic/releases/tag/v1.0.32',
+  fileName: 'RexMusic-1.0.32.apk',
   fileSizeLabel: '86.1 MB',
   minAndroid: 'Android 8.0 – 15',
-  sha256: '723da895bc2c1834dc4b01b15195b84835f8ae7450ff62d40ca4af8600b0afcf',
+  sha256: '1c46475c1ba1762ceee9773be38139a39e9b19e8537fe42778df5b29270fc4ae',
   releaseNotes: [
-      "Note: Current Beta matches Stable v1.0.31 until a newer beta build is uploaded.",
-      "Switched Spotify-session audio playback to in-app yt-dlp first (fast --flat-playlist ytsearch6 + --dump-single-json bestaudio extraction, with InnerTube/NewPipe fallback only on timeout or failure) while keeping all metadata, playlists, likes/unlikes, follows & library management on Spotify",
-      "Added strict SpotifyMatchValidationEngine: hard-rejects sped-up, slowed, reverb, live, acoustic, remix, cover, karaoke, instrumental, type beat, prod-by, music video, and mismatched-artist uploads while preserving version modifiers (fixes MetadataNormalizer previously stripping Live/Radio Edit)",
-      "Enforced tight duration parity (hard reject >14s mismatch; 10-14s allowed only for verified Topic/VEVO exact title+artist matches), diacritic-folded exact title checks (no blind startsWith boost), and bumped playback match cache keys to sp_v4",
-      "Fixed RexMusic local-track matching to fold diacritics cleanly while preserving version modifiers in UnifiedTrackResolver"
+      "Note: Current Beta matches Stable v1.0.32 until a newer beta build is uploaded.",
+      "Flipped Spotify-session audio playback back to ultra-fast direct InnerTube HTTP (anonymous IPv4-first keep-alive pool for both search and racing stream extraction, eliminating dual yt-dlp subprocess delays on every tap) while keeping yt-dlp strictly as fallback",
+      "Preserved strict SpotifyMatchValidationEngine accuracy checks on every InnerTube and fallback candidate (hard-rejects sped-up, slowed, reverb, live, remix, cover, karaoke, instrumental, type beat, prod-by, music video, wrong artist, and >14s duration mismatch)",
+      "Added bounded on-screen videoId pre-caching across Home, Search, Library, Artist & Album/Playlist modals (HTTP-only, never yt-dlp, max 8 visible tracks, 400ms scroll debounce, max 2 concurrent lookups, single-flight tap coalescing, plus next-2 queue lookahead)",
+      "Persisted verified Spotify-to-YouTube videoId matches in an atomic LRU disk cache (spotify_video_id_cache_v5.json, sp_v5: keys, capped at 600 entries) and cleared cleanly on account logout/switch"
     ],
   },
   {
@@ -426,16 +426,16 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   // Hydrate optional Beta Testing Channel card strictly from /version-beta.json cleanly without touching Stable card metadata
   const DEFAULT_BETA_RELEASE = {
-    versionCode: 48,
-    versionName: '1.0.31',
+    versionCode: 49,
+    versionName: '1.0.32',
     publishedAt: '2026-12-29',
-    apkUrl: 'https://github.com/shuban2007/rexmusic/releases/download/v1.0.31/RexMusic-1.0.31.apk',
-    githubReleaseUrl: 'https://github.com/shuban2007/rexmusic/releases/tag/v1.0.31',
+    apkUrl: 'https://github.com/shuban2007/rexmusic/releases/download/v1.0.32/RexMusic-1.0.32.apk',
+    githubReleaseUrl: 'https://github.com/shuban2007/rexmusic/releases/tag/v1.0.32',
     fileSizeLabel: '86.1 MB',
-    channelLabel: 'Matches Stable v1.0.31',
-    sha256: '723da895bc2c1834dc4b01b15195b84835f8ae7450ff62d40ca4af8600b0afcf',
+    channelLabel: 'Matches Stable v1.0.32',
+    sha256: '1c46475c1ba1762ceee9773be38139a39e9b19e8537fe42778df5b29270fc4ae',
     releaseNotes: [
-      'Note: Current Beta matches Stable v1.0.31 until a newer beta build is uploaded.',
+      'Note: Current Beta matches Stable v1.0.32 until a newer beta build is uploaded.',
       'Online Mode with dual streaming sources (YouTube Music and Spotify) directly inside Settings → Go Online.',
       'Dedicated top-level Spotify Account pearl card in Settings with automated OAuth 2.0 PKCE login, tier detection, sync, and optional Client ID setup.',
       'Expanded Downloads → Link supporting Spotify, YouTube Music, and YouTube songs, albums, and playlists.',

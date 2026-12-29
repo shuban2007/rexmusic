@@ -15,9 +15,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -47,10 +49,13 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -70,6 +75,48 @@ import com.rexmusic.app.ui.theme.LocalRexGlassEnv
 import com.rexmusic.app.ui.theme.RexColors
 import com.rexmusic.app.ui.theme.adaptiveLiquidGlass
 import com.rexmusic.app.ui.viewmodel.OnlineDetailModalState
+
+/**
+ * Observes only the currently visible Spotify rows inside a [LazyColumn] and notifies
+ * [onPrefetch] so [com.rexmusic.app.data.spotify.SpotifyAudioMatchBridge] can debounced-cache
+ * up to 8 `videoId`s over anonymous InnerTube HTTP (never prefetching off-screen tracks or using yt-dlp).
+ */
+@Composable
+fun PrefetchVisibleSpotifyTracksEffect(
+    tracks: List<OnlineCatalogTrack>,
+    listState: LazyListState,
+    keyForIndex: (idx: Int, track: OnlineCatalogTrack) -> String,
+    scopeKey: String,
+    onPrefetch: ((List<OnlineCatalogTrack>, String) -> Unit)?
+) {
+    if (onPrefetch == null || tracks.isEmpty()) return
+    val trackByKey = remember(tracks, scopeKey) {
+        buildMap {
+            tracks.forEachIndexed { idx, track ->
+                if (track.videoId.startsWith("sp:") && track.matchedLocalTrackId == null) {
+                    put(keyForIndex(idx, track), track)
+                }
+            }
+        }
+    }
+    if (trackByKey.isEmpty()) return
+
+    LaunchedEffect(listState, trackByKey, scopeKey) {
+        snapshotFlow {
+            listState.layoutInfo.visibleItemsInfo.mapNotNull { info ->
+                (info.key as? String)?.let { trackByKey[it] }
+            }
+        }
+            .distinctUntilChanged { old, new ->
+                old.size == new.size && old.indices.all { old[it].videoId == new[it].videoId }
+            }
+            .collect { visible ->
+                if (visible.isNotEmpty()) {
+                    onPrefetch(visible, scopeKey)
+                }
+            }
+    }
+}
 
 @Composable
 fun OnlineCatalogTrackRow(
@@ -307,7 +354,8 @@ fun OnlineDetailModalDialog(
     onToggleCollectionFavorite: (() -> Unit)? = null,
     onToggleCollectionPin: (() -> Unit)? = null,
     likedVideoIds: Set<String> = emptySet(),
-    onToggleLikeTrack: ((OnlineCatalogTrack) -> Unit)? = null
+    onToggleLikeTrack: ((OnlineCatalogTrack) -> Unit)? = null,
+    onPrefetchSpotifyTracks: ((List<OnlineCatalogTrack>, String) -> Unit)? = null
 ) {
     if (detailState == null && !isLoading) return
     val env = LocalRexGlassEnv.current
@@ -386,8 +434,17 @@ fun OnlineDetailModalDialog(
                             if (tr.artworkUrl.isNullOrBlank()) tr.copy(artworkUrl = headerArt) else tr
                         }
                     }
+                    val modalListState = rememberLazyListState()
+                    PrefetchVisibleSpotifyTracksEffect(
+                        tracks = resolvedTracks,
+                        listState = modalListState,
+                        keyForIndex = { idx, t -> "${t.videoId}_$idx" },
+                        scopeKey = "detail_modal_$headerTitle",
+                        onPrefetch = onPrefetchSpotifyTracks
+                    )
 
                     LazyColumn(
+                        state = modalListState,
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(520.dp),

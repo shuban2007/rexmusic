@@ -320,7 +320,7 @@ class DualPipelineSpotifyAndParityTest {
         assertTrue(wrongArtistScore < SpotifyAudioMatchBridge.MIN_ACCEPTABLE_SCORE)
         assertTrue(target.matchesCatalogVideoId("sp:abc"))
         assertFalse(target.matchesCatalogVideoId("abc"))
-        assertTrue(bridge.buildCacheKey(target).startsWith("sp_v4:"))
+        assertTrue(bridge.buildCacheKey(target).startsWith("sp_v5:"))
 
         // Regression: diacritics ("São Paulo") must fold cleanly to ASCII & reject wrong artists/beats/versions
         val saoPaulo = Track(
@@ -388,93 +388,206 @@ class DualPipelineSpotifyAndParityTest {
     }
 
     @Test
-    fun spotifyAudioBridgeUsesYtDlpPrimaryAndValidationEngineAndOnlineStreamResolverPrioritizesYtDlp() = runTest {
-        val ytRepo = mockk<com.rexmusic.app.data.youtube.YouTubeMusicOnlineRepository>(relaxed = true)
-        val bridge = SpotifyAudioMatchBridge(ytRepo)
-        var ytDlpSearched = false
-        bridge.registerYtDlpCandidateSearcher { _, _ ->
-            ytDlpSearched = true
-            listOf(
-                com.rexmusic.app.data.downloader.YtDlpSearchCandidate(
-                    videoId = "bad_beat",
-                    title = "The Weeknd - Sao Paulo (Prod. By Random)",
-                    uploader = "TypeBeats",
-                    durationMs = 301_000L
-                ),
-                com.rexmusic.app.data.downloader.YtDlpSearchCandidate(
-                    videoId = "bad_sped",
-                    title = "Sao Paulo (sped up to perfection)",
-                    uploader = "Luke Muzzic",
-                    durationMs = 236_000L
-                ),
-                com.rexmusic.app.data.downloader.YtDlpSearchCandidate(
-                    videoId = "p8_ugAjWI5I",
-                    title = "São Paulo",
-                    uploader = "The Weeknd - Topic",
-                    artist = "The Weeknd, Anitta",
-                    album = "Hurry Up Tomorrow",
-                    durationMs = 302_000L,
-                    description = "Provided to YouTube by Universal Music Group"
-                )
-            )
-        }
-        val target = Track(
-            id = 20L,
-            contentUri = "rexstream://sp/sao_paulo",
-            title = "São Paulo (feat. Anitta)",
-            artist = "The Weeknd, Anitta",
-            album = "Hurry Up Tomorrow",
-            durationMs = 301_623L,
-            sourceType = TrackSource.SPOTIFY_STREAM,
-            spotifyTrackId = "sao_paulo"
-        )
-        val matched = bridge.resolveAudioVideoIdForSpotifyTrack(target).getOrThrow()
-        assertTrue(ytDlpSearched)
-        assertEquals("p8_ugAjWI5I", matched)
-
-        // OnlineStreamResolver with preferYtDlpPrimary=true calls yt-dlp BEFORE InnerTube
-        val resolver = com.rexmusic.app.audio.streaming.OnlineStreamResolver(mockk(relaxed = true))
-        val callOrder = mutableListOf<String>()
-        resolver.registerFallbackProviders(
-            innerTubeProvider = {
-                callOrder.add("innertube")
-                listOf(
-                    com.rexmusic.app.audio.streaming.AudioCandidateDescriptor(
-                        url = "https://example.com/it.m4a",
-                        formatName = "M4A AAC",
-                        mimeType = "audio/mp4",
-                        bitrateKbps = 128,
-                        isProgressiveHttp = true,
-                        isOpusContainer = false,
-                        isM4aContainer = true,
-                        itag = 140
+    fun spotifyAudioBridgeUsesInnerTubePrimaryWithValidationYtDlpFallbackAndBoundedDiskCache() = runTest {
+        val cacheDir = java.io.File(context.cacheDir, "sp_v1032_vid_cache_${System.currentTimeMillis()}")
+        cacheDir.mkdirs()
+        try {
+            val ytRepo = mockk<com.rexmusic.app.data.youtube.YouTubeMusicOnlineRepository>(relaxed = true)
+            io.mockk.coEvery { ytRepo.searchSongsFastForMatching(any(), any()) } answers {
+                val q = firstArg<String>().lowercase()
+                if ("fallbackonly" in q) {
+                    Result.success(emptyList())
+                } else {
+                    Result.success(
+                        listOf(
+                            OnlineCatalogTrack(
+                                videoId = "bad_beat",
+                                title = "The Weeknd - Sao Paulo (Prod. By Random)",
+                                artist = "TypeBeats",
+                                durationMs = 301_000L
+                            ),
+                            OnlineCatalogTrack(
+                                videoId = "bad_sped",
+                                title = "Sao Paulo (sped up to perfection)",
+                                artist = "Luke Muzzic",
+                                durationMs = 236_000L
+                            ),
+                            OnlineCatalogTrack(
+                                videoId = "p8_ugAjWI5I",
+                                title = "São Paulo",
+                                artist = "The Weeknd - Topic",
+                                album = "Hurry Up Tomorrow",
+                                durationMs = 302_000L
+                            )
+                        )
                     )
-                )
-            },
-            ytDlpProvider = {
-                callOrder.add("ytdlp")
-                listOf(
-                    com.rexmusic.app.audio.streaming.AudioCandidateDescriptor(
-                        url = "https://example.com/ytdlp.webm",
-                        formatName = "WebM Opus",
-                        mimeType = "audio/webm",
-                        bitrateKbps = 160,
-                        isProgressiveHttp = true,
-                        isOpusContainer = true,
-                        isM4aContainer = false,
-                        itag = 251
+                }
+            }
+
+            val bridge = SpotifyAudioMatchBridge(ytRepo)
+            bridge.attachDiskCacheDir(cacheDir)
+            var ytDlpCalls = 0
+            bridge.registerYtDlpCandidateSearcher { q, _ ->
+                ytDlpCalls++
+                if ("fallbackonly" in q.lowercase()) {
+                    listOf(
+                        com.rexmusic.app.data.downloader.YtDlpSearchCandidate(
+                            videoId = "yt_fb_99",
+                            title = "FallbackOnly Track",
+                            uploader = "Real Artist - Topic",
+                            artist = "Real Artist",
+                            durationMs = 200_000L
+                        )
+                    )
+                } else {
+                    emptyList()
+                }
+            }
+
+            // 1. Primary path hits InnerTube ONLY — yt-dlp is NOT called when InnerTube validates a match
+            val target = Track(
+                id = 20L,
+                contentUri = "rexstream://sp/sao_paulo",
+                title = "São Paulo (feat. Anitta)",
+                artist = "The Weeknd, Anitta",
+                album = "Hurry Up Tomorrow",
+                durationMs = 301_623L,
+                sourceType = TrackSource.SPOTIFY_STREAM,
+                spotifyTrackId = "sao_paulo"
+            )
+            val matched = bridge.resolveAudioVideoIdForSpotifyTrack(target).getOrThrow()
+            assertEquals("p8_ugAjWI5I", matched)
+            assertEquals(0, ytDlpCalls)
+            assertEquals("p8_ugAjWI5I", bridge.getCachedVideoId(target))
+
+            // 2. Fallback path calls yt-dlp strictly when InnerTube returns no validated match
+            val fallbackTrack = Track(
+                id = 21L,
+                contentUri = "rexstream://sp/fb_only",
+                title = "FallbackOnly Track",
+                artist = "Real Artist",
+                album = "Fallback Single",
+                durationMs = 200_000L,
+                sourceType = TrackSource.SPOTIFY_STREAM,
+                spotifyTrackId = "fb_only"
+            )
+            val fbMatched = bridge.resolveAudioVideoIdForSpotifyTrack(fallbackTrack).getOrThrow()
+            assertEquals("yt_fb_99", fbMatched)
+            assertTrue(ytDlpCalls >= 1)
+
+            // 3. Persistent disk cache survives fresh bridge instances & clearCache deletes it cleanly
+            bridge.flushCacheToDiskNow()
+            val cacheFile = java.io.File(cacheDir, SpotifyAudioMatchBridge.DISK_CACHE_FILE_NAME)
+            assertTrue(cacheFile.exists())
+            val reloaded = SpotifyAudioMatchBridge(ytRepo)
+            reloaded.attachDiskCacheDir(cacheDir)
+            reloaded.hydrateDiskCacheIfAvailable()
+            assertEquals("p8_ugAjWI5I", reloaded.getCachedVideoId(target))
+            assertEquals("yt_fb_99", reloaded.getCachedVideoId(fallbackTrack))
+            reloaded.clearCache()
+            assertEquals(0, reloaded.cachedEntryCount())
+            assertFalse(cacheFile.exists())
+
+            // 4. Bounded on-screen prefetch caps at MAX_PREFETCH_ON_SCREEN (8) and NEVER calls yt-dlp
+            val prefetchRepo = mockk<com.rexmusic.app.data.youtube.YouTubeMusicOnlineRepository>(relaxed = true)
+            val prefetchedQueries = java.util.Collections.synchronizedList(mutableListOf<String>())
+            io.mockk.coEvery { prefetchRepo.searchSongsFastForMatching(any(), any()) } answers {
+                val q = firstArg<String>()
+                prefetchedQueries.add(q)
+                val num = Regex("""\d+""").find(q)?.value ?: "0"
+                Result.success(
+                    listOf(
+                        OnlineCatalogTrack(
+                            videoId = "vid_$num",
+                            title = "Track $num",
+                            artist = "Artist $num - Topic",
+                            durationMs = 200_000L
+                        )
                     )
                 )
             }
-        )
-        val stream = resolver.resolveAudioStream(
-            videoId = "p8_ugAjWI5I",
-            quality = com.rexmusic.app.domain.model.OnlineStreamQuality.HIGH_OPUS,
-            forceRefresh = true,
-            preferYtDlpPrimary = true
-        ).getOrThrow()
-        assertEquals(listOf("ytdlp"), callOrder)
-        assertEquals("https://example.com/ytdlp.webm", stream.url)
+            val pfBridge = SpotifyAudioMatchBridge(prefetchRepo)
+            var pfYtDlpCalls = 0
+            pfBridge.registerYtDlpCandidateSearcher { _, _ ->
+                pfYtDlpCalls++
+                emptyList()
+            }
+            val visibleBatch = (1..12).map { i ->
+                Track(
+                    id = 100L + i,
+                    contentUri = "rexstream://sp/pf_$i",
+                    title = "Track $i",
+                    artist = "Artist $i",
+                    album = "Album $i",
+                    durationMs = 200_000L,
+                    sourceType = TrackSource.SPOTIFY_STREAM,
+                    spotifyTrackId = "pf_$i"
+                )
+            }
+            pfBridge.prefetchVisibleTracksDebounced(visibleBatch, scopeKey = "test_home", debounceMs = 0L)
+            val waitDeadline = System.currentTimeMillis() + 3_000L
+            while (pfBridge.cachedEntryCount() < SpotifyAudioMatchBridge.MAX_PREFETCH_ON_SCREEN && System.currentTimeMillis() < waitDeadline) {
+                Thread.sleep(25L)
+            }
+            Thread.sleep(100L)
+            assertEquals(SpotifyAudioMatchBridge.MAX_PREFETCH_ON_SCREEN, pfBridge.cachedEntryCount())
+            assertEquals(0, pfYtDlpCalls)
+
+            // 5. OnlineStreamResolver default (preferYtDlpPrimary=false) uses InnerTube FIRST; explicit override still works
+            val resolver = com.rexmusic.app.audio.streaming.OnlineStreamResolver(mockk(relaxed = true))
+            val callOrder = mutableListOf<String>()
+            resolver.registerFallbackProviders(
+                innerTubeProvider = {
+                    callOrder.add("innertube")
+                    listOf(
+                        com.rexmusic.app.audio.streaming.AudioCandidateDescriptor(
+                            url = "https://example.com/it.m4a",
+                            formatName = "M4A AAC",
+                            mimeType = "audio/mp4",
+                            bitrateKbps = 128,
+                            isProgressiveHttp = true,
+                            isOpusContainer = false,
+                            isM4aContainer = true,
+                            itag = 140
+                        )
+                    )
+                },
+                ytDlpProvider = {
+                    callOrder.add("ytdlp")
+                    listOf(
+                        com.rexmusic.app.audio.streaming.AudioCandidateDescriptor(
+                            url = "https://example.com/ytdlp.webm",
+                            formatName = "WebM Opus",
+                            mimeType = "audio/webm",
+                            bitrateKbps = 160,
+                            isProgressiveHttp = true,
+                            isOpusContainer = true,
+                            isM4aContainer = false,
+                            itag = 251
+                        )
+                    )
+                }
+            )
+            val fastStream = resolver.resolveAudioStream(
+                videoId = "p8_ugAjWI5I",
+                quality = com.rexmusic.app.domain.model.OnlineStreamQuality.HIGH_OPUS,
+                forceRefresh = true
+            ).getOrThrow()
+            assertEquals(listOf("innertube"), callOrder)
+            assertEquals("https://example.com/it.m4a", fastStream.url)
+
+            callOrder.clear()
+            val overrideStream = resolver.resolveAudioStream(
+                videoId = "p8_ugAjWI5I",
+                quality = com.rexmusic.app.domain.model.OnlineStreamQuality.HIGH_OPUS,
+                forceRefresh = true,
+                preferYtDlpPrimary = true
+            ).getOrThrow()
+            assertEquals(listOf("ytdlp"), callOrder)
+            assertEquals("https://example.com/ytdlp.webm", overrideStream.url)
+        } finally {
+            cacheDir.deleteRecursively()
+        }
     }
 
     @Test

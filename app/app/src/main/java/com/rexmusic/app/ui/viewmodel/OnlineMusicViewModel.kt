@@ -58,6 +58,7 @@ class OnlineMusicViewModel @Inject constructor(
     private val onlineRepo: YouTubeMusicOnlineRepository,
     private val youtubeRepo: com.rexmusic.app.data.youtube.YouTubeMusicRepository,
     private val spotifySource: com.rexmusic.app.data.spotify.SpotifySource,
+    private val spotifyAudioBridge: com.rexmusic.app.data.spotify.SpotifyAudioMatchBridge,
     private val spotifyImportRepo: com.rexmusic.app.data.spotify.SpotifyImportRepository,
     private val spotifyDao: com.rexmusic.app.data.dao.SpotifyImportDao,
     private val streamResolver: com.rexmusic.app.audio.streaming.OnlineStreamResolver,
@@ -329,6 +330,7 @@ class OnlineMusicViewModel @Inject constructor(
                 .collect { (online, source) ->
                     if (!online) return@collect
                     if (source == "SPOTIFY") {
+                        viewModelScope.launch { onlineRepo.warmUpPublicVisitorData() }
                         loadSpotifyHomeInternal(forceRefresh = false)
                     } else {
                         onlineRepo.loadOnlineHome(forceRefresh = false)
@@ -1559,6 +1561,22 @@ class OnlineMusicViewModel @Inject constructor(
             }
             _statusMessage.value = if (nextPinned) "Pinned \"${detail.title}\" to Library" else "Unpinned \"${detail.title}\""
         }
+    }
+
+    fun prefetchVisibleSpotifyTracks(
+        tracks: List<OnlineCatalogTrack>,
+        scopeKey: String
+    ) {
+        if (!onlineModeEnabled.value || activeOnlineSource.value != "SPOTIFY") return
+        val spotifyCandidates = tracks.asSequence()
+            .filter { it.videoId.startsWith("sp:") && it.matchedLocalTrackId == null }
+            .map { it.toPlayableStreamTrack() }
+            .toList()
+        if (spotifyCandidates.isEmpty()) return
+        spotifyAudioBridge.prefetchVisibleTracksDebounced(
+            tracks = spotifyCandidates,
+            scopeKey = scopeKey
+        )
     }
 
     fun dismissDetailModal() {

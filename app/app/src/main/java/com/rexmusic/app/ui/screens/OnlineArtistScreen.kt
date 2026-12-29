@@ -20,6 +20,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -77,6 +78,7 @@ import com.rexmusic.app.domain.model.OnlineCatalogTrack
 import com.rexmusic.app.domain.model.Track
 import com.rexmusic.app.ui.components.OnlineCatalogCardTile
 import com.rexmusic.app.ui.components.OnlineCatalogTrackRow
+import com.rexmusic.app.ui.components.PrefetchVisibleSpotifyTracksEffect
 import com.rexmusic.app.ui.components.RexArtwork
 import com.rexmusic.app.ui.components.RexGlassCard
 import com.rexmusic.app.ui.components.TrackRowItem
@@ -255,6 +257,9 @@ fun OnlineArtistScreen(
                                 pushHistory = true
                             )
                         }
+                    },
+                    onPrefetchSpotifyTracks = { visible, scope ->
+                        onlineMusicViewModel.prefetchVisibleSpotifyTracks(visible, scope)
                     },
                     context = context
                 )
@@ -454,6 +459,7 @@ private fun YouTubeMusicArtistPageContent(
     onOpenAlbum: (String) -> Unit,
     onOpenCard: (OnlineCatalogCard) -> Unit,
     onOpenRelatedArtist: (OnlineCatalogCard) -> Unit,
+    onPrefetchSpotifyTracks: ((List<OnlineCatalogTrack>, String) -> Unit)? = null,
     context: android.content.Context
 ) {
     val env = LocalRexGlassEnv.current
@@ -494,7 +500,17 @@ private fun YouTubeMusicArtistPageContent(
             .joinToString(" • ")
     }
 
+    val artistListState = rememberLazyListState()
+    PrefetchVisibleSpotifyTracksEffect(
+        tracks = if (isSpotifyMode) visibleTopSongs else emptyList(),
+        listState = artistListState,
+        keyForIndex = { idx, tr -> "ytm_song_${tr.videoId}_$idx" },
+        scopeKey = "artist_${artist.channelId}",
+        onPrefetch = onPrefetchSpotifyTracks
+    )
+
     LazyColumn(
+        state = artistListState,
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(bottom = rexChromeBottomPadding())
     ) {

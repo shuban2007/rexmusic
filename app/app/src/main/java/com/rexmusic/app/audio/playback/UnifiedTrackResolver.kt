@@ -99,12 +99,12 @@ class UnifiedTrackResolver @Inject constructor(
                 val bridgedTrack = requestedTrack.copy(
                     sourceType = TrackSource.SPOTIFY_STREAM,
                     youtubeVideoId = matchedVid,
-                    streamOriginNote = "Spotify • yt-dlp Verified"
+                    streamOriginNote = "Spotify • Verified Match"
                 )
                 return@withContext ResolvedPlaybackTarget(
                     track = bridgedTrack,
                     originType = PlaybackOriginType.ONLINE_STREAM,
-                    sourceLabel = "Spotify • yt-dlp Verified",
+                    sourceLabel = "Spotify • Verified Match",
                     useOnlineExoEngine = true
                 )
             }

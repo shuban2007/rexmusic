@@ -40,6 +40,7 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -116,6 +117,7 @@ import com.rexmusic.app.ui.components.DeviceFolderCollectionCoverArt
 import com.rexmusic.app.ui.components.DownloadedCollectionCoverArt
 import com.rexmusic.app.ui.components.LikedSongsCoverArt
 import com.rexmusic.app.ui.components.OnlineCatalogTrackRow
+import com.rexmusic.app.ui.components.PrefetchVisibleSpotifyTracksEffect
 import com.rexmusic.app.ui.components.RexArtwork
 import com.rexmusic.app.ui.components.RexGlassCard
 import com.rexmusic.app.ui.components.TrackRowItem
@@ -3705,8 +3707,33 @@ private fun LibraryDetailContainer(
     val favAlbumKeysDetail by libraryViewModel.favoriteAlbumKeys.collectAsStateWithLifecycle()
     val favPlaylistKeysDetail by libraryViewModel.favoritePlaylistKeys.collectAsStateWithLifecycle()
     val likedVideoIdsDetail by onlineMusicViewModel.likedVideoIds.collectAsStateWithLifecycle()
+    val detailListState = rememberLazyListState()
+    if (isSpotifyActive) {
+        when (detailView) {
+            is LibraryDetailView.LikedSongs -> {
+                PrefetchVisibleSpotifyTracksEffect(
+                    tracks = ytLikedCatalogTracks,
+                    listState = detailListState,
+                    keyForIndex = { idx, t -> "yt_liked_${t.videoId}_$idx" },
+                    scopeKey = "lib_spotify_liked",
+                    onPrefetch = { visible, scope -> onlineMusicViewModel.prefetchVisibleSpotifyTracks(visible, scope) }
+                )
+            }
+            is LibraryDetailView.YouTubePlaylistDetail -> {
+                PrefetchVisibleSpotifyTracksEffect(
+                    tracks = ytPlaylistCatalogTracks,
+                    listState = detailListState,
+                    keyForIndex = { idx, t -> "ytd_${t.videoId}_$idx" },
+                    scopeKey = "lib_spotify_pl_${detailView.ytPlaylist.youtubePlaylistId}",
+                    onPrefetch = { visible, scope -> onlineMusicViewModel.prefetchVisibleSpotifyTracks(visible, scope) }
+                )
+            }
+            else -> Unit
+        }
+    }
 
     LazyColumn(
+        state = detailListState,
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = listBottomPad),
         verticalArrangement = Arrangement.spacedBy(10.dp)

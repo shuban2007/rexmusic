@@ -72,6 +72,7 @@ import com.rexmusic.app.domain.model.Track
 import com.rexmusic.app.ui.components.DeviceFolderCollectionCoverArt
 import com.rexmusic.app.ui.components.OnlineCatalogCardTile
 import com.rexmusic.app.ui.components.OnlineCatalogTrackRow
+import com.rexmusic.app.ui.components.PrefetchVisibleSpotifyTracksEffect
 import com.rexmusic.app.ui.components.RexArtwork
 import com.rexmusic.app.ui.components.RexGlassCard
 import com.rexmusic.app.ui.components.TrackRowItem
@@ -135,6 +136,16 @@ fun HomeScreen(
     }
 
     val listState = rememberLazyListState()
+    val homeHistoryPrefetchTracks = remember(onlineModeEnabled, activeOnlineSource, onlineFeed.historyTracks) {
+        if (onlineModeEnabled && activeOnlineSource == "SPOTIFY") onlineFeed.historyTracks.take(10) else emptyList()
+    }
+    PrefetchVisibleSpotifyTracksEffect(
+        tracks = homeHistoryPrefetchTracks,
+        listState = listState,
+        keyForIndex = { idx, tr -> "oh_${tr.videoId}_$idx" },
+        scopeKey = "home_spotify_history",
+        onPrefetch = { visible, scope -> onlineMusicViewModel.prefetchVisibleSpotifyTracks(visible, scope) }
+    )
     val lifecycleOwner = LocalLifecycleOwner.current
     LaunchedEffect(onlineModeEnabled, activeOnlineSource) {
         if (onlineModeEnabled && activeOnlineSource == "SPOTIFY") {

@@ -421,7 +421,7 @@ class OnlineExoPlayerController @Inject constructor(
                     videoId = videoId,
                     quality = quality,
                     forceRefresh = false,
-                    preferYtDlpPrimary = track.isSpotifyStream
+                    preferYtDlpPrimary = false
                 )
             } finally {
                 if (prevPriority != null) {

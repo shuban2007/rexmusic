@@ -116,6 +116,9 @@ class RexPlaybackManager @Inject constructor(
     @Volatile
     private var spotifySource: com.rexmusic.app.data.spotify.SpotifySource? = null
 
+    @Volatile
+    private var spotifyAudioBridge: com.rexmusic.app.data.spotify.SpotifyAudioMatchBridge? = null
+
     @Inject
     fun attachSpotifySource(source: com.rexmusic.app.data.spotify.SpotifySource) {
         spotifySource = source
@@ -123,6 +126,11 @@ class RexPlaybackManager @Inject constructor(
 
     @Inject
     fun attachSpotifyAudioBridge(bridge: com.rexmusic.app.data.spotify.SpotifyAudioMatchBridge) {
+        spotifyAudioBridge = bridge
+        bridge.attachDiskCacheDir(appContext.filesDir)
+        scope.launch(Dispatchers.IO) {
+            bridge.hydrateDiskCacheIfAvailable()
+        }
         bridge.registerYtDlpCandidateSearcher { query, limit ->
             youtubeDlAcquirer.searchCandidatesViaYtDlp(query, limit, latestYtCookieHeader)
         }
@@ -1575,6 +1583,13 @@ class RexPlaybackManager @Inject constructor(
         }
 
         scope.launch(Dispatchers.IO) {
+            if (nextTrack.isSpotifyStream || (currentOnlineModeEnabled == true && currentActiveOnlineSource == "SPOTIFY")) {
+                val upcomingSpotify = queue.subList(nextIdx, minOf(queue.size, nextIdx + 2))
+                    .filter { it.isSpotifyStream }
+                if (upcomingSpotify.isNotEmpty()) {
+                    spotifyAudioBridge?.prefetchQueueLookahead(upcomingSpotify)
+                }
+            }
             val resolvedNext = unifiedResolver.resolveForPlayback(nextTrack)
             if (resolvedNext.useOnlineExoEngine || _activeEngineOnline.value) {
                 engine.preloadNextTrack(null)

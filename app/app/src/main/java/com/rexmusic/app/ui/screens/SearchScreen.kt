@@ -15,6 +15,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -57,6 +58,7 @@ import com.rexmusic.app.domain.model.OnlineSearchFilter
 import com.rexmusic.app.domain.model.Playlist
 import com.rexmusic.app.ui.components.OnlineCatalogCardTile
 import com.rexmusic.app.ui.components.OnlineCatalogTrackRow
+import com.rexmusic.app.ui.components.PrefetchVisibleSpotifyTracksEffect
 import com.rexmusic.app.ui.components.RexArtwork
 import com.rexmusic.app.ui.components.RexGlassCard
 import com.rexmusic.app.ui.components.TrackRowItem
@@ -654,7 +656,17 @@ private fun OnlineSearchContent(
             }
         }
 
+        val onlineSearchListState = rememberLazyListState()
+        PrefetchVisibleSpotifyTracksEffect(
+            tracks = bundle.songs,
+            listState = onlineSearchListState,
+            keyForIndex = { idx, tr -> "os_s_${tr.videoId}_$idx" },
+            scopeKey = "search_${query.trim()}",
+            onPrefetch = { visible, scope -> onlineMusicViewModel.prefetchVisibleSpotifyTracks(visible, scope) }
+        )
+
         LazyColumn(
+            state = onlineSearchListState,
             modifier = Modifier.weight(1f),
             contentPadding = PaddingValues(bottom = rexChromeBottomPadding()),
             verticalArrangement = Arrangement.spacedBy(10.dp)
