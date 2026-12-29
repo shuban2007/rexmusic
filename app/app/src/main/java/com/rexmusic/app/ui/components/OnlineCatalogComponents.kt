@@ -433,6 +433,16 @@ fun OnlineDetailModalDialog(
                                         )
                                     }
                                 }
+                                if (resolvedTracks.isNotEmpty()) {
+                                    val allDownloadedTop = resolvedTracks.all { it.isLocalDownloaded }
+                                    IconButton(onClick = { onDownloadPlaylist(headerTitle, resolvedTracks) }) {
+                                        Icon(
+                                            imageVector = if (allDownloadedTop) Icons.Rounded.DownloadDone else Icons.Rounded.Download,
+                                            contentDescription = if (allDownloadedTop) "All Downloaded" else "Download for Offline",
+                                            tint = if (allDownloadedTop) RexColors.EmeraldGlow else RexColors.IceCyan
+                                        )
+                                    }
+                                }
                                 if (onToggleCollectionPin != null) {
                                     IconButton(onClick = onToggleCollectionPin) {
                                         Icon(
@@ -478,8 +488,9 @@ fun OnlineDetailModalDialog(
                                             Text("Shuffle")
                                         }
                                     }
-                                    if (detailState is OnlineDetailModalState.Playlist) {
+                                    if (detailState is OnlineDetailModalState.Playlist || detailState is OnlineDetailModalState.Album) {
                                         val allDownloaded = resolvedTracks.all { it.isLocalDownloaded }
+                                        val collectionLabel = if (detailState is OnlineDetailModalState.Album) "Album" else "Playlist"
                                         OutlinedButton(
                                             onClick = { onDownloadPlaylist(headerTitle, resolvedTracks) },
                                             shape = Capsule(),
@@ -494,9 +505,9 @@ fun OnlineDetailModalDialog(
                                             Spacer(Modifier.width(6.dp))
                                             Text(
                                                 text = if (allDownloaded) {
-                                                    "All ${resolvedTracks.size} Songs Downloaded"
+                                                    "All ${resolvedTracks.size} Songs Saved Offline"
                                                 } else {
-                                                    "Download Playlist (${resolvedTracks.size})"
+                                                    "Download $collectionLabel (${resolvedTracks.size})"
                                                 },
                                                 color = Color.White,
                                                 fontWeight = FontWeight.SemiBold

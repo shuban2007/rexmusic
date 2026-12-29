@@ -4,7 +4,8 @@ enum class TrackSource {
     LOCAL_SAF,
     MEDIA_STORE,
     DOWNLOADED,
-    ONLINE_STREAM
+    ONLINE_STREAM,
+    SPOTIFY_STREAM
 }
 
 data class Track(
@@ -37,11 +38,22 @@ data class Track(
     val contentHash: String = "",
     val sourceType: TrackSource = TrackSource.LOCAL_SAF,
     val youtubeVideoId: String? = null,
-    val streamOriginNote: String? = null
+    val streamOriginNote: String? = null,
+    val spotifyTrackId: String? = null,
+    val isrc: String? = null,
+    val sourceAccountId: String? = null,
+    val totalTrackCount: Int = 0
 ) {
+    val isSpotifyStream: Boolean
+        get() = sourceType == TrackSource.SPOTIFY_STREAM ||
+            contentUri.startsWith("rexstream://sp/") ||
+            (!spotifyTrackId.isNullOrBlank() && isOnlineStream)
+
     val isOnlineStream: Boolean
         get() = sourceType == TrackSource.ONLINE_STREAM ||
+            sourceType == TrackSource.SPOTIFY_STREAM ||
             contentUri.startsWith("rexstream://yt/") ||
+            contentUri.startsWith("rexstream://sp/") ||
             contentUri.startsWith("http://") ||
             contentUri.startsWith("https://")
 
@@ -61,7 +73,16 @@ data class Track(
                 null
             }
 
+    val resolvedSpotifyTrackId: String?
+        get() = spotifyTrackId?.takeIf { it.isNotBlank() }
+            ?: if (contentUri.startsWith("rexstream://sp/")) {
+                contentUri.removePrefix("rexstream://sp/").substringBefore('?').takeIf { it.isNotBlank() }
+            } else {
+                null
+            }
+
     fun shortOriginBadgeLabel(): String = when {
+        isSpotifyStream -> streamOriginNote?.takeIf { it.isNotBlank() } ?: "Spotify"
         isOnlineStream -> streamOriginNote?.takeIf { it.isNotBlank() } ?: "Streaming Online"
         isDownloadedFile -> "Downloaded"
         else -> folderName.takeIf { it.isNotBlank() && it != "Music" } ?: "Saved Folder"

@@ -7,6 +7,11 @@ import com.rexmusic.app.audio.playback.RexPlaybackManager
 import com.rexmusic.app.core.preferences.UserPreferencesRepository
 import com.rexmusic.app.core.preferences.UserPreferencesSnapshot
 import com.rexmusic.app.data.lyrics.LyricsRepository
+import com.rexmusic.app.data.spotify.SpotifyImportProgress
+import com.rexmusic.app.data.spotify.SpotifyImportRepository
+import com.rexmusic.app.data.spotify.SpotifyPkceAuthManager
+import com.rexmusic.app.data.spotify.SpotifySessionLifecycleManager
+import com.rexmusic.app.domain.model.SpotifyPlaylist
 import com.rexmusic.app.data.update.AppUpdateRepository
 import com.rexmusic.app.data.youtube.YouTubeMusicRepository
 import com.rexmusic.app.domain.model.AlbumVisualizerStyle
@@ -41,8 +46,83 @@ class SettingsViewModel @Inject constructor(
     private val lyricsRepository: LyricsRepository,
     private val playbackManager: RexPlaybackManager,
     private val appUpdateRepository: AppUpdateRepository,
-    private val youtubeRepo: YouTubeMusicRepository
+    private val youtubeRepo: YouTubeMusicRepository,
+    private val spotifyAuth: SpotifyPkceAuthManager,
+    private val spotifyLifecycle: SpotifySessionLifecycleManager,
+    private val spotifyRepo: SpotifyImportRepository
 ) : ViewModel() {
+
+    val spotifyReloginNotice = spotifyLifecycle.reloginNotice
+    val spotifyPlaylists: StateFlow<List<SpotifyPlaylist>> = spotifyRepo.playlists
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val spotifyImportProgress: StateFlow<SpotifyImportProgress> = spotifyRepo.importProgress
+    val hasBuiltInSpotifyClientId: Boolean = spotifyAuth.hasBuiltInClientId()
+
+    private val _spotifyBanner = MutableStateFlow<String?>(null)
+    val spotifyBanner: StateFlow<String?> = _spotifyBanner.asStateFlow()
+
+    fun setActiveOnlineSource(sourceId: String) {
+        viewModelScope.launch { prefsRepo.setActiveOnlineSource(sourceId) }
+    }
+
+    fun useSpotifyAsOnlineSource(enabled: Boolean) {
+        viewModelScope.launch {
+            prefsRepo.setActiveOnlineSource(if (enabled) "SPOTIFY" else "YOUTUBE_MUSIC")
+            if (enabled) {
+                prefsRepo.setOnlineModeEnabled(true)
+            }
+        }
+    }
+
+    fun saveSpotifyClientId(clientId: String) {
+        viewModelScope.launch {
+            prefsRepo.setSpotifyClientId(clientId)
+            _spotifyBanner.value = if (clientId.isBlank()) {
+                "Using default Spotify sign-in configuration"
+            } else {
+                "Optional Spotify Client ID saved"
+            }
+        }
+    }
+
+    fun connectSpotify(activityContext: Context) {
+        viewModelScope.launch {
+            val res = spotifyAuth.launchAuthorizationFlow(activityContext)
+            res.onFailure { err ->
+                _spotifyBanner.value = err.message
+                    ?: "Couldn’t launch Spotify sign-in right now."
+            }
+        }
+    }
+
+    fun syncSpotifyLibrary() {
+        if (spotifyImportProgress.value.isImporting) return
+        viewModelScope.launch {
+            spotifyRepo.syncLibraryMetadata(includeLikedSongs = true).onSuccess { count ->
+                _spotifyBanner.value = "Synced $count Spotify songs"
+            }.onFailure { err ->
+                if (!err.message.isNullOrBlank()) _spotifyBanner.value = err.message
+            }
+        }
+    }
+
+    fun disconnectSpotify() {
+        viewModelScope.launch {
+            spotifyAuth.disconnect()
+            if (preferences.value.activeOnlineSource == "SPOTIFY") {
+                prefsRepo.setActiveOnlineSource("YOUTUBE_MUSIC")
+            }
+            _spotifyBanner.value = "Disconnected Spotify account"
+        }
+    }
+
+    fun clearSpotifyBanner() {
+        _spotifyBanner.value = null
+    }
+
+    fun checkSpotifySessionOnForeground() {
+        viewModelScope.launch { spotifyAuth.checkSessionOnForeground() }
+    }
 
     val preferences: StateFlow<UserPreferencesSnapshot> = prefsRepo.preferences
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), UserPreferencesSnapshot())

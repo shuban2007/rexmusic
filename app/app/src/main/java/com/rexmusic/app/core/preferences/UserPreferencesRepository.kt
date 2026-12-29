@@ -89,6 +89,7 @@ data class UserPreferencesSnapshot(
     val killMusicOnExit: Boolean = false,
     val autoCheckUpdates: Boolean = true,
     val onlineModeEnabled: Boolean = false,
+    val activeOnlineSource: String = "YOUTUBE_MUSIC",
     val onlineStreamQuality: OnlineStreamQuality = OnlineStreamQuality.HIGH_AAC,
     val lyricsProvider: LyricsProviderPreference = LyricsProviderPreference.LRCLIB,
     val deviceFolderPinned: Boolean = true,
@@ -153,9 +154,16 @@ class UserPreferencesRepository @Inject constructor(
         val SPOTIFY_ACCESS_TOKEN = stringPreferencesKey("spotify_access_token")
         val SPOTIFY_REFRESH_TOKEN = stringPreferencesKey("spotify_refresh_token")
         val SPOTIFY_EXPIRES_AT = longPreferencesKey("spotify_expires_at")
+        val SPOTIFY_TOKEN_ISSUED_AT = longPreferencesKey("spotify_token_issued_at")
+        val SPOTIFY_IS_CONNECTED = booleanPreferencesKey("spotify_is_connected")
         val SPOTIFY_DISPLAY_NAME = stringPreferencesKey("spotify_display_name")
         val SPOTIFY_USER_ID = stringPreferencesKey("spotify_user_id")
+        val SPOTIFY_EMAIL = stringPreferencesKey("spotify_email")
+        val SPOTIFY_PRODUCT_TIER = stringPreferencesKey("spotify_product_tier")
+        val SPOTIFY_AVATAR_URL = stringPreferencesKey("spotify_avatar_url")
+        val SPOTIFY_NEEDS_REAUTH = booleanPreferencesKey("spotify_needs_reauth")
         val SPOTIFY_LAST_SYNC = longPreferencesKey("spotify_last_sync")
+        val ACTIVE_ONLINE_SOURCE = stringPreferencesKey("active_online_source")
 
         val YTM_COOKIE_HEADER = stringPreferencesKey("ytm_cookie_header")
         val YTM_SAPISID = stringPreferencesKey("ytm_sapisid")
@@ -262,12 +270,18 @@ class UserPreferencesRepository @Inject constructor(
                 autoSkipSilenceEnabled = prefs[Keys.AUTO_SKIP_SILENCE] ?: false
             ),
             spotifyClientId = prefs[Keys.SPOTIFY_CLIENT_ID] ?: "",
-            spotifySession = SpotifyUserSession(
-                isConnected = !prefs[Keys.SPOTIFY_ACCESS_TOKEN].isNullOrBlank(),
+            spotifySession = com.rexmusic.app.domain.model.SpotifyUserSession(
+                isConnected = (prefs[Keys.SPOTIFY_IS_CONNECTED] ?: !prefs[Keys.SPOTIFY_ACCESS_TOKEN].isNullOrBlank()) &&
+                    !(prefs[Keys.SPOTIFY_NEEDS_REAUTH] ?: false),
                 displayName = prefs[Keys.SPOTIFY_DISPLAY_NAME] ?: "",
                 spotifyUserId = prefs[Keys.SPOTIFY_USER_ID] ?: "",
+                email = prefs[Keys.SPOTIFY_EMAIL] ?: "",
+                productTier = com.rexmusic.app.domain.model.SpotifyAccountTier.fromProduct(prefs[Keys.SPOTIFY_PRODUCT_TIER]),
+                avatarUrl = prefs[Keys.SPOTIFY_AVATAR_URL]?.takeIf { it.isNotBlank() },
+                tokenIssuedAtMs = prefs[Keys.SPOTIFY_TOKEN_ISSUED_AT] ?: 0L,
                 expiresAtMs = prefs[Keys.SPOTIFY_EXPIRES_AT] ?: 0L,
-                lastSyncedAtMs = prefs[Keys.SPOTIFY_LAST_SYNC] ?: 0L
+                lastSyncedAtMs = prefs[Keys.SPOTIFY_LAST_SYNC] ?: 0L,
+                needsReauth = prefs[Keys.SPOTIFY_NEEDS_REAUTH] ?: false
             ),
             youtubeMusicSession = YouTubeMusicAccountSession(
                 isConnected = !prefs[Keys.YTM_COOKIE_HEADER].isNullOrBlank() &&
@@ -314,6 +328,7 @@ class UserPreferencesRepository @Inject constructor(
             killMusicOnExit = prefs[Keys.KILL_MUSIC_ON_EXIT] ?: false,
             autoCheckUpdates = prefs[Keys.AUTO_CHECK_UPDATES] ?: true,
             onlineModeEnabled = prefs[Keys.ONLINE_MODE_ENABLED] ?: false,
+            activeOnlineSource = prefs[Keys.ACTIVE_ONLINE_SOURCE]?.takeIf { it.isNotBlank() } ?: "YOUTUBE_MUSIC",
             onlineStreamQuality = OnlineStreamQuality.fromPreferenceName(prefs[Keys.ONLINE_STREAM_QUALITY]),
             lyricsProvider = prefs[Keys.LYRICS_PROVIDER]?.let { p ->
                 val parsed = runCatching { LyricsProviderPreference.valueOf(p) }.getOrNull()
@@ -454,13 +469,57 @@ class UserPreferencesRepository @Inject constructor(
         displayName: String,
         userId: String
     ) {
+        // Legacy shim: never persist plaintext tokens in rexmusic_prefs; store UI snapshot only.
         context.rexDataStore.edit {
-            it[Keys.SPOTIFY_ACCESS_TOKEN] = accessToken
-            if (refreshToken.isNotBlank()) it[Keys.SPOTIFY_REFRESH_TOKEN] = refreshToken
+            it.remove(Keys.SPOTIFY_ACCESS_TOKEN)
+            it.remove(Keys.SPOTIFY_REFRESH_TOKEN)
+            it[Keys.SPOTIFY_IS_CONNECTED] = accessToken.isNotBlank()
             it[Keys.SPOTIFY_EXPIRES_AT] = expiresAtMs
             it[Keys.SPOTIFY_DISPLAY_NAME] = displayName
             it[Keys.SPOTIFY_USER_ID] = userId
+            it[Keys.SPOTIFY_NEEDS_REAUTH] = false
         }
+    }
+
+    suspend fun updateSpotifyUiSnapshot(
+        isConnected: Boolean,
+        displayName: String,
+        userId: String,
+        email: String = "",
+        productTier: com.rexmusic.app.domain.model.SpotifyAccountTier = com.rexmusic.app.domain.model.SpotifyAccountTier.UNKNOWN,
+        avatarUrl: String? = null,
+        tokenIssuedAtMs: Long = 0L,
+        expiresAtMs: Long = 0L,
+        needsReauth: Boolean = false
+    ) {
+        context.rexDataStore.edit {
+            it.remove(Keys.SPOTIFY_ACCESS_TOKEN)
+            it.remove(Keys.SPOTIFY_REFRESH_TOKEN)
+            it[Keys.SPOTIFY_IS_CONNECTED] = isConnected
+            it[Keys.SPOTIFY_DISPLAY_NAME] = displayName
+            it[Keys.SPOTIFY_USER_ID] = userId
+            it[Keys.SPOTIFY_EMAIL] = email
+            it[Keys.SPOTIFY_PRODUCT_TIER] = productTier.rawValue
+            if (!avatarUrl.isNullOrBlank()) it[Keys.SPOTIFY_AVATAR_URL] = avatarUrl else it.remove(Keys.SPOTIFY_AVATAR_URL)
+            it[Keys.SPOTIFY_TOKEN_ISSUED_AT] = tokenIssuedAtMs
+            it[Keys.SPOTIFY_EXPIRES_AT] = expiresAtMs
+            it[Keys.SPOTIFY_NEEDS_REAUTH] = needsReauth
+        }
+    }
+
+    suspend fun consumeLegacyPlaintextSpotifyTokens(): SpotifyTokens? {
+        var migrated: SpotifyTokens? = null
+        context.rexDataStore.edit { prefs ->
+            val access = prefs[Keys.SPOTIFY_ACCESS_TOKEN].orEmpty()
+            val refresh = prefs[Keys.SPOTIFY_REFRESH_TOKEN].orEmpty()
+            val exp = prefs[Keys.SPOTIFY_EXPIRES_AT] ?: 0L
+            if (access.isNotBlank() || refresh.isNotBlank()) {
+                migrated = SpotifyTokens(accessToken = access, refreshToken = refresh, expiresAtMs = exp)
+                prefs.remove(Keys.SPOTIFY_ACCESS_TOKEN)
+                prefs.remove(Keys.SPOTIFY_REFRESH_TOKEN)
+            }
+        }
+        return migrated
     }
 
     suspend fun updateSpotifySyncTimestamp(timestampMs: Long) {
@@ -472,8 +531,20 @@ class UserPreferencesRepository @Inject constructor(
             it.remove(Keys.SPOTIFY_ACCESS_TOKEN)
             it.remove(Keys.SPOTIFY_REFRESH_TOKEN)
             it.remove(Keys.SPOTIFY_EXPIRES_AT)
+            it.remove(Keys.SPOTIFY_TOKEN_ISSUED_AT)
+            it.remove(Keys.SPOTIFY_IS_CONNECTED)
             it.remove(Keys.SPOTIFY_DISPLAY_NAME)
             it.remove(Keys.SPOTIFY_USER_ID)
+            it.remove(Keys.SPOTIFY_EMAIL)
+            it.remove(Keys.SPOTIFY_PRODUCT_TIER)
+            it.remove(Keys.SPOTIFY_AVATAR_URL)
+            it.remove(Keys.SPOTIFY_NEEDS_REAUTH)
+        }
+    }
+
+    suspend fun setActiveOnlineSource(sourceId: String) {
+        context.rexDataStore.edit {
+            it[Keys.ACTIVE_ONLINE_SOURCE] = sourceId.ifBlank { "YOUTUBE_MUSIC" }
         }
     }
 

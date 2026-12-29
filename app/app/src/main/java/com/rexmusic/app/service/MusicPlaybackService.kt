@@ -121,7 +121,8 @@ class MusicPlaybackService : MediaLibraryService() {
         player = basePlayer
 
         val launchIntent = Intent(this, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(EXTRA_OPEN_NOW_PLAYING, true)
         }
         val sessionActivity = PendingIntent.getActivity(
             this,
@@ -136,13 +137,15 @@ class MusicPlaybackService : MediaLibraryService() {
             .build()
 
         val initialUi = playbackManager.uiState.value
-        mediaLibrarySession?.setCustomLayout(
-            buildNotificationCustomLayout(
-                isFavorite = initialUi.currentTrack?.isFavorite == true,
-                shuffleEnabled = initialUi.shuffleEnabled,
-                repeatMode = initialUi.repeatMode
-            )
+        val initialLayout = buildNotificationCustomLayout(
+            sourceKind = playbackManager.activeNotificationSource(),
+            isFavorite = initialUi.currentTrack?.isFavorite == true,
+            isDisliked = playbackManager.isCurrentTrackDisliked(),
+            shuffleEnabled = initialUi.shuffleEnabled,
+            repeatMode = initialUi.repeatMode
         )
+        mediaLibrarySession?.setCustomLayout(initialLayout)
+        mediaLibrarySession?.setMediaButtonPreferences(initialLayout)
 
         serviceScope.launch(Dispatchers.Main.immediate) {
             playbackManager.uiState
@@ -150,22 +153,28 @@ class MusicPlaybackService : MediaLibraryService() {
                     listOf(
                         state.currentTrack?.id ?: 0L,
                         state.currentTrack?.isFavorite == true,
+                        playbackManager.isCurrentTrackDisliked(),
                         state.shuffleEnabled,
-                        state.repeatMode
+                        state.repeatMode,
+                        playbackManager.activeNotificationSource()
                     )
                 }
                 .distinctUntilChanged()
                 .collect { values ->
                     val isFav = values[1] as Boolean
-                    val shuffleOn = values[2] as Boolean
-                    val repMode = values[3] as RepeatMode
-                    mediaLibrarySession?.setCustomLayout(
-                        buildNotificationCustomLayout(
-                            isFavorite = isFav,
-                            shuffleEnabled = shuffleOn,
-                            repeatMode = repMode
-                        )
+                    val isDisliked = values[2] as Boolean
+                    val shuffleOn = values[3] as Boolean
+                    val repMode = values[4] as RepeatMode
+                    val srcKind = values[5] as com.rexmusic.app.domain.source.MusicSourceKind
+                    val layout = buildNotificationCustomLayout(
+                        sourceKind = srcKind,
+                        isFavorite = isFav,
+                        isDisliked = isDisliked,
+                        shuffleEnabled = shuffleOn,
+                        repeatMode = repMode
                     )
+                    mediaLibrarySession?.setCustomLayout(layout)
+                    mediaLibrarySession?.setMediaButtonPreferences(layout)
                 }
         }
 
@@ -217,18 +226,22 @@ class MusicPlaybackService : MediaLibraryService() {
             val sessionCommands = MediaSession.ConnectionResult.DEFAULT_SESSION_AND_LIBRARY_COMMANDS
                 .buildUpon()
                 .add(SessionCommand(CMD_TOGGLE_LIKE, Bundle.EMPTY))
+                .add(SessionCommand(CMD_TOGGLE_DISLIKE, Bundle.EMPTY))
+                .add(SessionCommand(CMD_TOGGLE_SHUFFLE, Bundle.EMPTY))
+                .add(SessionCommand(CMD_CYCLE_REPEAT, Bundle.EMPTY))
                 .add(SessionCommand(CMD_CYCLE_PLAYBACK_MODE, Bundle.EMPTY))
                 .build()
             val curState = playbackManager.uiState.value
+            val layout = buildNotificationCustomLayout(
+                sourceKind = playbackManager.activeNotificationSource(),
+                isFavorite = curState.currentTrack?.isFavorite == true,
+                isDisliked = playbackManager.isCurrentTrackDisliked(),
+                shuffleEnabled = curState.shuffleEnabled,
+                repeatMode = curState.repeatMode
+            )
             return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
                 .setAvailableSessionCommands(sessionCommands)
-                .setCustomLayout(
-                    buildNotificationCustomLayout(
-                        isFavorite = curState.currentTrack?.isFavorite == true,
-                        shuffleEnabled = curState.shuffleEnabled,
-                        repeatMode = curState.repeatMode
-                    )
-                )
+                .setCustomLayout(layout)
                 .build()
         }
 
@@ -240,19 +253,24 @@ class MusicPlaybackService : MediaLibraryService() {
         ): ListenableFuture<SessionResult> {
             when (customCommand.customAction) {
                 CMD_TOGGLE_LIKE -> playbackManager.toggleCurrentFavorite()
+                CMD_TOGGLE_DISLIKE -> playbackManager.toggleCurrentDislike()
+                CMD_TOGGLE_SHUFFLE -> playbackManager.toggleShuffle()
+                CMD_CYCLE_REPEAT -> playbackManager.cycleRepeatMode()
                 CMD_CYCLE_PLAYBACK_MODE -> playbackManager.cycleNotificationPlaybackMode()
                 else -> return Futures.immediateFuture(
                     SessionResult(SessionResult.RESULT_ERROR_NOT_SUPPORTED)
                 )
             }
             val updated = playbackManager.uiState.value
-            session.setCustomLayout(
-                buildNotificationCustomLayout(
-                    isFavorite = updated.currentTrack?.isFavorite == true,
-                    shuffleEnabled = updated.shuffleEnabled,
-                    repeatMode = updated.repeatMode
-                )
+            val layout = buildNotificationCustomLayout(
+                sourceKind = playbackManager.activeNotificationSource(),
+                isFavorite = updated.currentTrack?.isFavorite == true,
+                isDisliked = playbackManager.isCurrentTrackDisliked(),
+                shuffleEnabled = updated.shuffleEnabled,
+                repeatMode = updated.repeatMode
             )
+            session.setCustomLayout(layout)
+            session.setMediaButtonPreferences(layout)
             return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
         }
 
@@ -369,52 +387,88 @@ class MusicPlaybackService : MediaLibraryService() {
         private const val NODE_PLAYLISTS = "rex_playlists"
         private const val NODE_PLAYLIST_PREFIX = "rex_pl_"
 
+        const val EXTRA_OPEN_NOW_PLAYING = "com.rexmusic.app.extra.OPEN_NOW_PLAYING"
+
         internal const val CMD_TOGGLE_LIKE = "com.rexmusic.app.action.TOGGLE_LIKE"
+        internal const val CMD_TOGGLE_DISLIKE = "com.rexmusic.app.action.TOGGLE_DISLIKE"
+        internal const val CMD_TOGGLE_SHUFFLE = "com.rexmusic.app.action.TOGGLE_SHUFFLE"
+        internal const val CMD_CYCLE_REPEAT = "com.rexmusic.app.action.CYCLE_REPEAT"
         internal const val CMD_CYCLE_PLAYBACK_MODE = "com.rexmusic.app.action.CYCLE_PLAYBACK_MODE"
 
+        /**
+         * Source-matched system notification controls:
+         * - SPOTIFY: Heart (Like/Save) + Shuffle + Repeat (Off/All/One) — matching native Spotify controls.
+         * - YOUTUBE_MUSIC: Thumbs Down (Dislike) + Thumbs Up (Like) + Shuffle — matching native YT Music controls.
+         * - LOCAL: Heart (Favorite) + Shuffle + Repeat (Off/All/One).
+         */
         internal fun buildNotificationCustomLayout(
+            sourceKind: com.rexmusic.app.domain.source.MusicSourceKind = com.rexmusic.app.domain.source.MusicSourceKind.LOCAL,
             isFavorite: Boolean,
+            isDisliked: Boolean = false,
             shuffleEnabled: Boolean,
             repeatMode: RepeatMode = RepeatMode.OFF
         ): ImmutableList<CommandButton> {
-            val likeButton = CommandButton.Builder(
-                if (isFavorite) CommandButton.ICON_HEART_FILLED else CommandButton.ICON_HEART_UNFILLED
+            val shuffleBtn = CommandButton.Builder(
+                if (shuffleEnabled) CommandButton.ICON_SHUFFLE_ON else CommandButton.ICON_SHUFFLE_OFF
             )
-                .setCustomIconResId(if (isFavorite) R.drawable.ic_notif_like_on else R.drawable.ic_notif_like_off)
-                .setDisplayName(if (isFavorite) "Unlike" else "Like")
-                .setSessionCommand(SessionCommand(CMD_TOGGLE_LIKE, Bundle.EMPTY))
+                .setCustomIconResId(
+                    if (shuffleEnabled) R.drawable.ic_notif_shuffle_on else R.drawable.ic_notif_shuffle_off
+                )
+                .setDisplayName(if (shuffleEnabled) "Shuffle On" else "Shuffle Off")
+                .setSessionCommand(SessionCommand(CMD_TOGGLE_SHUFFLE, Bundle.EMPTY))
                 .build()
 
-            val (modeIconConstant, modeCustomIcon, modeLabel) = when {
-                shuffleEnabled -> Triple(
-                    CommandButton.ICON_SHUFFLE_ON,
-                    R.drawable.ic_notif_shuffle_on,
-                    "Shuffle On"
-                )
-                repeatMode == RepeatMode.ALL -> Triple(
-                    CommandButton.ICON_REPEAT_ALL,
-                    R.drawable.ic_notif_repeat_all,
-                    "Repeat All"
-                )
-                repeatMode == RepeatMode.ONE -> Triple(
-                    CommandButton.ICON_REPEAT_ONE,
-                    R.drawable.ic_notif_repeat_one,
-                    "Repeat One"
-                )
-                else -> Triple(
-                    CommandButton.ICON_SHUFFLE_OFF,
-                    R.drawable.ic_notif_shuffle_off,
-                    "Shuffle"
-                )
+            val (repeatConst, repeatRes, repeatLabel) = when (repeatMode) {
+                RepeatMode.ONE -> Triple(CommandButton.ICON_REPEAT_ONE, R.drawable.ic_notif_repeat_one, "Repeat One")
+                RepeatMode.ALL -> Triple(CommandButton.ICON_REPEAT_ALL, R.drawable.ic_notif_repeat_all, "Repeat All")
+                RepeatMode.OFF -> Triple(CommandButton.ICON_REPEAT_OFF, R.drawable.ic_notif_repeat_off, "Repeat Off")
             }
-
-            val cycleModeButton = CommandButton.Builder(modeIconConstant)
-                .setCustomIconResId(modeCustomIcon)
-                .setDisplayName(modeLabel)
-                .setSessionCommand(SessionCommand(CMD_CYCLE_PLAYBACK_MODE, Bundle.EMPTY))
+            val repeatBtn = CommandButton.Builder(repeatConst)
+                .setCustomIconResId(repeatRes)
+                .setDisplayName(repeatLabel)
+                .setSessionCommand(SessionCommand(CMD_CYCLE_REPEAT, Bundle.EMPTY))
                 .build()
 
-            return ImmutableList.of(likeButton, cycleModeButton)
+            return when (sourceKind) {
+                com.rexmusic.app.domain.source.MusicSourceKind.YOUTUBE_MUSIC -> {
+                    val thumbDownBtn = CommandButton.Builder(
+                        if (isDisliked) CommandButton.ICON_THUMB_DOWN_FILLED else CommandButton.ICON_THUMB_DOWN_UNFILLED
+                    )
+                        .setCustomIconResId(
+                            if (isDisliked) R.drawable.ic_notif_thumb_down_on else R.drawable.ic_notif_dislike
+                        )
+                        .setDisplayName(if (isDisliked) "Remove Dislike" else "Dislike")
+                        .setSessionCommand(SessionCommand(CMD_TOGGLE_DISLIKE, Bundle.EMPTY))
+                        .build()
+
+                    val thumbUpBtn = CommandButton.Builder(
+                        if (isFavorite) CommandButton.ICON_THUMB_UP_FILLED else CommandButton.ICON_THUMB_UP_UNFILLED
+                    )
+                        .setCustomIconResId(
+                            if (isFavorite) R.drawable.ic_notif_thumb_up_on else R.drawable.ic_notif_thumb_up_off
+                        )
+                        .setDisplayName(if (isFavorite) "Remove Like" else "Like")
+                        .setSessionCommand(SessionCommand(CMD_TOGGLE_LIKE, Bundle.EMPTY))
+                        .build()
+
+                    ImmutableList.of(thumbDownBtn, thumbUpBtn, shuffleBtn)
+                }
+
+                com.rexmusic.app.domain.source.MusicSourceKind.SPOTIFY,
+                com.rexmusic.app.domain.source.MusicSourceKind.LOCAL -> {
+                    val likeBtn = CommandButton.Builder(
+                        if (isFavorite) CommandButton.ICON_HEART_FILLED else CommandButton.ICON_HEART_UNFILLED
+                    )
+                        .setCustomIconResId(
+                            if (isFavorite) R.drawable.ic_notif_like_on else R.drawable.ic_notif_like_off
+                        )
+                        .setDisplayName(if (isFavorite) "Unlike" else "Like")
+                        .setSessionCommand(SessionCommand(CMD_TOGGLE_LIKE, Bundle.EMPTY))
+                        .build()
+
+                    ImmutableList.of(likeBtn, shuffleBtn, repeatBtn)
+                }
+            }
         }
     }
 }

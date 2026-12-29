@@ -1,21 +1,22 @@
 {
-  "versionCode": 38,
-  "versionName": "1.0.23-beta.15",
+  "versionCode": 40,
+  "versionName": "1.0.23",
   "publishedAt": "2026-12-29",
   "downloadPageUrl": "https://rexmusic.antideploy.app/download#beta-release",
-  "apkUrl": "https://github.com/shuban2007/rexmusic/releases/download/v1.0.23-beta.15/RexMusic-1.0.23-beta.15.apk",
-  "githubReleaseUrl": "https://github.com/shuban2007/rexmusic/releases/tag/v1.0.23-beta.15",
-  "fileName": "RexMusic-1.0.23-beta.15.apk",
-  "fileSizeLabel": "85.8 MB",
-  "channelLabel": "Side-by-Side Prerelease",
+  "apkUrl": "https://github.com/shuban2007/rexmusic/releases/download/v1.0.23/RexMusic-1.0.23.apk",
+  "githubReleaseUrl": "https://github.com/shuban2007/rexmusic/releases/tag/v1.0.23",
+  "fileName": "RexMusic-1.0.23.apk",
+  "fileSizeLabel": "86.0 MB",
+  "channelLabel": "Matches Stable v1.0.23",
   "minAndroid": "Android 8.0 – 15",
   "targetSdk": 35,
-  "sha256": "4dac96c8423281e63e432eff790fbf9246c9959c9b5d671c3976b6a333173e21",
+  "sha256": "2ba4891d16c11c2d9bc7711809728159dfb45f5d1f8a46a5b322bb6ee1bfc8bc",
   "releaseNotes": [
-    "Reverted Chaquopy yt-dlp bundle back to the fast racing Direct InnerTube + NewPipeExtractor v0.27.1 extraction pipeline (~200-450ms primary resolution), shrinking APK from 103.6 MB down to 85.8 MB",
-    "Kept all hard streaming optimizations intact: pooled OkHttp connections, pre-warmed visitor ID, audio-only Opus (itag=251) & AAC (itag=140) ranking, PlaybackExceptionHandler HTTP 403/410 soft refresh, ProgressiveMediaSource-only audio, 180 MB SimpleCache, 96 KB fast-start chunks, 250ms playback buffer, deferred background loads, live notification timeline sync, and WifiLock/WakeLock keep-alive",
-    "Redesigned the player inline lyrics into a pill-less glowing floating line with real 60fps word-by-word karaoke sweep, active word glow, and float animation on both Liquid Glass and Turntable players",
-    "Upgraded player-to-lyrics navigation with a smooth upward expand animation launching directly into full-screen Karaoke Lyrics when tapping the glowing lyric line",
-    "Preserved all recent features including independent Artist Subscribe / Follow, Library artist canonicalization, LyricsSyncValidator unsynced ambient mode, and LRCLIB default lyrics"
+    "Note: Current Beta matches Stable v1.0.23 until a newer beta build is uploaded.",
+    "Added Online Mode with dual streaming sources (YouTube Music and Spotify) directly inside Settings → Go Online",
+    "Added dedicated top-level Spotify Account pearl card in Settings with automated OAuth 2.0 PKCE login, tier detection, sync, and optional Client ID setup",
+    "Migrated to Room v6 strict source/account isolation with Android Keystore AES-256-GCM encrypted token storage and silent refresh",
+    "Expanded Downloads → Link to preview and download Spotify, YouTube Music, and YouTube songs, albums, and playlists with one-tap offline saving",
+    "Added source-matched Android notification controls for Spotify, YouTube Music, and Local playback"
   ]
 }

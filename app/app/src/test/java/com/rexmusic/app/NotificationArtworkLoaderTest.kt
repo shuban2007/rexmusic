@@ -309,6 +309,8 @@ class NotificationArtworkLoaderTest {
         every { mockManager.currentArtwork } returns artworkFlow
         every { mockManager.positionMs } returns posFlow
         every { mockManager.timelineSyncVersion } returns syncVerFlow
+        every { mockManager.activePlaylistId } returns MutableStateFlow<String?>(null)
+        every { mockManager.activePlaylistTitle } returns MutableStateFlow<String?>(null)
         every { mockManager.artworkBytesForTrack(1L) } returns b1
         every { mockManager.artworkBytesForTrack(2L) } returns b2
         every { mockManager.artworkBytesForTrack(3L) } returns b3
@@ -349,6 +351,8 @@ class NotificationArtworkLoaderTest {
         every { mockManager.currentArtwork } returns artworkFlow
         every { mockManager.positionMs } returns posFlow
         every { mockManager.timelineSyncVersion } returns syncVerFlow
+        every { mockManager.activePlaylistId } returns MutableStateFlow<String?>(null)
+        every { mockManager.activePlaylistTitle } returns MutableStateFlow<String?>(null)
 
         val player = RexSimpleBasePlayer(Looper.getMainLooper(), mockManager)
         try {
@@ -383,6 +387,8 @@ class NotificationArtworkLoaderTest {
         every { mockManager.currentArtwork } returns artworkFlow
         every { mockManager.positionMs } returns posFlow
         every { mockManager.timelineSyncVersion } returns syncVerFlow
+        every { mockManager.activePlaylistId } returns MutableStateFlow<String?>(null)
+        every { mockManager.activePlaylistTitle } returns MutableStateFlow<String?>(null)
 
         val player = RexSimpleBasePlayer(Looper.getMainLooper(), mockManager)
         try {
@@ -407,38 +413,40 @@ class NotificationArtworkLoaderTest {
     }
 
     @Test
-    fun notificationCustomLayoutContainsTwoActionsWithCycleModeReplacingDislike() {
-        val offLayout = MusicPlaybackService.buildNotificationCustomLayout(
+    fun notificationCustomLayoutMatchesSourceForLocalSpotifyAndYouTubeMusic() {
+        val localLayout = MusicPlaybackService.buildNotificationCustomLayout(
+            sourceKind = com.rexmusic.app.domain.source.MusicSourceKind.LOCAL,
             isFavorite = false,
             shuffleEnabled = false,
             repeatMode = RepeatMode.OFF
         )
-        assertEquals(2, offLayout.size)
-        assertEquals(MusicPlaybackService.CMD_TOGGLE_LIKE, offLayout[0].sessionCommand?.customAction)
-        assertEquals(MusicPlaybackService.CMD_CYCLE_PLAYBACK_MODE, offLayout[1].sessionCommand?.customAction)
-        assertEquals("Shuffle", offLayout[1].displayName.toString())
-        assertFalse(offLayout.any { it.sessionCommand?.customAction?.contains("DISLIKE") == true })
+        assertEquals(3, localLayout.size)
+        assertEquals(MusicPlaybackService.CMD_TOGGLE_LIKE, localLayout[0].sessionCommand?.customAction)
+        assertEquals(MusicPlaybackService.CMD_TOGGLE_SHUFFLE, localLayout[1].sessionCommand?.customAction)
+        assertEquals(MusicPlaybackService.CMD_CYCLE_REPEAT, localLayout[2].sessionCommand?.customAction)
 
-        val shuffleLayout = MusicPlaybackService.buildNotificationCustomLayout(
+        val spotifyLayout = MusicPlaybackService.buildNotificationCustomLayout(
+            sourceKind = com.rexmusic.app.domain.source.MusicSourceKind.SPOTIFY,
             isFavorite = true,
             shuffleEnabled = true,
-            repeatMode = RepeatMode.OFF
-        )
-        assertEquals("Unlike", shuffleLayout[0].displayName.toString())
-        assertEquals("Shuffle On", shuffleLayout[1].displayName.toString())
-
-        val repeatAllLayout = MusicPlaybackService.buildNotificationCustomLayout(
-            isFavorite = false,
-            shuffleEnabled = false,
             repeatMode = RepeatMode.ALL
         )
-        assertEquals("Repeat All", repeatAllLayout[1].displayName.toString())
+        assertEquals(3, spotifyLayout.size)
+        assertEquals("Unlike", spotifyLayout[0].displayName.toString())
+        assertEquals("Shuffle On", spotifyLayout[1].displayName.toString())
+        assertEquals("Repeat All", spotifyLayout[2].displayName.toString())
 
-        val repeatOneLayout = MusicPlaybackService.buildNotificationCustomLayout(
-            isFavorite = false,
+        val ytLayout = MusicPlaybackService.buildNotificationCustomLayout(
+            sourceKind = com.rexmusic.app.domain.source.MusicSourceKind.YOUTUBE_MUSIC,
+            isFavorite = true,
+            isDisliked = false,
             shuffleEnabled = false,
             repeatMode = RepeatMode.ONE
         )
-        assertEquals("Repeat One", repeatOneLayout[1].displayName.toString())
+        assertEquals(3, ytLayout.size)
+        assertEquals(MusicPlaybackService.CMD_TOGGLE_DISLIKE, ytLayout[0].sessionCommand?.customAction)
+        assertEquals(MusicPlaybackService.CMD_TOGGLE_LIKE, ytLayout[1].sessionCommand?.customAction)
+        assertEquals(MusicPlaybackService.CMD_TOGGLE_SHUFFLE, ytLayout[2].sessionCommand?.customAction)
+        assertEquals("Remove Like", ytLayout[1].displayName.toString())
     }
 }

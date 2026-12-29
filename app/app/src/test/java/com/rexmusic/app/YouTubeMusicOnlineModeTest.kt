@@ -856,7 +856,7 @@ class YouTubeMusicOnlineModeTest {
             val libraryRepo = mockk<LibraryRepository>(relaxed = true)
             every { libraryRepo.allTracks } returns flowOf(listOf(localDownloadedMatch))
 
-            val resolver = UnifiedTrackResolver(context, libraryRepo, database.youtubeImportDao())
+            val resolver = UnifiedTrackResolver(context, libraryRepo, database.youtubeImportDao(), mockk(relaxed = true))
             val unifiedDownloaded = resolver.resolveForPlayback(
                 onlineTrack.copy(durationMs = 234_000L)
             )
@@ -865,7 +865,7 @@ class YouTubeMusicOnlineModeTest {
             assertTrue(unifiedDownloaded.sourceLabel.contains("Playing from Downloads"))
 
             every { libraryRepo.allTracks } returns flowOf(emptyList())
-            val resolverNoLocal = UnifiedTrackResolver(context, libraryRepo, database.youtubeImportDao())
+            val resolverNoLocal = UnifiedTrackResolver(context, libraryRepo, database.youtubeImportDao(), mockk(relaxed = true))
             val fallbackOnline = resolverNoLocal.resolveForPlayback(onlineTrack)
             assertTrue(fallbackOnline.useOnlineExoEngine)
             assertEquals(PlaybackOriginType.ONLINE_STREAM, fallbackOnline.originType)
@@ -1803,39 +1803,30 @@ class YouTubeMusicOnlineModeTest {
     }
 
     @Test
-    fun notificationCustomLayoutExposesLikeAndCyclePlaybackModeActions() {
-        val offLayout = MusicPlaybackService.buildNotificationCustomLayout(
+    fun notificationCustomLayoutExposesSourceMatchedYouTubeAndSpotifyActions() {
+        val ytLayout = MusicPlaybackService.buildNotificationCustomLayout(
+            sourceKind = com.rexmusic.app.domain.source.MusicSourceKind.YOUTUBE_MUSIC,
             isFavorite = false,
+            isDisliked = false,
             shuffleEnabled = false,
             repeatMode = RepeatMode.OFF
         )
-        assertEquals(2, offLayout.size)
-        assertEquals(MusicPlaybackService.CMD_TOGGLE_LIKE, offLayout[0].sessionCommand?.customAction)
-        assertEquals("Like", offLayout[0].displayName.toString())
-        assertEquals(MusicPlaybackService.CMD_CYCLE_PLAYBACK_MODE, offLayout[1].sessionCommand?.customAction)
-        assertEquals("Shuffle", offLayout[1].displayName.toString())
+        assertEquals(3, ytLayout.size)
+        assertEquals(MusicPlaybackService.CMD_TOGGLE_DISLIKE, ytLayout[0].sessionCommand?.customAction)
+        assertEquals(MusicPlaybackService.CMD_TOGGLE_LIKE, ytLayout[1].sessionCommand?.customAction)
+        assertEquals(MusicPlaybackService.CMD_TOGGLE_SHUFFLE, ytLayout[2].sessionCommand?.customAction)
+        assertEquals("Like", ytLayout[1].displayName.toString())
 
-        val shuffleLayout = MusicPlaybackService.buildNotificationCustomLayout(
+        val spLayout = MusicPlaybackService.buildNotificationCustomLayout(
+            sourceKind = com.rexmusic.app.domain.source.MusicSourceKind.SPOTIFY,
             isFavorite = true,
             shuffleEnabled = true,
-            repeatMode = RepeatMode.OFF
-        )
-        assertEquals("Unlike", shuffleLayout[0].displayName.toString())
-        assertEquals("Shuffle On", shuffleLayout[1].displayName.toString())
-
-        val repeatAllLayout = MusicPlaybackService.buildNotificationCustomLayout(
-            isFavorite = false,
-            shuffleEnabled = false,
-            repeatMode = RepeatMode.ALL
-        )
-        assertEquals("Repeat All", repeatAllLayout[1].displayName.toString())
-
-        val repeatOneLayout = MusicPlaybackService.buildNotificationCustomLayout(
-            isFavorite = false,
-            shuffleEnabled = false,
             repeatMode = RepeatMode.ONE
         )
-        assertEquals("Repeat One", repeatOneLayout[1].displayName.toString())
+        assertEquals(3, spLayout.size)
+        assertEquals("Unlike", spLayout[0].displayName.toString())
+        assertEquals("Shuffle On", spLayout[1].displayName.toString())
+        assertEquals("Repeat One", spLayout[2].displayName.toString())
     }
 
     @Test

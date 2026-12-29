@@ -7,48 +7,87 @@ import android.net.Uri
 import android.util.Base64
 import androidx.browser.customtabs.CustomTabsIntent
 import com.rexmusic.app.BuildConfig
+import com.rexmusic.app.core.error.RexErrorTranslator
+import com.rexmusic.app.core.network.ResilientRetryInterceptor
 import com.rexmusic.app.core.preferences.UserPreferencesRepository
+import com.rexmusic.app.core.security.SecureTokenStore
+import com.rexmusic.app.core.security.StoredSpotifyCredentials
+import com.rexmusic.app.data.dao.SpotifyAccountDao
+import com.rexmusic.app.data.entity.SpotifyAccountProfileEntity
+import com.rexmusic.app.domain.model.SpotifyAccountTier
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import retrofit2.Retrofit
 import retrofit2.converter.kotlinx.serialization.asConverterFactory
-import java.net.ConnectException
-import java.net.SocketTimeoutException
-import java.net.UnknownHostException
 import java.security.MessageDigest
 import java.security.SecureRandom
 import javax.inject.Inject
 import javax.inject.Singleton
 
 /**
- * Handles official Spotify OAuth 2.0 Authorization Code with PKCE.
- * Never collects Spotify passwords; stores only scoped OAuth tokens locally.
+ * Handles official Spotify OAuth 2.0 Authorization Code with PKCE via Android Custom Tabs.
+ * - No hardcoded Client Secret in the APK.
+ * - Uses `BuildConfig.SPOTIFY_CLIENT_ID` for automated zero-config login when baked in,
+ *   with manual Client ID override strictly optional.
+ * - Encrypts all tokens via [SecureTokenStore] (Android Keystore AES-256-GCM + DataStore).
+ * - Silently maintains 1-hour access tokens via single-flight refresh & [SpotifyAuthAuthenticator].
+ * - Coordinates the 180-day re-login cycle via [SpotifySessionLifecycleManager].
  */
 @Singleton
 class SpotifyPkceAuthManager @Inject constructor(
     @ApplicationContext private val context: Context,
     private val prefsRepo: UserPreferencesRepository,
+    private val tokenStore: SecureTokenStore,
+    private val lifecycleManager: SpotifySessionLifecycleManager,
+    private val accountDao: SpotifyAccountDao,
     okHttpClient: OkHttpClient,
     json: Json
 ) {
-    private val accountsApi: SpotifyAccountsApiService = Retrofit.Builder()
-        .baseUrl("https://accounts.spotify.com/")
-        .client(okHttpClient)
-        .addConverterFactory(json.asConverterFactory("application/json".toMediaType()))
+    private val resilientPlainClient: OkHttpClient = okHttpClient.newBuilder()
+        .addInterceptor(ResilientRetryInterceptor())
         .build()
-        .create(SpotifyAccountsApiService::class.java)
 
-    private val webApi: SpotifyWebApiService = Retrofit.Builder()
-        .baseUrl("https://api.spotify.com/")
-        .client(okHttpClient)
-        .addConverterFactory(json.asConverterFactory("application/json".toMediaType()))
-        .build()
-        .create(SpotifyWebApiService::class.java)
+    internal var accountsBaseUrlOverride: String? = null
+    internal var apiBaseUrlOverride: String? = null
+
+    private val accountsApi: SpotifyAccountsApiService by lazy {
+        Retrofit.Builder()
+            .baseUrl(accountsBaseUrlOverride ?: "https://accounts.spotify.com/")
+            .client(resilientPlainClient)
+            .addConverterFactory(json.asConverterFactory("application/json".toMediaType()))
+            .build()
+            .create(SpotifyAccountsApiService::class.java)
+    }
+
+    val authenticatedOkHttpClient: OkHttpClient by lazy {
+        okHttpClient.newBuilder()
+            .addInterceptor(ResilientRetryInterceptor())
+            .authenticator(
+                SpotifyAuthAuthenticator(
+                    refreshTokenProvider = { forceRefreshAccessToken().getOrNull() },
+                    currentTokenProvider = { getCachedAccessTokenOnly() }
+                )
+            )
+            .build()
+    }
+
+    val authenticatedWebApi: SpotifyWebApiService by lazy {
+        Retrofit.Builder()
+            .baseUrl(apiBaseUrlOverride ?: "https://api.spotify.com/")
+            .client(authenticatedOkHttpClient)
+            .addConverterFactory(json.asConverterFactory("application/json".toMediaType()))
+            .build()
+            .create(SpotifyWebApiService::class.java)
+    }
+
+    private val refreshMutex = Mutex()
 
     @Volatile
     private var pendingCodeVerifier: String? = null
@@ -56,17 +95,52 @@ class SpotifyPkceAuthManager @Inject constructor(
     @Volatile
     private var pendingState: String? = null
 
+    @Volatile
+    private var legacyMigrationChecked = false
+
+    fun hasBuiltInClientId(): Boolean = BuildConfig.SPOTIFY_CLIENT_ID.trim().isNotBlank()
+
     suspend fun resolveClientId(): String {
-        val custom = prefsRepo.preferences.first().spotifyClientId.trim()
-        return custom.ifBlank { BuildConfig.SPOTIFY_CLIENT_ID.trim() }
+        val builtIn = BuildConfig.SPOTIFY_CLIENT_ID.trim()
+        val optionalOverride = prefsRepo.preferences.first().spotifyClientId.trim()
+        return optionalOverride.ifBlank { builtIn }
+    }
+
+    suspend fun migrateLegacyPlaintextTokensIfNeeded() {
+        if (legacyMigrationChecked) return
+        legacyMigrationChecked = true
+        val legacy = prefsRepo.consumeLegacyPlaintextSpotifyTokens() ?: return
+        val existing = tokenStore.readSpotifyCredentials()
+        if (!existing.hasActiveTokens && (legacy.accessToken.isNotBlank() || legacy.refreshToken.isNotBlank())) {
+            val prefs = prefsRepo.preferences.first()
+            val now = System.currentTimeMillis()
+            tokenStore.writeSpotifyCredentials(
+                StoredSpotifyCredentials(
+                    accessToken = legacy.accessToken,
+                    refreshToken = legacy.refreshToken,
+                    tokenIssuedAtMs = now,
+                    expiresAtMs = legacy.expiresAtMs,
+                    accountId = prefs.spotifySession.spotifyUserId,
+                    displayName = prefs.spotifySession.displayName,
+                    reauthRequired = false
+                )
+            )
+            prefsRepo.updateSpotifyUiSnapshot(
+                isConnected = legacy.accessToken.isNotBlank(),
+                displayName = prefs.spotifySession.displayName,
+                userId = prefs.spotifySession.spotifyUserId,
+                tokenIssuedAtMs = now,
+                expiresAtMs = legacy.expiresAtMs,
+                needsReauth = false
+            )
+        }
     }
 
     suspend fun launchAuthorizationFlow(activityContext: Context): Result<Unit> {
         val clientId = resolveClientId()
         if (clientId.isBlank()) {
-            return Result.failure(
-                IllegalStateException("Configure your Spotify Developer Client ID in Settings or Spotify Import first.")
-            )
+            val notice = RexErrorTranslator.translateSpotifyAuthError(missingClientConfig = true)
+            return Result.failure(IllegalStateException(notice.message))
         }
 
         val verifier = generateCodeVerifier()
@@ -100,24 +174,22 @@ class SpotifyPkceAuthManager @Inject constructor(
                     Intent(Intent.ACTION_VIEW, authUri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 )
             }.recoverCatching {
-                throw IllegalStateException("No web browser found on this device to open Spotify sign-in.")
+                throw IllegalStateException("Please install or enable a web browser to sign in to Spotify.")
             }
-        } catch (t: Throwable) {
-            Result.failure(
-                IllegalStateException("Could not open Spotify sign-in: ${t.message ?: "browser unavailable"}")
-            )
+        } catch (_: Throwable) {
+            Result.failure(IllegalStateException("Couldn’t open the sign-in screen. Please try again."))
         }
     }
 
     suspend fun handleRedirectCallback(callbackUri: Uri): Result<String> = withContext(Dispatchers.IO) {
         val error = callbackUri.getQueryParameter("error")
         if (!error.isNullOrBlank()) {
-            val msg = if (error == "access_denied") {
-                "Spotify authorization was cancelled."
+            val notice = RexErrorTranslator.translateSpotifyAuthError(oauthError = error)
+            return@withContext if (notice.shouldShowToUser) {
+                Result.failure(IllegalStateException(notice.message))
             } else {
-                "Spotify auth failed: $error"
+                Result.failure(IllegalStateException(""))
             }
-            return@withContext Result.failure(IllegalStateException(msg))
         }
 
         val code = callbackUri.getQueryParameter("code")
@@ -125,13 +197,9 @@ class SpotifyPkceAuthManager @Inject constructor(
         val verifier = pendingCodeVerifier
         val expectedState = pendingState
 
-        if (code.isNullOrBlank() || verifier.isNullOrBlank()) {
-            return@withContext Result.failure(
-                IllegalStateException("Incomplete Spotify callback. Please tap Connect Spotify again.")
-            )
-        }
-        if (expectedState != null && state != expectedState) {
-            return@withContext Result.failure(IllegalStateException("OAuth state mismatch; rejected for security."))
+        if (code.isNullOrBlank() || verifier.isNullOrBlank() || (expectedState != null && state != expectedState)) {
+            val notice = RexErrorTranslator.translateSpotifyAuthError()
+            return@withContext Result.failure(IllegalStateException(notice.message))
         }
 
         val clientId = resolveClientId()
@@ -147,96 +215,205 @@ class SpotifyPkceAuthManager @Inject constructor(
 
             val body = tokenResp.body()
             if (!tokenResp.isSuccessful || body == null) {
-                val hint = when (tokenResp.code()) {
-                    400, 401 -> "Check your Spotify Client ID and confirm redirect URI is ${BuildConfig.SPOTIFY_REDIRECT_URI}."
-                    429 -> "Spotify rate-limited sign-in. Wait a moment and retry."
-                    else -> "HTTP ${tokenResp.code()}"
-                }
-                return@withContext Result.failure(
-                    IllegalStateException("Spotify sign-in rejected: $hint")
+                val errBody = runCatching { tokenResp.errorBody()?.string() }.getOrNull()
+                val oauthErr = if (RexErrorTranslator.isInvalidGrantBody(errBody)) "invalid_grant" else null
+                val notice = RexErrorTranslator.translateSpotifyAuthError(
+                    httpCode = tokenResp.code(),
+                    oauthError = oauthErr
                 )
+                return@withContext Result.failure(IllegalStateException(notice.message))
             }
 
-            val profileResp = runCatching { webApi.getCurrentUser("Bearer ${body.accessToken}") }.getOrNull()
+            val now = System.currentTimeMillis()
+            val expiresAt = now + (body.expiresInSec * 1000L) - PROACTIVE_REFRESH_BUFFER_MS
+            val profileResp = runCatching {
+                authenticatedWebApi.getCurrentUser("Bearer ${body.accessToken}")
+            }.getOrNull()
             val profile = profileResp?.body()
-            val displayName = profile?.displayName?.takeIf { it.isNotBlank() } ?: profile?.id ?: "Spotify User"
+            val displayName = profile?.displayName?.takeIf { it.isNotBlank() } ?: profile?.id ?: "Spotify Listener"
             val userId = profile?.id.orEmpty()
+            val email = profile?.email.orEmpty()
+            val tier = SpotifyAccountTier.fromProduct(profile?.product)
+            val avatarUrl = profile?.images?.firstOrNull()?.url.orEmpty()
 
-            prefsRepo.saveSpotifySession(
-                accessToken = body.accessToken,
-                refreshToken = body.refreshToken.orEmpty(),
-                expiresAtMs = System.currentTimeMillis() + (body.expiresInSec * 1000L) - 60_000L,
-                displayName = displayName,
-                userId = userId
+            tokenStore.writeSpotifyCredentials(
+                StoredSpotifyCredentials(
+                    accessToken = body.accessToken,
+                    refreshToken = body.refreshToken.orEmpty(),
+                    tokenIssuedAtMs = now,
+                    expiresAtMs = expiresAt,
+                    accountId = userId,
+                    displayName = displayName,
+                    email = email,
+                    productTier = tier.rawValue,
+                    avatarUrl = avatarUrl,
+                    reauthRequired = false
+                )
             )
-
+            if (userId.isNotBlank()) {
+                accountDao.upsertProfile(
+                    SpotifyAccountProfileEntity(
+                        accountId = userId,
+                        displayName = displayName,
+                        email = email,
+                        productTier = tier.rawValue,
+                        avatarUrl = avatarUrl.takeIf { it.isNotBlank() },
+                        tokenIssuedAtMs = now,
+                        lastSyncedAtMs = 0L
+                    )
+                )
+            }
+            prefsRepo.updateSpotifyUiSnapshot(
+                isConnected = true,
+                displayName = displayName,
+                userId = userId,
+                email = email,
+                productTier = tier,
+                avatarUrl = avatarUrl.takeIf { it.isNotBlank() },
+                tokenIssuedAtMs = now,
+                expiresAtMs = expiresAt,
+                needsReauth = false
+            )
+            lifecycleManager.onFreshLoginCompleted()
             Result.success(displayName)
         } catch (t: Throwable) {
-            Result.failure(IllegalStateException(friendlyNetworkError("Spotify sign-in", t)))
+            val notice = RexErrorTranslator.translateSpotifyAuthError(throwable = t)
+            Result.failure(
+                IllegalStateException(
+                    if (notice.shouldShowToUser) notice.message else "Spotify sign-in will continue when you’re back online."
+                )
+            )
         }
     }
 
     suspend fun getValidAccessToken(): Result<String> = withContext(Dispatchers.IO) {
-        val tokens = prefsRepo.spotifyTokens.first()
-        if (tokens.accessToken.isBlank()) {
-            return@withContext Result.failure(IllegalStateException("Spotify account is not connected."))
-        }
-        if (System.currentTimeMillis() < tokens.expiresAtMs) {
-            return@withContext Result.success(tokens.accessToken)
-        }
-        if (tokens.refreshToken.isBlank()) {
-            return@withContext Result.failure(IllegalStateException("Spotify session expired. Please reconnect."))
-        }
-
-        val clientId = resolveClientId()
-        if (clientId.isBlank()) {
-            return@withContext Result.failure(IllegalStateException("Missing Spotify Client ID."))
-        }
-
-        return@withContext try {
-            val refreshed = accountsApi.refreshAccessToken(
-                refreshToken = tokens.refreshToken,
-                clientId = clientId
+        migrateLegacyPlaintextTokensIfNeeded()
+        if (!lifecycleManager.evaluateSessionHealth()) {
+            return@withContext Result.failure(
+                IllegalStateException(RexErrorTranslator.SPOTIFY_RELOGIN_MESSAGE)
             )
-            val body = refreshed.body()
-            if (!refreshed.isSuccessful || body == null) {
-                val msg = if (refreshed.code() == 400 || refreshed.code() == 401) {
-                    "Spotify session expired or revoked. Tap Connect Spotify to sign in again."
-                } else {
-                    "Spotify token refresh failed (HTTP ${refreshed.code()})."
-                }
-                return@withContext Result.failure(IllegalStateException(msg))
+        }
+        val creds = tokenStore.readSpotifyCredentials()
+        if (creds.accessToken.isBlank() && creds.refreshToken.isBlank()) {
+            return@withContext Result.failure(IllegalStateException(""))
+        }
+        val now = System.currentTimeMillis()
+        if (creds.accessToken.isNotBlank() && now < creds.expiresAtMs) {
+            return@withContext Result.success(creds.accessToken)
+        }
+        forceRefreshAccessToken()
+    }
+
+    suspend fun forceRefreshAccessToken(): Result<String> = withContext(Dispatchers.IO) {
+        refreshMutex.withLock {
+            migrateLegacyPlaintextTokensIfNeeded()
+            val creds = tokenStore.readSpotifyCredentials()
+            if (creds.reauthRequired || creds.refreshToken.isBlank()) {
+                lifecycleManager.handleRevokedOrExpiredSession(clearRemoteLibraryCache = false)
+                return@withLock Result.failure(
+                    IllegalStateException(RexErrorTranslator.SPOTIFY_RELOGIN_MESSAGE)
+                )
+            }
+            val now = System.currentTimeMillis()
+            if (creds.tokenIssuedAtMs > 0L &&
+                SpotifySessionLifecycleManager.isPastRenewalWindow(creds.tokenIssuedAtMs, now)
+            ) {
+                lifecycleManager.handleRevokedOrExpiredSession(clearRemoteLibraryCache = false)
+                return@withLock Result.failure(
+                    IllegalStateException(RexErrorTranslator.SPOTIFY_RELOGIN_MESSAGE)
+                )
             }
 
-            val session = prefsRepo.preferences.first().spotifySession
-            prefsRepo.saveSpotifySession(
-                accessToken = body.accessToken,
-                refreshToken = body.refreshToken ?: tokens.refreshToken,
-                expiresAtMs = System.currentTimeMillis() + (body.expiresInSec * 1000L) - 60_000L,
-                displayName = session.displayName,
-                userId = session.spotifyUserId
-            )
-            Result.success(body.accessToken)
-        } catch (t: Throwable) {
-            Result.failure(IllegalStateException(friendlyNetworkError("Spotify token refresh", t)))
+            val clientId = resolveClientId()
+            if (clientId.isBlank()) {
+                val notice = RexErrorTranslator.translateSpotifyAuthError(missingClientConfig = true)
+                return@withLock Result.failure(IllegalStateException(notice.message))
+            }
+
+            return@withLock try {
+                val refreshed = accountsApi.refreshAccessToken(
+                    refreshToken = creds.refreshToken,
+                    clientId = clientId
+                )
+                val body = refreshed.body()
+                if (!refreshed.isSuccessful || body == null) {
+                    val errBody = runCatching { refreshed.errorBody()?.string() }.getOrNull()
+                    if (refreshed.code() == 400 || refreshed.code() == 401 ||
+                        RexErrorTranslator.isInvalidGrantBody(errBody)
+                    ) {
+                        lifecycleManager.handleRevokedOrExpiredSession(clearRemoteLibraryCache = false)
+                        return@withLock Result.failure(
+                            IllegalStateException(RexErrorTranslator.SPOTIFY_RELOGIN_MESSAGE)
+                        )
+                    }
+                    // Transient 429 / 5xx: stay silent and avoid wiping tokens
+                    return@withLock if (creds.accessToken.isNotBlank()) {
+                        Result.success(creds.accessToken)
+                    } else {
+                        Result.failure(IllegalStateException(""))
+                    }
+                }
+
+                val newExpiresAt = System.currentTimeMillis() + (body.expiresInSec * 1000L) - PROACTIVE_REFRESH_BUFFER_MS
+                val nextCreds = creds.copy(
+                    accessToken = body.accessToken,
+                    refreshToken = body.refreshToken?.takeIf { it.isNotBlank() } ?: creds.refreshToken,
+                    expiresAtMs = newExpiresAt,
+                    reauthRequired = false
+                )
+                tokenStore.writeSpotifyCredentials(nextCreds)
+                prefsRepo.updateSpotifyUiSnapshot(
+                    isConnected = true,
+                    displayName = nextCreds.displayName,
+                    userId = nextCreds.accountId,
+                    email = nextCreds.email,
+                    productTier = SpotifyAccountTier.fromProduct(nextCreds.productTier),
+                    avatarUrl = nextCreds.avatarUrl.takeIf { it.isNotBlank() },
+                    tokenIssuedAtMs = nextCreds.tokenIssuedAtMs,
+                    expiresAtMs = newExpiresAt,
+                    needsReauth = false
+                )
+                Result.success(body.accessToken)
+            } catch (_: Throwable) {
+                // Network hiccup: never wipe session or surface noisy dialogs
+                if (creds.accessToken.isNotBlank()) {
+                    Result.success(creds.accessToken)
+                } else {
+                    Result.failure(IllegalStateException(""))
+                }
+            }
         }
     }
 
-    private fun friendlyNetworkError(action: String, t: Throwable): String = when (t) {
-        is UnknownHostException, is ConnectException ->
-            "$action failed: no internet connection. Check Wi-Fi or mobile data."
-        is SocketTimeoutException ->
-            "$action timed out. Spotify servers took too long to respond."
-        else -> "$action failed: ${t.message ?: t::class.java.simpleName}"
+    suspend fun activeAccountId(): String? {
+        migrateLegacyPlaintextTokensIfNeeded()
+        return tokenStore.readSpotifyCredentials().accountId.takeIf { it.isNotBlank() }
+    }
+
+    suspend fun activeAccountTier(): SpotifyAccountTier {
+        migrateLegacyPlaintextTokensIfNeeded()
+        return SpotifyAccountTier.fromProduct(tokenStore.readSpotifyCredentials().productTier)
+    }
+
+    suspend fun getCachedAccessTokenOnly(): String? {
+        migrateLegacyPlaintextTokensIfNeeded()
+        return tokenStore.readSpotifyCredentials().accessToken.takeIf { it.isNotBlank() }
+    }
+
+    suspend fun checkSessionOnForeground() = withContext(Dispatchers.IO) {
+        migrateLegacyPlaintextTokensIfNeeded()
+        lifecycleManager.evaluateSessionHealth()
     }
 
     suspend fun disconnect() {
-        prefsRepo.clearSpotifySession()
+        val accountId = activeAccountId().orEmpty()
+        lifecycleManager.onManualDisconnect(accountId)
     }
 
     companion object {
         const val SPOTIFY_SCOPES =
-            "user-read-private user-library-read playlist-read-private playlist-read-collaborative"
+            "user-read-private user-read-email user-library-read playlist-read-private playlist-read-collaborative streaming user-modify-playback-state user-read-playback-state"
+        private const val PROACTIVE_REFRESH_BUFFER_MS = 120_000L
 
         fun generateCodeVerifier(): String {
             val bytes = ByteArray(64)

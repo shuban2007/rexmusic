@@ -104,6 +104,43 @@ class RexPlaybackManager @Inject constructor(
     private val _timelineSyncVersion = MutableStateFlow(0L)
     val timelineSyncVersion: StateFlow<Long> = _timelineSyncVersion.asStateFlow()
 
+    private val _dislikedTrackIds = MutableStateFlow<Set<Long>>(emptySet())
+    val dislikedTrackIds: StateFlow<Set<Long>> = _dislikedTrackIds.asStateFlow()
+
+    private val _activePlaylistId = MutableStateFlow<String?>(null)
+    val activePlaylistId: StateFlow<String?> = _activePlaylistId.asStateFlow()
+
+    private val _activePlaylistTitle = MutableStateFlow<String?>(null)
+    val activePlaylistTitle: StateFlow<String?> = _activePlaylistTitle.asStateFlow()
+
+    @Volatile
+    private var spotifySource: com.rexmusic.app.data.spotify.SpotifySource? = null
+
+    @Inject
+    fun attachSpotifySource(source: com.rexmusic.app.data.spotify.SpotifySource) {
+        spotifySource = source
+    }
+
+    fun setActivePlaylistContext(playlistId: String?, playlistTitle: String?) {
+        _activePlaylistId.value = playlistId?.takeIf { it.isNotBlank() }
+        _activePlaylistTitle.value = playlistTitle?.takeIf { it.isNotBlank() }
+        bumpTimelineSync()
+    }
+
+    fun activeNotificationSource(): com.rexmusic.app.domain.source.MusicSourceKind {
+        val current = _queue.value.getOrNull(_currentIndex.value)
+        return when {
+            current?.isSpotifyStream == true -> com.rexmusic.app.domain.source.MusicSourceKind.SPOTIFY
+            current?.isOnlineStream == true -> com.rexmusic.app.domain.source.MusicSourceKind.YOUTUBE_MUSIC
+            else -> com.rexmusic.app.domain.source.MusicSourceKind.LOCAL
+        }
+    }
+
+    fun isCurrentTrackDisliked(): Boolean {
+        val id = _queue.value.getOrNull(_currentIndex.value)?.id ?: return false
+        return id in _dislikedTrackIds.value
+    }
+
     @Volatile
     var hasActivePlayIntent: Boolean = false
         private set
@@ -909,6 +946,9 @@ class RexPlaybackManager @Inject constructor(
 
     fun setTrackFavorite(trackId: Long, isFavorite: Boolean) {
         val matchedTrack = _queue.value.firstOrNull { it.id == trackId }
+        if (isFavorite && trackId in _dislikedTrackIds.value) {
+            _dislikedTrackIds.value = _dislikedTrackIds.value - trackId
+        }
         _queue.update { curQueue ->
             curQueue.map { item ->
                 if (item.id == trackId) item.copy(isFavorite = isFavorite) else item
@@ -918,12 +958,11 @@ class RexPlaybackManager @Inject constructor(
             if (trackId > 0L) {
                 libraryRepository.toggleFavorite(trackId, isFavorite)
             }
-            val targetForYt = matchedTrack ?: _queue.value.firstOrNull { it.id == trackId }
-            if (targetForYt != null && !targetForYt.resolvedYoutubeVideoId.isNullOrBlank() && isYouTubeSignedIn) {
-                val res = youtubeOnlineRepo.syncTrackFavoriteWithYouTube(targetForYt, isFavorite)
-                res.onFailure { err ->
-                    _errorMessage.value = err.message ?: "Could not sync Like with YouTube Music."
-                }
+            val target = matchedTrack ?: _queue.value.firstOrNull { it.id == trackId }
+            if (target != null && target.isSpotifyStream) {
+                runCatching { spotifySource?.setTrackFavorite(target, isFavorite) }
+            } else if (target != null && !target.resolvedYoutubeVideoId.isNullOrBlank() && isYouTubeSignedIn) {
+                runCatching { youtubeOnlineRepo.syncTrackFavoriteWithYouTube(target, isFavorite) }
             }
         }
     }
@@ -931,6 +970,20 @@ class RexPlaybackManager @Inject constructor(
     fun toggleCurrentFavorite() {
         val current = _queue.value.getOrNull(_currentIndex.value) ?: return
         setTrackFavorite(current.id, !current.isFavorite)
+    }
+
+    fun toggleCurrentDislike() {
+        val current = _queue.value.getOrNull(_currentIndex.value) ?: return
+        val nextDisliked = current.id !in _dislikedTrackIds.value
+        _dislikedTrackIds.value = if (nextDisliked) {
+            _dislikedTrackIds.value + current.id
+        } else {
+            _dislikedTrackIds.value - current.id
+        }
+        if (nextDisliked && current.isFavorite) {
+            setTrackFavorite(current.id, false)
+        }
+        bumpTimelineSync()
     }
 
     fun cycleNotificationPlaybackMode() {

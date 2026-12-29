@@ -5,9 +5,11 @@ import android.net.Uri
 import com.rexmusic.app.data.dao.YouTubeImportDao
 import com.rexmusic.app.data.lyrics.MetadataNormalizer
 import com.rexmusic.app.data.repository.LibraryRepository
+import com.rexmusic.app.data.spotify.SpotifyAudioMatchBridge
 import com.rexmusic.app.data.spotify.SpotifyTrackMatcher
 import com.rexmusic.app.domain.model.PlaybackOriginType
 import com.rexmusic.app.domain.model.Track
+import com.rexmusic.app.domain.model.TrackSource
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
@@ -32,7 +34,8 @@ data class ResolvedPlaybackTarget(
 class UnifiedTrackResolver @Inject constructor(
     @ApplicationContext private val appContext: Context,
     private val libraryRepository: LibraryRepository,
-    private val youtubeDao: YouTubeImportDao
+    private val youtubeDao: YouTubeImportDao,
+    private val spotifyAudioBridge: SpotifyAudioMatchBridge
 ) {
     suspend fun resolveForPlayback(requestedTrack: Track): ResolvedPlaybackTarget =
         withContext(Dispatchers.IO) {
@@ -82,9 +85,33 @@ class UnifiedTrackResolver @Inject constructor(
                 )
             }
 
+            // Spotify tracks (Free & Premium without the official Spotify app) check local Downloads first,
+            // then invisibly resolve matching audio via SpotifyAudioMatchBridge onto the fast ExoPlayer pipeline.
+            if (requestedTrack.isSpotifyStream && videoId.isNullOrBlank()) {
+                val matchedVid = spotifyAudioBridge.resolveAudioVideoIdForSpotifyTrack(requestedTrack)
+                    .getOrElse { err ->
+                        throw IllegalStateException(
+                            com.rexmusic.app.core.error.RexErrorTranslator
+                                .translatePlaybackFailure(requestedTrack.title, err).message,
+                            err
+                        )
+                    }
+                val bridgedTrack = requestedTrack.copy(
+                    sourceType = TrackSource.SPOTIFY_STREAM,
+                    youtubeVideoId = matchedVid,
+                    streamOriginNote = "Spotify"
+                )
+                return@withContext ResolvedPlaybackTarget(
+                    track = bridgedTrack,
+                    originType = PlaybackOriginType.ONLINE_STREAM,
+                    sourceLabel = "Spotify",
+                    useOnlineExoEngine = true
+                )
+            }
+
             val fallbackStreamNote = requestedTrack.streamOriginNote?.takeIf {
                 it.isNotBlank() && it != "Downloaded" && it != "Saved Folder"
-            } ?: "Streaming Online"
+            } ?: if (requestedTrack.isSpotifyStream) "Spotify" else "Streaming Online"
 
             ResolvedPlaybackTarget(
                 track = requestedTrack.copy(streamOriginNote = fallbackStreamNote),

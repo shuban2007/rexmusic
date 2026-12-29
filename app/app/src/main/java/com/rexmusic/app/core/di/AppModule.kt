@@ -10,6 +10,7 @@ import com.rexmusic.app.data.dao.DownloadJobDao
 import com.rexmusic.app.data.dao.LyricsDao
 import com.rexmusic.app.data.dao.MusicFolderDao
 import com.rexmusic.app.data.dao.PlaylistDao
+import com.rexmusic.app.data.dao.SpotifyAccountDao
 import com.rexmusic.app.data.dao.SpotifyImportDao
 import com.rexmusic.app.data.dao.TrackDao
 import com.rexmusic.app.data.dao.YouTubeImportDao
@@ -70,7 +71,7 @@ object AppModule {
             RexMusicDatabase::class.java,
             "rexmusic.db"
         )
-            .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+            .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
             .fallbackToDestructiveMigration(dropAllTables = false)
             .build()
     }
@@ -162,6 +163,51 @@ object AppModule {
         }
     }
 
+    val MIGRATION_5_6 = object : Migration(5, 6) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL("ALTER TABLE playlists ADD COLUMN sourceType TEXT NOT NULL DEFAULT 'LOCAL'")
+            db.execSQL("ALTER TABLE playlists ADD COLUMN accountId TEXT NOT NULL DEFAULT ''")
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_playlists_sourceType_accountId` ON `playlists` (`sourceType`, `accountId`)")
+            db.execSQL(
+                "UPDATE playlists SET sourceType = 'YOUTUBE_MUSIC' WHERE spotifyPlaylistId LIKE 'ytm_%'"
+            )
+            db.execSQL(
+                "UPDATE playlists SET sourceType = 'SPOTIFY' WHERE isSpotifySynced = 1 AND (spotifyPlaylistId IS NULL OR spotifyPlaylistId NOT LIKE 'ytm_%')"
+            )
+
+            db.execSQL("ALTER TABLE spotify_playlists ADD COLUMN sourceType TEXT NOT NULL DEFAULT 'SPOTIFY'")
+            db.execSQL("ALTER TABLE spotify_playlists ADD COLUMN accountId TEXT NOT NULL DEFAULT ''")
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_spotify_playlists_sourceType_accountId` ON `spotify_playlists` (`sourceType`, `accountId`)")
+
+            db.execSQL("ALTER TABLE spotify_track_candidates ADD COLUMN sourceType TEXT NOT NULL DEFAULT 'SPOTIFY'")
+            db.execSQL("ALTER TABLE spotify_track_candidates ADD COLUMN accountId TEXT NOT NULL DEFAULT ''")
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_spotify_track_candidates_sourceType_accountId` ON `spotify_track_candidates` (`sourceType`, `accountId`)")
+
+            db.execSQL("ALTER TABLE ytm_playlists ADD COLUMN sourceType TEXT NOT NULL DEFAULT 'YOUTUBE_MUSIC'")
+            db.execSQL("ALTER TABLE ytm_playlists ADD COLUMN accountId TEXT NOT NULL DEFAULT ''")
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_ytm_playlists_sourceType_accountId` ON `ytm_playlists` (`sourceType`, `accountId`)")
+
+            db.execSQL("ALTER TABLE ytm_track_candidates ADD COLUMN sourceType TEXT NOT NULL DEFAULT 'YOUTUBE_MUSIC'")
+            db.execSQL("ALTER TABLE ytm_track_candidates ADD COLUMN accountId TEXT NOT NULL DEFAULT ''")
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_ytm_track_candidates_sourceType_accountId` ON `ytm_track_candidates` (`sourceType`, `accountId`)")
+
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `spotify_account_profiles` (
+                    `accountId` TEXT NOT NULL,
+                    `displayName` TEXT NOT NULL DEFAULT '',
+                    `email` TEXT NOT NULL DEFAULT '',
+                    `productTier` TEXT NOT NULL DEFAULT 'unknown',
+                    `avatarUrl` TEXT,
+                    `tokenIssuedAtMs` INTEGER NOT NULL DEFAULT 0,
+                    `lastSyncedAtMs` INTEGER NOT NULL DEFAULT 0,
+                    PRIMARY KEY(`accountId`)
+                )
+                """.trimIndent()
+            )
+        }
+    }
+
     @Provides fun provideTrackDao(db: RexMusicDatabase): TrackDao = db.trackDao()
     @Provides fun provideMusicFolderDao(db: RexMusicDatabase): MusicFolderDao = db.musicFolderDao()
     @Provides fun providePlaylistDao(db: RexMusicDatabase): PlaylistDao = db.playlistDao()
@@ -169,6 +215,7 @@ object AppModule {
     @Provides fun provideLyricsDao(db: RexMusicDatabase): LyricsDao = db.lyricsDao()
     @Provides fun provideDeviceProfileDao(db: RexMusicDatabase): DeviceProfileDao = db.deviceProfileDao()
     @Provides fun provideSpotifyImportDao(db: RexMusicDatabase): SpotifyImportDao = db.spotifyImportDao()
+    @Provides fun provideSpotifyAccountDao(db: RexMusicDatabase): SpotifyAccountDao = db.spotifyAccountDao()
     @Provides fun provideDownloadJobDao(db: RexMusicDatabase): DownloadJobDao = db.downloadJobDao()
     @Provides fun provideYouTubeImportDao(db: RexMusicDatabase): YouTubeImportDao = db.youtubeImportDao()
 }

@@ -189,6 +189,7 @@ private object StartupSplashTracker {
 
 @Composable
 fun RexAppShell(
+    openNowPlayingNonce: Long = 0L,
     playbackViewModel: PlaybackViewModel = hiltViewModel(),
     libraryViewModel: LibraryViewModel = hiltViewModel(),
     onlineMusicViewModel: OnlineMusicViewModel = hiltViewModel(),
@@ -245,8 +246,21 @@ fun RexAppShell(
         liveGlassReady = true
     }
 
+    LaunchedEffect(openNowPlayingNonce) {
+        if (openNowPlayingNonce > 0L) {
+            StartupSplashTracker.completedOnce = true
+            showStartupSplash = false
+            if (currentRoute != RexRoutes.PLAYER) {
+                navController.navigate(RexRoutes.PLAYER) {
+                    launchSingleTop = true
+                }
+            }
+        }
+    }
+
     LaunchedEffect(Unit) {
         settingsViewModel.checkUpdatesOnAppLaunch()
+        settingsViewModel.checkSpotifySessionOnForeground()
     }
 
     DisposableEffect(lifecycleOwner) {
@@ -257,6 +271,7 @@ fun RexAppShell(
                 Lifecycle.Event.ON_START -> {
                     if (wasBackgrounded) {
                         wasBackgrounded = false
+                        settingsViewModel.checkSpotifySessionOnForeground()
                         if (!latestPendingAuth.active) {
                             settingsViewModel.checkUpdatesOnForegroundRelaunch()
                         }

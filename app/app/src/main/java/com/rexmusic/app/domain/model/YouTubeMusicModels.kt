@@ -112,9 +112,11 @@ data class OnlineCatalogTrack(
 ) {
     fun toPlayableStreamTrack(): Track {
         val stableSyntheticId = stableOnlineTrackId(videoId)
+        val isSpotify = videoId.startsWith("sp:")
+        val spId = if (isSpotify) videoId.removePrefix("sp:") else null
         return Track(
             id = stableSyntheticId,
-            contentUri = "rexstream://yt/$videoId",
+            contentUri = if (isSpotify) "rexstream://sp/$spId" else "rexstream://yt/$videoId",
             title = title,
             artist = artist,
             album = album,
@@ -122,10 +124,16 @@ data class OnlineCatalogTrack(
             durationMs = durationMs,
             artworkUri = artworkUrl,
             mimeType = "audio/webm",
-            folderName = localFolderName ?: "YouTube Music",
-            sourceType = TrackSource.ONLINE_STREAM,
-            youtubeVideoId = videoId,
-            streamOriginNote = if (isLocalDownloaded) "Downloaded" else if (matchedLocalTrackId != null) "Saved Folder" else "Streaming Online"
+            folderName = localFolderName ?: if (isSpotify) "Spotify" else "YouTube Music",
+            sourceType = if (isSpotify) TrackSource.SPOTIFY_STREAM else TrackSource.ONLINE_STREAM,
+            youtubeVideoId = if (isSpotify) null else videoId,
+            spotifyTrackId = spId,
+            streamOriginNote = when {
+                isLocalDownloaded -> "Downloaded"
+                matchedLocalTrackId != null -> "Saved Folder"
+                isSpotify -> "Spotify"
+                else -> "Streaming Online"
+            }
         )
     }
 

@@ -8,6 +8,7 @@ import androidx.room.Transaction
 import com.rexmusic.app.data.entity.DeviceAudioProfileEntity
 import com.rexmusic.app.data.entity.DownloadJobEntity
 import com.rexmusic.app.data.entity.LyricsCacheEntity
+import com.rexmusic.app.data.entity.SpotifyAccountProfileEntity
 import com.rexmusic.app.data.entity.SpotifyPlaylistEntity
 import com.rexmusic.app.data.entity.SpotifyTrackCandidateEntity
 import kotlinx.coroutines.flow.Flow
@@ -62,6 +63,9 @@ interface SpotifyImportDao {
     @Query("SELECT * FROM spotify_playlists ORDER BY lastSyncedAtMs DESC")
     fun observePlaylists(): Flow<List<SpotifyPlaylistEntity>>
 
+    @Query("SELECT * FROM spotify_playlists WHERE sourceType = 'SPOTIFY' AND accountId = :accountId ORDER BY lastSyncedAtMs DESC")
+    fun observePlaylistsForAccount(accountId: String): Flow<List<SpotifyPlaylistEntity>>
+
     @Query("SELECT * FROM spotify_playlists WHERE spotifyId = :spotifyId LIMIT 1")
     suspend fun getPlaylist(spotifyId: String): SpotifyPlaylistEntity?
 
@@ -80,6 +84,32 @@ interface SpotifyImportDao {
     @Query("DELETE FROM spotify_track_candidates")
     suspend fun clearAllCandidates()
 
+    @Query("DELETE FROM spotify_playlists WHERE sourceType = 'SPOTIFY' AND accountId = :accountId")
+    suspend fun clearPlaylistsForAccount(accountId: String)
+
+    @Query("DELETE FROM spotify_track_candidates WHERE sourceType = 'SPOTIFY' AND accountId = :accountId")
+    suspend fun clearCandidatesForAccount(accountId: String)
+
+    @Transaction
+    suspend fun clearAccountSnapshot(accountId: String) {
+        clearCandidatesForAccount(accountId)
+        clearPlaylistsForAccount(accountId)
+    }
+
+    @Transaction
+    suspend fun replaceSyncedLibrarySnapshotForAccount(
+        accountId: String,
+        playlists: List<SpotifyPlaylistEntity>,
+        candidates: List<SpotifyTrackCandidateEntity>
+    ) {
+        clearCandidatesForAccount(accountId)
+        clearPlaylistsForAccount(accountId)
+        clearCandidatesForAccount("")
+        clearPlaylistsForAccount("")
+        if (playlists.isNotEmpty()) upsertPlaylists(playlists)
+        if (candidates.isNotEmpty()) upsertCandidates(candidates)
+    }
+
     @Transaction
     suspend fun replaceSyncedLibrarySnapshot(
         playlists: List<SpotifyPlaylistEntity>,
@@ -96,6 +126,9 @@ interface SpotifyImportDao {
 
     @Query("SELECT * FROM spotify_track_candidates ORDER BY playlistSpotifyId, positionInPlaylist ASC")
     fun observeAllCandidates(): Flow<List<SpotifyTrackCandidateEntity>>
+
+    @Query("SELECT * FROM spotify_track_candidates WHERE sourceType = 'SPOTIFY' AND accountId = :accountId ORDER BY playlistSpotifyId, positionInPlaylist ASC")
+    fun observeAllCandidatesForAccount(accountId: String): Flow<List<SpotifyTrackCandidateEntity>>
 
     @Query("SELECT * FROM spotify_track_candidates WHERE playlistSpotifyId = :playlistId ORDER BY positionInPlaylist ASC")
     suspend fun getCandidatesForPlaylistSnapshot(playlistId: String): List<SpotifyTrackCandidateEntity>
@@ -145,6 +178,24 @@ interface SpotifyImportDao {
         confidence: Float,
         notes: String
     )
+}
+
+@Dao
+interface SpotifyAccountDao {
+    @Query("SELECT * FROM spotify_account_profiles WHERE accountId = :accountId LIMIT 1")
+    suspend fun getProfile(accountId: String): SpotifyAccountProfileEntity?
+
+    @Query("SELECT * FROM spotify_account_profiles ORDER BY lastSyncedAtMs DESC LIMIT 1")
+    fun observeLatestProfile(): Flow<SpotifyAccountProfileEntity?>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertProfile(profile: SpotifyAccountProfileEntity)
+
+    @Query("DELETE FROM spotify_account_profiles WHERE accountId = :accountId")
+    suspend fun deleteProfile(accountId: String)
+
+    @Query("DELETE FROM spotify_account_profiles")
+    suspend fun clearAllProfiles()
 }
 
 @Dao

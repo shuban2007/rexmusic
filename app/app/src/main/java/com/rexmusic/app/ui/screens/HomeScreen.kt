@@ -108,6 +108,8 @@ fun HomeScreen(
     val activeProfile by audioLabViewModel.activeProfile.collectAsStateWithLifecycle()
 
     val onlineModeEnabled by onlineMusicViewModel.onlineModeEnabled.collectAsStateWithLifecycle()
+    val activeOnlineSource by onlineMusicViewModel.activeOnlineSource.collectAsStateWithLifecycle()
+    val spotifySession by onlineMusicViewModel.spotifySession.collectAsStateWithLifecycle()
     val onlineFeed by onlineMusicViewModel.homeFeed.collectAsStateWithLifecycle()
     val isLoadingOnlineHome by onlineMusicViewModel.isLoadingHome.collectAsStateWithLifecycle()
     val onlineHomeError by onlineMusicViewModel.homeError.collectAsStateWithLifecycle()
@@ -170,11 +172,18 @@ fun HomeScreen(
                         Text(
                             text = if (onlineModeEnabled) {
                                 buildString {
-                                    append("Online Mode")
-                                    if (ytSession.isConnected && ytSession.displayName.isNotBlank()) {
-                                        append(" • ${ytSession.displayName}")
+                                    if (activeOnlineSource == "SPOTIFY") {
+                                        append("Spotify Mode")
+                                        if (spotifySession.isConnected && spotifySession.displayName.isNotBlank()) {
+                                            append(" • ${spotifySession.displayName}")
+                                        }
                                     } else {
-                                        append(" • ${activeDevice.displayName}")
+                                        append("Online Mode")
+                                        if (ytSession.isConnected && ytSession.displayName.isNotBlank()) {
+                                            append(" • ${ytSession.displayName}")
+                                        } else {
+                                            append(" • ${activeDevice.displayName}")
+                                        }
                                     }
                                 }
                             } else {
@@ -216,9 +225,11 @@ fun HomeScreen(
                     modifier = Modifier.weight(1f)
                 )
                 HomeQuickPill(
-                    title = if (onlineModeEnabled) "Online Mix" else "Smart Mix",
+                    title = if (onlineModeEnabled) {
+                        if (activeOnlineSource == "SPOTIFY") "Spotify Mix" else "Online Mix"
+                    } else "Smart Mix",
                     subtitle = if (onlineModeEnabled) {
-                        "YT Radio"
+                        if (activeOnlineSource == "SPOTIFY") "Spotify" else "YT Radio"
                     } else if (mixTracks.isNotEmpty()) {
                         "${mixTracks.size} tracks"
                     } else "Shuffle",
@@ -247,19 +258,41 @@ fun HomeScreen(
         }
 
         if (onlineModeEnabled) {
-            if (!ytSession.isConnected) {
+            val needsSourceSignIn = if (activeOnlineSource == "SPOTIFY") {
+                !spotifySession.isConnected
+            } else {
+                !ytSession.isConnected
+            }
+            if (needsSourceSignIn) {
                 item(key = "online_home_signin_banner") {
                     RexGlassCard(
-                        tint = RexColors.IceCyan.copy(alpha = 0.14f),
+                        tint = if (activeOnlineSource == "SPOTIFY") {
+                            RexColors.EmeraldGlow.copy(alpha = 0.14f)
+                        } else {
+                            RexColors.IceCyan.copy(alpha = 0.14f)
+                        },
                         contentPadding = PaddingValues(14.dp),
                         onClick = onOpenSettings
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            Icon(Icons.Rounded.Cloud, null, tint = RexColors.IceCyan, modifier = Modifier.size(28.dp))
+                            Icon(
+                                Icons.Rounded.Cloud,
+                                null,
+                                tint = if (activeOnlineSource == "SPOTIFY") RexColors.EmeraldGlow else RexColors.IceCyan,
+                                modifier = Modifier.size(28.dp)
+                            )
                             Column(Modifier.weight(1f)) {
-                                Text("Personalize Your Online Feed", style = MaterialTheme.typography.titleMedium, color = RexColors.TextPrimary)
                                 Text(
-                                    "Sign in with Google in Settings → YouTube Login to load your personal Home, History & playlists.",
+                                    if (activeOnlineSource == "SPOTIFY") "Connect Your Spotify Account" else "Personalize Your Online Feed",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = RexColors.TextPrimary
+                                )
+                                Text(
+                                    if (activeOnlineSource == "SPOTIFY") {
+                                        "Open Settings → Spotify Account to sign in and sync your playlists and Liked Songs."
+                                    } else {
+                                        "Sign in with Google in Settings → YouTube Login to load your personal Home, History & playlists."
+                                    },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = RexColors.TextSecondary
                                 )

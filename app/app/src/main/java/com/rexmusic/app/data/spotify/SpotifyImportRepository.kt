@@ -94,12 +94,7 @@ class SpotifyImportRepository @Inject constructor(
     private val okHttpClient: OkHttpClient,
     private val json: Json
 ) {
-    private val webApi: SpotifyWebApiService = Retrofit.Builder()
-        .baseUrl("https://api.spotify.com/")
-        .client(okHttpClient)
-        .addConverterFactory(json.asConverterFactory("application/json".toMediaType()))
-        .build()
-        .create(SpotifyWebApiService::class.java)
+    private val webApi: SpotifyWebApiService by lazy { authManager.authenticatedWebApi }
 
     private val _importProgress = MutableStateFlow(SpotifyImportProgress())
     val importProgress: StateFlow<SpotifyImportProgress> = _importProgress.asStateFlow()
@@ -207,6 +202,7 @@ class SpotifyImportRepository @Inject constructor(
             val stagedPlaylists = mutableListOf<com.rexmusic.app.data.entity.SpotifyPlaylistEntity>()
             val stagedCandidates = mutableListOf<com.rexmusic.app.data.entity.SpotifyTrackCandidateEntity>()
 
+            val accountId = authManager.activeAccountId().orEmpty()
             for ((index, playlist) in enriched.withIndex()) {
                 _importProgress.value = SpotifyImportProgress(
                     isImporting = true,
@@ -234,7 +230,7 @@ class SpotifyImportRepository @Inject constructor(
                         playlist.copy(
                             selectedForImport = false,
                             lastSyncedAtMs = System.currentTimeMillis()
-                        ).toEntity()
+                        ).toEntity().copy(sourceType = "SPOTIFY", accountId = accountId)
                     )
                     continue
                 }
@@ -262,14 +258,22 @@ class SpotifyImportRepository @Inject constructor(
                         importedTracks = matchedLocalInPl,
                         selectedForImport = false,
                         lastSyncedAtMs = System.currentTimeMillis()
-                    ).toEntity()
+                    ).toEntity().copy(sourceType = "SPOTIFY", accountId = accountId)
                 )
-                evaluated.forEach { stagedCandidates.add(it.toEntity()) }
+                evaluated.forEach {
+                    stagedCandidates.add(
+                        it.toEntity().copy(sourceType = "SPOTIFY", accountId = accountId)
+                    )
+                }
                 totalFetchedTracks += evaluated.size
             }
 
-            // Single atomic DB transaction after all playlists finish importing
-            spotifyDao.replaceSyncedLibrarySnapshot(stagedPlaylists, stagedCandidates)
+            // Single atomic account-scoped DB transaction after all playlists finish importing
+            if (accountId.isNotBlank()) {
+                spotifyDao.replaceSyncedLibrarySnapshotForAccount(accountId, stagedPlaylists, stagedCandidates)
+            } else {
+                spotifyDao.replaceSyncedLibrarySnapshot(stagedPlaylists, stagedCandidates)
+            }
 
             for (playlist in enriched) {
                 // Preserve local playlist structure for already-matched local tracks
@@ -899,21 +903,13 @@ class SpotifyImportRepository @Inject constructor(
         )
     }
 
-    private fun friendlySpotifyHttpError(code: Int, context: String): String = when (code) {
-        401 -> "Spotify session expired (401) while $context. Please reconnect Spotify."
-        403 -> "Spotify access denied (403) while $context. Ensure your Developer App has access to this account/playlist."
-        404 -> "Playlist or tracks not found (404) while $context."
-        429 -> "Spotify rate limit reached (429) while $context. Wait a few seconds and retry."
-        in 500..599 -> "Spotify server error (HTTP $code) while $context. Please try again."
-        else -> "Spotify error (HTTP $code) while $context."
-    }
+    private fun friendlySpotifyHttpError(code: Int, context: String): String =
+        com.rexmusic.app.core.error.RexErrorTranslator.translateSpotifyAuthError(httpCode = code).message
+            .ifBlank { "Sync paused temporarily while $context. Cached library remains available." }
 
-    private fun friendlySpotifyThrowable(action: String, t: Throwable): String = when (t) {
-        is UnknownHostException, is ConnectException ->
-            "$action failed: no internet connection. Check Wi-Fi or mobile data."
-        is SocketTimeoutException ->
-            "$action timed out. Spotify servers took too long to respond."
-        else -> t.message?.takeIf { it.isNotBlank() } ?: "$action failed unexpectedly."
+    private fun friendlySpotifyThrowable(action: String, t: Throwable): String {
+        val notice = com.rexmusic.app.core.error.RexErrorTranslator.translateSpotifyAuthError(throwable = t)
+        return if (notice.shouldShowToUser) notice.message else ""
     }
 
     private suspend fun <T> executeWithRateLimitRetry(call: suspend () -> Response<T>): Response<T> {

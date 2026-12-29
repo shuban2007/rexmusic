@@ -123,6 +123,7 @@ import com.rexmusic.app.ui.viewmodel.SettingsViewModel
 
 private enum class SettingsPearlCategory {
     ONLINE_MODE,
+    SPOTIFY_LOGIN,
     YOUTUBE_LOGIN,
     APPEARANCE,
     PLAYBACK,
@@ -163,6 +164,10 @@ fun SettingsScreen(
     val ytAuthError by viewModel.youtubeAuthError.collectAsStateWithLifecycle()
     val ytBanner by viewModel.youtubeStatusBanner.collectAsStateWithLifecycle()
     val pendingYtAuth by viewModel.pendingYouTubeAuth.collectAsStateWithLifecycle()
+    val spotifyRelogin by viewModel.spotifyReloginNotice.collectAsStateWithLifecycle()
+    val spotifyPlaylists by viewModel.spotifyPlaylists.collectAsStateWithLifecycle()
+    val spotifyProgress by viewModel.spotifyImportProgress.collectAsStateWithLifecycle()
+    val spotifyBanner by viewModel.spotifyBanner.collectAsStateWithLifecycle()
     var showYtLoginDialog by rememberSaveable { mutableStateOf(false) }
     var ytClearCookiesOnLogin by rememberSaveable { mutableStateOf(false) }
     var activePearlName by rememberSaveable { mutableStateOf<String?>(null) }
@@ -193,19 +198,57 @@ fun SettingsScreen(
         }
     }
 
-    val pearlSpecs = remember(prefs, cachedLyricsCount, updateState, env.accentColor, ytPlaylists.size, ytImportProgress.isSyncing) {
+    val pearlSpecs = remember(
+        prefs,
+        cachedLyricsCount,
+        updateState,
+        env.accentColor,
+        ytPlaylists.size,
+        ytImportProgress.isSyncing,
+        spotifyPlaylists.size,
+        spotifyProgress.isImporting,
+        spotifyRelogin
+    ) {
+        val spSession = prefs.spotifySession
         listOf(
             SettingsPearlSpec(
                 category = SettingsPearlCategory.ONLINE_MODE,
                 title = "Online Playback",
                 summary = if (prefs.onlineModeEnabled) {
-                    "YouTube Music • ${prefs.onlineStreamQuality.label}"
+                    val srcLabel = if (prefs.activeOnlineSource == "SPOTIFY") "Spotify" else "YouTube Music"
+                    "$srcLabel • ${prefs.onlineStreamQuality.label}"
                 } else {
                     "Offline local mode"
                 },
                 badge = if (prefs.onlineModeEnabled) "Online" else "Offline",
                 icon = Icons.Rounded.Cloud,
                 tint = if (prefs.onlineModeEnabled) RexColors.EmeraldGlow else RexColors.IceCyan
+            ),
+            SettingsPearlSpec(
+                category = SettingsPearlCategory.SPOTIFY_LOGIN,
+                title = "Spotify Account",
+                summary = when {
+                    spotifyRelogin != null || spSession.needsReauth -> "Refresh needed • Tap to sign in again"
+                    spSession.isConnected && spotifyProgress.isImporting -> "Syncing your Spotify library..."
+                    spSession.isConnected -> buildString {
+                        append(spSession.displayName.ifBlank { "Connected" })
+                        append(" • ")
+                        append(spSession.productTier.displayLabel)
+                        if (spotifyPlaylists.isNotEmpty()) append(" • ${spotifyPlaylists.size} playlists")
+                    }
+                    else -> "Connect your Spotify for playback & sync"
+                },
+                badge = when {
+                    spotifyRelogin != null || spSession.needsReauth -> "Refresh"
+                    spSession.isConnected -> if (prefs.activeOnlineSource == "SPOTIFY") "Primary" else spSession.productTier.displayLabel
+                    else -> "Sign In"
+                },
+                icon = Icons.Rounded.AccountCircle,
+                tint = when {
+                    spotifyRelogin != null || spSession.needsReauth -> RexColors.WarmAmber
+                    spSession.isConnected -> RexColors.EmeraldGlow
+                    else -> RexColors.IceCyan
+                }
             ),
             SettingsPearlSpec(
                 category = SettingsPearlCategory.YOUTUBE_LOGIN,
@@ -356,7 +399,7 @@ fun SettingsScreen(
 
             // Prominent Quick Online / Offline Switch Pearl
             item(key = "online_mode_quick_pearl") {
-                val pearlShape = remember { Capsule() }
+                val pearlShape = remember { RoundedRectangle(24.dp) }
                 val onlineAccent = if (prefs.onlineModeEnabled) RexColors.EmeraldGlow else RexColors.IceCyan
                 val monochromeIconTint = if (env.isLightTheme) Color.Black else Color.White
                 RexGlassCard(
@@ -365,53 +408,86 @@ fun SettingsScreen(
                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
                     onClick = { activePearlName = SettingsPearlCategory.ONLINE_MODE.name }
                 ) {
-                    Row(
+                    Column(
                         modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(40.dp)
-                                .clip(CircleShape)
-                                .background(onlineAccent.copy(alpha = 0.18f)),
-                            contentAlignment = Alignment.Center
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Cloud,
-                                contentDescription = "Go Online",
-                                tint = monochromeIconTint,
-                                modifier = Modifier.size(20.dp)
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(CircleShape)
+                                    .background(onlineAccent.copy(alpha = 0.18f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Cloud,
+                                    contentDescription = "Go Online",
+                                    tint = monochromeIconTint,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                            Spacer(Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = if (prefs.onlineModeEnabled) {
+                                        if (prefs.activeOnlineSource == "SPOTIFY") "Online Mode • Spotify" else "Online Mode • YouTube Music"
+                                    } else {
+                                        "Go Online (Spotify & YouTube Music)"
+                                    },
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = RexColors.TextPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = if (prefs.onlineModeEnabled) {
+                                        "Choose Spotify or YouTube Music below • Tap for options"
+                                    } else {
+                                        "Offline mode • Pick Spotify or YouTube Music to stream"
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = RexColors.TextSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            RexLiquidToggle(
+                                checked = prefs.onlineModeEnabled,
+                                onCheckedChange = viewModel::setOnlineModeEnabled,
+                                activeColor = RexColors.EmeraldGlow,
+                                isOverlaySurface = false
                             )
                         }
-                        Spacer(Modifier.width(12.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Go Online (YouTube Music)",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                color = RexColors.TextPrimary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+
+                        // Always-visible 2-source quick selector right inside Go Online card
+                        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                            val sourceChoices = listOf(
+                                "YOUTUBE_MUSIC" to "YouTube Music",
+                                "SPOTIFY" to "Spotify"
                             )
-                            Text(
-                                text = if (prefs.onlineModeEnabled) {
-                                    "Online streaming active • Tap for quality & activity"
-                                } else {
-                                    "Offline mode • Tap to configure online streaming"
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = RexColors.TextSecondary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                            sourceChoices.forEachIndexed { idx, (id, label) ->
+                                val isChosen = prefs.onlineModeEnabled && prefs.activeOnlineSource == id
+                                SegmentedButton(
+                                    selected = isChosen,
+                                    onClick = {
+                                        if (id == "SPOTIFY") {
+                                            viewModel.useSpotifyAsOnlineSource(true)
+                                        } else {
+                                            viewModel.setActiveOnlineSource("YOUTUBE_MUSIC")
+                                            viewModel.setOnlineModeEnabled(true)
+                                        }
+                                    },
+                                    shape = SegmentedButtonDefaults.itemShape(idx, sourceChoices.size),
+                                    label = { Text(label, maxLines = 1) }
+                                )
+                            }
                         }
-                        Spacer(Modifier.width(8.dp))
-                        RexLiquidToggle(
-                            checked = prefs.onlineModeEnabled,
-                            onCheckedChange = viewModel::setOnlineModeEnabled,
-                            activeColor = RexColors.EmeraldGlow,
-                            isOverlaySurface = false
-                        )
                     }
                 }
             }
@@ -549,11 +625,48 @@ fun SettingsScreen(
                                     when (selectedCategory) {
                                         SettingsPearlCategory.ONLINE_MODE -> {
                                             var showQualityPickerDialog by remember { mutableStateOf(false) }
+                                            val spotifyRelogin by viewModel.spotifyReloginNotice.collectAsStateWithLifecycle()
                                             ToggleRow(
                                                 title = "Go Online (Streaming Mode)",
-                                                subtitle = "Stream via YouTube Music with local folders & Spotify playlists organized cleanly",
+                                                subtitle = "Stream via YouTube Music or Spotify with local folders & downloaded playlists kept offline",
                                                 checked = prefs.onlineModeEnabled,
                                                 onCheckedChange = viewModel::setOnlineModeEnabled
+                                            )
+                                            if (prefs.onlineModeEnabled) {
+                                                Text(
+                                                    text = "Streaming Source",
+                                                    style = MaterialTheme.typography.labelLarge,
+                                                    color = RexColors.TextSecondary
+                                                )
+                                                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                                                    val sources = listOf("YOUTUBE_MUSIC" to "YouTube Music", "SPOTIFY" to "Spotify")
+                                                    sources.forEachIndexed { idx, (id, label) ->
+                                                        SegmentedButton(
+                                                            selected = prefs.activeOnlineSource == id,
+                                                            onClick = { viewModel.setActiveOnlineSource(id) },
+                                                            shape = SegmentedButtonDefaults.itemShape(idx, sources.size),
+                                                            label = { Text(label, maxLines = 1) }
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                            if (spotifyRelogin != null || prefs.spotifySession.needsReauth) {
+                                                SettingsLinkRow(
+                                                    title = com.rexmusic.app.core.error.RexErrorTranslator.SPOTIFY_RELOGIN_TITLE,
+                                                    subtitle = com.rexmusic.app.core.error.RexErrorTranslator.SPOTIFY_RELOGIN_MESSAGE,
+                                                    icon = Icons.Rounded.Refresh,
+                                                    onClick = onOpenSpotify
+                                                )
+                                            }
+                                            SettingsLinkRow(
+                                                title = if (prefs.spotifySession.isConnected) {
+                                                    "Spotify: ${prefs.spotifySession.displayName} (${prefs.spotifySession.productTier.displayLabel})"
+                                                } else {
+                                                    "Connect Spotify Account"
+                                                },
+                                                subtitle = com.rexmusic.app.core.error.RexErrorTranslator.SPOTIFY_SETUP_INFO_MESSAGE,
+                                                icon = Icons.Rounded.AccountCircle,
+                                                onClick = { activePearlName = SettingsPearlCategory.SPOTIFY_LOGIN.name }
                                             )
                                             ToggleRow(
                                                 title = "Share Listening Activity with Google",
@@ -947,6 +1060,220 @@ fun SettingsScreen(
                                                 activePearlName = null
                                                 onOpenDeviceProfiles()
                                             }
+                                        }
+
+                                        SettingsPearlCategory.SPOTIFY_LOGIN -> {
+                                            val spSession = prefs.spotifySession
+                                            var showOptionalSetup by rememberSaveable { mutableStateOf(!viewModel.hasBuiltInSpotifyClientId && prefs.spotifyClientId.isBlank()) }
+                                            var clientIdDraft by remember(prefs.spotifyClientId) { mutableStateOf(prefs.spotifyClientId) }
+
+                                            if (spotifyRelogin != null || spSession.needsReauth) {
+                                                RexGlassCard(
+                                                    tint = RexColors.WarmAmber.copy(alpha = 0.16f),
+                                                    contentPadding = PaddingValues(12.dp),
+                                                    onClick = { viewModel.connectSpotify(context) }
+                                                ) {
+                                                    Row(
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                                    ) {
+                                                        Icon(Icons.Rounded.Refresh, null, tint = RexColors.WarmAmber)
+                                                        Text(
+                                                            text = com.rexmusic.app.core.error.RexErrorTranslator.SPOTIFY_RELOGIN_MESSAGE,
+                                                            style = MaterialTheme.typography.bodySmall,
+                                                            color = RexColors.TextPrimary,
+                                                            modifier = Modifier.weight(1f)
+                                                        )
+                                                    }
+                                                }
+                                            }
+
+                                            RexGlassCard(
+                                                tint = if (spSession.isConnected) {
+                                                    RexColors.EmeraldGlow.copy(alpha = 0.14f)
+                                                } else {
+                                                    RexColors.IceCyan.copy(alpha = 0.10f)
+                                                },
+                                                contentPadding = PaddingValues(14.dp)
+                                            ) {
+                                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                                    if (!spSession.isConnected) {
+                                                        Text(
+                                                            text = "Connect Your Spotify Account",
+                                                            style = MaterialTheme.typography.titleMedium,
+                                                            fontWeight = FontWeight.SemiBold,
+                                                            color = RexColors.TextPrimary
+                                                        )
+                                                        Text(
+                                                            text = "Use your own Spotify library, Liked Songs, playlists, and seamless in-app playback without installing the Spotify app.",
+                                                            style = MaterialTheme.typography.bodySmall,
+                                                            color = RexColors.TextSecondary
+                                                        )
+                                                        Text(
+                                                            text = com.rexmusic.app.core.error.RexErrorTranslator.SPOTIFY_SETUP_INFO_MESSAGE,
+                                                            style = MaterialTheme.typography.bodySmall,
+                                                            color = RexColors.IceCyan
+                                                        )
+                                                        RexLiquidButton(
+                                                            onClick = {
+                                                                if (clientIdDraft.trim() != prefs.spotifyClientId.trim()) {
+                                                                    viewModel.saveSpotifyClientId(clientIdDraft)
+                                                                }
+                                                                viewModel.connectSpotify(context)
+                                                            },
+                                                            tint = RexColors.EmeraldGlow,
+                                                            modifier = Modifier.fillMaxWidth()
+                                                        ) {
+                                                            Icon(Icons.Rounded.AccountCircle, null, tint = Color.White)
+                                                            Spacer(Modifier.width(8.dp))
+                                                            Text(
+                                                                text = if (spSession.needsReauth) "Sign in to Spotify again" else "Connect Spotify",
+                                                                color = Color.White,
+                                                                fontWeight = FontWeight.SemiBold
+                                                            )
+                                                        }
+                                                    } else {
+                                                        Text(
+                                                            text = spSession.displayName.ifBlank { "Spotify Connected" },
+                                                            style = MaterialTheme.typography.titleMedium,
+                                                            fontWeight = FontWeight.SemiBold,
+                                                            color = RexColors.EmeraldGlow
+                                                        )
+                                                        val details = buildString {
+                                                            append(spSession.productTier.displayLabel)
+                                                            if (spSession.email.isNotBlank()) append(" • ${spSession.email}")
+                                                            if (spotifyPlaylists.isNotEmpty()) append(" • ${spotifyPlaylists.size} playlists")
+                                                        }
+                                                        Text(
+                                                            text = details,
+                                                            style = MaterialTheme.typography.bodySmall,
+                                                            color = RexColors.TextSecondary
+                                                        )
+                                                        Text(
+                                                            text = com.rexmusic.app.core.error.RexErrorTranslator.SPOTIFY_SETUP_INFO_MESSAGE,
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = RexColors.TextSecondary
+                                                        )
+                                                        if (spotifyProgress.isImporting) {
+                                                            androidx.compose.material3.LinearProgressIndicator(
+                                                                modifier = Modifier.fillMaxWidth(),
+                                                                color = RexColors.EmeraldGlow
+                                                            )
+                                                            Text(
+                                                                text = spotifyProgress.statusText.ifBlank { "Syncing your Spotify library..." },
+                                                                style = MaterialTheme.typography.labelSmall,
+                                                                color = RexColors.TextSecondary
+                                                            )
+                                                        }
+                                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                            Button(
+                                                                onClick = { viewModel.syncSpotifyLibrary() },
+                                                                colors = ButtonDefaults.buttonColors(containerColor = RexColors.EmeraldGlow),
+                                                                modifier = Modifier.weight(1f)
+                                                            ) {
+                                                                Icon(Icons.Rounded.Sync, null, tint = Color.Black, modifier = Modifier.size(16.dp))
+                                                                Spacer(Modifier.width(6.dp))
+                                                                Text("Sync Now", color = Color.Black, fontWeight = FontWeight.SemiBold)
+                                                            }
+                                                            OutlinedButton(
+                                                                onClick = { viewModel.disconnectSpotify() },
+                                                                modifier = Modifier.weight(1f)
+                                                            ) {
+                                                                Text("Disconnect", color = RexColors.CrimsonRose)
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+
+                                            ToggleRow(
+                                                title = "Use Spotify for Online Playback",
+                                                subtitle = "Shows your Spotify playlists, Liked Songs, and search on Home & Search — and uses Spotify controls in the notification",
+                                                checked = prefs.onlineModeEnabled && prefs.activeOnlineSource == "SPOTIFY",
+                                                onCheckedChange = viewModel::useSpotifyAsOnlineSource
+                                            )
+
+                                            if (!spotifyBanner.isNullOrBlank()) {
+                                                Text(
+                                                    text = spotifyBanner.orEmpty(),
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = RexColors.IceCyan
+                                                )
+                                            }
+
+                                            TextButton(
+                                                onClick = { showOptionalSetup = !showOptionalSetup },
+                                                contentPadding = PaddingValues(0.dp)
+                                            ) {
+                                                Text(
+                                                    text = if (showOptionalSetup) "Hide Optional Setup" else "Optional Setup (Custom Client ID)",
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    color = RexColors.TextSecondary
+                                                )
+                                            }
+                                            AnimatedVisibility(visible = showOptionalSetup) {
+                                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                    if (!viewModel.hasBuiltInSpotifyClientId && prefs.spotifyClientId.isBlank()) {
+                                                        Text(
+                                                            text = "This build doesn’t include a built-in Spotify Client ID yet. Create a free app on the Spotify Dashboard, add the redirect URI below, and paste your Client ID once.",
+                                                            style = MaterialTheme.typography.bodySmall,
+                                                            color = RexColors.TextSecondary
+                                                        )
+                                                    }
+                                                    androidx.compose.material3.OutlinedTextField(
+                                                        value = clientIdDraft,
+                                                        onValueChange = { clientIdDraft = it },
+                                                        label = { Text("Spotify Client ID (Optional)") },
+                                                        placeholder = { Text("Paste Client ID") },
+                                                        singleLine = true,
+                                                        modifier = Modifier.fillMaxWidth()
+                                                    )
+                                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                        OutlinedButton(
+                                                            onClick = { viewModel.saveSpotifyClientId(clientIdDraft) },
+                                                            modifier = Modifier.weight(1f)
+                                                        ) {
+                                                            Text("Save ID")
+                                                        }
+                                                        OutlinedButton(
+                                                            onClick = {
+                                                                val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                                                                cm?.setPrimaryClip(
+                                                                    android.content.ClipData.newPlainText(
+                                                                        "Spotify Redirect URI",
+                                                                        BuildConfig.SPOTIFY_REDIRECT_URI
+                                                                    )
+                                                                )
+                                                            },
+                                                            modifier = Modifier.weight(1f)
+                                                        ) {
+                                                            Text("Copy URI")
+                                                        }
+                                                    }
+                                                    TextButton(
+                                                        onClick = {
+                                                            runCatching {
+                                                                context.startActivity(
+                                                                    Intent(Intent.ACTION_VIEW, Uri.parse("https://developer.spotify.com/dashboard"))
+                                                                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                                                )
+                                                            }
+                                                        }
+                                                    ) {
+                                                        Text("Open Spotify Dashboard")
+                                                    }
+                                                }
+                                            }
+
+                                            SettingsLinkRow(
+                                                title = "Download Spotify Playlists & Links",
+                                                subtitle = "Open Downloads Hub to save Spotify songs, albums, and playlists offline",
+                                                icon = Icons.Rounded.Download,
+                                                onClick = {
+                                                    activePearlName = null
+                                                    onOpenSpotify()
+                                                }
+                                            )
                                         }
 
                                         SettingsPearlCategory.YOUTUBE_LOGIN -> {

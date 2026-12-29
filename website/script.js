@@ -1,21 +1,23 @@
 import { initAcousticStage } from '/js/acoustic-scene.js?v=1.0.22';
 
 const DEFAULT_RELEASE = {
-  versionCode: 23,
-  versionName: '1.0.22',
-  publishedAt: '2026-12-12',
+  versionCode: 40,
+  versionName: '1.0.23',
+  publishedAt: '2026-12-29',
   downloadPageUrl: 'https://rexmusic.antideploy.app/download',
-  apkUrl: 'https://github.com/shuban2007/rexmusic/releases/download/v1.0.22/RexMusic-1.0.22.apk',
-  githubReleaseUrl: 'https://github.com/shuban2007/rexmusic/releases/tag/v1.0.22',
-  fileName: 'RexMusic-1.0.22.apk',
-  fileSizeLabel: '134.0 MB',
+  apkUrl: 'https://github.com/shuban2007/rexmusic/releases/download/v1.0.23/RexMusic-1.0.23.apk',
+  githubReleaseUrl: 'https://github.com/shuban2007/rexmusic/releases/tag/v1.0.23',
+  fileName: 'RexMusic-1.0.23.apk',
+  fileSizeLabel: '86.0 MB',
   minAndroid: 'Android 8.0 – 15',
-  sha256: '7ed03d20117ce65a0cacfdb7e643490b46ec56928dbfc8b5572379720d86d588',
+  sha256: '2ba4891d16c11c2d9bc7711809728159dfb45f5d1f8a46a5b322bb6ee1bfc8bc',
   releaseNotes: [
-    'Fixed missing album artwork on Android notification, lock-screen, and Bluetooth media controllers across local and downloaded songs',
-    'Added multi-stage cover art recovery (embedded FLAC/OGG/MP3 tags, OS MediaStore thumbnails, and album fallback covers) when device providers fail',
-    'Capped notification artwork payloads so large queues and playlists stay responsive without artwork dropouts',
-    'Resuming playback from lock screen or notification now restores and heals missing song covers automatically',
+    'Added Online Mode with dual streaming sources — switch cleanly between YouTube Music and Spotify right from Settings → Go Online',
+    'Added a dedicated top-level Spotify Account pearl card in Settings with automated OAuth 2.0 PKCE login, auto Free/Premium tier detection, library sync, 6-month renewal info card, and optional custom Client ID setup',
+    'Isolated Spotify, YouTube Music, and Local accounts in Room v6 with Android Keystore AES-256-GCM encrypted token storage, silent 401 refresh, HTTP 429/5xx retry backoff, and human-friendly error translation',
+    'Expanded Downloads → Link to preview and download songs, albums, and playlists from Spotify, YouTube Music, and YouTube with storage checks and one-tap Album/Playlist offline saving',
+    'Added source-matched Android notification & lock-screen controls (Spotify, YouTube Music, and Local) plus tap-to-open Now Playing',
+    'Preserved fast Direct InnerTube + NewPipeExtractor v0.27.1 streaming, glowing word-by-word inline karaoke lyrics, Artist Subscribe, Auto DJ, and 12-stage DSP',
   ],
 };
 
@@ -441,20 +443,19 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   // Hydrate optional Beta Testing Channel card strictly from /version-beta.json cleanly without touching Stable card metadata
   const DEFAULT_BETA_RELEASE = {
-    versionCode: 38,
-    versionName: '1.0.23-beta.15',
+    versionCode: 40,
+    versionName: '1.0.23',
     publishedAt: '2026-12-29',
-    apkUrl: 'https://github.com/shuban2007/rexmusic/releases/download/v1.0.23-beta.15/RexMusic-1.0.23-beta.15.apk',
-    githubReleaseUrl: 'https://github.com/shuban2007/rexmusic/releases/tag/v1.0.23-beta.15',
-    fileSizeLabel: '85.8 MB',
-    channelLabel: 'Side-by-Side Prerelease',
-    sha256: '4dac96c8423281e63e432eff790fbf9246c9959c9b5d671c3976b6a333173e21',
+    apkUrl: 'https://github.com/shuban2007/rexmusic/releases/download/v1.0.23/RexMusic-1.0.23.apk',
+    githubReleaseUrl: 'https://github.com/shuban2007/rexmusic/releases/tag/v1.0.23',
+    fileSizeLabel: '86.0 MB',
+    channelLabel: 'Matches Stable v1.0.23',
+    sha256: '2ba4891d16c11c2d9bc7711809728159dfb45f5d1f8a46a5b322bb6ee1bfc8bc',
     releaseNotes: [
-      'Reverted Chaquopy yt-dlp bundle back to the fast racing Direct InnerTube + NewPipeExtractor v0.27.1 extraction pipeline (~200-450ms primary resolution), shrinking APK from 103.6 MB down to 85.8 MB.',
-      'Kept all hard streaming optimizations intact: pooled OkHttp connections, pre-warmed visitor ID, audio-only Opus (itag=251) & AAC (itag=140) ranking, PlaybackExceptionHandler HTTP 403/410 soft refresh, ProgressiveMediaSource-only audio, 180 MB SimpleCache, 96 KB fast-start chunks, 250ms playback buffer, deferred background loads, live notification timeline sync, and WifiLock/WakeLock keep-alive.',
-      'Redesigned the player inline lyrics into a pill-less glowing floating line with real 60fps word-by-word karaoke sweep, active word glow, and float animation on both Liquid Glass and Turntable players.',
-      'Upgraded player-to-lyrics navigation with a smooth upward expand animation launching directly into full-screen Karaoke Lyrics when tapping the glowing lyric line.',
-      'Preserved all recent features including independent Artist Subscribe / Follow, Library artist canonicalization, LyricsSyncValidator unsynced ambient mode, and LRCLIB default lyrics.',
+      'Note: Current Beta matches Stable v1.0.23 until a newer beta build is uploaded.',
+      'Online Mode with dual streaming sources (YouTube Music and Spotify) directly inside Settings → Go Online.',
+      'Dedicated top-level Spotify Account pearl card in Settings with automated OAuth 2.0 PKCE login, tier detection, sync, and optional Client ID setup.',
+      'Expanded Downloads → Link supporting Spotify, YouTube Music, and YouTube songs, albums, and playlists.',
     ],
   };
 

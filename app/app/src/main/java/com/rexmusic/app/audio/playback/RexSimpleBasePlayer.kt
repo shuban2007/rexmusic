@@ -1,6 +1,7 @@
 package com.rexmusic.app.audio.playback
 
 import android.net.Uri
+import android.os.Bundle
 import android.os.Looper
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
@@ -99,6 +100,14 @@ class RexSimpleBasePlayer(
             )
             .build()
 
+        val activePlaylistTitle = playbackManager.activePlaylistTitle.value
+            ?.takeIf { it.isNotBlank() }
+            ?: ui.currentTrack?.album?.takeIf { it.isNotBlank() }
+            ?: "RexMusic"
+        val playlistMeta = MediaMetadata.Builder()
+            .setTitle(activePlaylistTitle)
+            .build()
+
         val builder = State.Builder()
             .setAvailableCommands(commands)
             .setPlaybackState(playbackState)
@@ -112,6 +121,7 @@ class RexSimpleBasePlayer(
                     .build()
             )
             .setPlaylist(mediaItems)
+            .setPlaylistMetadata(playlistMeta)
             .setContentPositionMs { playbackManager.positionMs.value }
 
         if (ui.currentIndex in mediaItems.indices) {
@@ -200,8 +210,17 @@ class RexSimpleBasePlayer(
         if (genre.isNotBlank()) metaBuilder.setGenre(genre)
         if (year > 0) metaBuilder.setReleaseYear(year)
         if (trackNumber > 0) metaBuilder.setTrackNumber(trackNumber)
+        if (totalTrackCount > 0) metaBuilder.setTotalTrackCount(totalTrackCount)
         if (discNumber > 0) metaBuilder.setDiscNumber(discNumber)
         if (effectiveDurationMs > 0L) metaBuilder.setDurationMs(effectiveDurationMs)
+
+        val extras = Bundle().apply {
+            playbackManager.activePlaylistId.value?.let { putString(EXTRA_PLAYLIST_ID, it) }
+            putString(EXTRA_SOURCE_TYPE, sourceType.name)
+            putString(EXTRA_SOURCE_LABEL, shortOriginBadgeLabel())
+            putBoolean(EXTRA_IS_LIKED, isFavorite)
+        }
+        metaBuilder.setExtras(extras)
         artworkUri?.takeIf { it.isNotBlank() }?.let { uriStr ->
             metaBuilder.setArtworkUri(Uri.parse(uriStr))
         }
@@ -228,5 +247,12 @@ class RexSimpleBasePlayer(
             .setDurationUs(durationUs)
             .setIsSeekable(effectiveDurationMs > 0L)
             .build()
+    }
+
+    companion object {
+        const val EXTRA_PLAYLIST_ID = "com.rexmusic.app.extra.PLAYLIST_ID"
+        const val EXTRA_SOURCE_TYPE = "com.rexmusic.app.extra.SOURCE_TYPE"
+        const val EXTRA_SOURCE_LABEL = "com.rexmusic.app.extra.SOURCE_LABEL"
+        const val EXTRA_IS_LIKED = "com.rexmusic.app.extra.IS_LIKED"
     }
 }

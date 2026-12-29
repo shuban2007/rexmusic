@@ -62,7 +62,10 @@ data class MusicFolderEntity(
 
 @Entity(
     tableName = "playlists",
-    indices = [Index(value = ["spotifyPlaylistId"], unique = true)]
+    indices = [
+        Index(value = ["spotifyPlaylistId"], unique = true),
+        Index(value = ["sourceType", "accountId"])
+    ]
 )
 data class PlaylistEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0L,
@@ -71,6 +74,8 @@ data class PlaylistEntity(
     val artworkUri: String? = null,
     val spotifyPlaylistId: String? = null,
     val isSpotifySynced: Boolean = false,
+    val sourceType: String = "LOCAL",
+    val accountId: String = "",
     val isPinned: Boolean = false,
     val pinnedAtMs: Long = 0L,
     val createdAtMs: Long = System.currentTimeMillis(),
@@ -166,7 +171,10 @@ data class DeviceAudioProfileEntity(
     val isDefault: Boolean = false
 )
 
-@Entity(tableName = "spotify_playlists")
+@Entity(
+    tableName = "spotify_playlists",
+    indices = [Index(value = ["sourceType", "accountId"])]
+)
 data class SpotifyPlaylistEntity(
     @PrimaryKey val spotifyId: String,
     val name: String,
@@ -178,14 +186,17 @@ data class SpotifyPlaylistEntity(
     val totalTracks: Int = 0,
     val importedTracks: Int = 0,
     val selectedForImport: Boolean = false,
-    val lastSyncedAtMs: Long = System.currentTimeMillis()
+    val lastSyncedAtMs: Long = System.currentTimeMillis(),
+    val sourceType: String = "SPOTIFY",
+    val accountId: String = ""
 )
 
 @Entity(
     tableName = "spotify_track_candidates",
     indices = [
         Index(value = ["playlistSpotifyId", "positionInPlaylist"]),
-        Index(value = ["spotifyTrackId"])
+        Index(value = ["spotifyTrackId"]),
+        Index(value = ["sourceType", "accountId"])
     ]
 )
 data class SpotifyTrackCandidateEntity(
@@ -208,7 +219,20 @@ data class SpotifyTrackCandidateEntity(
     val matchStatus: String,
     val matchConfidence: Float = 0f,
     val matchNotes: String = "",
-    val approvedForDownload: Boolean = false
+    val approvedForDownload: Boolean = false,
+    val sourceType: String = "SPOTIFY",
+    val accountId: String = ""
+)
+
+@Entity(tableName = "spotify_account_profiles")
+data class SpotifyAccountProfileEntity(
+    @PrimaryKey val accountId: String,
+    val displayName: String = "",
+    val email: String = "",
+    val productTier: String = "unknown",
+    val avatarUrl: String? = null,
+    val tokenIssuedAtMs: Long = 0L,
+    val lastSyncedAtMs: Long = 0L
 )
 
 @Entity(
@@ -251,7 +275,10 @@ data class ArtistArtworkEntity(
     val fetchedAtMs: Long = 0L
 )
 
-@Entity(tableName = "ytm_playlists")
+@Entity(
+    tableName = "ytm_playlists",
+    indices = [Index(value = ["sourceType", "accountId"])]
+)
 data class YouTubePlaylistEntity(
     @PrimaryKey val youtubePlaylistId: String,
     val browseId: String,
@@ -262,14 +289,17 @@ data class YouTubePlaylistEntity(
     val importedTracks: Int = 0,
     val selectedForImport: Boolean = false,
     val isLikedSongs: Boolean = false,
-    val lastSyncedAtMs: Long = 0L
+    val lastSyncedAtMs: Long = 0L,
+    val sourceType: String = "YOUTUBE_MUSIC",
+    val accountId: String = ""
 )
 
 @Entity(
     tableName = "ytm_track_candidates",
     indices = [
         Index(value = ["playlistId"]),
-        Index(value = ["videoId"])
+        Index(value = ["videoId"]),
+        Index(value = ["sourceType", "accountId"])
     ]
 )
 data class YouTubeTrackCandidateEntity(
@@ -286,5 +316,7 @@ data class YouTubeTrackCandidateEntity(
     val matchStatus: String,
     val matchConfidence: Float = 0f,
     val matchNotes: String? = null,
-    val selectedForDownload: Boolean = false
+    val selectedForDownload: Boolean = false,
+    val sourceType: String = "YOUTUBE_MUSIC",
+    val accountId: String = ""
 )

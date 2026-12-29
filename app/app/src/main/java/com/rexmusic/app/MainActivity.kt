@@ -26,6 +26,7 @@ class MainActivity : ComponentActivity() {
     @Inject lateinit var playbackManager: RexPlaybackManager
 
     private var controllerFuture: ListenableFuture<MediaController>? = null
+    private val openNowPlayingNonce = androidx.compose.runtime.mutableLongStateOf(0L)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         installSplashScreen()
@@ -38,7 +39,7 @@ class MainActivity : ComponentActivity() {
         handleDeepLinkIntent(intent)
 
         setContent {
-            RexAppShell()
+            RexAppShell(openNowPlayingNonce = openNowPlayingNonce.longValue)
         }
 
         // Signal first frame drawn immediately, then bind playback session off-critical-path
@@ -79,6 +80,10 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleDeepLinkIntent(intent: Intent?) {
+        if (intent?.getBooleanExtra(MusicPlaybackService.EXTRA_OPEN_NOW_PLAYING, false) == true) {
+            openNowPlayingNonce.longValue = System.currentTimeMillis()
+            intent.removeExtra(MusicPlaybackService.EXTRA_OPEN_NOW_PLAYING)
+        }
         val data = intent?.data ?: return
         if (data.scheme == "rexmusic" && data.host == "spotify-callback") {
             val vm = ViewModelProvider(this)[SpotifyAndDownloadsViewModel::class.java]

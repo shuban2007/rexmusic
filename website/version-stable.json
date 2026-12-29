@@ -1,19 +1,34 @@
 {
-  "versionCode": 23,
-  "versionName": "1.0.22",
-  "publishedAt": "2026-12-12",
+  "versionCode": 40,
+  "versionName": "1.0.23",
+  "publishedAt": "2026-12-29",
   "downloadPageUrl": "https://rexmusic.antideploy.app/download",
-  "apkUrl": "https://github.com/shuban2007/rexmusic/releases/download/v1.0.22/RexMusic-1.0.22.apk",
-  "githubReleaseUrl": "https://github.com/shuban2007/rexmusic/releases/tag/v1.0.22",
-  "fileName": "RexMusic-1.0.22.apk",
-  "fileSizeLabel": "134.0 MB",
+  "apkUrl": "https://github.com/shuban2007/rexmusic/releases/download/v1.0.23/RexMusic-1.0.23.apk",
+  "githubReleaseUrl": "https://github.com/shuban2007/rexmusic/releases/tag/v1.0.23",
+  "fileName": "RexMusic-1.0.23.apk",
+  "fileSizeLabel": "86.0 MB",
   "minAndroid": "Android 8.0 – 15",
   "targetSdk": 35,
-  "sha256": "7ed03d20117ce65a0cacfdb7e643490b46ec56928dbfc8b5572379720d86d588",
+  "sha256": "2ba4891d16c11c2d9bc7711809728159dfb45f5d1f8a46a5b322bb6ee1bfc8bc",
   "releaseNotes": [
-    "Fixed missing album artwork on Android notification, lock-screen, and Bluetooth media controllers across local and downloaded songs",
-    "Added multi-stage cover art recovery (embedded FLAC/OGG/MP3 tags, OS MediaStore thumbnails, and album fallback covers) when device providers fail",
-    "Capped notification artwork payloads so large queues and playlists stay responsive without artwork dropouts",
-    "Resuming playback from lock screen or notification now restores and heals missing song covers automatically"
+    "Added Online Mode with dual streaming sources — switch cleanly between YouTube Music and Spotify right from Settings → Go Online",
+    "Added a dedicated top-level Spotify Account pearl card in Settings with automated OAuth 2.0 PKCE login, auto Free/Premium tier detection, library sync, 6-month renewal info card, and optional custom Client ID setup",
+    "Isolated Spotify, YouTube Music, and Local accounts in Room v6 with Android Keystore AES-256-GCM encrypted token storage, silent 401 refresh, HTTP 429/5xx retry backoff, and human-friendly error translation",
+    "Expanded Downloads → Link to preview and download songs, albums, and playlists from Spotify, YouTube Music, and YouTube with storage checks and one-tap Album/Playlist offline saving",
+    "Added source-matched Android notification & lock-screen controls (Spotify: Heart + Shuffle + Repeat; YouTube Music: Thumbs Down + Thumbs Up + Shuffle; Local: Heart + Shuffle + Repeat) plus tap-to-open Now Playing",
+    "Preserved fast Direct InnerTube + NewPipeExtractor v0.27.1 streaming, glowing word-by-word inline karaoke lyrics, Artist Subscribe, Auto DJ, and 12-stage DSP (shrinking Stable APK from 134.0 MB to 86.0 MB)"
+  ],
+  "archived": [
+    {
+      "versionCode": 23,
+      "versionName": "1.0.22",
+      "publishedAt": "2026-12-12",
+      "channelLabel": "Archived • 100% Offline-Only",
+      "apkUrl": "https://github.com/shuban2007/rexmusic/releases/download/v1.0.22/RexMusic-1.0.22.apk",
+      "githubReleaseUrl": "https://github.com/shuban2007/rexmusic/releases/tag/v1.0.22",
+      "fileName": "RexMusic-1.0.22.apk",
+      "fileSizeLabel": "134.0 MB",
+      "sha256": "7ed03d20117ce65a0cacfdb7e643490b46ec56928dbfc8b5572379720d86d588"
+    }
   ]
 }

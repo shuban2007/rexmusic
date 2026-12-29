@@ -85,9 +85,25 @@ class DownloadRepository @Inject constructor(
     @Volatile
     private var deezerApiEngine: DeezerApiEngine? = null
 
+    @Volatile
+    private var unifiedLinkResolver: UnifiedLinkResolver? = null
+
+    @Volatile
+    private var storageSpaceChecker: com.rexmusic.app.core.storage.StorageSpaceChecker? = null
+
     @Inject
     fun attachDeezerApiEngine(engine: DeezerApiEngine) {
         deezerApiEngine = engine
+    }
+
+    @Inject
+    fun attachUnifiedLinkResolver(resolver: UnifiedLinkResolver) {
+        unifiedLinkResolver = resolver
+    }
+
+    @Inject
+    fun attachStorageSpaceChecker(checker: com.rexmusic.app.core.storage.StorageSpaceChecker) {
+        storageSpaceChecker = checker
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -273,45 +289,119 @@ class DownloadRepository @Inject constructor(
         Result.success(job)
     }
 
+    suspend fun previewShareLink(rawUrl: String): Result<ResolvedUnifiedLink> =
+        withContext(Dispatchers.IO) {
+            val trimmed = rawUrl.trim()
+            if (trimmed.isBlank()) {
+                return@withContext Result.failure(
+                    IllegalArgumentException(
+                        com.rexmusic.app.core.error.RexErrorTranslator
+                            .translateLinkValidationError(rawHint = "valid").message
+                    )
+                )
+            }
+            if (!isNetworkConnected()) {
+                return@withContext Result.failure(
+                    IllegalStateException("You’re offline right now. Connect to the internet to preview this link.")
+                )
+            }
+            val resolver = unifiedLinkResolver
+            if (resolver != null) {
+                return@withContext resolver.resolve(trimmed)
+            }
+            // Fallback for lightweight unit test constructors without UnifiedLinkResolver attached
+            val unwrapped = spotifyImportRepository.unwrapShortShareLink(trimmed)
+            val parsedSp = SpotifyImportRepository.parseSpotifyShareUrl(unwrapped)
+                ?: return@withContext Result.failure(
+                    IllegalArgumentException(
+                        com.rexmusic.app.core.error.RexErrorTranslator
+                            .translateLinkValidationError(rawHint = "unsupported").message
+                    )
+                )
+            val col = spotifyImportRepository.resolveShareLinkAnyMethod(parsedSp.canonicalUrl)
+                .getOrElse { err ->
+                    return@withContext Result.failure(
+                        IllegalStateException(
+                            com.rexmusic.app.core.error.RexErrorTranslator
+                                .translateLinkValidationError("Spotify", throwable = err, rawHint = err.message).message
+                        )
+                    )
+                }
+            val unifiedParsed = ParsedUnifiedLink(
+                platform = LinkPlatform.SPOTIFY,
+                contentType = when (parsedSp.type) {
+                    com.rexmusic.app.data.spotify.SpotifyLinkType.TRACK -> LinkContentType.TRACK
+                    com.rexmusic.app.data.spotify.SpotifyLinkType.ALBUM -> LinkContentType.ALBUM
+                    com.rexmusic.app.data.spotify.SpotifyLinkType.PLAYLIST -> LinkContentType.PLAYLIST
+                },
+                id = parsedSp.id,
+                canonicalUrl = parsedSp.canonicalUrl,
+                originalInput = trimmed
+            )
+            Result.success(
+                ResolvedUnifiedLink(
+                    parsed = unifiedParsed,
+                    collection = col,
+                    alreadyInLibraryCount = col.tracks.count { it.matchedLocalTrackId != null }
+                )
+            )
+        }
+
     /**
-     * Resolves any Spotify Track / Album / Playlist shareable URL 100% on-device using the phone's
-     * internet & hardware, removes local-library and queue duplicates, and starts downloading
-     * cleanly right on the device. Zero USB, PC server, or Spotify Developer Key needed.
+     * Resolves any Spotify, YouTube Music, or YouTube shareable URL 100% on-device using the phone's
+     * internet & hardware, checks free storage space, skips local/queue duplicates, and starts
+     * downloading cleanly.
      */
     suspend fun enqueueSpotifyShareLink(shareUrl: String): Result<BatchEnqueueReport> =
+        enqueueUnifiedShareLink(shareUrl)
+
+    suspend fun enqueueUnifiedShareLink(
+        shareUrl: String,
+        preResolved: ResolvedUnifiedLink? = null
+    ): Result<BatchEnqueueReport> =
         withContext(Dispatchers.IO) {
             val trimmed = shareUrl.trim()
-            if (trimmed.isBlank()) {
-                return@withContext Result.failure(IllegalArgumentException("Paste a Spotify track, album, or playlist link."))
+            if (trimmed.isBlank() && preResolved == null) {
+                return@withContext Result.failure(
+                    IllegalArgumentException(
+                        com.rexmusic.app.core.error.RexErrorTranslator
+                            .translateLinkValidationError(rawHint = "valid").message
+                    )
+                )
             }
 
             if (!isNetworkConnected()) {
                 return@withContext Result.failure(
-                    IllegalStateException("No internet connection. Connect to Wi-Fi or mobile data to download from Spotify links.")
+                    IllegalStateException("You’re offline right now. Connect to the internet to start downloading.")
                 )
             }
 
-            val unwrapped = spotifyImportRepository.unwrapShortShareLink(trimmed)
-            val parsed = SpotifyImportRepository.parseSpotifyShareUrl(unwrapped)
-                ?: return@withContext Result.failure(
-                    IllegalArgumentException("Enter a valid Spotify track, album, or playlist share link.")
-                )
-
-            val resolvedRes = spotifyImportRepository.resolveShareLinkAnyMethod(parsed.canonicalUrl)
-            val resolvedCollection = resolvedRes.getOrElse { err ->
-                return@withContext Result.failure(
-                    IllegalStateException(
-                        err.message?.takeIf { it.isNotBlank() }
-                            ?: "Could not read tracks from that Spotify link right now."
-                    )
-                )
+            val resolved = preResolved ?: previewShareLink(trimmed).getOrElse { err ->
+                return@withContext Result.failure(err)
             }
+            val resolvedCollection = resolved.collection
 
             val config = prefsRepo.preferences.first().downloaderConfig
             val existingJobs = downloadDao.observeAllJobs().first().map { it.toDomain() }
             val localTracks = libraryRepository.allTracks.first()
 
-            if (resolvedCollection.isPlaylist) {
+            val tracksToDownloadCount = resolvedCollection.tracks.count { it.matchedLocalTrackId == null }
+            if (tracksToDownloadCount > 0) {
+                storageSpaceChecker?.let { checker ->
+                    val space = checker.checkForDownload(
+                        trackCount = tracksToDownloadCount,
+                        format = config.preferredFormat,
+                        isLowQuality = config.preferredQuality == DownloadAudioQuality.LOW
+                    )
+                    if (!space.hasEnoughSpace) {
+                        val notice = com.rexmusic.app.core.error.RexErrorTranslator
+                            .translateInsufficientStorage(space.requiredMb, space.availableMb)
+                        return@withContext Result.failure(IllegalStateException(notice.message))
+                    }
+                }
+            }
+
+            if (resolvedCollection.isPlaylist && resolved.parsed.platform == LinkPlatform.SPOTIFY) {
                 registerSpotifyPlaylistCollection(resolvedCollection)
             }
 
@@ -599,6 +689,24 @@ class DownloadRepository @Inject constructor(
         }
 
         val online = isNetworkConnected()
+        storageSpaceChecker?.let { checker ->
+            val space = checker.checkForDownload(
+                trackCount = toEnqueue.size,
+                format = preferredFormat,
+                isLowQuality = preferredQuality == DownloadAudioQuality.LOW
+            )
+            if (!space.hasEnoughSpace) {
+                val notice = com.rexmusic.app.core.error.RexErrorTranslator
+                    .translateInsufficientStorage(space.requiredMb, space.availableMb)
+                return BatchEnqueueReport(
+                    queuedCount = 0,
+                    pausedCount = 0,
+                    skippedDuplicateCount = skippedDupes,
+                    alreadyInLibraryCount = alreadyInLibrary,
+                    collectionTitle = "INSUFFICIENT_STORAGE:${notice.message}"
+                )
+            }
+        }
         val fmt = if (preferredQuality == DownloadAudioQuality.LOW) {
             "mp3"
         } else {
@@ -837,11 +945,12 @@ class DownloadRepository @Inject constructor(
                         current = downloadDao.getJobById(current.id)?.toDomain() ?: return
                         if (current.status == DownloadJobStatus.PAUSED || current.status == DownloadJobStatus.CANCELLED) return
                     } else {
-                        val friendlyError = when {
-                            isVerificationGate -> "Audio source requested human verification on this network (IPv4 & IPv6). Try switching to mobile data or turning off Private DNS/VPN, then tap Retry."
-                            !isNetworkConnected() || transient -> "Connection interrupted while downloading. Check internet and tap Retry."
-                            else -> msg.take(180).ifBlank { "Unable to download audio track on device." }
-                        }
+                        val friendlyError = com.rexmusic.app.core.error.RexErrorTranslator
+                            .translateDownloadFailure(
+                                trackTitle = current.title,
+                                throwable = e,
+                                rawMessage = msg
+                            ).message
                         val finalStatus = if (!isNetworkConnected()) DownloadJobStatus.PAUSED else DownloadJobStatus.FAILED
                         downloadDao.upsertJob(
                             current.copy(

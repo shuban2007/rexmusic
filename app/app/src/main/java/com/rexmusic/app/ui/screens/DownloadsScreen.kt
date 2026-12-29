@@ -118,6 +118,10 @@ fun DownloadsScreen(
     val jobs by viewModel.downloadJobs.collectAsStateWithLifecycle()
     val storedClientId by viewModel.spotifyClientId.collectAsStateWithLifecycle()
     val session by viewModel.spotifySession.collectAsStateWithLifecycle()
+    val spotifyReloginNotice by viewModel.spotifyReloginNotice.collectAsStateWithLifecycle()
+    val linkPreview by viewModel.linkPreview.collectAsStateWithLifecycle()
+    val isResolvingLink by viewModel.isResolvingLink.collectAsStateWithLifecycle()
+    val linkValidationError by viewModel.linkValidationError.collectAsStateWithLifecycle()
     val spotifyPlaylists by viewModel.spotifyPlaylists.collectAsStateWithLifecycle()
     val spotifyCandidates by viewModel.spotifyCandidates.collectAsStateWithLifecycle()
     val importProgress by viewModel.importProgress.collectAsStateWithLifecycle()
@@ -139,6 +143,7 @@ fun DownloadsScreen(
     var selectedMode by rememberSaveable(initialMode) { mutableIntStateOf(initialMode.coerceIn(0, 2)) }
     var spotifyShareUrl by remember { mutableStateOf("") }
     var clientIdInput by remember { mutableStateOf("") }
+    var showOptionalClientId by rememberSaveable { mutableStateOf(false) }
     var filterPlaylistId by remember { mutableStateOf<String?>(null) }
     var ytFilterPlaylistId by remember { mutableStateOf<String?>(null) }
     var ytClearCookiesOnLogin by rememberSaveable { mutableStateOf(false) }
@@ -476,25 +481,31 @@ fun DownloadsScreen(
                     RexGlassCard(tint = RexColors.EmeraldGlow.copy(alpha = 0.14f)) {
                         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                             Text(
-                                "Spotify Link Downloader",
+                                "Link Downloader",
                                 style = MaterialTheme.typography.titleLarge,
                                 color = RexColors.TextPrimary
                             )
                             Text(
-                                "Paste any Spotify track, album, or playlist share URL. Tracks are tagged with artwork and saved straight into your library.",
+                                "Paste a Spotify, YouTube Music, or YouTube song, album, or playlist link to preview and save it offline.",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = RexColors.TextSecondary
                             )
 
                             OutlinedTextField(
                                 value = spotifyShareUrl,
-                                onValueChange = { spotifyShareUrl = it },
-                                label = { Text("Spotify Track, Album, or Playlist URL") },
-                                placeholder = { Text("https://open.spotify.com/track/... or album/...") },
+                                onValueChange = { next ->
+                                    spotifyShareUrl = next
+                                    viewModel.onLinkInputChanged(next)
+                                },
+                                label = { Text("Spotify, YouTube Music, or YouTube Link") },
+                                placeholder = { Text("open.spotify.com / music.youtube.com / youtu.be") },
                                 trailingIcon = {
                                     TextButton(onClick = {
                                         val clip = clipboard.getText()?.text?.trim().orEmpty()
-                                        if (clip.isNotBlank()) spotifyShareUrl = clip
+                                        if (clip.isNotBlank()) {
+                                            spotifyShareUrl = clip
+                                            viewModel.onLinkInputChanged(clip)
+                                        }
                                     }) {
                                         Text("Paste")
                                     }
@@ -502,6 +513,87 @@ fun DownloadsScreen(
                                 singleLine = true,
                                 modifier = Modifier.fillMaxWidth()
                             )
+
+                            if (isResolvingLink) {
+                                LinearProgressIndicator(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    color = RexColors.EmeraldGlow
+                                )
+                            }
+
+                            linkValidationError?.let { errMsg ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(RexColors.CrimsonRose.copy(alpha = 0.14f))
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.Warning,
+                                        contentDescription = null,
+                                        tint = RexColors.CrimsonRose,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Text(
+                                        text = errMsg,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = RexColors.TextPrimary,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                            }
+
+                            linkPreview?.let { preview ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .background(env.accentColor.copy(alpha = 0.12f))
+                                        .padding(10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    RexArtwork(
+                                        artworkUri = preview.collection.artworkUrl,
+                                        title = preview.collection.collectionName,
+                                        size = 56.dp,
+                                        cornerRadius = 12.dp
+                                    )
+                                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Text(
+                                            text = "${preview.parsed.platform.label} • ${preview.parsed.contentType.label}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = RexColors.EmeraldGlow,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                        Text(
+                                            text = preview.collection.collectionName,
+                                            style = MaterialTheme.typography.titleMedium,
+                                            color = RexColors.TextPrimary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        val countLabel = buildString {
+                                            append("${preview.collection.tracks.size} ")
+                                            append(if (preview.collection.tracks.size == 1) "track" else "tracks")
+                                            if (preview.alreadyInLibraryCount > 0) {
+                                                append(" • ${preview.alreadyInLibraryCount} saved")
+                                            }
+                                        }
+                                        Text(
+                                            text = countLabel,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = RexColors.TextSecondary
+                                        )
+                                    }
+                                    IconButton(onClick = { viewModel.clearLinkPreview() }) {
+                                        Icon(Icons.Rounded.Close, "Clear preview", tint = RexColors.TextSecondary)
+                                    }
+                                }
+                            }
 
                             DownloadFormatAndQualitySelector(
                                 selectedFormat = selectedFormat,
@@ -534,7 +626,7 @@ fun DownloadsScreen(
                                         spotifyShareUrl = ""
                                     }
                                 },
-                                enabled = spotifyShareUrl.isNotBlank(),
+                                enabled = spotifyShareUrl.isNotBlank() && !isResolvingLink,
                                 tint = RexColors.EmeraldGlow,
                                 modifier = Modifier.fillMaxWidth()
                             ) {
@@ -1194,35 +1286,93 @@ fun DownloadsScreen(
                 item {
                     RexGlassCard(tint = RexColors.EmeraldGlow.copy(alpha = 0.12f)) {
                         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            if (spotifyReloginNotice != null || session.needsReauth) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(RexColors.WarmAmber.copy(alpha = 0.16f))
+                                        .clickable { viewModel.connectSpotify(context) }
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Icon(Icons.Rounded.Refresh, null, tint = RexColors.WarmAmber, modifier = Modifier.size(20.dp))
+                                    Text(
+                                        text = com.rexmusic.app.core.error.RexErrorTranslator.SPOTIFY_RELOGIN_MESSAGE,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = RexColors.TextPrimary,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                            }
+
                             if (!session.isConnected) {
-                                Text("Spotify Account Sync (Optional)", style = MaterialTheme.typography.titleLarge, color = RexColors.TextPrimary)
+                                Text("Spotify Account", style = MaterialTheme.typography.titleLarge, color = RexColors.TextPrimary)
                                 Text(
-                                    "Optional: Connect your Spotify account to sync Liked Songs and private playlists. Downloading any Spotify link works in Paste Link with zero key required.",
+                                    "Sign in with one tap to sync your Liked Songs and playlists — no Spotify app required.",
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = RexColors.TextSecondary
                                 )
-                                OutlinedTextField(
-                                    value = clientIdInput,
-                                    onValueChange = { clientIdInput = it },
-                                    label = { Text("Spotify Developer Client ID") },
-                                    placeholder = { Text("Redirect URI: rexmusic://spotify-callback") },
-                                    singleLine = true,
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(RexColors.IceCyan.copy(alpha = 0.12f))
+                                        .padding(horizontal = 12.dp, vertical = 9.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(Icons.Rounded.AccountCircle, null, tint = RexColors.IceCyan, modifier = Modifier.size(18.dp))
+                                    Text(
+                                        text = com.rexmusic.app.core.error.RexErrorTranslator.SPOTIFY_SETUP_INFO_MESSAGE,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = RexColors.TextSecondary
+                                    )
+                                }
+
+                                RexLiquidButton(
+                                    onClick = {
+                                        if (clientIdInput.isNotBlank()) {
+                                            viewModel.saveSpotifyClientId(clientIdInput)
+                                        }
+                                        viewModel.connectSpotify(context)
+                                    },
+                                    tint = RexColors.EmeraldGlow,
                                     modifier = Modifier.fillMaxWidth()
-                                )
-                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    OutlinedButton(onClick = { viewModel.saveSpotifyClientId(clientIdInput) }) {
-                                        Text("Save ID")
-                                    }
-                                    Button(
-                                        onClick = {
-                                            if (clientIdInput.isNotBlank()) {
-                                                viewModel.saveSpotifyClientId(clientIdInput)
-                                            }
-                                            viewModel.connectSpotify(context)
-                                        },
-                                        colors = ButtonDefaults.buttonColors(containerColor = RexColors.EmeraldGlow)
-                                    ) {
-                                        Text("Connect Spotify", color = Color.Black)
+                                ) {
+                                    Icon(Icons.Rounded.AccountCircle, null, tint = Color.White)
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(
+                                        text = if (session.needsReauth) "Sign in to Spotify again" else "Connect Spotify",
+                                        color = Color.White,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+
+                                TextButton(
+                                    onClick = { showOptionalClientId = !showOptionalClientId },
+                                    contentPadding = PaddingValues(0.dp)
+                                ) {
+                                    Text(
+                                        text = if (showOptionalClientId) "Hide Optional Setup" else "Optional Setup",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = RexColors.TextSecondary
+                                    )
+                                }
+                                AnimatedVisibility(visible = showOptionalClientId) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        OutlinedTextField(
+                                            value = clientIdInput,
+                                            onValueChange = { clientIdInput = it },
+                                            label = { Text("Custom Spotify Client ID (Optional)") },
+                                            placeholder = { Text("Leave blank to use built-in sign-in") },
+                                            singleLine = true,
+                                            modifier = Modifier.fillMaxWidth()
+                                        )
+                                        OutlinedButton(onClick = { viewModel.saveSpotifyClientId(clientIdInput) }) {
+                                            Text("Save Optional ID")
+                                        }
                                     }
                                 }
                             } else {
@@ -1231,14 +1381,30 @@ fun DownloadsScreen(
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Column {
-                                        Text("Connected: ${session.displayName}", style = MaterialTheme.typography.titleMedium, color = RexColors.EmeraldGlow)
-                                        Text("User ID: ${session.spotifyUserId}", style = MaterialTheme.typography.labelSmall, color = RexColors.TextSecondary)
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = session.displayName.ifBlank { "Spotify Connected" },
+                                            style = MaterialTheme.typography.titleMedium,
+                                            color = RexColors.EmeraldGlow
+                                        )
+                                        val sub = buildString {
+                                            append(session.productTier.displayLabel)
+                                            if (session.email.isNotBlank()) {
+                                                append(" • ")
+                                                append(session.email)
+                                            }
+                                        }
+                                        Text(sub, style = MaterialTheme.typography.labelSmall, color = RexColors.TextSecondary)
                                     }
                                     IconButton(onClick = { viewModel.disconnectSpotify() }) {
                                         Icon(Icons.Rounded.LinkOff, "Disconnect", tint = RexColors.CrimsonRose)
                                     }
                                 }
+                                Text(
+                                    text = com.rexmusic.app.core.error.RexErrorTranslator.SPOTIFY_SETUP_INFO_MESSAGE,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = RexColors.TextSecondary
+                                )
                                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                     Button(
                                         onClick = { viewModel.syncSpotifyLibrary() },

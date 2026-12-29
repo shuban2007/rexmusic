@@ -57,6 +57,9 @@ class OnlineMusicViewModel @Inject constructor(
     @ApplicationContext private val appContext: Context,
     private val onlineRepo: YouTubeMusicOnlineRepository,
     private val youtubeRepo: com.rexmusic.app.data.youtube.YouTubeMusicRepository,
+    private val spotifySource: com.rexmusic.app.data.spotify.SpotifySource,
+    private val spotifyImportRepo: com.rexmusic.app.data.spotify.SpotifyImportRepository,
+    private val spotifyDao: com.rexmusic.app.data.dao.SpotifyImportDao,
     private val streamResolver: com.rexmusic.app.audio.streaming.OnlineStreamResolver,
     private val youtubeDao: YouTubeImportDao,
     private val libraryRepository: LibraryRepository,
@@ -69,6 +72,14 @@ class OnlineMusicViewModel @Inject constructor(
         .map { it.onlineModeEnabled }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
 
+    val activeOnlineSource: StateFlow<String> = prefsRepo.preferences
+        .map { it.activeOnlineSource }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), "YOUTUBE_MUSIC")
+
+    val spotifySession: StateFlow<com.rexmusic.app.domain.model.SpotifyUserSession> = prefsRepo.preferences
+        .map { it.spotifySession }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), com.rexmusic.app.domain.model.SpotifyUserSession())
+
     val streamQuality: StateFlow<OnlineStreamQuality> = prefsRepo.preferences
         .map { it.onlineStreamQuality }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), OnlineStreamQuality.HIGH_AAC)
@@ -77,8 +88,25 @@ class OnlineMusicViewModel @Inject constructor(
         .map { it.youtubeMusicSession }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), YouTubeMusicAccountSession())
 
-    val homeFeed: StateFlow<OnlineHomeFeed> = onlineRepo.homeFeed
-    val isLoadingHome: StateFlow<Boolean> = onlineRepo.isLoadingHome
+    private val _spotifyHomeFeed = MutableStateFlow(OnlineHomeFeed())
+    private val _isLoadingSpotifyHome = MutableStateFlow(false)
+
+    val homeFeed: StateFlow<OnlineHomeFeed> = combine(
+        activeOnlineSource,
+        onlineRepo.homeFeed,
+        _spotifyHomeFeed
+    ) { source, ytFeed, spFeed ->
+        if (source == "SPOTIFY") spFeed else ytFeed
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), OnlineHomeFeed())
+
+    val isLoadingHome: StateFlow<Boolean> = combine(
+        activeOnlineSource,
+        onlineRepo.isLoadingHome,
+        _isLoadingSpotifyHome
+    ) { source, ytLoading, spLoading ->
+        if (source == "SPOTIFY") spLoading else ytLoading
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
+
     val homeError: StateFlow<String?> = onlineRepo.homeError
 
     val savedAlbums: StateFlow<List<OnlineCatalogCard>> = onlineRepo.savedAlbums
@@ -125,14 +153,19 @@ class OnlineMusicViewModel @Inject constructor(
     private val _statusMessage = MutableStateFlow<String?>(null)
     val statusMessage: StateFlow<String?> = _statusMessage.asStateFlow()
 
-    val likedVideoIds: StateFlow<Set<String>> = syncedYouTubeCandidates
-        .map { list ->
-            list.asSequence()
+    val likedVideoIds: StateFlow<Set<String>> = combine(
+        syncedYouTubeCandidates,
+        spotifyImportRepo.allCandidates
+    ) { ytList, spList ->
+        buildSet {
+            ytList.asSequence()
                 .filter { it.playlistId == com.rexmusic.app.data.youtube.YouTubeMusicRepository.YTM_LIKED_SONGS_ID }
-                .map { it.videoId }
-                .toCollection(linkedSetOf())
+                .forEach { add(it.videoId) }
+            spList.asSequence()
+                .filter { it.playlistSpotifyId == com.rexmusic.app.data.spotify.SpotifyImportRepository.LIKED_SONGS_PLAYLIST_ID }
+                .forEach { add("sp:${it.spotifyTrackId}") }
         }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptySet())
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptySet())
 
     val pinnedAlbums: StateFlow<Map<String, Long>> = prefsRepo.preferences
         .map { it.pinnedAlbums }
@@ -235,11 +268,16 @@ class OnlineMusicViewModel @Inject constructor(
         }
 
         viewModelScope.launch {
-            onlineModeEnabled.collect { online ->
-                if (online) {
-                    onlineRepo.loadOnlineHome(forceRefresh = false)
+            combine(onlineModeEnabled, activeOnlineSource) { online, source -> online to source }
+                .distinctUntilChanged()
+                .collect { (online, source) ->
+                    if (!online) return@collect
+                    if (source == "SPOTIFY") {
+                        loadSpotifyHomeInternal(forceRefresh = false)
+                    } else {
+                        onlineRepo.loadOnlineHome(forceRefresh = false)
+                    }
                 }
-            }
         }
 
         @OptIn(FlowPreview::class)
@@ -269,9 +307,21 @@ class OnlineMusicViewModel @Inject constructor(
         }
     }
 
+    private suspend fun loadSpotifyHomeInternal(forceRefresh: Boolean) {
+        _isLoadingSpotifyHome.value = true
+        spotifySource.loadHomeFeed(forceRefresh = forceRefresh).onSuccess { feed ->
+            _spotifyHomeFeed.value = feed
+        }
+        _isLoadingSpotifyHome.value = false
+    }
+
     fun refreshOnlineHome(forceRefresh: Boolean = true) {
         viewModelScope.launch {
-            onlineRepo.loadOnlineHome(forceRefresh = forceRefresh)
+            if (activeOnlineSource.value == "SPOTIFY") {
+                loadSpotifyHomeInternal(forceRefresh = forceRefresh)
+            } else {
+                onlineRepo.loadOnlineHome(forceRefresh = forceRefresh)
+            }
         }
     }
 
@@ -311,7 +361,12 @@ class OnlineMusicViewModel @Inject constructor(
         }
         _isSearching.value = true
         _searchError.value = null
-        onlineRepo.searchOnline(query, filter).onSuccess { bundle ->
+        val res = if (activeOnlineSource.value == "SPOTIFY" && filter != OnlineSearchFilter.DEVICE_FOLDER) {
+            spotifySource.search(query, filter)
+        } else {
+            onlineRepo.searchOnline(query, filter)
+        }
+        res.onSuccess { bundle ->
             _searchBundle.value = bundle
         }.onFailure { err ->
             _searchError.value = err.message ?: "Search failed"
@@ -348,7 +403,9 @@ class OnlineMusicViewModel @Inject constructor(
     }
 
     fun playSingleTrackWithRadio(track: OnlineCatalogTrack) {
-        playbackManager.playTracks(listOf(track.toPlayableStreamTrack()), 0)
+        val playable = track.toPlayableStreamTrack()
+        playbackManager.playTracks(listOf(playable), 0)
+        if (track.videoId.startsWith("sp:")) return
         viewModelScope.launch {
             // Yield initial bandwidth briefly so active track extraction & first audio chunk buffer unimpeded
             kotlinx.coroutines.delay(950L)
@@ -411,6 +468,42 @@ class OnlineMusicViewModel @Inject constructor(
     }
 
     fun openAlbumDetail(browseId: String, fallbackArtworkUrl: String? = null) {
+        if (browseId.startsWith("spotify:album:")) {
+            viewModelScope.launch {
+                _isLoadingDetail.value = true
+                val res = spotifyImportRepo.resolveShareLinkWithUserToken(browseId)
+                    .recoverCatching { spotifyImportRepo.resolveShareLinkAnyMethod(browseId).getOrThrow() }
+                res.onSuccess { col ->
+                    val resolvedArt = col.artworkUrl ?: fallbackArtworkUrl
+                    val tracks = col.tracks.map { c ->
+                        OnlineCatalogTrack(
+                            videoId = "sp:${c.spotifyTrackId}",
+                            title = c.title,
+                            artist = c.artist,
+                            album = c.album.ifBlank { col.collectionName },
+                            durationMs = c.durationMs,
+                            artworkUrl = c.artworkUrl ?: resolvedArt,
+                            matchedLocalTrackId = c.matchedLocalTrackId
+                        )
+                    }
+                    _detailModal.value = OnlineDetailModalState.Album(
+                        OnlineAlbumDetail(
+                            browseId = browseId,
+                            title = col.collectionName,
+                            artist = tracks.firstOrNull()?.artist.orEmpty(),
+                            year = col.tracks.firstOrNull()?.releaseYear?.takeIf { it > 0 }?.toString().orEmpty(),
+                            artworkUrl = resolvedArt,
+                            tracks = tracks
+                        )
+                    )
+                }.onFailure { err ->
+                    _statusMessage.value = com.rexmusic.app.core.error.RexErrorTranslator
+                        .translateLinkValidationError("Spotify", throwable = err, rawHint = err.message).message
+                }
+                _isLoadingDetail.value = false
+            }
+            return
+        }
         viewModelScope.launch {
             _isLoadingDetail.value = true
             onlineRepo.fetchAlbumDetail(browseId).onSuccess { detail ->
@@ -708,6 +801,69 @@ class OnlineMusicViewModel @Inject constructor(
         titleHint: String = "",
         cachedTracksHint: List<OnlineCatalogTrack> = emptyList()
     ) {
+        if (browseId.startsWith("spotify:playlist:")) {
+            val spPlaylistId = browseId.removePrefix("spotify:playlist:")
+            viewModelScope.launch {
+                _isLoadingDetail.value = true
+                val localMap = deviceFolderTracks.value.associateBy { it.id }
+                val cached = spotifyDao.getCandidatesForPlaylistSnapshot(spPlaylistId)
+                val cachedPl = spotifyDao.getPlaylist(spPlaylistId)
+                if (cached.isNotEmpty()) {
+                    _detailModal.value = OnlineDetailModalState.Playlist(
+                        OnlinePlaylistDetail(
+                            browseId = browseId,
+                            title = titleHint.ifBlank { cachedPl?.name ?: "Spotify Playlist" },
+                            subtitle = "${cached.size} tracks • Spotify",
+                            artworkUrl = fallbackArtworkUrl ?: cachedPl?.artworkUrl,
+                            tracks = cached.map { c ->
+                                val local = c.matchedLocalTrackId?.let { localMap[it] }
+                                OnlineCatalogTrack(
+                                    videoId = "sp:${c.spotifyTrackId}",
+                                    title = c.title,
+                                    artist = c.artist,
+                                    album = c.album,
+                                    durationMs = c.durationMs,
+                                    artworkUrl = c.artworkUrl ?: fallbackArtworkUrl ?: cachedPl?.artworkUrl,
+                                    matchedLocalTrackId = local?.id,
+                                    isLocalDownloaded = local?.isDownloadedFile == true,
+                                    localFolderName = local?.folderName
+                                )
+                            }
+                        )
+                    )
+                }
+                val live = spotifyImportRepo.resolveShareLinkWithUserToken(browseId).getOrNull()
+                if (live != null && live.tracks.isNotEmpty()) {
+                    val resolvedArt = live.artworkUrl ?: fallbackArtworkUrl ?: cachedPl?.artworkUrl
+                    _detailModal.value = OnlineDetailModalState.Playlist(
+                        OnlinePlaylistDetail(
+                            browseId = browseId,
+                            title = live.collectionName,
+                            subtitle = "${live.tracks.size} tracks • Spotify",
+                            artworkUrl = resolvedArt,
+                            tracks = live.tracks.map { c ->
+                                val local = c.matchedLocalTrackId?.let { localMap[it] }
+                                OnlineCatalogTrack(
+                                    videoId = "sp:${c.spotifyTrackId}",
+                                    title = c.title,
+                                    artist = c.artist,
+                                    album = c.album,
+                                    durationMs = c.durationMs,
+                                    artworkUrl = c.artworkUrl ?: resolvedArt,
+                                    matchedLocalTrackId = local?.id,
+                                    isLocalDownloaded = local?.isDownloadedFile == true,
+                                    localFolderName = local?.folderName
+                                )
+                            }
+                        )
+                    )
+                } else if (_detailModal.value == null) {
+                    _statusMessage.value = "Couldn’t load that Spotify playlist right now."
+                }
+                _isLoadingDetail.value = false
+            }
+            return
+        }
         val cleanKey = browseId.trim().removePrefix("VL")
         val localMap = deviceFolderTracks.value.associateBy { it.id }
         val syncedSeed = cachedTracksHint.ifEmpty {
@@ -852,6 +1008,12 @@ class OnlineMusicViewModel @Inject constructor(
                 _statusMessage.value = err.message ?: "Failed to queue playlist downloads"
                 return@launch
             }
+            val storageErr = report.collectionTitle?.takeIf { it.startsWith("INSUFFICIENT_STORAGE:") }
+                ?.removePrefix("INSUFFICIENT_STORAGE:")
+            if (storageErr != null) {
+                _statusMessage.value = storageErr
+                return@launch
+            }
             if (report.queuedCount > 0) {
                 DownloadWorker.enqueue(appContext)
             }
@@ -863,6 +1025,12 @@ class OnlineMusicViewModel @Inject constructor(
         viewModelScope.launch {
             val report = downloadRepository.enqueueYouTubePlaylistById(playlistId, playlistTitle).getOrElse {
                 downloadCatalogPlaylist(playlistTitle, tracks)
+                return@launch
+            }
+            val storageErr = report.collectionTitle?.takeIf { it.startsWith("INSUFFICIENT_STORAGE:") }
+                ?.removePrefix("INSUFFICIENT_STORAGE:")
+            if (storageErr != null) {
+                _statusMessage.value = storageErr
                 return@launch
             }
             if (report.queuedCount > 0) {
@@ -890,6 +1058,16 @@ class OnlineMusicViewModel @Inject constructor(
         viewModelScope.launch {
             track.matchedLocalTrackId?.let { localId ->
                 runCatching { libraryRepository.toggleFavorite(localId, nextLiked) }
+            }
+            if (track.videoId.startsWith("sp:")) {
+                val ok = spotifySource.setTrackFavorite(track.toPlayableStreamTrack(), nextLiked).getOrDefault(false)
+                _statusMessage.value = when {
+                    nextLiked && ok -> "Liked \"${track.title}\" on Spotify"
+                    nextLiked -> "Liked \"${track.title}\" locally"
+                    ok -> "Removed \"${track.title}\" from Spotify Liked Songs"
+                    else -> "Removed \"${track.title}\" locally"
+                }
+                return@launch
             }
             val res = youtubeRepo.rateTrack(
                 videoId = track.videoId,

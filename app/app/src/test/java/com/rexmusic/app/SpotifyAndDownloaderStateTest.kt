@@ -171,6 +171,24 @@ class SpotifyAndDownloaderStateTest {
         assertEquals(null, missing.matchedTrack)
     }
 
+    private fun createTestSpotifyAuth(
+        prefsRepo: UserPreferencesRepository,
+        db: RexMusicDatabase,
+        okHttp: OkHttpClient,
+        json: Json
+    ): SpotifyPkceAuthManager {
+        val cipher = object : com.rexmusic.app.core.security.TokenCipher {
+            override fun encrypt(plaintext: String): String = "enc:$plaintext"
+            override fun decrypt(ciphertext: String): String? =
+                if (ciphertext.startsWith("enc:")) ciphertext.removePrefix("enc:") else null
+        }
+        val tokenStore = com.rexmusic.app.core.security.SecureTokenStore(context, cipher)
+        val lifecycle = com.rexmusic.app.data.spotify.SpotifySessionLifecycleManager(
+            tokenStore, prefsRepo, db.spotifyImportDao(), db.spotifyAccountDao()
+        )
+        return SpotifyPkceAuthManager(context, prefsRepo, tokenStore, lifecycle, db.spotifyAccountDao(), okHttp, json)
+    }
+
     @Test
     fun pkceVerifierAndChallengeAreValidUrlSafeBase64() {
         val verifier = SpotifyPkceAuthManager.generateCodeVerifier()
@@ -197,7 +215,7 @@ class SpotifyAndDownloaderStateTest {
             safScanner, mediaStoreScanner, metadataExtractor, prefsRepo
         )
         val lyricsRepo = LyricsRepository(context, db.lyricsDao(), metadataExtractor, okHttp, json)
-        val authMgr = SpotifyPkceAuthManager(context, prefsRepo, okHttp, json)
+        val authMgr = createTestSpotifyAuth(prefsRepo, db, okHttp, json)
         val spotifyRepo = SpotifyImportRepository(
             authMgr, db.spotifyImportDao(), db.playlistDao(), libRepo, prefsRepo, okHttp, json
         )
@@ -322,7 +340,7 @@ class SpotifyAndDownloaderStateTest {
             safScanner, mediaStoreScanner, metadataExtractor, prefsRepo
         )
         val lyricsRepo = LyricsRepository(context, db.lyricsDao(), metadataExtractor, okHttp, json)
-        val authMgr = SpotifyPkceAuthManager(context, prefsRepo, okHttp, json)
+        val authMgr = createTestSpotifyAuth(prefsRepo, db, okHttp, json)
         val spotifyRepo = SpotifyImportRepository(
             authMgr, db.spotifyImportDao(), db.playlistDao(), libRepo, prefsRepo, okHttp, json
         )
@@ -475,7 +493,7 @@ class SpotifyAndDownloaderStateTest {
             safScanner, mediaStoreScanner, metadataExtractor, prefsRepo
         )
         val lyricsRepo = LyricsRepository(context, db.lyricsDao(), metadataExtractor, okHttp, json)
-        val authMgr = SpotifyPkceAuthManager(context, prefsRepo, okHttp, json)
+        val authMgr = createTestSpotifyAuth(prefsRepo, db, okHttp, json)
         val spotifyRepo = SpotifyImportRepository(
             authMgr, db.spotifyImportDao(), db.playlistDao(), libRepo, prefsRepo, okHttp, json
         )
@@ -533,7 +551,7 @@ class SpotifyAndDownloaderStateTest {
             safScanner, mediaStoreScanner, metadataExtractor, prefsRepo
         )
         val lyricsRepo = LyricsRepository(context, db.lyricsDao(), metadataExtractor, okHttp, json)
-        val authMgr = SpotifyPkceAuthManager(context, prefsRepo, okHttp, json)
+        val authMgr = createTestSpotifyAuth(prefsRepo, db, okHttp, json)
         val spotifyRepo = SpotifyImportRepository(
             authMgr, db.spotifyImportDao(), db.playlistDao(), libRepo, prefsRepo, okHttp, json
         )
@@ -643,7 +661,7 @@ class SpotifyAndDownloaderStateTest {
             safScanner, mediaStoreScanner, metadataExtractor, prefsRepo
         )
         val lyricsRepo = LyricsRepository(context, db.lyricsDao(), metadataExtractor, okHttp, json)
-        val authMgr = SpotifyPkceAuthManager(context, prefsRepo, okHttp, json)
+        val authMgr = createTestSpotifyAuth(prefsRepo, db, okHttp, json)
         val spotifyRepo = SpotifyImportRepository(
             authMgr, db.spotifyImportDao(), db.playlistDao(), libRepo, prefsRepo, okHttp, json
         )
@@ -725,7 +743,7 @@ class SpotifyAndDownloaderStateTest {
             safScanner, mediaStoreScanner, metadataExtractor, prefsRepo
         )
         val lyricsRepo = LyricsRepository(context, db.lyricsDao(), metadataExtractor, okHttp, json)
-        val authMgr = SpotifyPkceAuthManager(context, prefsRepo, okHttp, json)
+        val authMgr = createTestSpotifyAuth(prefsRepo, db, okHttp, json)
         val spotifyRepo = SpotifyImportRepository(
             authMgr, db.spotifyImportDao(), db.playlistDao(), libRepo, prefsRepo, okHttp, json
         )
@@ -996,7 +1014,7 @@ class SpotifyAndDownloaderStateTest {
                 safScanner, mediaStoreScanner, metadataExtractor, prefsRepo
             )
             val lyricsRepo = LyricsRepository(context, db.lyricsDao(), metadataExtractor, okHttp, json)
-            val authMgr = SpotifyPkceAuthManager(context, prefsRepo, okHttp, json)
+            val authMgr = createTestSpotifyAuth(prefsRepo, db, okHttp, json)
             val spotifyRepo = SpotifyImportRepository(
                 authMgr, db.spotifyImportDao(), db.playlistDao(), libRepo, prefsRepo, okHttp, json
             )
@@ -1059,7 +1077,7 @@ class SpotifyAndDownloaderStateTest {
             safScanner, mediaStoreScanner, metadataExtractor, prefsRepo
         )
         val lyricsRepo = LyricsRepository(context, db.lyricsDao(), metadataExtractor, okHttp, json)
-        val authMgr = SpotifyPkceAuthManager(context, prefsRepo, okHttp, json)
+        val authMgr = createTestSpotifyAuth(prefsRepo, db, okHttp, json)
         val spotifyRepo = SpotifyImportRepository(
             authMgr, db.spotifyImportDao(), db.playlistDao(), libRepo, prefsRepo, okHttp, json
         )

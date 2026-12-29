@@ -10,12 +10,31 @@ enum class MatchStatus(val label: String) {
     MISSING("Not Found")
 }
 
+enum class SpotifyAccountTier(val rawValue: String, val displayLabel: String) {
+    PREMIUM("premium", "Premium"),
+    FREE("free", "Free"),
+    UNKNOWN("unknown", "Connected");
+
+    companion object {
+        fun fromProduct(product: String?): SpotifyAccountTier = when (product?.trim()?.lowercase()) {
+            "premium" -> PREMIUM
+            "free", "open" -> FREE
+            else -> UNKNOWN
+        }
+    }
+}
+
 data class SpotifyUserSession(
     val isConnected: Boolean = false,
     val displayName: String = "",
     val spotifyUserId: String = "",
+    val email: String = "",
+    val productTier: SpotifyAccountTier = SpotifyAccountTier.UNKNOWN,
+    val avatarUrl: String? = null,
+    val tokenIssuedAtMs: Long = 0L,
     val expiresAtMs: Long = 0L,
-    val lastSyncedAtMs: Long = 0L
+    val lastSyncedAtMs: Long = 0L,
+    val needsReauth: Boolean = false
 )
 
 data class SpotifyPlaylist(

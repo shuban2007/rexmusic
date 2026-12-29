@@ -5,7 +5,12 @@ import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.rexmusic.app.core.preferences.UserPreferencesRepository
+import com.rexmusic.app.core.error.RexUserNotice
 import com.rexmusic.app.data.downloader.DownloadRepository
+import com.rexmusic.app.data.downloader.ParsedUnifiedLink
+import com.rexmusic.app.data.downloader.ResolvedUnifiedLink
+import com.rexmusic.app.data.downloader.UnifiedLinkParser
+import com.rexmusic.app.data.spotify.SpotifySessionLifecycleManager
 import com.rexmusic.app.data.media.DeezerApiEngine
 import com.rexmusic.app.data.media.DeezerTrackSearchHit
 import com.rexmusic.app.data.repository.LibraryRepository
@@ -51,6 +56,7 @@ class SpotifyAndDownloadsViewModel @Inject constructor(
     @ApplicationContext private val appContext: Context,
     private val spotifyAuth: SpotifyPkceAuthManager,
     private val spotifyRepo: SpotifyImportRepository,
+    private val spotifyLifecycle: SpotifySessionLifecycleManager,
     private val youtubeRepo: YouTubeMusicRepository,
     private val downloadRepo: DownloadRepository,
     private val libraryRepo: LibraryRepository,
@@ -65,6 +71,20 @@ class SpotifyAndDownloadsViewModel @Inject constructor(
     val spotifySession: StateFlow<SpotifyUserSession> = prefsRepo.preferences
         .map { it.spotifySession }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), SpotifyUserSession())
+
+    val spotifyReloginNotice: StateFlow<RexUserNotice?> = spotifyLifecycle.reloginNotice
+    val hasBuiltInSpotifyClientId: Boolean = spotifyAuth.hasBuiltInClientId()
+
+    private val _linkPreview = MutableStateFlow<ResolvedUnifiedLink?>(null)
+    val linkPreview: StateFlow<ResolvedUnifiedLink?> = _linkPreview.asStateFlow()
+
+    private val _isResolvingLink = MutableStateFlow(false)
+    val isResolvingLink: StateFlow<Boolean> = _isResolvingLink.asStateFlow()
+
+    private val _linkValidationError = MutableStateFlow<String?>(null)
+    val linkValidationError: StateFlow<String?> = _linkValidationError.asStateFlow()
+
+    private var linkPreviewJob: Job? = null
 
     val spotifyPlaylists: StateFlow<List<SpotifyPlaylist>> = spotifyRepo.playlists
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -195,10 +215,14 @@ class SpotifyAndDownloadsViewModel @Inject constructor(
         viewModelScope.launch {
             val res = spotifyAuth.handleRedirectCallback(uri)
             res.onSuccess { name ->
-                _statusBanner.value = "Connected Spotify account: $name"
+                prefsRepo.setActiveOnlineSource("SPOTIFY")
+                prefsRepo.setOnlineModeEnabled(true)
+                _statusBanner.value = "Connected Spotify: $name — syncing your library..."
                 syncSpotifyLibrary()
             }.onFailure { err ->
-                _statusBanner.value = err.message ?: "Spotify login failed"
+                if (!err.message.isNullOrBlank()) {
+                    _statusBanner.value = err.message
+                }
             }
         }
     }
@@ -479,11 +503,77 @@ class SpotifyAndDownloadsViewModel @Inject constructor(
         }
     }
 
+    fun onLinkInputChanged(rawUrl: String) {
+        val trimmed = rawUrl.trim()
+        if (trimmed.isBlank()) {
+            linkPreviewJob?.cancel()
+            _isResolvingLink.value = false
+            _linkPreview.value = null
+            _linkValidationError.value = null
+            return
+        }
+        val parsed = UnifiedLinkParser.parse(trimmed)
+        if (parsed == null && !UnifiedLinkParser.isShortSpotifyUrl(trimmed)) {
+            _linkPreview.value = null
+            _linkValidationError.value = null
+            return
+        }
+        if (_linkPreview.value?.parsed?.originalInput == trimmed) return
+        inspectShareLink(trimmed)
+    }
+
+    fun inspectShareLink(rawUrl: String) {
+        val trimmed = rawUrl.trim()
+        if (trimmed.isBlank()) return
+        linkPreviewJob?.cancel()
+        linkPreviewJob = viewModelScope.launch {
+            _isResolvingLink.value = true
+            _linkValidationError.value = null
+            val res = downloadRepo.previewShareLink(trimmed)
+            _isResolvingLink.value = false
+            res.onSuccess { resolved ->
+                _linkPreview.value = resolved
+                _linkValidationError.value = null
+            }.onFailure { err ->
+                _linkPreview.value = null
+                _linkValidationError.value = err.message
+                    ?: "We couldn’t open that link. Make sure it’s a valid public Spotify, YouTube Music, or YouTube link."
+            }
+        }
+    }
+
+    fun clearLinkPreview() {
+        linkPreviewJob?.cancel()
+        _isResolvingLink.value = false
+        _linkPreview.value = null
+        _linkValidationError.value = null
+    }
+
+    fun checkSpotifySessionOnForeground() {
+        viewModelScope.launch {
+            spotifyAuth.checkSessionOnForeground()
+        }
+    }
+
     fun enqueueSpotifyShareLink(shareUrl: String) {
         viewModelScope.launch {
-            _statusBanner.value = "Fetching Spotify track info..."
-            val res = downloadRepo.enqueueSpotifyShareLink(shareUrl)
+            val cachedPreview = _linkPreview.value?.takeIf {
+                it.parsed.originalInput.trim() == shareUrl.trim() ||
+                    it.parsed.canonicalUrl.trim() == shareUrl.trim()
+            }
+            _isResolvingLink.value = cachedPreview == null
+            _linkValidationError.value = null
+            val res = downloadRepo.enqueueUnifiedShareLink(shareUrl, preResolved = cachedPreview)
+            _isResolvingLink.value = false
             res.onSuccess { report ->
+                val storageErr = report.collectionTitle?.takeIf { it.startsWith("INSUFFICIENT_STORAGE:") }
+                    ?.removePrefix("INSUFFICIENT_STORAGE:")
+                if (storageErr != null) {
+                    _linkValidationError.value = storageErr
+                    _statusBanner.value = storageErr
+                    return@onSuccess
+                }
+                _linkPreview.value = null
                 if (report.queuedCount > 0) {
                     DownloadWorker.enqueue(appContext)
                 }
@@ -495,7 +585,7 @@ class SpotifyAndDownloadsViewModel @Inject constructor(
                     when {
                         report.queuedCount > 0 -> append("Download started — ${titlePrefix}${report.queuedCount} tracks downloading")
                         report.pausedCount > 0 -> append("${titlePrefix}Queued ${report.pausedCount} tracks (waiting for internet)")
-                        else -> append("${titlePrefix}No new tracks needed")
+                        else -> append("${titlePrefix}Everything here is already saved locally")
                     }
                     if (report.alreadyInLibraryCount > 0) {
                         append(" • ${report.alreadyInLibraryCount} already in library")
@@ -506,7 +596,9 @@ class SpotifyAndDownloadsViewModel @Inject constructor(
                 }
                 _statusBanner.value = msg
             }.onFailure { err ->
-                _statusBanner.value = err.message ?: "Could not load Spotify link"
+                val msg = err.message ?: "We couldn’t open that link. Make sure it’s valid and public."
+                _linkValidationError.value = msg
+                _statusBanner.value = msg
             }
         }
     }

@@ -1,0 +1,411 @@
+package com.rexmusic.app
+
+import android.content.Context
+import android.os.Looper
+import androidx.room.Room
+import androidx.sqlite.db.SupportSQLiteDatabase
+import androidx.sqlite.db.SupportSQLiteOpenHelper
+import androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory
+import androidx.test.core.app.ApplicationProvider
+import com.rexmusic.app.audio.playback.RexPlaybackManager
+import com.rexmusic.app.audio.playback.RexSimpleBasePlayer
+import com.rexmusic.app.core.di.AppModule
+import com.rexmusic.app.core.error.RexErrorTranslator
+import com.rexmusic.app.core.error.RexNoticeCategory
+import com.rexmusic.app.core.network.ResilientRetryInterceptor
+import com.rexmusic.app.core.preferences.UserPreferencesRepository
+import com.rexmusic.app.core.security.SecureTokenStore
+import com.rexmusic.app.core.security.StoredSpotifyCredentials
+import com.rexmusic.app.core.security.TokenCipher
+import com.rexmusic.app.core.storage.StorageSpaceChecker
+import com.rexmusic.app.data.database.RexMusicDatabase
+import com.rexmusic.app.data.downloader.LinkContentType
+import com.rexmusic.app.data.downloader.LinkPlatform
+import com.rexmusic.app.data.downloader.UnifiedLinkParser
+import com.rexmusic.app.data.spotify.SpotifyAudioMatchBridge
+import com.rexmusic.app.data.spotify.SpotifyAuthAuthenticator
+import com.rexmusic.app.data.spotify.SpotifySessionLifecycleManager
+import com.rexmusic.app.domain.model.OnlineCatalogTrack
+import com.rexmusic.app.domain.model.PlaybackUiState
+import com.rexmusic.app.domain.model.RepeatMode
+import com.rexmusic.app.domain.model.SpotifyAccountTier
+import com.rexmusic.app.domain.model.Track
+import com.rexmusic.app.domain.model.TrackSource
+import com.rexmusic.app.domain.source.MusicSourceKind
+import com.rexmusic.app.service.MusicPlaybackService
+import io.mockk.every
+import io.mockk.mockk
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.test.runTest
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import java.net.SocketTimeoutException
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class DualPipelineSpotifyAndParityTest {
+
+    private lateinit var context: Context
+
+    @Before
+    fun setup() {
+        context = ApplicationProvider.getApplicationContext()
+    }
+
+    private fun testCipher(corruptDecrypt: Boolean = false): TokenCipher = object : TokenCipher {
+        override fun encrypt(plaintext: String): String = "v1:$plaintext"
+        override fun decrypt(ciphertext: String): String? =
+            if (corruptDecrypt) null else ciphertext.removePrefix("v1:")
+    }
+
+    @Test
+    fun errorTranslatorEnforcesAllowlistAndHidesTechnicalDetails() {
+        val relogin = RexErrorTranslator.translateSpotifyAuthError(httpCode = 401)
+        assertEquals(RexNoticeCategory.SPOTIFY_RELOGIN, relogin.category)
+        assertTrue(relogin.message.contains("refresh"))
+        assertFalse(relogin.message.contains("401"))
+
+        val silent429 = RexErrorTranslator.translateSpotifyAuthError(httpCode = 429)
+        assertEquals(RexNoticeCategory.SILENT, silent429.category)
+        assertFalse(silent429.shouldShowToUser)
+
+        val silentNet = RexErrorTranslator.translateSpotifyAuthError(throwable = SocketTimeoutException("timeout"))
+        assertEquals(RexNoticeCategory.SILENT, silentNet.category)
+
+        val linkErr = RexErrorTranslator.translateLinkValidationError("Spotify", httpCode = 403, rawHint = "private")
+        assertEquals(RexNoticeCategory.INVALID_LINK, linkErr.category)
+        assertFalse(linkErr.message.contains("403"))
+        assertTrue(linkErr.message.contains("private"))
+
+        val storageErr = RexErrorTranslator.translateInsufficientStorage(requiredMb = 320, availableMb = 90)
+        assertEquals(RexNoticeCategory.INSUFFICIENT_STORAGE, storageErr.category)
+        assertTrue(storageErr.message.contains("320 MB"))
+        assertTrue(storageErr.message.contains("90 MB"))
+
+        val dlErr = RexErrorTranslator.translateDownloadFailure("Blinding Lights", rawMessage = "ENOSPC: no space left")
+        assertEquals(RexNoticeCategory.UNRECOVERABLE_FAILURE, dlErr.category)
+        assertTrue(dlErr.message.contains("storage"))
+    }
+
+    @Test
+    fun secureTokenStoreEncryptsAndRecoversCleanlyOnInvalidatedKey() = runTest {
+        val store = SecureTokenStore(context, testCipher(corruptDecrypt = false))
+        store.writeSpotifyCredentials(
+            StoredSpotifyCredentials(
+                accessToken = "acc_123",
+                refreshToken = "ref_456",
+                tokenIssuedAtMs = 1_000L,
+                expiresAtMs = 2_000L,
+                accountId = "user_abc",
+                displayName = "Alex",
+                email = "alex@example.com",
+                productTier = "premium"
+            )
+        )
+        val loaded = store.readSpotifyCredentials()
+        assertEquals("acc_123", loaded.accessToken)
+        assertEquals("ref_456", loaded.refreshToken)
+        assertEquals("alex@example.com", loaded.email)
+        assertEquals("premium", loaded.productTier)
+
+        // Simulate Keystore invalidation after device restore
+        val corruptStore = SecureTokenStore(context, testCipher(corruptDecrypt = true))
+        val recovered = corruptStore.readSpotifyCredentials()
+        assertFalse(recovered.hasActiveTokens)
+        assertTrue(recovered.reauthRequired)
+    }
+
+    @Test
+    fun spotifySessionLifecycleEnforces180DayWindowAndRevocationIsolation() = runTest {
+        val db = Room.inMemoryDatabaseBuilder(context, RexMusicDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        try {
+            val prefs = UserPreferencesRepository(context)
+            val store = SecureTokenStore(context, testCipher())
+            val lifecycle = SpotifySessionLifecycleManager(store, prefs, db.spotifyImportDao(), db.spotifyAccountDao())
+            val baseNow = 1_750_000_000_000L
+            lifecycle.clockMs = { baseNow }
+
+            store.writeSpotifyCredentials(
+                StoredSpotifyCredentials(
+                    accessToken = "tok",
+                    refreshToken = "ref",
+                    tokenIssuedAtMs = baseNow - (10L * 24L * 60L * 60L * 1000L),
+                    expiresAtMs = baseNow + 3600_000L,
+                    accountId = "sp_user_1",
+                    displayName = "Jordan",
+                    productTier = "free"
+                )
+            )
+            assertTrue(lifecycle.evaluateSessionHealth())
+
+            // Advance past 180 days -> triggers calm re-login notice & clears tokens ONLY
+            lifecycle.clockMs = { baseNow + SpotifySessionLifecycleManager.RENEWAL_WINDOW_MS + 1000L }
+            assertFalse(lifecycle.evaluateSessionHealth())
+            assertEquals(RexNoticeCategory.SPOTIFY_RELOGIN, lifecycle.reloginNotice.value?.category)
+            assertFalse(store.readSpotifyCredentials().hasActiveTokens)
+            assertEquals("sp_user_1", store.readSpotifyCredentials().accountId)
+            assertEquals(SpotifyAccountTier.FREE, SpotifyAccountTier.fromProduct("open"))
+            assertEquals(SpotifyAccountTier.PREMIUM, SpotifyAccountTier.fromProduct("premium"))
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test
+    fun resilientRetryInterceptorHonorsRetryAfterAndRetries5xx() {
+        val server = MockWebServer()
+        server.start()
+        try {
+            server.enqueue(MockResponse().setResponseCode(429).addHeader("Retry-After", "2"))
+            server.enqueue(MockResponse().setResponseCode(503))
+            server.enqueue(MockResponse().setResponseCode(200).setBody("{\"ok\":true}"))
+
+            val recordedDelays = mutableListOf<Long>()
+            val client = OkHttpClient.Builder()
+                .addInterceptor(
+                    ResilientRetryInterceptor(
+                        maxRetries = 3,
+                        baseDelayMs = 500L,
+                        sleeper = { recordedDelays.add(it) },
+                        jitterProvider = { 50L }
+                    )
+                )
+                .build()
+
+            val resp = client.newCall(Request.Builder().url(server.url("/v1/me")).build()).execute()
+            assertEquals(200, resp.code)
+            resp.close()
+            assertEquals(2, recordedDelays.size)
+            assertEquals(2050L, recordedDelays[0])
+            assertEquals(1050L, recordedDelays[1])
+        } finally {
+            server.shutdown()
+        }
+    }
+
+    @Test
+    fun spotifyAuthAuthenticatorRefreshesOnceOn401() {
+        val server = MockWebServer()
+        server.start()
+        try {
+            server.enqueue(MockResponse().setResponseCode(401))
+            server.enqueue(MockResponse().setResponseCode(200).setBody("{\"ok\":true}"))
+
+            var refreshCalls = 0
+            var currentTok = "expired_tok"
+            val client = OkHttpClient.Builder()
+                .authenticator(
+                    SpotifyAuthAuthenticator(
+                        refreshTokenProvider = {
+                            refreshCalls++
+                            currentTok = "fresh_tok"
+                            currentTok
+                        },
+                        currentTokenProvider = { currentTok }
+                    )
+                )
+                .build()
+
+            val req = Request.Builder()
+                .url(server.url("/v1/me/playlists"))
+                .header("Authorization", "Bearer expired_tok")
+                .build()
+            val resp = client.newCall(req).execute()
+            assertEquals(200, resp.code)
+            resp.close()
+            assertEquals(1, refreshCalls)
+            assertEquals("Bearer expired_tok", server.takeRequest().getHeader("Authorization"))
+            assertEquals("Bearer fresh_tok", server.takeRequest().getHeader("Authorization"))
+        } finally {
+            server.shutdown()
+        }
+    }
+
+    @Test
+    fun unifiedLinkParserDetectsSpotifyYouTubeMusicAndYouTubeUrls() {
+        val spTrack = UnifiedLinkParser.parse("https://open.spotify.com/track/5TRPicyLGbAF2LGBFbHGvO?si=abc")
+        assertEquals(LinkPlatform.SPOTIFY, spTrack?.platform)
+        assertEquals(LinkContentType.TRACK, spTrack?.contentType)
+
+        val spAlbum = UnifiedLinkParser.parse("spotify:album:5WulAOx9ilWy1h8UGZ1gkI")
+        assertEquals(LinkPlatform.SPOTIFY, spAlbum?.platform)
+        assertEquals(LinkContentType.ALBUM, spAlbum?.contentType)
+
+        val spPl = UnifiedLinkParser.parse("https://open.spotify.com/intl-en/playlist/37i9dQZF1DXcBWIGoYBM5M")
+        assertEquals(LinkPlatform.SPOTIFY, spPl?.platform)
+        assertEquals(LinkContentType.PLAYLIST, spPl?.contentType)
+
+        val ytmSong = UnifiedLinkParser.parse("https://music.youtube.com/watch?v=dQw4w9WgXcQ&list=RDAMVMdQw4w9WgXcQ")
+        assertEquals(LinkPlatform.YOUTUBE_MUSIC, ytmSong?.platform)
+        assertEquals(LinkContentType.TRACK, ytmSong?.contentType)
+
+        val ytmAlbum = UnifiedLinkParser.parse("https://music.youtube.com/browse/MPREb_1234567890")
+        assertEquals(LinkPlatform.YOUTUBE_MUSIC, ytmAlbum?.platform)
+        assertEquals(LinkContentType.ALBUM, ytmAlbum?.contentType)
+
+        val ytmPl = UnifiedLinkParser.parse("https://music.youtube.com/playlist?list=PL1234567890ABCDEF")
+        assertEquals(LinkPlatform.YOUTUBE_MUSIC, ytmPl?.platform)
+        assertEquals(LinkContentType.PLAYLIST, ytmPl?.contentType)
+
+        val ytShort = UnifiedLinkParser.parse("https://youtu.be/dQw4w9WgXcQ")
+        assertEquals(LinkPlatform.YOUTUBE, ytShort?.platform)
+        assertEquals(LinkContentType.VIDEO, ytShort?.contentType)
+
+        val ytPl = UnifiedLinkParser.parse("https://m.youtube.com/playlist?list=PL9999999999ABCDEF")
+        assertEquals(LinkPlatform.YOUTUBE, ytPl?.platform)
+        assertEquals(LinkContentType.PLAYLIST, ytPl?.contentType)
+
+        assertEquals(null, UnifiedLinkParser.parse("https://example.com/not-music"))
+    }
+
+    @Test
+    fun storageSpaceCheckerAndAudioBridgeScoringBehaveAccurately() {
+        val tight = StorageSpaceChecker(availableBytesProvider = { 50L * 1024L * 1024L })
+        assertFalse(tight.checkForDownload(trackCount = 5, format = "flac").hasEnoughSpace)
+
+        val roomy = StorageSpaceChecker(availableBytesProvider = { 5_000L * 1024L * 1024L })
+        assertTrue(roomy.checkForDownload(trackCount = 10, format = "flac").hasEnoughSpace)
+
+        val bridge = SpotifyAudioMatchBridge(mockk(relaxed = true))
+        val target = Track(
+            id = 1L,
+            contentUri = "rexstream://sp/abc",
+            title = "Blinding Lights",
+            artist = "The Weeknd",
+            album = "After Hours",
+            durationMs = 200_000L,
+            sourceType = TrackSource.SPOTIFY_STREAM,
+            spotifyTrackId = "abc"
+        )
+        val studioScore = bridge.scoreCandidate(
+            target,
+            OnlineCatalogTrack(videoId = "v1", title = "Blinding Lights", artist = "The Weeknd", durationMs = 201_000L)
+        )
+        val karaokeScore = bridge.scoreCandidate(
+            target,
+            OnlineCatalogTrack(videoId = "v2", title = "Blinding Lights (Karaoke)", artist = "Karaoke Band", durationMs = 201_000L)
+        )
+        assertTrue(studioScore > 0.90f)
+        assertTrue(studioScore > karaokeScore + 0.3f)
+    }
+
+    @Test
+    fun migration5To6AddsSourceIsolationColumnsAndProfileTable() {
+        val dbName = "rex_mig_5_6_test.db"
+        context.deleteDatabase(dbName)
+        val helper = FrameworkSQLiteOpenHelperFactory().create(
+            SupportSQLiteOpenHelper.Configuration.builder(context)
+                .name(dbName)
+                .callback(object : SupportSQLiteOpenHelper.Callback(5) {
+                    override fun onCreate(db: SupportSQLiteDatabase) {
+                        db.execSQL("CREATE TABLE `playlists` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `name` TEXT NOT NULL, `description` TEXT NOT NULL, `artworkUri` TEXT, `spotifyPlaylistId` TEXT, `isSpotifySynced` INTEGER NOT NULL, `isPinned` INTEGER NOT NULL, `pinnedAtMs` INTEGER NOT NULL, `createdAtMs` INTEGER NOT NULL, `updatedAtMs` INTEGER NOT NULL)")
+                        db.execSQL("CREATE TABLE `spotify_playlists` (`spotifyId` TEXT NOT NULL, `name` TEXT NOT NULL, `description` TEXT NOT NULL, `ownerName` TEXT NOT NULL, `isCollaborative` INTEGER NOT NULL, `isPrivate` INTEGER NOT NULL, `artworkUrl` TEXT, `totalTracks` INTEGER NOT NULL, `importedTracks` INTEGER NOT NULL, `selectedForImport` INTEGER NOT NULL, `lastSyncedAtMs` INTEGER NOT NULL, PRIMARY KEY(`spotifyId`))")
+                        db.execSQL("CREATE TABLE `spotify_track_candidates` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `spotifyTrackId` TEXT NOT NULL, `playlistSpotifyId` TEXT NOT NULL, `positionInPlaylist` INTEGER NOT NULL, `title` TEXT NOT NULL, `artist` TEXT NOT NULL, `album` TEXT NOT NULL, `albumArtist` TEXT NOT NULL, `trackNumber` INTEGER NOT NULL, `discNumber` INTEGER NOT NULL, `releaseYear` INTEGER NOT NULL, `genre` TEXT NOT NULL, `durationMs` INTEGER NOT NULL, `artworkUrl` TEXT, `isrc` TEXT, `matchedLocalTrackId` INTEGER, `matchStatus` TEXT NOT NULL, `matchConfidence` REAL NOT NULL, `matchNotes` TEXT NOT NULL, `approvedForDownload` INTEGER NOT NULL)")
+                        db.execSQL("CREATE TABLE `ytm_playlists` (`youtubePlaylistId` TEXT NOT NULL, `browseId` TEXT NOT NULL, `title` TEXT NOT NULL, `subtitle` TEXT NOT NULL, `artworkUrl` TEXT, `totalTracks` INTEGER NOT NULL, `importedTracks` INTEGER NOT NULL, `selectedForImport` INTEGER NOT NULL, `isLikedSongs` INTEGER NOT NULL, `lastSyncedAtMs` INTEGER NOT NULL, PRIMARY KEY(`youtubePlaylistId`))")
+                        db.execSQL("CREATE TABLE `ytm_track_candidates` (`id` TEXT NOT NULL, `videoId` TEXT NOT NULL, `playlistId` TEXT NOT NULL, `positionInPlaylist` INTEGER NOT NULL, `title` TEXT NOT NULL, `artist` TEXT NOT NULL, `album` TEXT NOT NULL, `durationMs` INTEGER NOT NULL, `artworkUrl` TEXT, `matchedLocalTrackId` INTEGER, `matchStatus` TEXT NOT NULL, `matchConfidence` REAL NOT NULL, `matchNotes` TEXT, `selectedForDownload` INTEGER NOT NULL, PRIMARY KEY(`id`))")
+                        db.execSQL("INSERT INTO `playlists` VALUES (1, 'Saved YT', '', NULL, 'ytm_PL1', 0, 0, 0, 100, 100)")
+                    }
+                    override fun onUpgrade(db: SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) {}
+                })
+                .build()
+        )
+        val sqlite = helper.writableDatabase
+        AppModule.MIGRATION_5_6.migrate(sqlite)
+
+        sqlite.query("SELECT sourceType, accountId FROM playlists WHERE id = 1").use { c ->
+            assertTrue(c.moveToFirst())
+            assertEquals("YOUTUBE_MUSIC", c.getString(0))
+            assertEquals("", c.getString(1))
+        }
+        sqlite.query("SELECT name FROM sqlite_master WHERE type='table' AND name='spotify_account_profiles'").use { c ->
+            assertTrue(c.moveToFirst())
+        }
+        helper.close()
+        context.deleteDatabase(dbName)
+    }
+
+    @Test
+    fun simpleBasePlayerExportsPlaylistMetadataAndSourceExtras() {
+        val track = Track(
+            id = 55L,
+            contentUri = "rexstream://sp/track55",
+            title = "Midnight City",
+            artist = "M83",
+            album = "Hurry Up, We're Dreaming",
+            durationMs = 244_000L,
+            trackNumber = 1,
+            totalTrackCount = 12,
+            sourceType = TrackSource.SPOTIFY_STREAM,
+            spotifyTrackId = "track55",
+            isFavorite = true
+        )
+        val mockManager = mockk<RexPlaybackManager>(relaxed = true)
+        every { mockManager.uiState } returns MutableStateFlow(
+            PlaybackUiState(currentTrack = track, queue = listOf(track), currentIndex = 0, durationMs = 244_000L)
+        )
+        every { mockManager.currentArtwork } returns MutableStateFlow(null)
+        every { mockManager.positionMs } returns MutableStateFlow(10_000L)
+        every { mockManager.timelineSyncVersion } returns MutableStateFlow(1L)
+        every { mockManager.activePlaylistId } returns MutableStateFlow("sp_pl_99")
+        every { mockManager.activePlaylistTitle } returns MutableStateFlow("Night Drive")
+
+        val player = RexSimpleBasePlayer(Looper.getMainLooper(), mockManager)
+        try {
+            val state = player.snapshotStateForTest()
+            assertEquals("Night Drive", state.playlistMetadata.title.toString())
+            val meta = state.playlist[0].mediaMetadata
+            assertNotNull(meta)
+            assertEquals(12, meta?.totalTrackCount)
+            assertEquals("sp_pl_99", meta?.extras?.getString(RexSimpleBasePlayer.EXTRA_PLAYLIST_ID))
+            assertEquals("SPOTIFY_STREAM", meta?.extras?.getString(RexSimpleBasePlayer.EXTRA_SOURCE_TYPE))
+            assertEquals(true, meta?.extras?.getBoolean(RexSimpleBasePlayer.EXTRA_IS_LIKED))
+
+            val spLayout = MusicPlaybackService.buildNotificationCustomLayout(
+                sourceKind = MusicSourceKind.SPOTIFY,
+                isFavorite = true,
+                shuffleEnabled = false,
+                repeatMode = RepeatMode.ALL
+            )
+            assertEquals(3, spLayout.size)
+            assertEquals(MusicPlaybackService.CMD_TOGGLE_LIKE, spLayout[0].sessionCommand?.customAction)
+            assertEquals(MusicPlaybackService.CMD_TOGGLE_SHUFFLE, spLayout[1].sessionCommand?.customAction)
+            assertEquals(MusicPlaybackService.CMD_CYCLE_REPEAT, spLayout[2].sessionCommand?.customAction)
+
+            val spCatalog = OnlineCatalogTrack(
+                videoId = "sp:track_abc123",
+                title = "Blinding Lights",
+                artist = "The Weeknd",
+                durationMs = 200_000L
+            ).toPlayableStreamTrack()
+            assertEquals(TrackSource.SPOTIFY_STREAM, spCatalog.sourceType)
+            assertEquals("rexstream://sp/track_abc123", spCatalog.contentUri)
+            assertEquals("track_abc123", spCatalog.resolvedSpotifyTrackId)
+            assertEquals("Spotify", spCatalog.shortOriginBadgeLabel())
+
+            val ytCatalog = OnlineCatalogTrack(
+                videoId = "dQw4w9WgXcQ",
+                title = "Song",
+                artist = "Artist",
+                durationMs = 200_000L
+            ).toPlayableStreamTrack()
+            assertEquals(TrackSource.ONLINE_STREAM, ytCatalog.sourceType)
+            assertEquals("rexstream://yt/dQw4w9WgXcQ", ytCatalog.contentUri)
+            assertEquals("dQw4w9WgXcQ", ytCatalog.resolvedYoutubeVideoId)
+        } finally {
+            player.release()
+        }
+    }
+}

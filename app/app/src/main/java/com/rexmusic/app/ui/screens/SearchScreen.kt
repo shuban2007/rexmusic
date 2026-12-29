@@ -573,6 +573,7 @@ private fun OnlineSearchContent(
     val isSearching by onlineMusicViewModel.isSearching.collectAsStateWithLifecycle()
     val searchError by onlineMusicViewModel.searchError.collectAsStateWithLifecycle()
     val likedVideoIds by onlineMusicViewModel.likedVideoIds.collectAsStateWithLifecycle()
+    val activeOnlineSource by onlineMusicViewModel.activeOnlineSource.collectAsStateWithLifecycle()
 
     Column(
         modifier = Modifier
@@ -590,7 +591,15 @@ private fun OnlineSearchContent(
             OutlinedTextField(
                 value = query,
                 onValueChange = { onlineMusicViewModel.updateSearchQuery(it) },
-                placeholder = { Text("Search YouTube Music & Device Folder...") },
+                placeholder = {
+                    Text(
+                        if (activeOnlineSource == "SPOTIFY") {
+                            "Search Spotify & Device Folder..."
+                        } else {
+                            "Search YouTube Music & Device Folder..."
+                        }
+                    )
+                },
                 leadingIcon = { Icon(Icons.Rounded.Search, null) },
                 trailingIcon = {
                     if (query.isNotEmpty()) {

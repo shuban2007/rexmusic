@@ -3,11 +3,13 @@ package com.rexmusic.app.data.spotify
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import retrofit2.Response
+import retrofit2.http.DELETE
 import retrofit2.http.Field
 import retrofit2.http.FormUrlEncoded
 import retrofit2.http.GET
 import retrofit2.http.Header
 import retrofit2.http.POST
+import retrofit2.http.PUT
 import retrofit2.http.Path
 import retrofit2.http.Query
 
@@ -23,7 +25,11 @@ data class SpotifyTokenResponse(
 @Serializable
 data class SpotifyUserProfile(
     val id: String,
-    @SerialName("display_name") val displayName: String? = null
+    @SerialName("display_name") val displayName: String? = null,
+    val email: String? = null,
+    val product: String? = null,
+    val country: String? = null,
+    val images: List<SpotifyImage> = emptyList()
 )
 
 @Serializable
@@ -222,4 +228,31 @@ interface SpotifyWebApiService {
         @Header("Authorization") bearer: String,
         @Path("track_id") trackId: String
     ): Response<SpotifyTrackDto>
+
+    @GET("v1/search")
+    suspend fun searchCatalog(
+        @Header("Authorization") bearer: String,
+        @Query("q") query: String,
+        @Query("type") type: String = "track,album,playlist",
+        @Query("limit") limit: Int = 20
+    ): Response<kotlinx.serialization.json.JsonObject>
+
+    @PUT("v1/me/tracks")
+    suspend fun saveTracks(
+        @Header("Authorization") bearer: String,
+        @Query("ids") idsCsv: String
+    ): Response<Unit>
+
+    @DELETE("v1/me/tracks")
+    suspend fun removeSavedTracks(
+        @Header("Authorization") bearer: String,
+        @Query("ids") idsCsv: String
+    ): Response<Unit>
+
+    @GET("v1/me/albums")
+    suspend fun getSavedAlbums(
+        @Header("Authorization") bearer: String,
+        @Query("limit") limit: Int = 50,
+        @Query("offset") offset: Int = 0
+    ): Response<kotlinx.serialization.json.JsonObject>
 }
