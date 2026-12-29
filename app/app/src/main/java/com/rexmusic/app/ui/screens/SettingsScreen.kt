@@ -668,18 +668,27 @@ fun SettingsScreen(
                                                 icon = Icons.Rounded.AccountCircle,
                                                 onClick = { activePearlName = SettingsPearlCategory.SPOTIFY_LOGIN.name }
                                             )
-                                            ToggleRow(
-                                                title = "Share Listening Activity with Google",
-                                                subtitle = "Reports online plays to YouTube Music for better Home & Radio recommendations",
-                                                checked = prefs.shareListeningActivity,
-                                                onCheckedChange = viewModel::setShareListeningActivity
-                                            )
-                                            SettingsLinkRow(
-                                                title = "Quality",
-                                                subtitle = "${prefs.onlineStreamQuality.label} • Auto-fallback to Medium / Low",
-                                                icon = Icons.Rounded.GraphicEq,
-                                                onClick = { showQualityPickerDialog = true }
-                                            )
+                                            if (prefs.activeOnlineSource == "SPOTIFY") {
+                                                ToggleRow(
+                                                    title = "Track Spotify Listening Activity",
+                                                    subtitle = "Keeps your Spotify Recently Played mixes fresh locally (Spotify API does not allow external apps to submit server scrobbles)",
+                                                    checked = prefs.spotifyShareListeningActivity,
+                                                    onCheckedChange = viewModel::setSpotifyShareListeningActivity
+                                                )
+                                            } else {
+                                                ToggleRow(
+                                                    title = "Share Listening Activity with Google",
+                                                    subtitle = "Reports online plays to YouTube Music for better Home & Radio recommendations",
+                                                    checked = prefs.shareListeningActivity,
+                                                    onCheckedChange = viewModel::setShareListeningActivity
+                                                )
+                                                SettingsLinkRow(
+                                                    title = "Quality",
+                                                    subtitle = "${prefs.onlineStreamQuality.label} • Auto-fallback to Medium / Low",
+                                                    icon = Icons.Rounded.GraphicEq,
+                                                    onClick = { showQualityPickerDialog = true }
+                                                )
+                                            }
                                             SettingsLinkRow(
                                                 title = if (ytSession.isConnected) "Google Account: ${ytSession.displayName}" else "Sign In to Google / YouTube",
                                                 subtitle = if (ytSession.isConnected) {
@@ -1166,7 +1175,7 @@ fun SettingsScreen(
                                                             color = RexColors.IceCyan
                                                         )
                                                         Text(
-                                                            text = "Upgraded from v1.0.23? Tap Disconnect & reconnect once to enable Top Tracks, Wrapped Highlights & Followed Artists.",
+                                                            text = "Upgraded from v1.0.24 or earlier? Tap Disconnect & reconnect once to enable Top Mixes, Wrapped Highlights, Followed Artists & two-way Likes.",
                                                             style = MaterialTheme.typography.labelSmall,
                                                             color = RexColors.WarmAmber
                                                         )
@@ -1204,9 +1213,15 @@ fun SettingsScreen(
 
                                             ToggleRow(
                                                 title = "Use Spotify for Online Playback",
-                                                subtitle = "Shows your Spotify playlists, Liked Songs, and search on Home & Search — and uses Spotify controls in the notification",
+                                                subtitle = "Shows your Spotify mixes, playlists, Liked Songs, Followed Artists & search — fully isolated from YouTube Music",
                                                 checked = prefs.onlineModeEnabled && prefs.activeOnlineSource == "SPOTIFY",
                                                 onCheckedChange = viewModel::useSpotifyAsOnlineSource
+                                            )
+                                            ToggleRow(
+                                                title = "Track Spotify Listening Activity",
+                                                subtitle = "Updates your Spotify-session Recently Played mixes locally (turn off anytime for private listening)",
+                                                checked = prefs.spotifyShareListeningActivity,
+                                                onCheckedChange = viewModel::setSpotifyShareListeningActivity
                                             )
 
                                             if (!spotifyBanner.isNullOrBlank()) {
@@ -1457,12 +1472,57 @@ fun SettingsScreen(
                                         }
 
                                         SettingsPearlCategory.LYRICS_PRIVACY -> {
-                                            ToggleRow(
-                                                title = "Share Listening Activity with Google",
-                                                subtitle = "Reports online plays to YouTube Music for better Home & Radio recommendations",
-                                                checked = prefs.shareListeningActivity,
-                                                onCheckedChange = viewModel::setShareListeningActivity
+                                            val isSpMode = prefs.activeOnlineSource == "SPOTIFY"
+                                            val effectiveLyricsPref = when (prefs.lyricsProvider) {
+                                                com.rexmusic.app.domain.model.LyricsProviderPreference.YOUTUBE_MUSIC,
+                                                com.rexmusic.app.domain.model.LyricsProviderPreference.SESSION_PROVIDER ->
+                                                    com.rexmusic.app.domain.model.LyricsProviderPreference.SESSION_PROVIDER
+                                                else -> com.rexmusic.app.domain.model.LyricsProviderPreference.LRCLIB
+                                            }
+                                            Text(
+                                                text = "Default Lyrics Provider",
+                                                style = MaterialTheme.typography.labelLarge,
+                                                color = RexColors.TextSecondary
                                             )
+                                            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                                                val lyricsOpts = listOf(
+                                                    com.rexmusic.app.domain.model.LyricsProviderPreference.LRCLIB to "LRCLIB",
+                                                    com.rexmusic.app.domain.model.LyricsProviderPreference.SESSION_PROVIDER to
+                                                        if (isSpMode) "Spotify Lyrics" else "YouTube Music"
+                                                )
+                                                lyricsOpts.forEachIndexed { idx, (pref, label) ->
+                                                    SegmentedButton(
+                                                        selected = effectiveLyricsPref == pref,
+                                                        onClick = { viewModel.setLyricsProvider(pref) },
+                                                        shape = SegmentedButtonDefaults.itemShape(idx, lyricsOpts.size),
+                                                        label = { Text(label, maxLines = 1) }
+                                                    )
+                                                }
+                                            }
+                                            Text(
+                                                text = if (isSpMode) {
+                                                    "Spotify mode uses Spotify track metadata matched via open LRCLIB and never calls YouTube Music."
+                                                } else {
+                                                    "Choose open-source LRCLIB or your active YouTube Music session lyrics."
+                                                },
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = RexColors.TextSecondary
+                                            )
+                                            if (isSpMode) {
+                                                ToggleRow(
+                                                    title = "Track Spotify Listening Activity",
+                                                    subtitle = "Keeps your Spotify-session Recently Played mixes updated locally",
+                                                    checked = prefs.spotifyShareListeningActivity,
+                                                    onCheckedChange = viewModel::setSpotifyShareListeningActivity
+                                                )
+                                            } else {
+                                                ToggleRow(
+                                                    title = "Share Listening Activity with Google",
+                                                    subtitle = "Reports online plays to YouTube Music for better Home & Radio recommendations",
+                                                    checked = prefs.shareListeningActivity,
+                                                    onCheckedChange = viewModel::setShareListeningActivity
+                                                )
+                                            }
                                             ToggleRow(
                                                 title = "Karaoke Mode",
                                                 subtitle = "Word-by-word glow highlight & focus blur",

@@ -694,10 +694,13 @@ fun PlaybackOriginBadge(
     modifier: Modifier = Modifier
 ) {
     val env = LocalRexGlassEnv.current
-    val (tint, icon) = when (origin) {
-        PlaybackOriginType.DOWNLOADS -> RexColors.EmeraldGlow to Icons.Rounded.DownloadDone
-        PlaybackOriginType.DEVICE_FOLDER -> RexColors.ElectricBlue to Icons.Rounded.Folder
-        PlaybackOriginType.ONLINE_STREAM -> RexColors.IceCyan to Icons.Rounded.Cloud
+    val isSpotifyBadge = origin == PlaybackOriginType.ONLINE_STREAM &&
+        detailLabel.startsWith("Spotify", ignoreCase = true)
+    val (tint, icon) = when {
+        isSpotifyBadge -> RexColors.EmeraldGlow to Icons.Rounded.Cloud
+        origin == PlaybackOriginType.DOWNLOADS -> RexColors.EmeraldGlow to Icons.Rounded.DownloadDone
+        origin == PlaybackOriginType.DEVICE_FOLDER -> RexColors.ElectricBlue to Icons.Rounded.Folder
+        else -> RexColors.IceCyan to Icons.Rounded.Cloud
     }
     val textColor = if (env.isVinylStudio) RexColors.TextPrimary else tint
     Row(

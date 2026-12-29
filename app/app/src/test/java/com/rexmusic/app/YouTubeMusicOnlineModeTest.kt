@@ -1705,9 +1705,9 @@ class YouTubeMusicOnlineModeTest {
         assertFalse(parsedPlain.synced)
         assertTrue(parsedPlain.plainLyrics!!.contains("Plain verse line two"))
 
-        // Verify LyricsRepository provider selection + fallback + persistence
+        // Verify legacy YOUTUBE_MUSIC preference migrates cleanly to SESSION_PROVIDER
         prefsRepo.setLyricsProvider(LyricsProviderPreference.YOUTUBE_MUSIC)
-        assertEquals(LyricsProviderPreference.YOUTUBE_MUSIC, prefsRepo.preferences.first().lyricsProvider)
+        assertEquals(LyricsProviderPreference.SESSION_PROVIDER, prefsRepo.preferences.first().lyricsProvider)
 
         val database = Room.inMemoryDatabaseBuilder(context, RexMusicDatabase::class.java)
             .allowMainThreadQueries()

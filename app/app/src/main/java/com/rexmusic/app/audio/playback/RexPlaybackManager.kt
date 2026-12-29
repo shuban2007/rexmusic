@@ -152,6 +152,8 @@ class RexPlaybackManager @Inject constructor(
     private var currentAutoDjSettings = AutoDjSettings()
     private var lyricsAutoFetchEnabled = true
     @Volatile private var currentLyricsProvider: LyricsProviderPreference = LyricsProviderPreference.LRCLIB
+    @Volatile private var currentActiveOnlineSource: String = "YOUTUBE_MUSIC"
+    @Volatile private var currentSpotifyShareListening: Boolean = true
     @Volatile private var isYouTubeSignedIn: Boolean = false
     @Volatile private var latestYtCookieHeader: String = ""
     @Volatile private var currentOnlineModeEnabled: Boolean? = null
@@ -308,8 +310,21 @@ class RexPlaybackManager @Inject constructor(
 
             if (_queue.value.getOrNull(_currentIndex.value)?.id != track.id) return@launch
 
-            // Sync YT liked badge cleanly without slowing track start
-            if (track.resolvedYoutubeVideoId != null && !track.isFavorite) {
+            // Sync active-session liked badge cleanly without slowing track start
+            if (track.isSpotifyStream) {
+                val likedSpIds = runCatching { spotifySource?.likedTrackIdsSnapshot() }.getOrNull().orEmpty()
+                val spId = track.resolvedSpotifyTrackId
+                val shouldBeFav = !spId.isNullOrBlank() && spId in likedSpIds
+                if (spId != null && shouldBeFav != track.isFavorite) {
+                    _queue.update { list ->
+                        val idx = _currentIndex.value
+                        if (idx in list.indices && list[idx].id == track.id) {
+                            list.toMutableList().apply { set(idx, list[idx].copy(isFavorite = shouldBeFav)) }
+                        } else list
+                    }
+                    bumpTimelineSync()
+                }
+            } else if (track.resolvedYoutubeVideoId != null && !track.isFavorite) {
                 val likedYtIds = runCatching { youtubeOnlineRepo.likedVideoIdsSnapshot() }.getOrDefault(emptySet())
                 if (track.resolvedYoutubeVideoId in likedYtIds) {
                     _queue.update { list ->
@@ -318,6 +333,7 @@ class RexPlaybackManager @Inject constructor(
                             list.toMutableList().apply { set(idx, list[idx].copy(isFavorite = true)) }
                         } else list
                     }
+                    bumpTimelineSync()
                 }
             }
 
@@ -352,14 +368,16 @@ class RexPlaybackManager @Inject constructor(
         _isFetchingLyrics.value = true
         lyricsJob?.cancel()
         lyricsJob = scope.launch(Dispatchers.IO) {
+            val isSpSession = track.isSpotifyStream || (currentOnlineModeEnabled == true && currentActiveOnlineSource == "SPOTIFY")
             val doc = runCatching {
                 lyricsRepository.getLyricsForTrack(
                     track = track,
                     allowNetworkFetch = lyricsAutoFetchEnabled,
                     forceRefresh = forceLyricsRefresh,
                     providerPreference = currentLyricsProvider,
-                    isYouTubeSignedIn = isYouTubeSignedIn,
-                    youtubeLyricsFetcher = youtubeOnlineRepo::fetchLyricsForTrack
+                    isYouTubeSignedIn = isYouTubeSignedIn && !isSpSession,
+                    isSpotifySession = isSpSession,
+                    youtubeLyricsFetcher = if (isSpSession) null else youtubeOnlineRepo::fetchLyricsForTrack
                 )
             }.getOrNull()
             if (doc != null) {
@@ -471,14 +489,16 @@ class RexPlaybackManager @Inject constructor(
             _isFetchingLyrics.value = true
             lyricsJob?.cancel()
             lyricsJob = scope.launch(Dispatchers.IO) {
+                val isSpSession = track.isSpotifyStream || (currentOnlineModeEnabled == true && currentActiveOnlineSource == "SPOTIFY")
                 val doc = runCatching {
                     lyricsRepository.getLyricsForTrack(
                         track = track,
                         allowNetworkFetch = lyricsAutoFetchEnabled,
                         forceRefresh = forceLyricsRefresh,
                         providerPreference = currentLyricsProvider,
-                        isYouTubeSignedIn = isYouTubeSignedIn,
-                        youtubeLyricsFetcher = youtubeOnlineRepo::fetchLyricsForTrack
+                        isYouTubeSignedIn = isYouTubeSignedIn && !isSpSession,
+                        isSpotifySession = isSpSession,
+                        youtubeLyricsFetcher = if (isSpSession) null else youtubeOnlineRepo::fetchLyricsForTrack
                     )
                 }.getOrNull()
                 if (doc != null) {
@@ -622,13 +642,22 @@ class RexPlaybackManager @Inject constructor(
                 lyricsAutoFetchEnabled = prefs.lyricsAutoFetch
                 val prevProvider = currentLyricsProvider
                 val prevYtSignedIn = isYouTubeSignedIn
+                val prevOnlineSource = currentActiveOnlineSource
                 currentLyricsProvider = prefs.lyricsProvider
+                currentActiveOnlineSource = prefs.activeOnlineSource
+                currentSpotifyShareListening = prefs.spotifyShareListeningActivity
                 isYouTubeSignedIn = prefs.youtubeMusicSession.isConnected
-                if (prevProvider != prefs.lyricsProvider || prevYtSignedIn != prefs.youtubeMusicSession.isConnected) {
+                if (prevProvider != prefs.lyricsProvider ||
+                    prevYtSignedIn != prefs.youtubeMusicSession.isConnected ||
+                    prevOnlineSource != prefs.activeOnlineSource
+                ) {
                     lyricsMemoryCache.evictAll()
                     _queue.value.getOrNull(_currentIndex.value)?.let { active ->
                         prefetchTrackContextOnChange(active, forceLyricsRefresh = false)
                     }
+                }
+                if (prevOnlineSource != prefs.activeOnlineSource && prefs.onlineModeEnabled && currentOnlineModeEnabled == true) {
+                    clearOnlineSessionPlayback()
                 }
                 killMusicOnExitEnabled = prefs.killMusicOnExit
                 currentOnlineQuality = prefs.onlineStreamQuality
@@ -662,7 +691,11 @@ class RexPlaybackManager @Inject constructor(
                         val cur = _queue.value.getOrNull(_currentIndex.value)
                         if (cur != null && cur.resolvedYoutubeVideoId == event.stream.videoId) {
                             _playbackOrigin.value = PlaybackOriginType.ONLINE_STREAM
-                            _streamSourceLabel.value = "Streaming Online • ${event.stream.qualityLabel}"
+                            _streamSourceLabel.value = if (cur.isSpotifyStream) {
+                                "Spotify Playback • Matched Audio"
+                            } else {
+                                "Streaming Online • ${event.stream.qualityLabel}"
+                            }
                             if (event.stream.durationMs > 0L && cur.durationMs <= 0L) {
                                 _queue.update { list ->
                                     val idx = _currentIndex.value
@@ -942,6 +975,25 @@ class RexPlaybackManager @Inject constructor(
             prepareNextForPreload()
             persistStateAsync()
         }
+    }
+
+    fun updateFavoriteStateByOnlineId(onlineId: String, isFavorite: Boolean) {
+        val cleanSp = if (onlineId.startsWith("sp:")) onlineId.removePrefix("sp:") else null
+        var changed = false
+        _queue.update { curQueue ->
+            curQueue.map { item ->
+                val matches = if (cleanSp != null) {
+                    item.resolvedSpotifyTrackId == cleanSp
+                } else {
+                    !item.isSpotifyStream && item.resolvedYoutubeVideoId == onlineId
+                }
+                if (matches && item.isFavorite != isFavorite) {
+                    changed = true
+                    item.copy(isFavorite = isFavorite)
+                } else item
+            }
+        }
+        if (changed) bumpTimelineSync()
     }
 
     fun setTrackFavorite(trackId: Long, isFavorite: Boolean) {
@@ -1394,11 +1446,16 @@ class RexPlaybackManager @Inject constructor(
         }
 
         val onlineVid = track.resolvedYoutubeVideoId
-        if (track.isOnlineStream && !onlineVid.isNullOrBlank()) {
+        if (track.isSpotifyStream) {
+            if (currentSpotifyShareListening) {
+                spotifySource?.recordLocalListeningEvent(track)
+            }
+        } else if (track.isOnlineStream && !onlineVid.isNullOrBlank()) {
             listeningReportJob = scope.launch(Dispatchers.IO) {
                 delay(8_000L)
                 val prefs = prefsRepo.preferences.first()
                 if (!prefs.onlineModeEnabled || !prefs.shareListeningActivity) return@launch
+                if (prefs.activeOnlineSource == "SPOTIFY") return@launch
                 if (!prefs.youtubeMusicSession.isConnected || prefs.youtubeMusicSession.needsReauth) return@launch
                 val cur = _queue.value.getOrNull(_currentIndex.value)
                 if (cur?.resolvedYoutubeVideoId != onlineVid) return@launch
@@ -1432,6 +1489,19 @@ class RexPlaybackManager @Inject constructor(
             val target = _queue.value[nextIdx]
             _currentIndex.value = nextIdx
             loadTrackOffMain(target, completedPrevious = endedTrack, autoPlay = true)
+        } else if (endedTrack.isSpotifyStream && currentOnlineModeEnabled == true && currentAutoDjSettings.autoDjEnabled) {
+            val spId = endedTrack.resolvedSpotifyTrackId ?: return
+            scope.launch(Dispatchers.IO) {
+                val radioTracks = spotifySource?.fetchRadioTracksForTrack(endedTrack)?.getOrDefault(emptyList()).orEmpty()
+                    .map { it.toPlayableStreamTrack() }
+                if (radioTracks.isNotEmpty() && _queue.value.getOrNull(_currentIndex.value)?.resolvedSpotifyTrackId == spId) {
+                    val base = _queue.value
+                    _queue.value = base + radioTracks
+                    val nextTargetIdx = base.size
+                    _currentIndex.value = nextTargetIdx
+                    loadTrackOffMain(radioTracks.first(), completedPrevious = null, autoPlay = true)
+                }
+            }
         } else if (endedTrack.isOnlineStream && currentOnlineModeEnabled == true && currentAutoDjSettings.autoDjEnabled) {
             val vid = endedTrack.resolvedYoutubeVideoId ?: return
             scope.launch(Dispatchers.IO) {
@@ -1532,13 +1602,15 @@ class RexPlaybackManager @Inject constructor(
             delay(250L)
             if (lyricsMemoryCache.get(artTarget.id) == null) {
                 runCatching {
+                    val isSpSession = artTarget.isSpotifyStream || (currentOnlineModeEnabled == true && currentActiveOnlineSource == "SPOTIFY")
                     lyricsRepository.getLyricsForTrack(
                         track = artTarget,
                         allowNetworkFetch = lyricsAutoFetchEnabled,
                         forceRefresh = false,
                         providerPreference = currentLyricsProvider,
-                        isYouTubeSignedIn = isYouTubeSignedIn,
-                        youtubeLyricsFetcher = youtubeOnlineRepo::fetchLyricsForTrack
+                        isYouTubeSignedIn = isYouTubeSignedIn && !isSpSession,
+                        isSpotifySession = isSpSession,
+                        youtubeLyricsFetcher = if (isSpSession) null else youtubeOnlineRepo::fetchLyricsForTrack
                     )
                 }.getOrNull()?.let { doc ->
                     lyricsMemoryCache.put(artTarget.id, doc)

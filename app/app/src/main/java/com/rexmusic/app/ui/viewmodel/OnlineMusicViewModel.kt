@@ -340,7 +340,7 @@ class OnlineMusicViewModel @Inject constructor(
                 .debounce(220L)
                 .distinctUntilChanged()
                 .collect { q ->
-                    if (!onlineModeEnabled.value || q.length < 2) {
+                    if (!onlineModeEnabled.value || q.length < 2 || activeOnlineSource.value == "SPOTIFY") {
                         _searchSuggestions.value = emptyList()
                     } else {
                         _searchSuggestions.value = onlineRepo.fetchSearchSuggestions(q)
@@ -382,6 +382,21 @@ class OnlineMusicViewModel @Inject constructor(
             } else {
                 onlineRepo.loadOnlineHome(forceRefresh = forceRefresh)
             }
+        }
+    }
+
+    fun refreshSpotifyHomeIfStale(maxAgeMs: Long = com.rexmusic.app.data.spotify.SpotifySource.HOME_STALE_WINDOW_MS) {
+        if (!onlineModeEnabled.value || activeOnlineSource.value != "SPOTIFY") return
+        if (_isLoadingSpotifyHome.value) return
+        if (spotifySource.isHomeStale(maxAgeMs)) {
+            viewModelScope.launch { loadSpotifyHomeInternal(forceRefresh = false) }
+        }
+    }
+
+    fun ensureSpotifyLibraryLoaded() {
+        if (!onlineModeEnabled.value || activeOnlineSource.value != "SPOTIFY") return
+        viewModelScope.launch {
+            spotifySource.ensureLibraryCollectionsLoaded(forceRefresh = false)
         }
     }
 
@@ -465,7 +480,23 @@ class OnlineMusicViewModel @Inject constructor(
     fun playSingleTrackWithRadio(track: OnlineCatalogTrack) {
         val playable = track.toPlayableStreamTrack()
         playbackManager.playTracks(listOf(playable), 0)
-        if (track.videoId.startsWith("sp:")) return
+        if (track.videoId.startsWith("sp:")) {
+            viewModelScope.launch {
+                kotlinx.coroutines.delay(950L)
+                if (playbackManager.uiState.value.currentTrack?.resolvedSpotifyTrackId != playable.resolvedSpotifyTrackId) return@launch
+                spotifySource.fetchRadioTracksForTrack(playable).onSuccess { nextTracks ->
+                    if (nextTracks.isNotEmpty() &&
+                        playbackManager.uiState.value.currentTrack?.resolvedSpotifyTrackId == playable.resolvedSpotifyTrackId
+                    ) {
+                        playbackManager.addAllToQueue(
+                            nextTracks.take(15).map { it.toPlayableStreamTrack() },
+                            markAsPriority = false
+                        )
+                    }
+                }
+            }
+            return
+        }
         viewModelScope.launch {
             // Yield initial bandwidth briefly so active track extraction & first audio chunk buffer unimpeded
             kotlinx.coroutines.delay(950L)
@@ -501,13 +532,16 @@ class OnlineMusicViewModel @Inject constructor(
     }
 
     fun openCatalogCard(card: OnlineCatalogCard) {
+        val isSp = activeOnlineSource.value == "SPOTIFY" ||
+            card.browseId.orEmpty().startsWith("spotify:") ||
+            card.videoId.orEmpty().startsWith("sp:")
         when (card.itemType) {
             OnlineItemType.SONG, OnlineItemType.VIDEO -> {
                 val track = card.track ?: card.videoId?.let { vid ->
                     OnlineCatalogTrack(
                         videoId = vid,
                         title = card.title,
-                        artist = card.subtitle.substringBefore(" • ").ifBlank { "YouTube Music" },
+                        artist = card.subtitle.substringBefore(" • ").ifBlank { if (isSp) "Spotify" else "YouTube Music" },
                         durationMs = card.durationMs,
                         artworkUrl = card.artworkUrl
                     )
@@ -523,7 +557,24 @@ class OnlineMusicViewModel @Inject constructor(
                     openArtistByName(card.title, fallbackArtworkUrl = card.artworkUrl)
                 }
             }
-            OnlineItemType.PLAYLIST -> (card.browseId ?: card.playlistId)?.let { openPlaylistDetail(it, card.artworkUrl) }
+            OnlineItemType.PLAYLIST -> {
+                val bid = card.browseId ?: card.playlistId
+                if (bid != null && bid.startsWith("spotify:radio:")) {
+                    val parts = bid.removePrefix("spotify:radio:").split(":", limit = 2)
+                    val artId = parts.getOrNull(0).orEmpty()
+                    val artName = parts.getOrNull(1).orEmpty().ifBlank { card.title.removeSuffix(" Radio") }
+                    viewModelScope.launch {
+                        _statusMessage.value = "Starting $artName Radio on Spotify..."
+                        spotifySource.fetchArtistRadioTracks(artId, artName).onSuccess { list ->
+                            playCatalogTracks(list, 0)
+                        }.onFailure { err ->
+                            _statusMessage.value = err.message ?: "Could not start radio station"
+                        }
+                    }
+                } else {
+                    bid?.let { openPlaylistDetail(it, card.artworkUrl, titleHint = card.title) }
+                }
+            }
         }
     }
 
@@ -753,20 +804,30 @@ class OnlineMusicViewModel @Inject constructor(
             return
         }
 
-        // Online Session (or explicit YT explore): always load the real YouTube Music artist page without local stub clutter
+        // Online Session: strictly isolate Spotify vs YouTube Music artist lookups (never leak YT into Spotify!)
         _artistLoadingHint.value = cleanName to knownPortrait
         _artistScreenState.value = null
         _isLoadingArtist.value = true
         _artistNavigationNonce.value = _artistNavigationNonce.value + 1L
 
+        val isSpotifyMode = onlineModeEnabled.value && activeOnlineSource.value == "SPOTIFY"
         viewModelScope.launch {
-            val knownBrowseId = com.rexmusic.app.data.youtube.YouTubeMusicOnlineParser
-                .canonicalArtistBrowseId(knownOnlineArtist?.browseId)
-                ?.takeIf { it.isNotBlank() }
-            val result = if (knownBrowseId != null) {
-                onlineRepo.fetchArtistDetail(knownBrowseId, artistNameHint = cleanName)
+            val result = if (isSpotifyMode) {
+                val spKnown = knownOnlineArtist?.browseId?.takeIf { it.startsWith("spotify:artist:") }
+                if (spKnown != null) {
+                    spotifySource.fetchArtistDetail(spKnown)
+                } else {
+                    spotifySource.resolveAndFetchArtistByName(cleanName)
+                }
             } else {
-                onlineRepo.resolveAndFetchArtistByName(cleanName, rawAlbumArtist)
+                val knownBrowseId = com.rexmusic.app.data.youtube.YouTubeMusicOnlineParser
+                    .canonicalArtistBrowseId(knownOnlineArtist?.browseId)
+                    ?.takeIf { it.isNotBlank() && !it.startsWith("spotify:") }
+                if (knownBrowseId != null) {
+                    onlineRepo.fetchArtistDetail(knownBrowseId, artistNameHint = cleanName)
+                } else {
+                    onlineRepo.resolveAndFetchArtistByName(cleanName, rawAlbumArtist)
+                }
             }
             result.onSuccess { detail ->
                 val resolvedArt = detail.artworkUrl ?: knownPortrait
@@ -779,7 +840,11 @@ class OnlineMusicViewModel @Inject constructor(
                 _artistLoadingHint.value = null
                 if (onlineModeEnabled.value) {
                     _artistScreenState.value = null
-                    _artistError.value = err.message ?: "Could not load \"$cleanName\" on YouTube Music"
+                    _artistError.value = err.message ?: if (isSpotifyMode) {
+                        "Could not load \"$cleanName\" on Spotify"
+                    } else {
+                        "Could not load \"$cleanName\" on YouTube Music"
+                    }
                 } else {
                     val localTracksForArtist = LibraryMetadataEngine.tracksForArtist(deviceFolderTracks.value, cleanName)
                     if (localTracksForArtist.isEmpty()) {
@@ -838,6 +903,10 @@ class OnlineMusicViewModel @Inject constructor(
         _artistAllSongsExpanded.value = true
         val playlistId = detail.songsPlaylistId
         if (_artistAllSongsList.value.isNotEmpty() || playlistId.isNullOrBlank()) return
+        if (playlistId.startsWith("spotify:")) {
+            _artistAllSongsList.value = detail.topSongs
+            return
+        }
         viewModelScope.launch {
             _isLoadingAllArtistSongs.value = true
             onlineRepo.fetchPlaylistDetail(playlistId).onSuccess { pl ->
@@ -851,6 +920,17 @@ class OnlineMusicViewModel @Inject constructor(
     }
 
     fun startArtistRadio(detail: OnlineArtistDetail) {
+        if (detail.channelId.startsWith("spotify:artist:") || activeOnlineSource.value == "SPOTIFY") {
+            viewModelScope.launch {
+                _statusMessage.value = "Starting ${detail.name} Radio on Spotify"
+                spotifySource.fetchArtistRadioTracks(detail.channelId, detail.name).onSuccess { list ->
+                    playCatalogTracks(list, 0)
+                }.onFailure { err ->
+                    _statusMessage.value = err.message ?: "Could not start Spotify radio"
+                }
+            }
+            return
+        }
         val radioPl = detail.radioPlaylistId?.takeIf { it.isNotBlank() }
         val seed = detail.topSongs.firstOrNull()
         if (seed != null && radioPl != null) {
@@ -1072,7 +1152,8 @@ class OnlineMusicViewModel @Inject constructor(
             return
         }
         viewModelScope.launch {
-            val playlistKey = "ytm_pl_${playlistTitle.hashCode()}"
+            val isSpList = tracks.any { it.videoId.startsWith("sp:") } || activeOnlineSource.value == "SPOTIFY"
+            val playlistKey = "${if (isSpList) "sp_pl_" else "ytm_pl_"}${playlistTitle.hashCode()}"
             val candidates = tracks.mapIndexed { idx, tr ->
                 YouTubeTrackCandidate(
                     id = "${playlistKey}_${tr.videoId}_$idx",
@@ -1147,6 +1228,7 @@ class OnlineMusicViewModel @Inject constructor(
                 runCatching { libraryRepository.toggleFavorite(localId, nextLiked) }
             }
             if (track.videoId.startsWith("sp:")) {
+                playbackManager.updateFavoriteStateByOnlineId(track.videoId, nextLiked)
                 val ok = spotifySource.setTrackFavorite(track.toPlayableStreamTrack(), nextLiked).getOrDefault(false)
                 _statusMessage.value = when {
                     nextLiked && ok -> "Liked \"${track.title}\" on Spotify"
@@ -1156,6 +1238,7 @@ class OnlineMusicViewModel @Inject constructor(
                 }
                 return@launch
             }
+            playbackManager.updateFavoriteStateByOnlineId(track.videoId, nextLiked)
             val res = youtubeRepo.rateTrack(
                 videoId = track.videoId,
                 liked = nextLiked,
@@ -1185,16 +1268,20 @@ class OnlineMusicViewModel @Inject constructor(
         LibraryMetadataEngine.normalizeMatchKey(name).ifBlank { "yt_art_${channelId.trim()}" }
 
     fun onlineArtistCollectionKey(channelId: String, name: String): String {
+        if (channelId.startsWith("spotify:artist:")) return "sp_art_${channelId.removePrefix("spotify:artist:").trim()}"
         val canonicalId = com.rexmusic.app.data.youtube.YouTubeMusicOnlineParser.canonicalArtistBrowseId(channelId)
             ?: channelId.trim()
         val key = onlineArtistSubKey(canonicalId, name)
         return "yt_art_${canonicalId.ifBlank { key }}"
     }
 
-    fun onlineAlbumKey(browseId: String): String = "yt_alb_${browseId.trim()}"
+    fun onlineAlbumKey(browseId: String): String =
+        if (browseId.startsWith("spotify:album:")) "sp_alb_${browseId.removePrefix("spotify:album:").trim()}"
+        else "yt_alb_${browseId.trim()}"
 
     fun onlinePlaylistKey(browseId: String): String =
-        "yt_pl_${browseId.trim().removePrefix("VL")}"
+        if (browseId.startsWith("spotify:playlist:")) "sp_pl_${browseId.removePrefix("spotify:playlist:").trim()}"
+        else "yt_pl_${browseId.trim().removePrefix("VL")}"
 
     fun toggleOnlineArtistSubscribed(detail: OnlineArtistDetail) {
         val subKey = onlineArtistSubKey(detail.channelId, detail.name)
@@ -1238,12 +1325,23 @@ class OnlineMusicViewModel @Inject constructor(
                     cur.copy(isSubscribed = nextSubscribed)
                 } else cur
             }
-            val syncRes = onlineRepo.syncArtistSubscription(card, nextSubscribed)
-            _statusMessage.value = when {
-                nextSubscribed && syncRes.getOrNull() == true -> "Subscribed to ${detail.name} (Library & YT Music)"
-                nextSubscribed -> "Subscribed to ${detail.name} • Added to Library"
-                syncRes.getOrNull() == true -> "Unsubscribed from ${detail.name}"
-                else -> "Removed ${detail.name} from Library Artists"
+            val isSpArtist = detail.channelId.startsWith("spotify:artist:") || activeOnlineSource.value == "SPOTIFY"
+            if (isSpArtist) {
+                val synced = spotifySource.setArtistFollowed(detail.channelId, nextSubscribed, card).getOrDefault(false)
+                _statusMessage.value = when {
+                    nextSubscribed && synced -> "Followed ${detail.name} (Library & Spotify)"
+                    nextSubscribed -> "Followed ${detail.name} in Library"
+                    synced -> "Unfollowed ${detail.name} on Spotify"
+                    else -> "Removed ${detail.name} from Library Artists"
+                }
+            } else {
+                val syncRes = onlineRepo.syncArtistSubscription(card, nextSubscribed)
+                _statusMessage.value = when {
+                    nextSubscribed && syncRes.getOrNull() == true -> "Subscribed to ${detail.name} (Library & YT Music)"
+                    nextSubscribed -> "Subscribed to ${detail.name} • Added to Library"
+                    syncRes.getOrNull() == true -> "Unsubscribed from ${detail.name}"
+                    else -> "Removed ${detail.name} from Library Artists"
+                }
             }
         }
     }
@@ -1297,12 +1395,23 @@ class OnlineMusicViewModel @Inject constructor(
             } else if (!pinnedAlbums.value.containsKey(key)) {
                 prefsRepo.removeSavedOnlineCollection(key)
             }
-            val remoteId = detail.audioPlaylistId ?: detail.browseId
-            val syncRes = onlineRepo.syncCollectionFavoriteWithYouTube(remoteId, nextFav)
-            _statusMessage.value = when {
-                nextFav && syncRes.getOrNull() == true -> "Saved album to Library & YouTube Music"
-                nextFav -> "Saved \"${detail.title}\" to Library Favorites"
-                else -> "Removed \"${detail.title}\" from Favorites"
+            if (detail.browseId.startsWith("spotify:album:")) {
+                val hintCard = OnlineCatalogCard(OnlineItemType.ALBUM, detail.title, subtitle, detail.artworkUrl, detail.browseId)
+                val ok = spotifySource.setAlbumSaved(detail.browseId, nextFav, hintCard).getOrDefault(false)
+                _statusMessage.value = when {
+                    nextFav && ok -> "Saved album to Library & Spotify"
+                    nextFav -> "Saved \"${detail.title}\" to Library Favorites"
+                    ok -> "Removed \"${detail.title}\" from Spotify Saved Albums"
+                    else -> "Removed \"${detail.title}\" from Favorites"
+                }
+            } else {
+                val remoteId = detail.audioPlaylistId ?: detail.browseId
+                val syncRes = onlineRepo.syncCollectionFavoriteWithYouTube(remoteId, nextFav)
+                _statusMessage.value = when {
+                    nextFav && syncRes.getOrNull() == true -> "Saved album to Library & YouTube Music"
+                    nextFav -> "Saved \"${detail.title}\" to Library Favorites"
+                    else -> "Removed \"${detail.title}\" from Favorites"
+                }
             }
         }
     }
@@ -1353,11 +1462,15 @@ class OnlineMusicViewModel @Inject constructor(
             } else if (!pinnedYtPlaylists.value.containsKey(rawId)) {
                 prefsRepo.removeSavedOnlineCollection(key)
             }
-            val syncRes = onlineRepo.syncCollectionFavoriteWithYouTube(rawId, nextFav)
-            _statusMessage.value = when {
-                nextFav && syncRes.getOrNull() == true -> "Saved playlist to Library & YouTube Music"
-                nextFav -> "Saved \"${detail.title}\" to Library Favorites"
-                else -> "Removed \"${detail.title}\" from Favorites"
+            if (detail.browseId.startsWith("spotify:playlist:")) {
+                _statusMessage.value = if (nextFav) "Saved \"${detail.title}\" to Library Favorites" else "Removed \"${detail.title}\" from Favorites"
+            } else {
+                val syncRes = onlineRepo.syncCollectionFavoriteWithYouTube(rawId, nextFav)
+                _statusMessage.value = when {
+                    nextFav && syncRes.getOrNull() == true -> "Saved playlist to Library & YouTube Music"
+                    nextFav -> "Saved \"${detail.title}\" to Library Favorites"
+                    else -> "Removed \"${detail.title}\" from Favorites"
+                }
             }
         }
     }

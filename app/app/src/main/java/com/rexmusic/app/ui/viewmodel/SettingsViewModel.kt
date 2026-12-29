@@ -222,6 +222,14 @@ class SettingsViewModel @Inject constructor(
         viewModelScope.launch { prefsRepo.setLyricsAutoFetch(enabled) }
     }
 
+    fun setLyricsProvider(provider: com.rexmusic.app.domain.model.LyricsProviderPreference) {
+        playbackManager.setLyricsProviderPreference(provider)
+    }
+
+    fun setSpotifyShareListeningActivity(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.setSpotifyShareListeningActivity(enabled) }
+    }
+
     fun setAutoApplyDeviceProfile(enabled: Boolean) {
         viewModelScope.launch { prefsRepo.setAutoApplyDeviceProfile(enabled) }
     }

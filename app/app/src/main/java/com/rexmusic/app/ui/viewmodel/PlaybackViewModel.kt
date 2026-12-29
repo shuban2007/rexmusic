@@ -66,6 +66,14 @@ class PlaybackViewModel @Inject constructor(
         .map { it.youtubeMusicSession.isConnected }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
 
+    val isSpotifyConnected: StateFlow<Boolean> = prefsRepo.preferences
+        .map { it.spotifySession.isConnected }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
+
+    val activeOnlineSource: StateFlow<String> = prefsRepo.preferences
+        .map { it.activeOnlineSource }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), "YOUTUBE_MUSIC")
+
     val karaokeModeEnabled: StateFlow<Boolean> = prefsRepo.preferences
         .map { it.karaokeModeEnabled }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), true)
@@ -86,9 +94,11 @@ class PlaybackViewModel @Inject constructor(
             return@combine TrackDownloadActionState.DOWNLOADED
         }
         val ytVid = track.resolvedYoutubeVideoId
+        val spId = track.resolvedSpotifyTrackId
         val titleKey = LibraryMetadataEngine.normalizeMatchKey(track.title)
         val matchingJob = jobs.firstOrNull { job ->
-            (!ytVid.isNullOrBlank() && (job.spotifyTrackId == ytVid || job.spotifyTrackId == "ytm_$ytVid")) ||
+            (!spId.isNullOrBlank() && (job.spotifyTrackId == spId || job.spotifyTrackId == "sp:$spId")) ||
+                (!ytVid.isNullOrBlank() && (job.spotifyTrackId == ytVid || job.spotifyTrackId == "ytm_$ytVid")) ||
                 (titleKey.isNotBlank() &&
                     LibraryMetadataEngine.normalizeMatchKey(job.title) == titleKey)
         }
@@ -139,10 +149,11 @@ class PlaybackViewModel @Inject constructor(
         val cur = uiState.value.currentTrack ?: return
         val nextFav = !cur.isFavorite
         playbackManager.toggleCurrentFavorite()
-        val syncNote = if (isYouTubeConnected.value && !cur.resolvedYoutubeVideoId.isNullOrBlank()) {
-            if (nextFav) "Liked & syncing with YouTube Music" else "Removed from Likes"
-        } else {
-            if (nextFav) "Added to Liked Songs" else "Removed from Liked Songs"
+        val syncNote = when {
+            cur.isSpotifyStream -> if (nextFav) "Liked & syncing with Spotify" else "Removed from Spotify Liked Songs"
+            isYouTubeConnected.value && !cur.resolvedYoutubeVideoId.isNullOrBlank() ->
+                if (nextFav) "Liked & syncing with YouTube Music" else "Removed from Likes"
+            else -> if (nextFav) "Added to Liked Songs" else "Removed from Liked Songs"
         }
         emitPlayerNotice(syncNote)
     }
@@ -182,7 +193,7 @@ class PlaybackViewModel @Inject constructor(
                 artist = track.artist,
                 album = track.album,
                 artworkUrl = track.artworkUri,
-                spotifyTrackId = track.resolvedYoutubeVideoId
+                spotifyTrackId = track.resolvedSpotifyTrackId ?: track.resolvedYoutubeVideoId
             )
             res.onSuccess {
                 DownloadWorker.enqueue(appContext)

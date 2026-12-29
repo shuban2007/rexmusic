@@ -435,6 +435,12 @@ fun LibraryScreen(
         }
     }
 
+    LaunchedEffect(onlineModeEnabled, activeOnlineSource, isSpotifySignedIn) {
+        if (onlineModeEnabled && activeOnlineSource == "SPOTIFY" && isSpotifySignedIn) {
+            onlineMusicViewModel.ensureSpotifyLibraryLoaded()
+        }
+    }
+
     LaunchedEffect(onlineModeEnabled) {
         if (onlineModeEnabled && selectedTab in setOf(LibraryTab.SONGS, LibraryTab.FOLDERS, LibraryTab.GENRES)) {
             selectedTab = LibraryTab.ALL
@@ -680,6 +686,20 @@ fun LibraryScreen(
                                 isFavorite = libraryViewModel.playlistFavKey(pl.id) in favoritePlaylistKeys
                             )
                         )
+                    }
+                    // In Spotify mode, keep Followed Artists directly accessible from the Library Playlists view too
+                    if (isSpotifyActive && isSpotifySignedIn && savedOnlineArtists.isNotEmpty()) {
+                        savedOnlineArtists.forEach { card ->
+                            val k = libraryViewModel.artistPinKey(card.title)
+                            val pinAt = pinnedArtists[k]
+                            add(
+                                UnifiedLibraryEntry.OnlineArtistCardEntry(
+                                    card = card,
+                                    isPinned = pinAt != null,
+                                    pinnedAtMs = pinAt ?: 0L
+                                )
+                            )
+                        }
                     }
                 } else {
                     sortedPlaylists.forEach { pl ->
@@ -1396,6 +1416,11 @@ fun LibraryScreen(
                                                             titleHint = entry.ytPlaylist.title
                                                         )
                                                     }
+                                                    is UnifiedLibraryEntry.OnlineArtistCardEntry -> onlineMusicViewModel.openArtistDetail(
+                                                        channelId = entry.card.browseId.orEmpty(),
+                                                        fallbackArtworkUrl = entry.card.artworkUrl,
+                                                        artistNameHint = entry.card.title
+                                                    )
                                                     is UnifiedLibraryEntry.PlaylistEntry -> detailView = LibraryDetailView.PlaylistDetail(entry.playlist)
                                                     else -> Unit
                                                 }
@@ -1423,6 +1448,12 @@ fun LibraryScreen(
                                                     {
                                                         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                                                         playlistSheetTarget = PlaylistSheetTarget.YouTubePlaylistTarget(entry.ytPlaylist)
+                                                    }
+                                                }
+                                                is UnifiedLibraryEntry.OnlineArtistCardEntry -> {
+                                                    {
+                                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                        playlistSheetTarget = PlaylistSheetTarget.OnlineArtistTarget(entry.card)
                                                     }
                                                 }
                                                 else -> null
@@ -1461,6 +1492,11 @@ fun LibraryScreen(
                                                             titleHint = entry.ytPlaylist.title
                                                         )
                                                     }
+                                                    is UnifiedLibraryEntry.OnlineArtistCardEntry -> onlineMusicViewModel.openArtistDetail(
+                                                        channelId = entry.card.browseId.orEmpty(),
+                                                        fallbackArtworkUrl = entry.card.artworkUrl,
+                                                        artistNameHint = entry.card.title
+                                                    )
                                                     is UnifiedLibraryEntry.PlaylistEntry -> detailView = LibraryDetailView.PlaylistDetail(entry.playlist)
                                                     else -> Unit
                                                 }
@@ -1488,6 +1524,12 @@ fun LibraryScreen(
                                                     {
                                                         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                                                         playlistSheetTarget = PlaylistSheetTarget.YouTubePlaylistTarget(entry.ytPlaylist)
+                                                    }
+                                                }
+                                                is UnifiedLibraryEntry.OnlineArtistCardEntry -> {
+                                                    {
+                                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                        playlistSheetTarget = PlaylistSheetTarget.OnlineArtistTarget(entry.card)
                                                     }
                                                 }
                                                 else -> null
@@ -1569,7 +1611,7 @@ fun LibraryScreen(
                                         item(span = { GridItemSpan(gridColumns) }) {
                                             RexGlassCard {
                                                 Text(
-                                                    "No albums in your library yet. Scan local folders or heart any album in YouTube Music.",
+                                                    "No albums in your library yet. Scan local folders or save an album from ${if (isSpotifyActive) "Spotify" else "YouTube Music"}.",
                                                     style = MaterialTheme.typography.bodyMedium,
                                                     color = RexColors.TextSecondary
                                                 )
@@ -1704,7 +1746,7 @@ fun LibraryScreen(
                                         item(span = { GridItemSpan(gridColumns) }) {
                                             RexGlassCard {
                                                 Text(
-                                                    "No artists in your library yet. Pick a music folder or pin an artist from YouTube Music.",
+                                                    "No artists in your library yet. Pick a music folder or follow an artist on ${if (isSpotifyActive) "Spotify" else "YouTube Music"}.",
                                                     style = MaterialTheme.typography.bodyMedium,
                                                     color = RexColors.TextSecondary
                                                 )
@@ -3223,7 +3265,9 @@ private fun UnifiedGridTile(
                         Spacer(Modifier.width(4.dp))
                     }
                     Text(
-                        entry.card.subtitle.ifBlank { "YT Album" },
+                        entry.card.subtitle.ifBlank {
+                            if (entry.card.browseId.orEmpty().startsWith("spotify:")) "Spotify Album" else "YT Album"
+                        },
                         style = MaterialTheme.typography.labelSmall,
                         color = RexColors.TextSecondary,
                         maxLines = 1,
@@ -3397,7 +3441,9 @@ private fun UnifiedListRow(
                             Spacer(Modifier.width(4.dp))
                         }
                         Text(
-                            entry.card.subtitle.ifBlank { "YT Music Album" },
+                            entry.card.subtitle.ifBlank {
+                                if (entry.card.browseId.orEmpty().startsWith("spotify:")) "Spotify Album" else "YT Music Album"
+                            },
                             style = MaterialTheme.typography.bodyMedium,
                             color = RexColors.TextSecondary
                         )

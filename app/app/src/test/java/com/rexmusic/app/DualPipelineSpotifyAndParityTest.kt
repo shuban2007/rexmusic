@@ -428,9 +428,11 @@ class DualPipelineSpotifyAndParityTest {
     fun spotifyScopesIncludeWrappedTopAndFollowEndpoints() {
         val scopes = com.rexmusic.app.data.spotify.SpotifyPkceAuthManager.SPOTIFY_SCOPES
         assertTrue(scopes.contains("user-follow-read"))
+        assertTrue(scopes.contains("user-follow-modify"))
         assertTrue(scopes.contains("user-top-read"))
         assertTrue(scopes.contains("user-read-recently-played"))
         assertTrue(scopes.contains("user-library-read"))
+        assertTrue(scopes.contains("user-library-modify"))
         assertTrue(scopes.contains("playlist-read-private"))
     }
 
@@ -500,8 +502,10 @@ class DualPipelineSpotifyAndParityTest {
             val feed = source.loadHomeFeed(forceRefresh = false).getOrThrow()
             assertTrue(feed.isAuthenticatedFeed)
             assertTrue(feed.historyTracks.any { it.title == "Starboy" })
-            assertTrue(feed.shelves.any { it.id == "sp_wrapped_tracks" })
-            assertTrue(feed.shelves.any { it.id == "sp_wrapped_artists" })
+            assertTrue(feed.shelves.any { it.id == "sp_recommended_stations" })
+            assertTrue(feed.shelves.any { it.id == "sp_on_repeat" })
+            assertTrue(feed.shelves.any { it.id == "sp_heavy_rotation" })
+            assertTrue(feed.shelves.any { it.id == "sp_top_artists" })
             assertTrue(feed.shelves.any { it.id == "sp_saved_albums" })
             assertTrue(feed.shelves.any { it.id == "sp_followed_artists" })
             assertTrue(feed.shelves.any { it.id == "sp_all_time" })
@@ -521,6 +525,78 @@ class DualPipelineSpotifyAndParityTest {
             assertEquals(1, detail.albums.size)
             assertEquals(1, detail.singles.size)
             assertTrue(detail.subscribersText.contains("followers"))
+
+            // Two-way Spotify Liked Songs snapshot updates optimistically even offline/unmocked PUT
+            val spTrack = com.rexmusic.app.domain.model.Track(
+                id = -123L,
+                contentUri = "rexstream://sp/track_like_9",
+                title = "Save Your Tears",
+                artist = "The Weeknd",
+                album = "After Hours",
+                durationMs = 215_000L,
+                sourceType = com.rexmusic.app.domain.model.TrackSource.SPOTIFY_STREAM,
+                spotifyTrackId = "track_like_9"
+            )
+            source.setTrackFavorite(spTrack, true)
+            assertTrue("track_like_9" in source.likedTrackIdsSnapshot())
+            source.recordLocalListeningEvent(spTrack)
+            source.setTrackFavorite(spTrack, false)
+            assertFalse("track_like_9" in source.likedTrackIdsSnapshot())
+
+            // Verify strict search cap limit=10 & pagination error propagation
+            val searchLimitServer = MockWebServer()
+            val capturedPaths = mutableListOf<String>()
+            searchLimitServer.dispatcher = object : okhttp3.mockwebserver.Dispatcher() {
+                override fun dispatch(req: okhttp3.mockwebserver.RecordedRequest): MockResponse {
+                    val p = req.path.orEmpty()
+                    capturedPaths.add(p)
+                    return MockResponse().setResponseCode(200).setBody(
+                        """{"tracks":{"items":[]},"artists":{"items":[]},"albums":{"items":[]},"playlists":{"items":[]}}"""
+                    )
+                }
+            }
+            searchLimitServer.start()
+            try {
+                val capApi = retrofit2.Retrofit.Builder()
+                    .baseUrl(searchLimitServer.url("/"))
+                    .addConverterFactory(json.asConverterFactory("application/json".toMediaType()))
+                    .build()
+                    .create(com.rexmusic.app.data.spotify.SpotifyWebApiService::class.java)
+                val capAuth = mockk<com.rexmusic.app.data.spotify.SpotifyPkceAuthManager>(relaxed = true)
+                io.mockk.coEvery { capAuth.getValidAccessToken() } returns Result.success("tok")
+                io.mockk.coEvery { capAuth.activeAccountId() } returns "acct_1"
+                every { capAuth.authenticatedWebApi } returns capApi
+                val capSource = com.rexmusic.app.data.spotify.SpotifySource(capAuth, mockk(relaxed = true), db.spotifyImportDao(), mockk(relaxed = true))
+                capSource.search("daft punk", com.rexmusic.app.domain.model.OnlineSearchFilter.ALL).getOrThrow()
+                assertTrue(capturedPaths.all { it.contains("limit=10") })
+                assertTrue(capturedPaths.any { it.contains("offset=0") })
+                assertTrue(capturedPaths.any { it.contains("offset=10") })
+            } finally {
+                searchLimitServer.shutdown()
+            }
+
+            // Strict Spotify session lyrics isolation: never invokes YouTube lyrics fetcher
+            val lyricsRepo = com.rexmusic.app.data.lyrics.LyricsRepository(
+                context = context,
+                lyricsDao = db.lyricsDao(),
+                metadataExtractor = mockk(relaxed = true),
+                okHttpClient = OkHttpClient(),
+                json = json
+            )
+            var ytCalled = false
+            lyricsRepo.getLyricsForTrack(
+                track = spTrack,
+                allowNetworkFetch = false,
+                forceRefresh = true,
+                providerPreference = com.rexmusic.app.domain.model.LyricsProviderPreference.SESSION_PROVIDER,
+                isYouTubeSignedIn = true,
+                isSpotifySession = true,
+                youtubeLyricsFetcher = {
+                    ytCalled = true
+                    null
+                }
+            )
+            assertFalse(ytCalled)
 
             source.clearCachedSession()
             assertTrue(source.savedAlbums.value.isEmpty())

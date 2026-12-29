@@ -53,21 +53,26 @@ class LyricsRepository @Inject constructor(
         forceRefresh: Boolean = false,
         providerPreference: LyricsProviderPreference = LyricsProviderPreference.LRCLIB,
         isYouTubeSignedIn: Boolean = false,
+        isSpotifySession: Boolean = false,
         youtubeLyricsFetcher: (suspend (Track) -> LyricsDocument?)? = null
     ): LyricsDocument = withContext(Dispatchers.IO) {
         val trackKey = MetadataNormalizer.buildTrackCacheKey(track.title, track.artist, track.durationMs)
-        val preferYouTubeMusic = providerPreference == LyricsProviderPreference.YOUTUBE_MUSIC ||
-            (providerPreference == LyricsProviderPreference.AUTO && youtubeLyricsFetcher != null && (isYouTubeSignedIn || track.isOnlineStream))
+        val effectiveYtFetcher = if (isSpotifySession || track.isSpotifyStream) null else youtubeLyricsFetcher
+        val useSessionProvider = providerPreference == LyricsProviderPreference.SESSION_PROVIDER ||
+            providerPreference == LyricsProviderPreference.YOUTUBE_MUSIC
+        val preferYouTubeMusic = !isSpotifySession && !track.isSpotifyStream &&
+            (useSessionProvider || (providerPreference == LyricsProviderPreference.AUTO && effectiveYtFetcher != null && (isYouTubeSignedIn || track.isOnlineStream)))
 
-        // 1. Offline Room cache (respecting explicit provider preference when network refresh is allowed)
+        // 1. Offline Room cache (respecting strict session isolation & provider preference)
         if (!forceRefresh) {
             lyricsDao.getByTrackKey(trackKey)?.let { cached ->
                 val cachedSource = runCatching { LyricsSource.valueOf(cached.source) }.getOrDefault(LyricsSource.LOCAL_CACHE)
                 val cacheMatchesPreference = when {
                     cachedSource == LyricsSource.LOCAL_CACHE -> true
+                    (isSpotifySession || track.isSpotifyStream) && cachedSource == LyricsSource.YOUTUBE_MUSIC -> false
                     !allowNetworkFetch -> true
                     providerPreference == LyricsProviderPreference.LRCLIB -> cachedSource == LyricsSource.LRCLIB
-                    providerPreference == LyricsProviderPreference.YOUTUBE_MUSIC -> cachedSource == LyricsSource.YOUTUBE_MUSIC
+                    useSessionProvider && (isSpotifySession || track.isSpotifyStream) -> cachedSource == LyricsSource.SPOTIFY_MATCHED
                     preferYouTubeMusic -> cachedSource == LyricsSource.YOUTUBE_MUSIC
                     else -> true
                 }
@@ -105,8 +110,8 @@ class LyricsRepository @Inject constructor(
         }
 
         suspend fun tryYouTubeMusic(): LyricsDocument? {
-            if (!allowNetworkFetch || youtubeLyricsFetcher == null) return null
-            val ytDoc = runCatching { youtubeLyricsFetcher.invoke(track) }.getOrNull()
+            if (!allowNetworkFetch || effectiveYtFetcher == null) return null
+            val ytDoc = runCatching { effectiveYtFetcher.invoke(track) }.getOrNull()
                 ?.takeIf { it.lines.isNotEmpty() || !it.plainLyrics.isNullOrBlank() }
                 ?: return null
             val rawLrc = if (ytDoc.synced && ytDoc.lines.isNotEmpty()) {
@@ -129,8 +134,20 @@ class LyricsRepository @Inject constructor(
             return null
         }
 
-        // Open-source LRCLIB (Default): try LRCLIB -> local sidecar/embedded -> YouTube Music fallback if LRCLIB has no match
-        if (providerPreference == LyricsProviderPreference.LRCLIB) {
+        // Strict Spotify Session: never touch YouTube Music lyrics (Spotify has no public Web API lyrics endpoint,
+        // so Spotify Lyrics uses Spotify track metadata matched cleanly against open LRCLIB lyrics).
+        if (isSpotifySession || track.isSpotifyStream) {
+            val targetSource = if (useSessionProvider) LyricsSource.SPOTIFY_MATCHED else LyricsSource.LRCLIB
+            if (allowNetworkFetch) {
+                fetchFromLrclib(track, trackKey, sourceOverride = targetSource)?.let { fetched ->
+                    return@withContext fetched
+                }
+            }
+            tryLocalSidecarAndEmbedded()?.let { local ->
+                cacheLyrics(track, trackKey, local, if (local.synced) serializeLinesToLrc(local.lines) else null)
+                return@withContext local
+            }
+        } else if (providerPreference == LyricsProviderPreference.LRCLIB) {
             if (allowNetworkFetch) {
                 fetchFromLrclib(track, trackKey)?.let { fetched ->
                     return@withContext fetched
@@ -200,7 +217,11 @@ class LyricsRepository @Inject constructor(
         doc
     }
 
-    private suspend fun fetchFromLrclib(track: Track, trackKey: String): LyricsDocument? {
+    private suspend fun fetchFromLrclib(
+        track: Track,
+        trackKey: String,
+        sourceOverride: LyricsSource = LyricsSource.LRCLIB
+    ): LyricsDocument? {
         val cleanTitle = MetadataNormalizer.normalizeTitle(track.title)
         val cleanArtist = MetadataNormalizer.normalizeArtist(track.artist)
         val durSec = (track.durationMs / 1000L).toInt().takeIf { it > 0 }
@@ -243,11 +264,11 @@ class LyricsRepository @Inject constructor(
 
         val syncedRaw = best.syncedLyrics?.takeIf { it.isNotBlank() }
         val doc = if (syncedRaw != null) {
-            LrcParser.parse(syncedRaw, trackKey, LyricsSource.LRCLIB, track.durationMs)
+            LrcParser.parse(syncedRaw, trackKey, sourceOverride, track.durationMs)
         } else {
             LyricsDocument(
                 trackKey = trackKey,
-                source = LyricsSource.LRCLIB,
+                source = sourceOverride,
                 synced = false,
                 plainLyrics = best.plainLyrics,
                 lines = emptyList(),

@@ -96,6 +96,7 @@ data class UserPreferencesSnapshot(
     val deviceFolderPinned: Boolean = true,
     val deviceFolderPinnedAtMs: Long = 3L,
     val shareListeningActivity: Boolean = true,
+    val spotifyShareListeningActivity: Boolean = true,
     val pinnedYtPlaylists: Map<String, Long> = emptyMap(),
     val favoriteAlbumKeys: Set<String> = emptySet(),
     val favoritePlaylistKeys: Set<String> = emptySet(),
@@ -208,6 +209,7 @@ class UserPreferencesRepository @Inject constructor(
         val DEVICE_FOLDER_PINNED = booleanPreferencesKey("device_folder_pinned")
         val DEVICE_FOLDER_PINNED_AT = longPreferencesKey("device_folder_pinned_at_ms")
         val SHARE_LISTENING_ACTIVITY = booleanPreferencesKey("share_listening_activity")
+        val SPOTIFY_SHARE_LISTENING_ACTIVITY = booleanPreferencesKey("spotify_share_listening_activity")
         val PINNED_YT_PLAYLISTS = stringSetPreferencesKey("pinned_yt_playlists_set")
         val FAVORITE_ALBUM_KEYS = stringSetPreferencesKey("favorite_album_keys_set")
         val FAVORITE_PLAYLIST_KEYS = stringSetPreferencesKey("favorite_playlist_keys_set")
@@ -334,16 +336,16 @@ class UserPreferencesRepository @Inject constructor(
             firstLaunchSourcePickerDone = prefs[Keys.FIRST_LAUNCH_SOURCE_PICKER_DONE] ?: false,
             onlineStreamQuality = OnlineStreamQuality.fromPreferenceName(prefs[Keys.ONLINE_STREAM_QUALITY]),
             lyricsProvider = prefs[Keys.LYRICS_PROVIDER]?.let { p ->
-                val parsed = runCatching { LyricsProviderPreference.valueOf(p) }.getOrNull()
-                if (parsed == null || parsed == LyricsProviderPreference.AUTO) {
-                    LyricsProviderPreference.LRCLIB
-                } else {
-                    parsed
+                when (runCatching { LyricsProviderPreference.valueOf(p) }.getOrNull()) {
+                    LyricsProviderPreference.YOUTUBE_MUSIC,
+                    LyricsProviderPreference.SESSION_PROVIDER -> LyricsProviderPreference.SESSION_PROVIDER
+                    else -> LyricsProviderPreference.LRCLIB
                 }
             } ?: LyricsProviderPreference.LRCLIB,
             deviceFolderPinned = prefs[Keys.DEVICE_FOLDER_PINNED] ?: true,
             deviceFolderPinnedAtMs = prefs[Keys.DEVICE_FOLDER_PINNED_AT] ?: 3L,
             shareListeningActivity = prefs[Keys.SHARE_LISTENING_ACTIVITY] ?: true,
+            spotifyShareListeningActivity = prefs[Keys.SPOTIFY_SHARE_LISTENING_ACTIVITY] ?: true,
             pinnedYtPlaylists = decodePinnedMap(prefs[Keys.PINNED_YT_PLAYLISTS]),
             favoriteAlbumKeys = prefs[Keys.FAVORITE_ALBUM_KEYS] ?: emptySet(),
             favoritePlaylistKeys = prefs[Keys.FAVORITE_PLAYLIST_KEYS] ?: emptySet(),
@@ -773,6 +775,12 @@ class UserPreferencesRepository @Inject constructor(
     suspend fun setShareListeningActivity(enabled: Boolean) {
         context.rexDataStore.edit {
             it[Keys.SHARE_LISTENING_ACTIVITY] = enabled
+        }
+    }
+
+    suspend fun setSpotifyShareListeningActivity(enabled: Boolean) {
+        context.rexDataStore.edit {
+            it[Keys.SPOTIFY_SHARE_LISTENING_ACTIVITY] = enabled
         }
     }
 

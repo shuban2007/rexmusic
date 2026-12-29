@@ -233,8 +233,9 @@ interface SpotifyWebApiService {
     suspend fun searchCatalog(
         @Header("Authorization") bearer: String,
         @Query("q") query: String,
-        @Query("type") type: String = "track,album,playlist",
-        @Query("limit") limit: Int = 20
+        @Query("type") type: String = "track,artist,album,playlist",
+        @Query("limit") limit: Int = 10,
+        @Query("offset") offset: Int = 0
     ): Response<kotlinx.serialization.json.JsonObject>
 
     @PUT("v1/me/tracks")
@@ -246,6 +247,38 @@ interface SpotifyWebApiService {
     @DELETE("v1/me/tracks")
     suspend fun removeSavedTracks(
         @Header("Authorization") bearer: String,
+        @Query("ids") idsCsv: String
+    ): Response<Unit>
+
+    @GET("v1/me/tracks/contains")
+    suspend fun checkSavedTracks(
+        @Header("Authorization") bearer: String,
+        @Query("ids") idsCsv: String
+    ): Response<List<Boolean>>
+
+    @PUT("v1/me/albums")
+    suspend fun saveAlbums(
+        @Header("Authorization") bearer: String,
+        @Query("ids") idsCsv: String
+    ): Response<Unit>
+
+    @DELETE("v1/me/albums")
+    suspend fun removeSavedAlbums(
+        @Header("Authorization") bearer: String,
+        @Query("ids") idsCsv: String
+    ): Response<Unit>
+
+    @PUT("v1/me/following")
+    suspend fun followArtists(
+        @Header("Authorization") bearer: String,
+        @Query("type") type: String = "artist",
+        @Query("ids") idsCsv: String
+    ): Response<Unit>
+
+    @DELETE("v1/me/following")
+    suspend fun unfollowArtists(
+        @Header("Authorization") bearer: String,
+        @Query("type") type: String = "artist",
         @Query("ids") idsCsv: String
     ): Response<Unit>
 

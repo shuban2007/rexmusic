@@ -136,6 +136,15 @@ interface SpotifyImportDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertCandidates(candidates: List<SpotifyTrackCandidateEntity>)
 
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertCandidate(candidate: SpotifyTrackCandidateEntity)
+
+    @Query("DELETE FROM spotify_track_candidates WHERE playlistSpotifyId = :playlistId AND spotifyTrackId = :spotifyTrackId")
+    suspend fun deleteCandidateFromPlaylist(playlistId: String, spotifyTrackId: String)
+
+    @Query("SELECT spotifyTrackId FROM spotify_track_candidates WHERE playlistSpotifyId = '__liked_songs__' AND (:accountId = '' OR accountId = :accountId)")
+    suspend fun getLikedSpotifyTrackIdsSnapshot(accountId: String): List<String>
+
     @Query("DELETE FROM spotify_track_candidates WHERE playlistSpotifyId = :playlistId")
     suspend fun clearCandidatesForPlaylist(playlistId: String)
 

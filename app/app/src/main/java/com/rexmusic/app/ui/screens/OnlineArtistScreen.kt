@@ -104,6 +104,7 @@ fun OnlineArtistScreen(
     val localArtistTracks by onlineMusicViewModel.artistLocalTracks.collectAsStateWithLifecycle()
     val localArtistAlbums by onlineMusicViewModel.artistLocalAlbums.collectAsStateWithLifecycle()
     val onlineModeEnabled by onlineMusicViewModel.onlineModeEnabled.collectAsStateWithLifecycle()
+    val activeOnlineSource by onlineMusicViewModel.activeOnlineSource.collectAsStateWithLifecycle()
     val isLoading by onlineMusicViewModel.isLoadingArtist.collectAsStateWithLifecycle()
     val loadingHint by onlineMusicViewModel.artistLoadingHint.collectAsStateWithLifecycle()
     val errorMsg by onlineMusicViewModel.artistError.collectAsStateWithLifecycle()
@@ -138,6 +139,7 @@ fun OnlineArtistScreen(
                 YouTubeMusicArtistLoadingView(
                     hintName = loadingHint?.first ?: "Artist",
                     hintArtwork = loadingHint?.second,
+                    isSpotifyMode = onlineModeEnabled && activeOnlineSource == "SPOTIFY",
                     isLandscape = isLandscape,
                     context = context,
                     accentColor = env.accentColor
@@ -210,6 +212,7 @@ fun OnlineArtistScreen(
                         onlineMusicViewModel.onlineArtistPinKey(currentArtist.channelId, currentArtist.name)
                     ),
                     isSubscribed = isArtistSubscribed,
+                    isSpotifyMode = onlineModeEnabled && activeOnlineSource == "SPOTIFY",
                     isLandscape = isLandscape,
                     onPlayTracks = { tracks, idx ->
                         onlineMusicViewModel.playCatalogTracks(tracks, idx)
@@ -263,6 +266,7 @@ fun OnlineArtistScreen(
                         onlineMusicViewModel.onlineArtistPinKey(currentArtist.channelId, currentArtist.name)
                     ),
                     isSubscribed = isArtistSubscribed,
+                    isSpotifyMode = onlineModeEnabled && activeOnlineSource == "SPOTIFY",
                     isLandscape = isLandscape,
                     onPlayLocal = { tracks, idx -> playbackViewModel.playTracks(tracks, idx) },
                     onShuffleLocal = { tracks -> if (tracks.isNotEmpty()) playbackViewModel.playTracks(tracks.shuffled(), 0) },
@@ -330,6 +334,7 @@ fun OnlineArtistScreen(
 private fun YouTubeMusicArtistLoadingView(
     hintName: String,
     hintArtwork: String?,
+    isSpotifyMode: Boolean = false,
     isLandscape: Boolean,
     context: android.content.Context,
     accentColor: Color
@@ -390,7 +395,7 @@ private fun YouTubeMusicArtistLoadingView(
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = "Loading YouTube Music artist...",
+                    text = if (isSpotifyMode) "Loading Spotify artist..." else "Loading YouTube Music artist...",
                     style = MaterialTheme.typography.bodyMedium,
                     color = Color.White.copy(alpha = 0.72f)
                 )
@@ -427,6 +432,7 @@ private fun YouTubeMusicArtistPageContent(
     likedVideoIds: Set<String>,
     isPinned: Boolean,
     isSubscribed: Boolean,
+    isSpotifyMode: Boolean = false,
     isLandscape: Boolean,
     onPlayTracks: (List<OnlineCatalogTrack>, Int) -> Unit,
     onShuffleArtist: (List<OnlineCatalogTrack>) -> Unit,
@@ -1018,6 +1024,7 @@ private fun LocalLibraryArtistContent(
     isPlaying: Boolean,
     isPinned: Boolean,
     isSubscribed: Boolean,
+    isSpotifyMode: Boolean = false,
     isLandscape: Boolean,
     onPlayLocal: (List<Track>, Int) -> Unit,
     onShuffleLocal: (List<Track>) -> Unit,
@@ -1127,7 +1134,10 @@ private fun LocalLibraryArtistContent(
                     OutlinedButton(onClick = onExploreOnline, shape = Capsule(), modifier = Modifier.fillMaxWidth()) {
                         Icon(Icons.Rounded.Refresh, null, tint = RexColors.IceCyan, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Load YouTube Music Artist Page", color = RexColors.IceCyan)
+                        Text(
+                            if (isSpotifyMode) "Load Spotify Artist Page" else "Load YouTube Music Artist Page",
+                            color = if (isSpotifyMode) RexColors.EmeraldGlow else RexColors.IceCyan
+                        )
                     }
                 }
             }

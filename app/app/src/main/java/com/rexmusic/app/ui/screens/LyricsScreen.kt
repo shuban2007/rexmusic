@@ -126,6 +126,7 @@ fun LyricsScreen(
     val isFetching by playbackViewModel.isFetchingLyrics.collectAsStateWithLifecycle()
     val lyricsProvider by playbackViewModel.lyricsProvider.collectAsStateWithLifecycle()
     val isYouTubeConnected by playbackViewModel.isYouTubeConnected.collectAsStateWithLifecycle()
+    val activeOnlineSource by playbackViewModel.activeOnlineSource.collectAsStateWithLifecycle()
     val liveKaraokeMode by playbackViewModel.karaokeModeEnabled.collectAsStateWithLifecycle()
     val effectiveKaraokeEnabled = liveKaraokeMode && karaokeModeEnabled
 
@@ -135,6 +136,7 @@ fun LyricsScreen(
 
     val track = uiState.currentTrack
     val context = LocalContext.current
+    val isSpotifySession = activeOnlineSource == "SPOTIFY" || track?.isSpotifyStream == true
 
     val hasVerifiedSync = remember(lyricsDoc, uiState.durationMs) {
         LyricsSyncValidator.isVerifiedSynced(lyricsDoc, uiState.durationMs)
@@ -161,6 +163,10 @@ fun LyricsScreen(
 
     val sourceBadge = when {
         lyricsDoc == null -> ""
+        lyricsDoc!!.source == LyricsSource.SPOTIFY_MATCHED && hasVerifiedSync ->
+            "Spotify Lyrics • Word Karaoke"
+        lyricsDoc!!.source == LyricsSource.SPOTIFY_MATCHED && !plainLyricsForDisplay.isNullOrBlank() ->
+            "Spotify Lyrics • Unsynced"
         lyricsDoc!!.source == LyricsSource.YOUTUBE_MUSIC && hasVerifiedSync ->
             "YouTube Music • Word Karaoke"
         lyricsDoc!!.source == LyricsSource.YOUTUBE_MUSIC && !plainLyricsForDisplay.isNullOrBlank() ->
@@ -297,6 +303,7 @@ fun LyricsScreen(
                 LyricsProviderMenuButton(
                     selectedProvider = lyricsProvider,
                     isYouTubeConnected = isYouTubeConnected,
+                    isSpotifySession = isSpotifySession,
                     karaokeEnabled = liveKaraokeMode,
                     onToggleKaraoke = playbackViewModel::setKaraokeModeEnabled,
                     onSelectProvider = playbackViewModel::setLyricsProvider,
@@ -360,6 +367,7 @@ fun LyricsScreen(
                 LyricsProviderMenuButton(
                     selectedProvider = lyricsProvider,
                     isYouTubeConnected = isYouTubeConnected,
+                    isSpotifySession = isSpotifySession,
                     karaokeEnabled = liveKaraokeMode,
                     onToggleKaraoke = playbackViewModel::setKaraokeModeEnabled,
                     onSelectProvider = playbackViewModel::setLyricsProvider,
@@ -426,6 +434,7 @@ fun LyricsScreen(
 private fun LyricsProviderMenuButton(
     selectedProvider: LyricsProviderPreference,
     isYouTubeConnected: Boolean,
+    isSpotifySession: Boolean,
     karaokeEnabled: Boolean,
     onToggleKaraoke: (Boolean) -> Unit,
     onSelectProvider: (LyricsProviderPreference) -> Unit,
@@ -453,21 +462,38 @@ private fun LyricsProviderMenuButton(
                 color = RexColors.TextSecondary,
                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
             )
-            val effectiveSelected = if (selectedProvider == LyricsProviderPreference.AUTO) {
-                LyricsProviderPreference.LRCLIB
-            } else selectedProvider
-            val entries = listOf(
-                Triple(
-                    LyricsProviderPreference.LRCLIB,
-                    "LRCLIB (Open Source)",
-                    "Pre-selected default • Synced community lyrics with YT fallback"
-                ),
-                Triple(
-                    LyricsProviderPreference.YOUTUBE_MUSIC,
-                    "YouTube Music",
-                    if (isYouTubeConnected) "Official YT Music lyrics with LRCLIB fallback" else "YT Music lyrics with LRCLIB fallback"
+            val effectiveSelected = when (selectedProvider) {
+                LyricsProviderPreference.YOUTUBE_MUSIC,
+                LyricsProviderPreference.SESSION_PROVIDER -> LyricsProviderPreference.SESSION_PROVIDER
+                else -> LyricsProviderPreference.LRCLIB
+            }
+            val entries = if (isSpotifySession) {
+                listOf(
+                    Triple(
+                        LyricsProviderPreference.LRCLIB,
+                        "LRCLIB (Open Source)",
+                        "Synced community lyrics (Spotify session isolated)"
+                    ),
+                    Triple(
+                        LyricsProviderPreference.SESSION_PROVIDER,
+                        "Spotify Lyrics",
+                        "Uses Spotify track metadata matched via open LRCLIB (no YouTube Music)"
+                    )
                 )
-            )
+            } else {
+                listOf(
+                    Triple(
+                        LyricsProviderPreference.LRCLIB,
+                        "LRCLIB (Open Source)",
+                        "Pre-selected default • Synced community lyrics with YT fallback"
+                    ),
+                    Triple(
+                        LyricsProviderPreference.SESSION_PROVIDER,
+                        "YouTube Music",
+                        if (isYouTubeConnected) "Official YT Music lyrics with LRCLIB fallback" else "YT Music lyrics with LRCLIB fallback"
+                    )
+                )
+            }
             entries.forEach { (pref, title, subtitle) ->
                 val isSelected = effectiveSelected == pref
                 DropdownMenuItem(

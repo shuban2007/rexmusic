@@ -347,7 +347,7 @@ fun OnlineDetailModalDialog(
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         CircularProgressIndicator(color = env.accentColor)
-                        Text("Loading from YouTube Music...", color = RexColors.TextSecondary)
+                        Text("Loading details...", color = RexColors.TextSecondary)
                     }
                 } else if (detailState != null) {
                     val headerTitle: String

@@ -45,7 +45,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
@@ -131,6 +135,21 @@ fun HomeScreen(
     }
 
     val listState = rememberLazyListState()
+    val lifecycleOwner = LocalLifecycleOwner.current
+    LaunchedEffect(onlineModeEnabled, activeOnlineSource) {
+        if (onlineModeEnabled && activeOnlineSource == "SPOTIFY") {
+            onlineMusicViewModel.refreshSpotifyHomeIfStale()
+        }
+    }
+    DisposableEffect(lifecycleOwner, onlineModeEnabled, activeOnlineSource) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME && onlineModeEnabled && activeOnlineSource == "SPOTIFY") {
+                onlineMusicViewModel.refreshSpotifyHomeIfStale()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
     var lastHandledScrollTrigger by rememberSaveable { mutableIntStateOf(scrollToTopTrigger) }
     LaunchedEffect(scrollToTopTrigger) {
         if (scrollToTopTrigger > lastHandledScrollTrigger) {
@@ -347,7 +366,8 @@ fun HomeScreen(
             } else {
                 ytImportProgress.isSyncing
             }
-            if (activeSyncing || (isLoadingOnlineHome && onlineFeed.shelves.isEmpty() && onlineFeed.exploreShelves.isEmpty())) {
+            if (activeSyncing || isLoadingOnlineHome) {
+                if (activeSyncing || (onlineFeed.shelves.isEmpty() && onlineFeed.exploreShelves.isEmpty())) {
                 item(key = "online_home_loading") {
                     val isSp = activeOnlineSource == "SPOTIFY"
                     val completed = if (isSp) spotifyImportProgress.completedPlaylists else ytImportProgress.completedPlaylists
@@ -402,6 +422,15 @@ fun HomeScreen(
                             }
                             Text(detailLine, style = MaterialTheme.typography.bodySmall, color = RexColors.TextSecondary)
                         }
+                    }
+                }
+                } else {
+                    item(key = "online_home_refreshing_bar") {
+                        LinearProgressIndicator(
+                            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(50)),
+                            color = if (activeOnlineSource == "SPOTIFY") RexColors.EmeraldGlow else env.accentColor,
+                            trackColor = RexColors.TextSecondary.copy(alpha = 0.16f)
+                        )
                     }
                 }
             }

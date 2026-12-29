@@ -2,7 +2,9 @@ package com.rexmusic.app.data.spotify
 
 import com.rexmusic.app.core.error.RexErrorTranslator
 import com.rexmusic.app.data.dao.SpotifyImportDao
+import com.rexmusic.app.data.entity.SpotifyTrackCandidateEntity
 import com.rexmusic.app.data.entity.toDomain
+import com.rexmusic.app.domain.library.LibraryMetadataEngine
 import com.rexmusic.app.domain.model.OnlineArtistDetail
 import com.rexmusic.app.domain.model.OnlineCatalogCard
 import com.rexmusic.app.domain.model.OnlineCatalogTrack
@@ -17,6 +19,7 @@ import com.rexmusic.app.domain.source.MusicSourceProvider
 import com.rexmusic.app.domain.source.SourcePlaybackResolution
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -31,17 +34,21 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
+import java.util.concurrent.CopyOnWriteArrayList
 import javax.inject.Inject
 import javax.inject.Singleton
 
 /**
- * Isolated Spotify implementation of [MusicSourceProvider] leveraging the full Spotify Web API:
- * - Parallel home feed: Recently Played, Top Tracks/Artists (Wrapped-style Highlights), All-Time
- *   Favorites, Your Playlists, Saved Albums, Followed Artists, and New Releases.
- * - Full typed search across Songs, Artists, Albums, and Playlists.
- * - Artist detail pages (followers, top tracks, albums, singles).
- * - Stale-while-revalidate Room caching + silent fallback for optional/restricted endpoints.
- * - Playback routes seamlessly through [SpotifyAudioMatchBridge] (or optional Web Playback SDK).
+ * Isolated Spotify implementation of [MusicSourceProvider] built strictly on Spotify's official
+ * public Web API (compliant with Feb 2026 Personal/Dev Mode rules):
+ * - Cursor-paginated Followed Artists (`me/following`) & paginated Saved Albums (`me/albums`).
+ * - Rich personalized Home Feed: Recently Played, Your Top Mixes, Recommended Stations,
+ *   On Repeat, Heavy Rotation, Top Artists, Spotify Playlists, Saved Albums, Followed Artists,
+ *   All-Time Favorites, and New Drops From Your Artists (no reliance on removed browse endpoints).
+ * - Unfiltered paginated Search using Spotify's `limit=10` cap + parallel page 2 merge.
+ * - Full Artist Detail (with search fallback if `top-tracks` returns 403/404 in Dev Mode).
+ * - Bidirectional Liked Songs, Follow/Unfollow Artists, Save/Unsave Albums, and Spotify-only Radio.
+ * - Zero YouTube Music metadata or lyrics leakage.
  */
 @Singleton
 class SpotifySource @Inject constructor(
@@ -62,16 +69,70 @@ class SpotifySource @Inject constructor(
     private val _cachedHomeFeed = MutableStateFlow(OnlineHomeFeed())
     val cachedHomeFeed: StateFlow<OnlineHomeFeed> = _cachedHomeFeed.asStateFlow()
 
+    private val localRecentSpotifyTracks = CopyOnWriteArrayList<OnlineCatalogTrack>()
+
+    @Volatile
+    var lastHomeLoadedAtMs: Long = 0L
+        private set
+
+    @Volatile
+    private var collectionsLoadedOnce = false
+
     override suspend fun isConnected(): Boolean =
         authManager.getValidAccessToken().isSuccess
 
     override suspend fun activeAccountId(): String? = authManager.activeAccountId()
 
+    fun isHomeStale(maxAgeMs: Long = HOME_STALE_WINDOW_MS): Boolean =
+        lastHomeLoadedAtMs == 0L || (System.currentTimeMillis() - lastHomeLoadedAtMs) >= maxAgeMs
+
     fun clearCachedSession() {
         _savedAlbums.value = emptyList()
         _followedArtists.value = emptyList()
         _cachedHomeFeed.value = OnlineHomeFeed()
+        localRecentSpotifyTracks.clear()
+        lastHomeLoadedAtMs = 0L
+        collectionsLoadedOnce = false
         audioBridge.clearCache()
+    }
+
+    fun recordLocalListeningEvent(track: Track) {
+        val spId = track.resolvedSpotifyTrackId ?: return
+        val item = OnlineCatalogTrack(
+            videoId = "sp:$spId",
+            title = track.title,
+            artist = track.artist,
+            album = track.album,
+            durationMs = track.durationMs,
+            artworkUrl = track.artworkUri
+        )
+        localRecentSpotifyTracks.removeAll { it.videoId == item.videoId }
+        localRecentSpotifyTracks.add(0, item)
+        while (localRecentSpotifyTracks.size > 25) {
+            localRecentSpotifyTracks.removeAt(localRecentSpotifyTracks.lastIndex)
+        }
+    }
+
+    suspend fun likedTrackIdsSnapshot(): Set<String> = withContext(Dispatchers.IO) {
+        val accountId = authManager.activeAccountId().orEmpty()
+        spotifyDao.getLikedSpotifyTrackIdsSnapshot(accountId).toHashSet()
+    }
+
+    suspend fun ensureLibraryCollectionsLoaded(forceRefresh: Boolean = false) = withContext(Dispatchers.IO) {
+        if (collectionsLoadedOnce && !forceRefresh && (_followedArtists.value.isNotEmpty() || _savedAlbums.value.isNotEmpty())) {
+            return@withContext
+        }
+        val token = authManager.getValidAccessToken().getOrNull() ?: return@withContext
+        val bearer = "Bearer $token"
+        coroutineScope {
+            val albumsDef = async { fetchAllSavedAlbumsPaginated(bearer) }
+            val artistsDef = async { fetchAllFollowedArtistsPaginated(bearer) }
+            val albums = albumsDef.await()
+            val artists = artistsDef.await()
+            if (albums.isNotEmpty() || _savedAlbums.value.isEmpty()) _savedAlbums.value = albums
+            if (artists.isNotEmpty() || _followedArtists.value.isEmpty()) _followedArtists.value = artists
+            collectionsLoadedOnce = true
+        }
     }
 
     override suspend fun loadHomeFeed(forceRefresh: Boolean): Result<OnlineHomeFeed> =
@@ -80,12 +141,9 @@ class SpotifySource @Inject constructor(
             val token = authManager.getValidAccessToken().getOrNull()
             val bearer = token?.let { "Bearer $it" }
 
-            // Always read Room playlists immediately so cached library renders instantaneously
             val cachedPlaylists = (if (accountId.isNotBlank()) {
                 spotifyDao.observePlaylistsForAccount(accountId).first()
-            } else {
-                emptyList()
-            }).ifEmpty { spotifyDao.observePlaylists().first() }.map { it.toDomain() }
+            } else emptyList()).ifEmpty { spotifyDao.observePlaylists().first() }.map { it.toDomain() }
 
             if (forceRefresh && bearer != null) {
                 runCatching { spotifyImportRepo.syncLibraryMetadata(includeLikedSongs = true) }
@@ -93,9 +151,7 @@ class SpotifySource @Inject constructor(
 
             val finalPlaylists = (if (accountId.isNotBlank()) {
                 spotifyDao.observePlaylistsForAccount(accountId).first()
-            } else {
-                emptyList()
-            }).ifEmpty { spotifyDao.observePlaylists().first() }.map { it.toDomain() }.ifEmpty { cachedPlaylists }
+            } else emptyList()).ifEmpty { spotifyDao.observePlaylists().first() }.map { it.toDomain() }.ifEmpty { cachedPlaylists }
 
             val likedTracks = spotifyDao.getCandidatesForPlaylistSnapshot(
                 SpotifyImportRepository.LIKED_SONGS_PLAYLIST_ID
@@ -113,54 +169,58 @@ class SpotifySource @Inject constructor(
 
             var recentTracks: List<OnlineCatalogTrack> = emptyList()
             var topShortTracks: List<OnlineCatalogTrack> = emptyList()
+            var topMediumTracks: List<OnlineCatalogTrack> = emptyList()
             var topLongTracks: List<OnlineCatalogTrack> = emptyList()
-            var topArtists: List<OnlineCatalogCard> = emptyList()
+            var topShortArtists: List<OnlineCatalogCard> = emptyList()
+            var topMediumArtists: List<OnlineCatalogCard> = emptyList()
             var savedAlbumsCards: List<OnlineCatalogCard> = _savedAlbums.value
             var followedArtistCards: List<OnlineCatalogCard> = _followedArtists.value
             var newReleaseCards: List<OnlineCatalogCard> = emptyList()
+            var topMixPlaylistCards: List<OnlineCatalogCard> = emptyList()
+            var stationPlaylistCards: List<OnlineCatalogCard> = emptyList()
 
             if (bearer != null) {
+                // Stage 1: fetch core personal profile data in parallel
                 coroutineScope {
                     val recentDef = async {
                         runCatching {
-                            val resp = authManager.authenticatedWebApi.getRecentlyPlayed(bearer, 30)
+                            val resp = authManager.authenticatedWebApi.getRecentlyPlayed(bearer, 50)
                             if (resp.isSuccessful) parseRecentlyPlayed(resp.body()) else emptyList()
                         }.getOrDefault(emptyList())
                     }
                     val topShortDef = async {
                         runCatching {
-                            val resp = authManager.authenticatedWebApi.getTopTracks(bearer, "short_term", 20)
+                            val resp = authManager.authenticatedWebApi.getTopTracks(bearer, "short_term", 30)
+                            if (resp.isSuccessful) parseTrackListItems(resp.body()) else emptyList()
+                        }.getOrDefault(emptyList())
+                    }
+                    val topMediumDef = async {
+                        runCatching {
+                            val resp = authManager.authenticatedWebApi.getTopTracks(bearer, "medium_term", 30)
                             if (resp.isSuccessful) parseTrackListItems(resp.body()) else emptyList()
                         }.getOrDefault(emptyList())
                     }
                     val topLongDef = async {
                         runCatching {
-                            val resp = authManager.authenticatedWebApi.getTopTracks(bearer, "long_term", 20)
+                            val resp = authManager.authenticatedWebApi.getTopTracks(bearer, "long_term", 30)
                             if (resp.isSuccessful) parseTrackListItems(resp.body()) else emptyList()
                         }.getOrDefault(emptyList())
                     }
-                    val topArtistsDef = async {
+                    val topShortArtistsDef = async {
                         runCatching {
-                            val resp = authManager.authenticatedWebApi.getTopArtists(bearer, "short_term", 20)
+                            val resp = authManager.authenticatedWebApi.getTopArtists(bearer, "short_term", 25)
                             if (resp.isSuccessful) parseArtistCards(resp.body()?.get("items") as? JsonArray) else emptyList()
                         }.getOrDefault(emptyList())
                     }
-                    val savedAlbumsDef = async {
+                    val topMediumArtistsDef = async {
                         runCatching {
-                            val resp = authManager.authenticatedWebApi.getSavedAlbums(bearer, 50, 0)
-                            if (resp.isSuccessful) parseSavedAlbums(resp.body()) else _savedAlbums.value
-                        }.getOrDefault(_savedAlbums.value)
+                            val resp = authManager.authenticatedWebApi.getTopArtists(bearer, "medium_term", 25)
+                            if (resp.isSuccessful) parseArtistCards(resp.body()?.get("items") as? JsonArray) else emptyList()
+                        }.getOrDefault(emptyList())
                     }
-                    val followedDef = async {
-                        runCatching {
-                            val resp = authManager.authenticatedWebApi.getFollowedArtists(bearer, "artist", 50, null)
-                            if (resp.isSuccessful) {
-                                val artistsObj = resp.body()?.get("artists") as? JsonObject
-                                parseArtistCards(artistsObj?.get("items") as? JsonArray)
-                            } else _followedArtists.value
-                        }.getOrDefault(_followedArtists.value)
-                    }
-                    val newReleasesDef = async {
+                    val savedAlbumsDef = async { fetchAllSavedAlbumsPaginated(bearer) }
+                    val followedDef = async { fetchAllFollowedArtistsPaginated(bearer) }
+                    val browseNewDef = async {
                         runCatching {
                             val resp = authManager.authenticatedWebApi.getNewReleases(bearer, 20)
                             if (resp.isSuccessful) {
@@ -172,14 +232,90 @@ class SpotifySource @Inject constructor(
 
                     recentTracks = recentDef.await()
                     topShortTracks = topShortDef.await()
+                    topMediumTracks = topMediumDef.await()
                     topLongTracks = topLongDef.await()
-                    topArtists = topArtistsDef.await()
-                    savedAlbumsCards = savedAlbumsDef.await()
-                    followedArtistCards = followedDef.await()
-                    newReleaseCards = newReleasesDef.await()
+                    topShortArtists = topShortArtistsDef.await()
+                    topMediumArtists = topMediumArtistsDef.await()
+                    savedAlbumsCards = savedAlbumsDef.await().ifEmpty { _savedAlbums.value }
+                    followedArtistCards = followedDef.await().ifEmpty { _followedArtists.value }
+                    newReleaseCards = browseNewDef.await()
                 }
                 _savedAlbums.value = savedAlbumsCards
                 _followedArtists.value = followedArtistCards
+                collectionsLoadedOnce = true
+
+                // Stage 2: synthesize Spotify-style Top Mixes, Recommended Stations & Latest Artist Drops
+                val seedArtists = (topShortArtists + topMediumArtists + followedArtistCards)
+                    .distinctBy { it.browseId ?: it.title.lowercase() }
+                    .take(6)
+
+                coroutineScope {
+                    val mixSearches = seedArtists.take(3).map { artist ->
+                        async {
+                            runCatching {
+                                val resp = authManager.authenticatedWebApi.searchCatalog(
+                                    bearer = bearer,
+                                    query = "${artist.title} mix",
+                                    type = "playlist",
+                                    limit = SPOTIFY_SEARCH_MAX_LIMIT,
+                                    offset = 0
+                                )
+                                if (resp.isSuccessful) {
+                                    parseSpotifySearchPlaylists(resp.body()?.get("playlists") as? JsonObject).take(4)
+                                } else emptyList()
+                            }.getOrDefault(emptyList())
+                        }
+                    }
+                    val radioSearches = seedArtists.take(2).map { artist ->
+                        async {
+                            runCatching {
+                                val resp = authManager.authenticatedWebApi.searchCatalog(
+                                    bearer = bearer,
+                                    query = "${artist.title} radio",
+                                    type = "playlist",
+                                    limit = SPOTIFY_SEARCH_MAX_LIMIT,
+                                    offset = 0
+                                )
+                                if (resp.isSuccessful) {
+                                    parseSpotifySearchPlaylists(resp.body()?.get("playlists") as? JsonObject).take(4)
+                                } else emptyList()
+                            }.getOrDefault(emptyList())
+                        }
+                    }
+                    val artistDropsDef = if (newReleaseCards.isEmpty()) {
+                        seedArtists.mapNotNull { card ->
+                            val rawId = card.browseId?.removePrefix("spotify:artist:")?.takeIf { it.isNotBlank() }
+                                ?: return@mapNotNull null
+                            async {
+                                runCatching {
+                                    val resp = authManager.authenticatedWebApi.getArtistAlbums(
+                                        bearer = bearer,
+                                        artistId = rawId,
+                                        includeGroups = "album,single",
+                                        limit = 4
+                                    )
+                                    if (resp.isSuccessful) {
+                                        parseAlbumCardsWithDates(resp.body()?.get("items") as? JsonArray)
+                                    } else emptyList()
+                                }.getOrDefault(emptyList())
+                            }
+                        }
+                    } else emptyList()
+
+                    topMixPlaylistCards = mixSearches.awaitAll().flatten()
+                        .distinctBy { it.browseId ?: it.title.lowercase() }
+                        .take(12)
+                    stationPlaylistCards = radioSearches.awaitAll().flatten()
+                        .distinctBy { it.browseId ?: it.title.lowercase() }
+                        .take(10)
+                    if (newReleaseCards.isEmpty() && artistDropsDef.isNotEmpty()) {
+                        newReleaseCards = artistDropsDef.awaitAll().flatten()
+                            .distinctBy { it.first.browseId ?: it.first.title.lowercase() }
+                            .sortedByDescending { it.second }
+                            .map { it.first }
+                            .take(16)
+                    }
+                }
             }
 
             val playlistCards = finalPlaylists
@@ -195,51 +331,80 @@ class SpotifySource @Inject constructor(
                     )
                 }
 
+            val seedStationCards = (topMediumArtists + topShortArtists + followedArtistCards)
+                .distinctBy { it.browseId ?: it.title.lowercase() }
+                .take(10)
+                .mapNotNull { art ->
+                    val rawId = art.browseId?.removePrefix("spotify:artist:")?.takeIf { it.isNotBlank() }
+                        ?: return@mapNotNull null
+                    OnlineCatalogCard(
+                        itemType = OnlineItemType.PLAYLIST,
+                        title = "${art.title} Radio",
+                        subtitle = "Station • Based on ${art.title}",
+                        artworkUrl = art.artworkUrl,
+                        browseId = "spotify:radio:$rawId:${art.title}"
+                    )
+                }
+
+            val combinedStations = (seedStationCards + stationPlaylistCards)
+                .distinctBy { it.browseId ?: it.title.lowercase() }
+                .take(16)
+
+            val combinedMixes = topMixPlaylistCards
+                .ifEmpty { playlistCards.take(8) }
+
+            val jumpBackInAlbums = (recentTracks.mapNotNull { tr ->
+                val albId = tr.albumBrowseId ?: return@mapNotNull null
+                OnlineCatalogCard(
+                    itemType = OnlineItemType.ALBUM,
+                    title = tr.album.ifBlank { tr.title },
+                    subtitle = tr.artist,
+                    artworkUrl = tr.artworkUrl,
+                    browseId = albId
+                )
+            } + savedAlbumsCards.take(8))
+                .distinctBy { it.browseId }
+                .take(12)
+
             val shelves = buildList {
+                if (combinedMixes.isNotEmpty()) {
+                    add(OnlineHomeShelf(id = "sp_top_mixes", title = "Your Top Mixes", items = combinedMixes))
+                }
+                if (combinedStations.isNotEmpty()) {
+                    add(OnlineHomeShelf(id = "sp_recommended_stations", title = "Recommended Stations", items = combinedStations))
+                }
                 if (topShortTracks.isNotEmpty()) {
                     add(
                         OnlineHomeShelf(
-                            id = "sp_wrapped_tracks",
-                            title = "Your Top Tracks (Wrapped Highlights)",
+                            id = "sp_on_repeat",
+                            title = "On Repeat (Wrapped Highlights)",
                             items = topShortTracks.map { it.toCatalogCard() }
                         )
                     )
                 }
-                if (topArtists.isNotEmpty()) {
-                    add(
-                        OnlineHomeShelf(
-                            id = "sp_wrapped_artists",
-                            title = "Your Top Artists",
-                            items = topArtists
-                        )
-                    )
+                if (jumpBackInAlbums.isNotEmpty()) {
+                    add(OnlineHomeShelf(id = "sp_jump_back_in", title = "Jump Back In", items = jumpBackInAlbums))
                 }
                 if (playlistCards.isNotEmpty()) {
+                    add(OnlineHomeShelf(id = "sp_playlists", title = "Your Spotify Playlists", items = playlistCards))
+                }
+                if (topMediumTracks.isNotEmpty()) {
                     add(
                         OnlineHomeShelf(
-                            id = "sp_playlists",
-                            title = "Your Spotify Playlists",
-                            items = playlistCards
+                            id = "sp_heavy_rotation",
+                            title = "Your Heavy Rotation",
+                            items = topMediumTracks.map { it.toCatalogCard() }
                         )
                     )
                 }
-                if (savedAlbumsCards.isNotEmpty()) {
-                    add(
-                        OnlineHomeShelf(
-                            id = "sp_saved_albums",
-                            title = "Saved Albums",
-                            items = savedAlbumsCards
-                        )
-                    )
+                if (topShortArtists.isNotEmpty()) {
+                    add(OnlineHomeShelf(id = "sp_top_artists", title = "Your Top Artists", items = topShortArtists))
                 }
                 if (followedArtistCards.isNotEmpty()) {
-                    add(
-                        OnlineHomeShelf(
-                            id = "sp_followed_artists",
-                            title = "Followed Artists",
-                            items = followedArtistCards
-                        )
-                    )
+                    add(OnlineHomeShelf(id = "sp_followed_artists", title = "Followed Artists", items = followedArtistCards))
+                }
+                if (savedAlbumsCards.isNotEmpty()) {
+                    add(OnlineHomeShelf(id = "sp_saved_albums", title = "Saved Albums", items = savedAlbumsCards))
                 }
                 if (topLongTracks.isNotEmpty()) {
                     add(
@@ -251,19 +416,13 @@ class SpotifySource @Inject constructor(
                     )
                 }
                 if (newReleaseCards.isNotEmpty()) {
-                    add(
-                        OnlineHomeShelf(
-                            id = "sp_new_releases",
-                            title = "New Releases",
-                            items = newReleaseCards
-                        )
-                    )
+                    add(OnlineHomeShelf(id = "sp_new_releases", title = "New Drops From Your Artists", items = newReleaseCards))
                 }
             }
 
-            val historyCombined = (recentTracks + topShortTracks + likedTracks)
+            val historyCombined = (localRecentSpotifyTracks.toList() + recentTracks + topShortTracks + likedTracks)
                 .distinctBy { it.videoId }
-                .take(25)
+                .take(30)
 
             val feed = OnlineHomeFeed(
                 shelves = shelves,
@@ -271,10 +430,15 @@ class SpotifySource @Inject constructor(
                 isAuthenticatedFeed = bearer != null || finalPlaylists.isNotEmpty(),
                 loadedAtMs = System.currentTimeMillis()
             )
+            lastHomeLoadedAtMs = feed.loadedAtMs
             _cachedHomeFeed.value = feed
             Result.success(feed)
         }
 
+    /**
+     * Queries Spotify Search using Spotify's Feb 2026 Personal/Dev Mode cap (`limit=10` per type)
+     * and merges page 1 + page 2 in parallel without artificially filtering out any results.
+     */
     override suspend fun search(
         query: String,
         filter: OnlineSearchFilter
@@ -283,8 +447,11 @@ class SpotifySource @Inject constructor(
         if (trimmed.isBlank()) return@withContext Result.success(OnlineSearchBundle())
 
         val token = authManager.getValidAccessToken().getOrElse {
-            return@withContext Result.success(OnlineSearchBundle(query = trimmed))
+            return@withContext Result.failure(
+                IllegalStateException("Connect your Spotify account in Settings to search Spotify.")
+            )
         }
+        val bearer = "Bearer $token"
         val typeParam = when (filter) {
             OnlineSearchFilter.SONGS -> "track"
             OnlineSearchFilter.ARTISTS -> "artist"
@@ -293,37 +460,92 @@ class SpotifySource @Inject constructor(
             else -> "track,artist,album,playlist"
         }
 
-        return@withContext runCatching {
-            val resp = authManager.authenticatedWebApi.searchCatalog(
-                bearer = "Bearer $token",
-                query = trimmed,
-                type = typeParam,
-                limit = 18
-            )
-            if (!resp.isSuccessful) {
-                return@runCatching OnlineSearchBundle(query = trimmed)
+        return@withContext try {
+            coroutineScope {
+                val page1Def = async {
+                    authManager.authenticatedWebApi.searchCatalog(
+                        bearer = bearer,
+                        query = trimmed,
+                        type = typeParam,
+                        limit = SPOTIFY_SEARCH_MAX_LIMIT,
+                        offset = 0
+                    )
+                }
+                val page2Def = async {
+                    runCatching {
+                        authManager.authenticatedWebApi.searchCatalog(
+                            bearer = bearer,
+                            query = trimmed,
+                            type = typeParam,
+                            limit = SPOTIFY_SEARCH_MAX_LIMIT,
+                            offset = SPOTIFY_SEARCH_MAX_LIMIT
+                        )
+                    }.getOrNull()
+                }
+                val page1 = page1Def.await()
+                if (!page1.isSuccessful) {
+                    val code = page1.code()
+                    val msg = when (code) {
+                        401 -> RexErrorTranslator.SPOTIFY_RELOGIN_MESSAGE
+                        403 -> "Spotify denied search access. Confirm your account is allowlisted in Spotify Developer Dashboard."
+                        429 -> "Spotify is briefly busy — try again in a moment."
+                        else -> "Spotify search is unavailable right now (HTTP $code)."
+                    }
+                    return@coroutineScope Result.failure(IllegalStateException(msg))
+                }
+                val body1 = page1.body()
+                val body2 = page2Def.await()?.takeIf { it.isSuccessful }?.body()
+
+                val songs = (parseSpotifySearchTracks(body1?.get("tracks") as? JsonObject) +
+                    parseSpotifySearchTracks(body2?.get("tracks") as? JsonObject))
+                    .distinctBy { it.videoId }
+                val artists = (parseArtistCards((body1?.get("artists") as? JsonObject)?.get("items") as? JsonArray) +
+                    parseArtistCards((body2?.get("artists") as? JsonObject)?.get("items") as? JsonArray))
+                    .distinctBy { it.browseId }
+                val albums = (parseAlbumCards((body1?.get("albums") as? JsonObject)?.get("items") as? JsonArray) +
+                    parseAlbumCards((body2?.get("albums") as? JsonObject)?.get("items") as? JsonArray))
+                    .distinctBy { it.browseId }
+                val playlists = (parseSpotifySearchPlaylists(body1?.get("playlists") as? JsonObject) +
+                    parseSpotifySearchPlaylists(body2?.get("playlists") as? JsonObject))
+                    .distinctBy { it.browseId }
+
+                val topResult = songs.firstOrNull()?.toCatalogCard()
+                    ?: artists.firstOrNull()
+                    ?: albums.firstOrNull()
+                    ?: playlists.firstOrNull()
+
+                Result.success(
+                    OnlineSearchBundle(
+                        query = trimmed,
+                        topResult = topResult,
+                        songs = songs,
+                        artists = artists,
+                        albums = albums,
+                        playlists = playlists
+                    )
+                )
             }
-            val root = resp.body() ?: return@runCatching OnlineSearchBundle(query = trimmed)
-            val songs = parseSpotifySearchTracks(root["tracks"] as? JsonObject)
-            val artists = parseArtistCards((root["artists"] as? JsonObject)?.get("items") as? JsonArray)
-            val albums = parseAlbumCards((root["albums"] as? JsonObject)?.get("items") as? JsonArray)
-            val playlists = parseSpotifySearchPlaylists(root["playlists"] as? JsonObject)
-            val topResult = songs.firstOrNull()?.toCatalogCard()
-                ?: artists.firstOrNull()
-                ?: albums.firstOrNull()
-                ?: playlists.firstOrNull()
-            OnlineSearchBundle(
-                query = trimmed,
-                topResult = topResult,
-                songs = songs,
-                artists = artists,
-                albums = albums,
-                playlists = playlists
+        } catch (t: Throwable) {
+            Result.failure(
+                IllegalStateException(RexErrorTranslator.translatePlaybackFailure("Spotify search", t).message, t)
             )
-        }.recover {
-            OnlineSearchBundle(query = trimmed)
         }
     }
+
+    suspend fun resolveAndFetchArtistByName(rawArtistName: String): Result<OnlineArtistDetail> =
+        withContext(Dispatchers.IO) {
+            val clean = LibraryMetadataEngine.extractPrimaryArtist(rawArtistName, "")
+                .ifBlank { rawArtistName.trim() }
+            if (clean.isBlank()) return@withContext Result.failure(IllegalArgumentException("Artist unavailable"))
+            val searchRes = search(clean, OnlineSearchFilter.ARTISTS).getOrElse { return@withContext Result.failure(it) }
+            val normTarget = LibraryMetadataEngine.normalizeMatchKey(clean)
+            val best = searchRes.artists.firstOrNull {
+                LibraryMetadataEngine.normalizeMatchKey(it.title) == normTarget
+            } ?: searchRes.artists.firstOrNull()
+                ?: return@withContext Result.failure(IllegalStateException("Couldn't find \"$clean\" on Spotify."))
+            val artistId = best.browseId ?: return@withContext Result.failure(IllegalStateException("Artist ID unavailable."))
+            fetchArtistDetail(artistId)
+        }
 
     suspend fun fetchArtistDetail(rawSpotifyArtistId: String): Result<OnlineArtistDetail> =
         withContext(Dispatchers.IO) {
@@ -337,11 +559,15 @@ class SpotifySource @Inject constructor(
             return@withContext runCatching {
                 coroutineScope {
                     val profileDef = async { authManager.authenticatedWebApi.getArtist(bearer, artistId) }
-                    val topDef = async { authManager.authenticatedWebApi.getArtistTopTracks(bearer, artistId) }
-                    val albumsDef = async { authManager.authenticatedWebApi.getArtistAlbums(bearer, artistId) }
+                    val topDef = async {
+                        runCatching { authManager.authenticatedWebApi.getArtistTopTracks(bearer, artistId) }.getOrNull()
+                    }
+                    val albumsDef = async {
+                        runCatching { authManager.authenticatedWebApi.getArtistAlbums(bearer, artistId) }.getOrNull()
+                    }
 
                     val profileBody = profileDef.await().body()
-                        ?: error("Artist details unavailable")
+                        ?: error("Artist details unavailable on Spotify")
                     val name = profileBody["name"]?.jsonPrimitive?.contentOrNull.orEmpty().ifBlank { "Artist" }
                     val artUrl = (profileBody["images"] as? JsonArray)
                         ?.firstOrNull()
@@ -354,10 +580,28 @@ class SpotifySource @Inject constructor(
                         ?.joinToString(" • ")
                         .orEmpty()
 
-                    val topBody = topDef.await().body()
-                    val topSongs = parseTrackArray(topBody?.get("tracks") as? JsonArray)
+                    val topResp = topDef.await()
+                    var topSongs = if (topResp?.isSuccessful == true) {
+                        parseTrackArray(topResp.body()?.get("tracks") as? JsonArray)
+                    } else emptyList()
 
-                    val albumsBody = albumsDef.await().body()
+                    // Feb 2026 Dev Mode fallback: if /top-tracks is restricted, query Spotify Search for the artist's tracks
+                    if (topSongs.isEmpty()) {
+                        val fallbackResp = runCatching {
+                            authManager.authenticatedWebApi.searchCatalog(
+                                bearer = bearer,
+                                query = "artist:\"$name\"",
+                                type = "track",
+                                limit = SPOTIFY_SEARCH_MAX_LIMIT,
+                                offset = 0
+                            )
+                        }.getOrNull()
+                        if (fallbackResp?.isSuccessful == true) {
+                            topSongs = parseSpotifySearchTracks(fallbackResp.body()?.get("tracks") as? JsonObject)
+                        }
+                    }
+
+                    val albumsBody = albumsDef.await()?.takeIf { it.isSuccessful }?.body()
                     val releaseItems = (albumsBody?.get("items") as? JsonArray).orEmpty()
                     val albums = mutableListOf<OnlineCatalogCard>()
                     val singles = mutableListOf<OnlineCatalogCard>()
@@ -366,13 +610,10 @@ class SpotifySource @Inject constructor(
                         val card = parseSingleAlbumObject(obj) ?: return@forEach
                         val grp = obj["album_group"]?.jsonPrimitive?.contentOrNull
                             ?: obj["album_type"]?.jsonPrimitive?.contentOrNull.orEmpty()
-                        if (grp.equals("single", ignoreCase = true)) {
-                            singles.add(card)
-                        } else {
-                            albums.add(card)
-                        }
+                        if (grp.equals("single", ignoreCase = true)) singles.add(card) else albums.add(card)
                     }
 
+                    val isFollowed = _followedArtists.value.any { it.browseId == "spotify:artist:$artistId" }
                     val subText = if (followers > 0L) "${formatFollowerCount(followers)} followers" else ""
                     OnlineArtistDetail(
                         channelId = "spotify:artist:$artistId",
@@ -380,12 +621,42 @@ class SpotifySource @Inject constructor(
                         description = genres,
                         subscribersText = subText,
                         artworkUrl = artUrl,
+                        isSubscribed = isFollowed,
+                        radioPlaylistId = "spotify:radio:$artistId:$name",
                         topSongs = topSongs,
                         albums = albums,
                         singles = singles
                     )
                 }
             }
+        }
+
+    suspend fun fetchArtistRadioTracks(artistId: String, artistName: String): Result<List<OnlineCatalogTrack>> =
+        withContext(Dispatchers.IO) {
+            val cleanArtistId = artistId.removePrefix("spotify:artist:").trim()
+            val detail = if (cleanArtistId.isNotBlank()) {
+                fetchArtistDetail("spotify:artist:$cleanArtistId").getOrNull()
+            } else null
+            val seedSongs = detail?.topSongs.orEmpty()
+            val extra = if (artistName.isNotBlank()) {
+                search(artistName, OnlineSearchFilter.SONGS).getOrNull()?.songs.orEmpty()
+            } else emptyList()
+            val combined = (seedSongs + extra).distinctBy { it.videoId }.take(25)
+            if (combined.isNotEmpty()) Result.success(combined.shuffled())
+            else Result.failure(IllegalStateException("Couldn't start Spotify radio for $artistName"))
+        }
+
+    suspend fun fetchRadioTracksForTrack(track: Track): Result<List<OnlineCatalogTrack>> =
+        withContext(Dispatchers.IO) {
+            val primaryArtist = LibraryMetadataEngine.extractPrimaryArtist(track.artist, track.albumArtist)
+                .ifBlank { track.artist.trim() }
+            val query = primaryArtist.ifBlank { track.title }
+            val matches = search(query, OnlineSearchFilter.SONGS).getOrNull()?.songs.orEmpty()
+                .filterNot { it.videoId == "sp:${track.resolvedSpotifyTrackId}" }
+            val fallback = _cachedHomeFeed.value.historyTracks
+                .filterNot { it.videoId == "sp:${track.resolvedSpotifyTrackId}" }
+            val pool = (matches + fallback).distinctBy { it.videoId }.take(20)
+            Result.success(pool)
         }
 
     override suspend fun getSavedPlaylists(): Result<List<OnlineCatalogCard>> =
@@ -430,10 +701,44 @@ class SpotifySource @Inject constructor(
 
     override suspend fun setTrackFavorite(track: Track, favorite: Boolean): Result<Boolean> =
         withContext(Dispatchers.IO) {
-            val spId = track.resolvedSpotifyTrackId
-                ?: return@withContext Result.success(false)
-            val token = authManager.getValidAccessToken().getOrNull()
-                ?: return@withContext Result.success(false)
+            val spId = track.resolvedSpotifyTrackId ?: return@withContext Result.success(false)
+            val accountId = authManager.activeAccountId().orEmpty()
+            // Optimistically keep Room Liked Songs snapshot synced immediately so Player & Library match
+            runCatching {
+                if (favorite) {
+                    spotifyDao.upsertCandidate(
+                        SpotifyTrackCandidateEntity(
+                            spotifyTrackId = spId,
+                            playlistSpotifyId = SpotifyImportRepository.LIKED_SONGS_PLAYLIST_ID,
+                            positionInPlaylist = 0,
+                            title = track.title,
+                            artist = track.artist,
+                            album = track.album,
+                            albumArtist = track.albumArtist,
+                            trackNumber = track.trackNumber,
+                            discNumber = track.discNumber,
+                            releaseYear = track.year,
+                            genre = track.genre,
+                            durationMs = track.durationMs,
+                            artworkUrl = track.artworkUri,
+                            isrc = null,
+                            matchedLocalTrackId = track.id.takeIf { it > 0L },
+                            matchStatus = if (track.id > 0L) "EXACT_LOCAL" else "READY_TO_DOWNLOAD",
+                            matchConfidence = if (track.id > 0L) 1f else 0f,
+                            matchNotes = "",
+                            approvedForDownload = false,
+                            sourceType = "SPOTIFY",
+                            accountId = accountId
+                        )
+                    )
+                } else {
+                    spotifyDao.deleteCandidateFromPlaylist(
+                        SpotifyImportRepository.LIKED_SONGS_PLAYLIST_ID,
+                        spId
+                    )
+                }
+            }
+            val token = authManager.getValidAccessToken().getOrNull() ?: return@withContext Result.success(false)
             val bearer = "Bearer $token"
             return@withContext runCatching {
                 val resp = if (favorite) {
@@ -445,6 +750,58 @@ class SpotifySource @Inject constructor(
             }.recover { false }
         }
 
+    suspend fun setArtistFollowed(rawSpotifyArtistId: String, follow: Boolean, cardHint: OnlineCatalogCard? = null): Result<Boolean> =
+        withContext(Dispatchers.IO) {
+            val artistId = rawSpotifyArtistId.removePrefix("spotify:artist:").trim()
+            if (artistId.isBlank()) return@withContext Result.success(false)
+            val token = authManager.getValidAccessToken().getOrNull() ?: return@withContext Result.success(false)
+            val bearer = "Bearer $token"
+            val ok = runCatching {
+                val resp = if (follow) {
+                    authManager.authenticatedWebApi.followArtists(bearer, "artist", artistId)
+                } else {
+                    authManager.authenticatedWebApi.unfollowArtists(bearer, "artist", artistId)
+                }
+                resp.isSuccessful
+            }.getOrDefault(false)
+            if (ok) {
+                val canonical = "spotify:artist:$artistId"
+                _followedArtists.value = if (follow) {
+                    val toAdd = cardHint ?: OnlineCatalogCard(OnlineItemType.ARTIST, "Artist", "Artist", null, canonical)
+                    (_followedArtists.value + toAdd.copy(browseId = canonical)).distinctBy { it.browseId }
+                } else {
+                    _followedArtists.value.filterNot { it.browseId == canonical }
+                }
+            }
+            Result.success(ok)
+        }
+
+    suspend fun setAlbumSaved(rawSpotifyAlbumId: String, save: Boolean, cardHint: OnlineCatalogCard? = null): Result<Boolean> =
+        withContext(Dispatchers.IO) {
+            val albumId = rawSpotifyAlbumId.removePrefix("spotify:album:").trim()
+            if (albumId.isBlank()) return@withContext Result.success(false)
+            val token = authManager.getValidAccessToken().getOrNull() ?: return@withContext Result.success(false)
+            val bearer = "Bearer $token"
+            val ok = runCatching {
+                val resp = if (save) {
+                    authManager.authenticatedWebApi.saveAlbums(bearer, albumId)
+                } else {
+                    authManager.authenticatedWebApi.removeSavedAlbums(bearer, albumId)
+                }
+                resp.isSuccessful
+            }.getOrDefault(false)
+            if (ok) {
+                val canonical = "spotify:album:$albumId"
+                _savedAlbums.value = if (save) {
+                    val toAdd = cardHint ?: OnlineCatalogCard(OnlineItemType.ALBUM, "Album", "Album", null, canonical)
+                    (_savedAlbums.value + toAdd.copy(browseId = canonical)).distinctBy { it.browseId }
+                } else {
+                    _savedAlbums.value.filterNot { it.browseId == canonical }
+                }
+            }
+            Result.success(ok)
+        }
+
     override suspend fun resolveForPlayback(track: Track): Result<SourcePlaybackResolution> =
         withContext(Dispatchers.IO) {
             val alreadyMatchedVideoId = track.resolvedYoutubeVideoId
@@ -453,7 +810,7 @@ class SpotifySource @Inject constructor(
                     SourcePlaybackResolution(
                         playableTrack = SpotifyAudioMatchBridge.attachMatchedVideoId(track, alreadyMatchedVideoId),
                         resolvedViaFallback = true,
-                        sourceBadge = "Spotify"
+                        sourceBadge = "Spotify Playback"
                     )
                 )
             }
@@ -465,10 +822,49 @@ class SpotifySource @Inject constructor(
                 SourcePlaybackResolution(
                     playableTrack = SpotifyAudioMatchBridge.attachMatchedVideoId(track, matchedVideoId),
                     resolvedViaFallback = true,
-                    sourceBadge = "Spotify"
+                    sourceBadge = "Spotify Playback"
                 )
             )
         }
+
+    private suspend fun fetchAllFollowedArtistsPaginated(bearer: String): List<OnlineCatalogCard> {
+        val all = mutableListOf<OnlineCatalogCard>()
+        var afterCursor: String? = null
+        repeat(4) {
+            val resp = runCatching {
+                authManager.authenticatedWebApi.getFollowedArtists(bearer, "artist", 50, afterCursor)
+            }.getOrNull() ?: return all.distinctBy { it.browseId }
+            if (!resp.isSuccessful) return all.distinctBy { it.browseId }
+            val artistsObj = resp.body()?.get("artists") as? JsonObject ?: return all.distinctBy { it.browseId }
+            val items = artistsObj["items"] as? JsonArray ?: return all.distinctBy { it.browseId }
+            val parsed = parseArtistCards(items)
+            if (parsed.isEmpty()) return all.distinctBy { it.browseId }
+            all.addAll(parsed)
+            val nextCursor = (artistsObj["cursors"] as? JsonObject)?.get("after")?.jsonPrimitive?.contentOrNull
+            if (nextCursor.isNullOrBlank() || nextCursor == afterCursor) return all.distinctBy { it.browseId }
+            afterCursor = nextCursor
+        }
+        return all.distinctBy { it.browseId }
+    }
+
+    private suspend fun fetchAllSavedAlbumsPaginated(bearer: String): List<OnlineCatalogCard> {
+        val all = mutableListOf<OnlineCatalogCard>()
+        var offset = 0
+        repeat(4) {
+            val resp = runCatching {
+                authManager.authenticatedWebApi.getSavedAlbums(bearer, 50, offset)
+            }.getOrNull() ?: return all.distinctBy { it.browseId }
+            if (!resp.isSuccessful) return all.distinctBy { it.browseId }
+            val body = resp.body() ?: return all.distinctBy { it.browseId }
+            val parsed = parseSavedAlbums(body)
+            if (parsed.isEmpty()) return all.distinctBy { it.browseId }
+            all.addAll(parsed)
+            val nextUrl = body["next"]?.jsonPrimitive?.contentOrNull
+            if (nextUrl.isNullOrBlank()) return all.distinctBy { it.browseId }
+            offset += 50
+        }
+        return all.distinctBy { it.browseId }
+    }
 
     private fun OnlineCatalogTrack.toCatalogCard(): OnlineCatalogCard = OnlineCatalogCard(
         itemType = OnlineItemType.SONG,
@@ -543,6 +939,14 @@ class SpotifySource @Inject constructor(
 
     private fun parseAlbumCards(items: JsonArray?): List<OnlineCatalogCard> =
         items?.mapNotNull { parseSingleAlbumObject(it as? JsonObject) }.orEmpty()
+
+    private fun parseAlbumCardsWithDates(items: JsonArray?): List<Pair<OnlineCatalogCard, String>> =
+        items?.mapNotNull { el ->
+            val obj = el as? JsonObject ?: return@mapNotNull null
+            val card = parseSingleAlbumObject(obj) ?: return@mapNotNull null
+            val date = obj["release_date"]?.jsonPrimitive?.contentOrNull.orEmpty()
+            card to date
+        }.orEmpty()
 
     private fun parseSingleAlbumObject(obj: JsonObject?): OnlineCatalogCard? {
         if (obj == null) return null
@@ -622,5 +1026,10 @@ class SpotifySource @Inject constructor(
         count >= 1_000_000L -> String.format("%.1fM", count / 1_000_000.0)
         count >= 1_000L -> String.format("%.1fK", count / 1_000.0)
         else -> count.toString()
+    }
+
+    companion object {
+        const val SPOTIFY_SEARCH_MAX_LIMIT = 10
+        const val HOME_STALE_WINDOW_MS = 60_000L
     }
 }

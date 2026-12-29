@@ -1,22 +1,22 @@
 {
-  "versionCode": 41,
-  "versionName": "1.0.24",
+  "versionCode": 42,
+  "versionName": "1.0.25",
   "publishedAt": "2026-12-29",
   "downloadPageUrl": "https://rexmusic.antideploy.app/download",
-  "apkUrl": "https://github.com/shuban2007/rexmusic/releases/download/v1.0.24/RexMusic-1.0.24.apk",
-  "githubReleaseUrl": "https://github.com/shuban2007/rexmusic/releases/tag/v1.0.24",
-  "fileName": "RexMusic-1.0.24.apk",
-  "fileSizeLabel": "86.0 MB",
+  "apkUrl": "https://github.com/shuban2007/rexmusic/releases/download/v1.0.25/RexMusic-1.0.25.apk",
+  "githubReleaseUrl": "https://github.com/shuban2007/rexmusic/releases/tag/v1.0.25",
+  "fileName": "RexMusic-1.0.25.apk",
+  "fileSizeLabel": "86.1 MB",
   "minAndroid": "Android 8.0 – 15",
   "targetSdk": 35,
-  "sha256": "22a1ac7af6f3008bbffb2d2fe7e66c9be0f5d967bec7550e243e9f2017ec67fb",
+  "sha256": "29926e17c0465b0d0be1f3cd7e333b2773aa7b1ad6e9575703f36b5c097a2726",
   "releaseNotes": [
-    "Added a dedicated Spotify Setup Guide at rexmusic.antideploy.app/spotify-guide with one-tap Setup Guide buttons inside Settings → Spotify Account and Downloads → Spotify Account",
-    "Upgraded Spotify Home, Library & Search with full Web API integration: Recently Played, Top Tracks (Wrapped Highlights), Top Artists, All-Time Favorites, Your Playlists, Saved Albums, Followed Artists, New Releases, and Spotify Artist pages",
-    "Added true two-session isolation so both YouTube Music and Spotify stay connected & persisted simultaneously — switching modes swaps Home, Library, Search, Artist/Album/Playlist views, and notification controls with zero cross-session mixing",
-    "Converted Spotify (Semaphore 6) and YouTube Music (Semaphore 5) playlist syncing from sequential loops to bounded parallel syncing with live progress bars across Home, Library & Search",
-    "Added a clean optional First-Launch Source Picker (Offline Local / YouTube Music / Spotify) and a policy-compliant Widevine DRM readiness checker for the official Spotify Web Playback SDK",
-    "Preserved fast Direct InnerTube + NewPipeExtractor v0.27.1 streaming, glowing word-by-word inline karaoke lyrics, Artist Subscribe, Auto DJ, and 12-stage DSP (86.0 MB APK)"
+    "Rebuilt Spotify Home feed using Feb 2026 official Web API endpoints: Your Top Mixes, Recommended Stations (Artist Radio), On Repeat, Jump Back In, Heavy Rotation, Top Artists, Followed Artists, Saved Albums, All-Time Favorites & New Drops From Your Artists — auto-refreshing on Home revisit & app reopen",
+    "Added cursor-paginated Followed Artists (up to 200) and paginated Saved Albums directly into Library → All, Artists, and Playlists with one-tap Spotify Artist pages",
+    "Fixed Player Page & Notification Like state sync for Spotify Liked Songs (with user-library-modify & user-follow-modify scopes) and replaced 'Streaming Online • High AAC' with an emerald 'Spotify Playback • Matched Audio' badge in Spotify mode",
+    "Simplified Lyrics Provider to strictly 2 options (LRCLIB Open Source vs. Session Provider: Spotify Lyrics or YouTube Music) and enforced zero YouTube Music leakage across Search suggestions, Artist pages, Radio, Favorites, Downloads & Lyrics in Spotify mode",
+    "Updated Spotify Search to comply with Feb 2026's limit=10 cap using parallel page 1 + page 2 merging (zero artificial filtering) and clear error notices",
+    "Added Track Spotify Listening Activity toggle in Settings → Online Playback, Spotify Account & Lyrics/Privacy to keep Spotify-session Recently Played mixes fresh locally (honestly noting Spotify's read-only history API)"
   ],
   "archived": [
     {
@@ -32,25 +32,25 @@
     }
   ],
   "beta": {
-    "versionCode": 41,
-    "versionName": "1.0.24",
+    "versionCode": 42,
+    "versionName": "1.0.25",
     "publishedAt": "2026-12-29",
     "downloadPageUrl": "https://rexmusic.antideploy.app/download#beta-release",
-    "apkUrl": "https://github.com/shuban2007/rexmusic/releases/download/v1.0.24/RexMusic-1.0.24.apk",
-    "githubReleaseUrl": "https://github.com/shuban2007/rexmusic/releases/tag/v1.0.24",
-    "fileName": "RexMusic-1.0.24.apk",
-    "fileSizeLabel": "86.0 MB",
-    "channelLabel": "Matches Stable v1.0.24",
+    "apkUrl": "https://github.com/shuban2007/rexmusic/releases/download/v1.0.25/RexMusic-1.0.25.apk",
+    "githubReleaseUrl": "https://github.com/shuban2007/rexmusic/releases/tag/v1.0.25",
+    "fileName": "RexMusic-1.0.25.apk",
+    "fileSizeLabel": "86.1 MB",
+    "channelLabel": "Matches Stable v1.0.25",
     "minAndroid": "Android 8.0 – 15",
     "targetSdk": 35,
-    "sha256": "22a1ac7af6f3008bbffb2d2fe7e66c9be0f5d967bec7550e243e9f2017ec67fb",
+    "sha256": "29926e17c0465b0d0be1f3cd7e333b2773aa7b1ad6e9575703f36b5c097a2726",
     "releaseNotes": [
-      "Note: Current Beta matches Stable v1.0.24 until a newer beta build is uploaded.",
-      "Added a dedicated Spotify Setup Guide at rexmusic.antideploy.app/spotify-guide with one-tap Setup Guide buttons inside Settings → Spotify Account and Downloads → Spotify Account",
-      "Upgraded Spotify Home, Library & Search with full Web API integration: Recently Played, Top Tracks (Wrapped Highlights), Top Artists, All-Time Favorites, Your Playlists, Saved Albums, Followed Artists, New Releases, and Spotify Artist pages",
-      "Added true two-session isolation so both YouTube Music and Spotify stay connected & persisted simultaneously — switching modes swaps Home, Library, Search, Artist/Album/Playlist views, and notification controls with zero cross-session mixing",
-      "Converted Spotify (Semaphore 6) and YouTube Music (Semaphore 5) playlist syncing from sequential loops to bounded parallel syncing with live progress bars across Home, Library & Search",
-      "Added a clean optional First-Launch Source Picker (Offline Local / YouTube Music / Spotify) and a policy-compliant Widevine DRM readiness checker for the official Spotify Web Playback SDK"
+      "Note: Current Beta matches Stable v1.0.25 until a newer beta build is uploaded.",
+      "Rebuilt Spotify Home feed using Feb 2026 official Web API endpoints: Your Top Mixes, Recommended Stations (Artist Radio), On Repeat, Jump Back In, Heavy Rotation, Top Artists, Followed Artists, Saved Albums, All-Time Favorites & New Drops From Your Artists — auto-refreshing on Home revisit & app reopen",
+      "Added cursor-paginated Followed Artists (up to 200) and paginated Saved Albums directly into Library → All, Artists, and Playlists with one-tap Spotify Artist pages",
+      "Fixed Player Page & Notification Like state sync for Spotify Liked Songs (with user-library-modify & user-follow-modify scopes) and replaced 'Streaming Online • High AAC' with an emerald 'Spotify Playback • Matched Audio' badge in Spotify mode",
+      "Simplified Lyrics Provider to strictly 2 options (LRCLIB Open Source vs. Session Provider: Spotify Lyrics or YouTube Music) and enforced zero YouTube Music leakage across Search suggestions, Artist pages, Radio, Favorites, Downloads & Lyrics in Spotify mode",
+      "Updated Spotify Search to comply with Feb 2026's limit=10 cap using parallel page 1 + page 2 merging (zero artificial filtering) and clear error notices"
     ]
   }
 }

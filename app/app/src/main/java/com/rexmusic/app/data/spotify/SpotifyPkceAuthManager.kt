@@ -412,7 +412,7 @@ class SpotifyPkceAuthManager @Inject constructor(
 
     companion object {
         const val SPOTIFY_SCOPES =
-            "user-read-private user-read-email user-library-read playlist-read-private playlist-read-collaborative user-follow-read user-top-read user-read-recently-played streaming user-modify-playback-state user-read-playback-state"
+            "user-read-private user-read-email user-library-read user-library-modify playlist-read-private playlist-read-collaborative user-follow-read user-follow-modify user-top-read user-read-recently-played streaming user-modify-playback-state user-read-playback-state"
         private const val PROACTIVE_REFRESH_BUFFER_MS = 120_000L
 
         fun generateCodeVerifier(): String {

@@ -2,6 +2,7 @@ package com.rexmusic.app.domain.model
 
 enum class LyricsSource {
     YOUTUBE_MUSIC,
+    SPOTIFY_MATCHED,
     SIDECAR_LRC,
     EMBEDDED_TAG,
     LRCLIB,
@@ -10,9 +11,13 @@ enum class LyricsSource {
 }
 
 enum class LyricsProviderPreference(val label: String, val subtitle: String) {
-    AUTO("LRCLIB (Open Source)", "Community synced word & line lyrics with YT Music fallback"),
-    YOUTUBE_MUSIC("YouTube Music", "Official YT Music lyrics with LRCLIB fallback"),
-    LRCLIB("LRCLIB (Open Source)", "Community synced word & line lyrics with YT Music fallback")
+    /** Legacy alias migrated to [LRCLIB] on read. */
+    AUTO("LRCLIB (Open Source)", "Community synced word & line lyrics"),
+    /** Legacy alias migrated to [SESSION_PROVIDER] on read. */
+    YOUTUBE_MUSIC("Session Provider", "Uses the active online session's lyrics"),
+    /** Active-session lyrics provider: Spotify Lyrics in Spotify mode, YouTube Music in YT mode. */
+    SESSION_PROVIDER("Session Provider", "Uses Spotify Lyrics in Spotify mode or YouTube Music in YT mode"),
+    LRCLIB("LRCLIB (Open Source)", "Community synced word & line lyrics")
 }
 
 data class LyricWord(
