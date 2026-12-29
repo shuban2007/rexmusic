@@ -506,7 +506,7 @@ class OnlineExoPlayerController @Inject constructor(
             }
         }
 
-        // 2. Dynamic Stream URL Refresh: re-run yt-dlp extractor for the same videoId and swap ProgressiveMediaSource
+        // 2. Dynamic Stream URL Refresh: re-run racing InnerTube (excluding failed client), then NewPipeExtractor v0.27.1
         val videoId = track.resolvedYoutubeVideoId
         if (!videoId.isNullOrBlank() && freshReextractAttempts < MAX_FRESH_REEXTRACT_ATTEMPTS) {
             val attemptIdx = freshReextractAttempts
@@ -524,7 +524,7 @@ class OnlineExoPlayerController @Inject constructor(
                 quality = fallbackQuality,
                 forceRefresh = true,
                 preferFallbackClients = true,
-                skipPrimaryExtractor = attemptIdx > 1,
+                skipInnerTubePrimary = attemptIdx >= 1,
                 excludedClients = failedClientsThisTrack.toSet()
             ).getOrNull()
             if (loadGeneration.get() != expectedGen) return

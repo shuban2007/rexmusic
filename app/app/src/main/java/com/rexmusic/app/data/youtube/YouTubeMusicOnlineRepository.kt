@@ -396,9 +396,10 @@ class YouTubeMusicOnlineRepository @Inject constructor(
             if (!channelId.isNullOrBlank()) {
                 val fetched = fetchArtistDetailInternal(channelId, artistNameHint = q, allowSearchUpgrade = false).getOrNull()
                 if (fetched != null) {
+                    val fallbackArt = candidateCard?.artworkUrl
                     return@withContext Result.success(
-                        if (fetched.artworkUrl.isNullOrBlank() && !candidateCard?.artworkUrl.isNullOrBlank()) {
-                            fetched.copy(artworkUrl = candidateCard?.artworkUrl)
+                        if (fetched.artworkUrl.isNullOrBlank() && !fallbackArt.isNullOrBlank()) {
+                            fetched.copy(artworkUrl = fallbackArt)
                         } else fetched
                     )
                 }
@@ -696,7 +697,7 @@ class YouTubeMusicOnlineRepository @Inject constructor(
         okHttpClient.newBuilder()
             .apply { interceptors().clear() }
             .dns(ipv4FirstDns)
-            .connectionPool(ConnectionPool(10, 2, TimeUnit.MINUTES))
+            .connectionPool(ConnectionPool(16, 3, TimeUnit.MINUTES))
             .retryOnConnectionFailure(true)
             .connectTimeout(2500, TimeUnit.MILLISECONDS)
             .readTimeout(3500, TimeUnit.MILLISECONDS)
@@ -710,6 +711,10 @@ class YouTubeMusicOnlineRepository @Inject constructor(
     private val visitorDataLock = Any()
     @Volatile private var cachedPublicVisitorData: String = ""
     @Volatile private var cachedVisitorFetchedAtMs: Long = 0L
+
+    suspend fun warmUpPublicVisitorData() = withContext(Dispatchers.IO) {
+        getOrRefreshPublicVisitorData()
+    }
 
     private fun getOrRefreshPublicVisitorData(): String {
         val now = System.currentTimeMillis()
@@ -950,9 +955,9 @@ class YouTubeMusicOnlineRepository @Inject constructor(
                 }
 
                 // Collect fast responses without stalling on a hung client: once an unrestricted client
-                // (VISIONOS / ANDROID_VR / TVHTML5 / ANDROID_MUSIC) answers cleanly, wait at most 250ms more.
+                // (VISIONOS / ANDROID_VR / TVHTML5 / ANDROID_MUSIC) answers cleanly, wait at most 160ms more.
                 var completed = 0
-                val overallDeadlineMs = 2_400L
+                val overallDeadlineMs = 2_000L
                 val startTime = System.currentTimeMillis()
                 while (completed < profiles.size) {
                     val hasUnrestrictedHit = collected.any { desc ->
@@ -960,7 +965,7 @@ class YouTubeMusicOnlineRepository @Inject constructor(
                         cParam.isNotBlank() && cParam != "IOS" && cParam != "ANDROID"
                     }
                     val elapsed = System.currentTimeMillis() - startTime
-                    val waitMs = if (hasUnrestrictedHit) 250L else (overallDeadlineMs - elapsed).coerceAtLeast(1L)
+                    val waitMs = if (hasUnrestrictedHit) 160L else (overallDeadlineMs - elapsed).coerceAtLeast(1L)
                     if (elapsed >= overallDeadlineMs) break
                     val nextBatch = withTimeoutOrNull(waitMs) { resultsChannel.receive() } ?: break
                     completed++

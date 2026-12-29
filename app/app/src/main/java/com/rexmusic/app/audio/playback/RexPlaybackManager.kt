@@ -547,7 +547,7 @@ class RexPlaybackManager @Inject constructor(
                     shuffleEnabled = shuffle,
                     repeatMode = repeat,
                     activeEngineLabel = when {
-                        online -> "yt-dlp (Chaquopy) + Media3 ExoPlayer"
+                        online -> "NewPipe + Media3 ExoPlayer"
                         !currentAutoDjSettings.automixEnabled -> "Direct PCM"
                         currentAutoDjSettings.autoDjEnabled -> "Auto DJ Dual-Deck"
                         else -> "Dual-Deck Automix"
@@ -599,7 +599,10 @@ class RexPlaybackManager @Inject constructor(
                 val prevOnlineMode = currentOnlineModeEnabled
                 currentOnlineModeEnabled = prefs.onlineModeEnabled
                 if (prefs.onlineModeEnabled && prevOnlineMode != true) {
-                    scope.launch(Dispatchers.IO) { onlineExoPlayer.warmUpExtractor() }
+                    scope.launch(Dispatchers.IO) {
+                        onlineExoPlayer.warmUpExtractor()
+                        youtubeOnlineRepo.warmUpPublicVisitorData()
+                    }
                 }
                 if (prevOnlineMode != null && prevOnlineMode != prefs.onlineModeEnabled) {
                     stopPlaybackForOnlineModeSwitch(goingOnline = prefs.onlineModeEnabled)

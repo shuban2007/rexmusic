@@ -14,8 +14,6 @@ import com.rexmusic.app.data.dao.SpotifyImportDao
 import com.rexmusic.app.data.dao.TrackDao
 import com.rexmusic.app.data.dao.YouTubeImportDao
 import com.rexmusic.app.data.database.RexMusicDatabase
-import com.rexmusic.app.audio.streaming.ChaquopyYtDlpStreamExtractor
-import com.rexmusic.app.audio.streaming.YtDlpStreamExtractor
 import com.rexmusic.app.data.downloader.OnDeviceAudioAcquirer
 import com.rexmusic.app.data.downloader.YoutubeDlAudioAcquirer
 import dagger.Binds
@@ -36,10 +34,6 @@ abstract class DownloaderBindingsModule {
     @Binds
     @Singleton
     abstract fun bindOnDeviceAudioAcquirer(impl: YoutubeDlAudioAcquirer): OnDeviceAudioAcquirer
-
-    @Binds
-    @Singleton
-    abstract fun bindYtDlpStreamExtractor(impl: ChaquopyYtDlpStreamExtractor): YtDlpStreamExtractor
 }
 
 @Module

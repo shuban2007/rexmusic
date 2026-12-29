@@ -7,7 +7,6 @@ plugins {
     alias(libs.plugins.kotlin.serialization)
     alias(libs.plugins.ksp)
     alias(libs.plugins.hilt)
-    alias(libs.plugins.chaquopy)
 }
 
 val keystorePropertiesFile = rootProject.file("keystore.properties")
@@ -32,8 +31,8 @@ android {
         applicationId = "com.rexmusic.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 37
-        versionName = "1.0.23-beta.14"
+        versionCode = 38
+        versionName = "1.0.23-beta.15"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables.useSupportLibrary = true
@@ -130,20 +129,6 @@ androidComponents {
     }
 }
 
-chaquopy {
-    defaultConfig {
-        version = "3.14"
-        val winPy = file("C:/Users/shuba/AppData/Local/Programs/Python/Python314/python.exe")
-        if (winPy.exists()) {
-            buildPython(winPy.absolutePath)
-        }
-        pip {
-            install("yt-dlp")
-            install("certifi")
-        }
-    }
-}
-
 kotlin {
     jvmToolchain(21)
     compilerOptions {
@@ -228,8 +213,9 @@ dependencies {
     implementation(libs.androidx.palette.ktx)
     implementation(libs.jaudiotagger)
 
-    // In-App On-Device Audio Acquisition & Playback Extraction (Chaquopy yt-dlp + FFmpeg)
+    // In-App On-Device Audio Acquisition, Stream Extraction & Transcoding Engine
     coreLibraryDesugaring(libs.desugar.jdk.libs.nio)
+    implementation(libs.newpipe.extractor)
     implementation(libs.youtubedl.library)
     implementation(libs.youtubedl.ffmpeg)
 

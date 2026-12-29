@@ -17,24 +17,24 @@
     "Resuming playback from lock screen or notification now restores and heals missing song covers automatically"
   ],
   "beta": {
-    "versionCode": 37,
-    "versionName": "1.0.23-beta.14",
-    "publishedAt": "2026-12-17",
+    "versionCode": 38,
+    "versionName": "1.0.23-beta.15",
+    "publishedAt": "2026-12-29",
     "downloadPageUrl": "https://rexmusic.antideploy.app/download#beta-release",
-    "apkUrl": "https://github.com/shuban2007/rexmusic/releases/download/v1.0.23-beta.14/RexMusic-1.0.23-beta.14.apk",
-    "githubReleaseUrl": "https://github.com/shuban2007/rexmusic/releases/tag/v1.0.23-beta.14",
-    "fileName": "RexMusic-1.0.23-beta.14.apk",
-    "fileSizeLabel": "103.6 MB",
+    "apkUrl": "https://github.com/shuban2007/rexmusic/releases/download/v1.0.23-beta.15/RexMusic-1.0.23-beta.15.apk",
+    "githubReleaseUrl": "https://github.com/shuban2007/rexmusic/releases/tag/v1.0.23-beta.15",
+    "fileName": "RexMusic-1.0.23-beta.15.apk",
+    "fileSizeLabel": "85.8 MB",
     "channelLabel": "Side-by-Side Prerelease",
     "minAndroid": "Android 8.0 – 15",
     "targetSdk": 35,
-    "sha256": "d14b8ce584b9b4c94b25bd71cb7ca9defef9a3ad15804a477ccb361958e8af74",
+    "sha256": "4dac96c8423281e63e432eff790fbf9246c9959c9b5d671c3976b6a333173e21",
     "releaseNotes": [
-      "Added independent Artist Subscribe / Follow controls on Artist Pages and Library long-press sheets so followed artists appear in Library without requiring Pin (synced with YouTube Music subscriptions when signed in)",
-      "Fixed missing native notification & lockscreen timelines on new tracks by syncing live resolved stream duration via SimpleBasePlayer instead of stale zero durations",
-      "Accelerated track switching and initial start with pooled yt-dlp sessions (~1.0s warm extraction), 96 KB fast-start chunks, synchronous transition guards (no manual Play tap needed after switching), and deferred background artwork/lyrics/radio loading",
-      "Added LyricsSyncValidator to detect unsynced or mis-timed YouTube Music lyrics and automatically switch from karaoke word glow to a calm animated unsynced view",
-      "Added an animated line-by-line mini lyrics strip between album art / vinyl platter and song title in both Liquid Glass and Turntable players; tap to expand full lyrics"
+      "Reverted Chaquopy yt-dlp bundle back to the fast racing Direct InnerTube + NewPipeExtractor v0.27.1 extraction pipeline (~200-450ms primary resolution), shrinking APK from 103.6 MB down to 85.8 MB",
+      "Kept all hard streaming optimizations intact: pooled OkHttp connections, pre-warmed visitor ID, audio-only Opus (itag=251) & AAC (itag=140) ranking, PlaybackExceptionHandler HTTP 403/410 soft refresh, ProgressiveMediaSource-only audio, 180 MB SimpleCache, 96 KB fast-start chunks, 250ms playback buffer, deferred background loads, live notification timeline sync, and WifiLock/WakeLock keep-alive",
+      "Redesigned the player inline lyrics into a pill-less glowing floating line with real 60fps word-by-word karaoke sweep, active word glow, and float animation on both Liquid Glass and Turntable players",
+      "Upgraded player-to-lyrics navigation with a smooth upward expand animation launching directly into full-screen Karaoke Lyrics when tapping the glowing lyric line",
+      "Preserved all recent features including independent Artist Subscribe / Follow, Library artist canonicalization, LyricsSyncValidator unsynced ambient mode, and LRCLIB default lyrics"
     ]
   }
 }

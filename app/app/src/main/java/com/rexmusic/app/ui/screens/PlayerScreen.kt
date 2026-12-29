@@ -182,6 +182,7 @@ fun PlayerScreen(
     val autoDjState by playbackViewModel.autoDjState.collectAsStateWithLifecycle()
     val visualizerStyle by playbackViewModel.albumVisualizerStyle.collectAsStateWithLifecycle()
     val visualizerIntensity by playbackViewModel.visualizerIntensity.collectAsStateWithLifecycle()
+    val karaokeModeEnabled by playbackViewModel.karaokeModeEnabled.collectAsStateWithLifecycle()
     val trackDownloadState by playbackViewModel.currentTrackDownloadState.collectAsStateWithLifecycle()
     val playerNotice by playbackViewModel.playerNotice.collectAsStateWithLifecycle()
     val activeDevice by audioLabViewModel.activeDevice.collectAsStateWithLifecycle()
@@ -464,6 +465,8 @@ fun PlayerScreen(
                                         isLightSurface = false,
                                         accentColor = playerEnv.accentColor,
                                         reducedMotion = playerEnv.reducedMotion,
+                                        karaokeModeEnabled = karaokeModeEnabled,
+                                        compact = true,
                                         onOpenLyrics = onOpenLyrics,
                                         modifier = Modifier.padding(top = 6.dp)
                                     )
@@ -612,7 +615,10 @@ fun PlayerScreen(
                                 isLightSurface = false,
                                 accentColor = playerEnv.accentColor,
                                 reducedMotion = playerEnv.reducedMotion,
-                                onOpenLyrics = onOpenLyrics
+                                karaokeModeEnabled = karaokeModeEnabled,
+                                compact = false,
+                                onOpenLyrics = onOpenLyrics,
+                                modifier = Modifier.padding(vertical = 2.dp)
                             )
 
                             AnimatedVisibility(

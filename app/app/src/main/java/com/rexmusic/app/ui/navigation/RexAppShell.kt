@@ -46,6 +46,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.zIndex
@@ -425,8 +426,13 @@ fun RexAppShell(
                                 val target = targetState.destination.route
                                 when (target) {
                                     RexRoutes.LYRICS -> {
-                                        fadeIn(tween(220, easing = FastOutSlowInEasing)) +
-                                            scaleIn(initialScale = 0.94f, animationSpec = tween(220, easing = FastOutSlowInEasing))
+                                        fadeIn(tween(280, easing = FastOutSlowInEasing)) +
+                                            slideInVertically(tween(300, easing = FastOutSlowInEasing)) { h -> h / 6 } +
+                                            scaleIn(
+                                                initialScale = 0.78f,
+                                                transformOrigin = TransformOrigin(0.5f, 0.70f),
+                                                animationSpec = tween(300, easing = FastOutSlowInEasing)
+                                            )
                                     }
                                     RexRoutes.PLAYER -> {
                                         slideInVertically(tween(220, easing = FastOutSlowInEasing)) { h -> h / 8 } +
@@ -449,7 +455,15 @@ fun RexAppShell(
                                 val fromRoute = initialState.destination.route
                                 val target = targetState.destination.route
                                 when {
-                                    target == RexRoutes.LYRICS || target == RexRoutes.PLAYER -> fadeOut(tween(180))
+                                    target == RexRoutes.LYRICS -> {
+                                        fadeOut(tween(220, easing = FastOutSlowInEasing)) +
+                                            scaleOut(
+                                                targetScale = 0.96f,
+                                                transformOrigin = TransformOrigin(0.5f, 0.65f),
+                                                animationSpec = tween(220, easing = FastOutSlowInEasing)
+                                            )
+                                    }
+                                    target == RexRoutes.PLAYER -> fadeOut(tween(180))
                                     fromRoute == RexRoutes.PLAYER -> fadeOut(tween(180))
                                     else -> {
                                         val fromIdx = rexRouteAxisIndex(fromRoute)
@@ -468,10 +482,23 @@ fun RexAppShell(
                                 val fromRoute = initialState.destination.route
                                 val target = targetState.destination.route
                                 when {
-                                    fromRoute == RexRoutes.LYRICS || fromRoute == RexRoutes.PLAYER -> fadeIn(tween(200))
+                                    fromRoute == RexRoutes.LYRICS -> {
+                                        fadeIn(tween(240, easing = FastOutSlowInEasing)) +
+                                            scaleIn(
+                                                initialScale = 0.96f,
+                                                transformOrigin = TransformOrigin(0.5f, 0.65f),
+                                                animationSpec = tween(240, easing = FastOutSlowInEasing)
+                                            )
+                                    }
+                                    fromRoute == RexRoutes.PLAYER -> fadeIn(tween(200))
                                     target == RexRoutes.LYRICS -> {
-                                        fadeIn(tween(220, easing = FastOutSlowInEasing)) +
-                                            scaleIn(initialScale = 0.95f, animationSpec = tween(220, easing = FastOutSlowInEasing))
+                                        fadeIn(tween(280, easing = FastOutSlowInEasing)) +
+                                            slideInVertically(tween(300, easing = FastOutSlowInEasing)) { h -> h / 6 } +
+                                            scaleIn(
+                                                initialScale = 0.78f,
+                                                transformOrigin = TransformOrigin(0.5f, 0.70f),
+                                                animationSpec = tween(300, easing = FastOutSlowInEasing)
+                                            )
                                     }
                                     else -> {
                                         val fromIdx = rexRouteAxisIndex(fromRoute)
@@ -490,8 +517,13 @@ fun RexAppShell(
                                 val fromRoute = initialState.destination.route
                                 when (fromRoute) {
                                     RexRoutes.LYRICS -> {
-                                        fadeOut(tween(180, easing = FastOutSlowInEasing)) +
-                                            scaleOut(targetScale = 0.95f, animationSpec = tween(180, easing = FastOutSlowInEasing))
+                                        fadeOut(tween(220, easing = FastOutSlowInEasing)) +
+                                            slideOutVertically(tween(240, easing = FastOutSlowInEasing)) { h -> h / 6 } +
+                                            scaleOut(
+                                                targetScale = 0.78f,
+                                                transformOrigin = TransformOrigin(0.5f, 0.70f),
+                                                animationSpec = tween(240, easing = FastOutSlowInEasing)
+                                            )
                                     }
                                     RexRoutes.PLAYER -> {
                                         slideOutVertically(tween(200, easing = FastOutSlowInEasing)) { h -> h / 8 } +

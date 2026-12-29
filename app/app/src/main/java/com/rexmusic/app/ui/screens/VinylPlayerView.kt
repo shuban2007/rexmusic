@@ -187,6 +187,7 @@ fun VinylPlayerContent(
     val haptics = LocalHapticFeedback.current
     val durationMs = uiState.durationMs.coerceAtLeast(1L)
     val positionMs by playbackViewModel.positionMs.collectAsStateWithLifecycle()
+    val karaokeModeEnabled by playbackViewModel.karaokeModeEnabled.collectAsStateWithLifecycle()
 
     // Smooth continuous turntable rotation preserving exact angle on pause and vinyl scrubbing
     var turntableAngle by remember { mutableFloatStateOf(0f) }
@@ -280,6 +281,8 @@ fun VinylPlayerContent(
                             isLightSurface = isLightTheme,
                             accentColor = palette.activeLedColor,
                             reducedMotion = reducedMotion,
+                            karaokeModeEnabled = karaokeModeEnabled,
+                            compact = true,
                             onOpenLyrics = onOpenLyrics,
                             modifier = Modifier.padding(top = 4.dp)
                         )
@@ -354,7 +357,7 @@ fun VinylPlayerContent(
                     )
                 }
 
-                // Bottom Inline Mini Lyrics Strip nestled cleanly in the space between vinyl platter and track title
+                // Bottom Inline Glowing Karaoke Lyrics Line floating cleanly between vinyl platter and track title
                 InlineMiniLyricsStrip(
                     lyricsDocFlow = playbackViewModel.lyricsDocument,
                     positionFlow = playbackViewModel.positionMs,
@@ -364,8 +367,10 @@ fun VinylPlayerContent(
                     isLightSurface = isLightTheme,
                     accentColor = palette.activeLedColor,
                     reducedMotion = reducedMotion,
+                    karaokeModeEnabled = karaokeModeEnabled,
+                    compact = false,
                     onOpenLyrics = onOpenLyrics,
-                    modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp)
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp)
                 )
 
                 // Bottom Control Console sized comfortably to fill lower deck without empty wasteland
