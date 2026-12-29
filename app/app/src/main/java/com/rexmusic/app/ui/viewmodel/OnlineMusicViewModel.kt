@@ -594,6 +594,29 @@ class OnlineMusicViewModel @Inject constructor(
 
     fun openAlbumDetail(browseId: String, fallbackArtworkUrl: String? = null) {
         detailLoadJob?.cancel()
+        if (browseId.startsWith("spotify:dz_album:")) {
+            detailLoadJob = viewModelScope.launch {
+                _isLoadingDetail.value = true
+                val res = kotlinx.coroutines.withTimeoutOrNull(8_000L) {
+                    spotifySource.fetchDeezerAlbumDetail(browseId)
+                } ?: Result.failure(IllegalStateException("Album details timed out — please retry."))
+                res.onSuccess { detail ->
+                    val resolvedArt = detail.artworkUrl ?: fallbackArtworkUrl
+                    _detailModal.value = OnlineDetailModalState.Album(
+                        detail.copy(
+                            artworkUrl = resolvedArt,
+                            tracks = detail.tracks.map { tr ->
+                                if (tr.artworkUrl.isNullOrBlank()) tr.copy(artworkUrl = resolvedArt) else tr
+                            }
+                        )
+                    )
+                }.onFailure { err ->
+                    _statusMessage.value = err.message ?: "Couldn't load album details"
+                }
+                _isLoadingDetail.value = false
+            }
+            return
+        }
         if (browseId.startsWith("spotify:album:")) {
             detailLoadJob = viewModelScope.launch {
                 _isLoadingDetail.value = true

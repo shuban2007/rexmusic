@@ -120,6 +120,7 @@ import com.rexmusic.app.ui.components.RexArtwork
 import com.rexmusic.app.ui.components.RexGlassCard
 import com.rexmusic.app.ui.components.TrackRowItem
 import com.rexmusic.app.ui.components.formatDurationMs
+import com.rexmusic.app.ui.components.rexChromeBottomPadding
 import com.rexmusic.app.ui.theme.LocalRexGlassEnv
 import com.rexmusic.app.ui.theme.RexColors
 import com.rexmusic.app.ui.theme.adaptiveLiquidGlass
@@ -319,7 +320,7 @@ fun LibraryScreen(
     val haptics = LocalHapticFeedback.current
     val configuration = LocalConfiguration.current
     val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE && configuration.screenWidthDp >= 540
-    val listBottomPad = if (isLandscape) 96.dp else 180.dp
+    val listBottomPad = rexChromeBottomPadding()
 
     var selectedTab by rememberSaveable { mutableStateOf(LibraryTab.ALL) }
     var sortOption by rememberSaveable { mutableStateOf(LibrarySortOption.RECENTS) }

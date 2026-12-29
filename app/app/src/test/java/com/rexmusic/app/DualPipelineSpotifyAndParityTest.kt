@@ -25,6 +25,7 @@ import com.rexmusic.app.data.downloader.UnifiedLinkParser
 import com.rexmusic.app.data.spotify.SpotifyAudioMatchBridge
 import com.rexmusic.app.data.spotify.SpotifyAuthAuthenticator
 import com.rexmusic.app.data.spotify.SpotifySessionLifecycleManager
+import com.rexmusic.app.domain.model.OnlineCatalogCard
 import com.rexmusic.app.domain.model.OnlineCatalogTrack
 import com.rexmusic.app.domain.model.PlaybackUiState
 import com.rexmusic.app.domain.model.RepeatMode
@@ -874,6 +875,92 @@ class DualPipelineSpotifyAndParityTest {
             // Legacy fallback when /v1/me/library returns 404
             assertTrue(source.setArtistFollowed("spotify:artist:legacy404", false).getOrThrow())
             assertTrue(seenRequests.any { it.startsWith("DELETE /v1/me/following") && it.contains("legacy404") })
+
+            // v1.0.29 ArtistCompletenessEngine: when Spotify returns empty songs/albums/singles (like The Weeknd on 429),
+            // Deezer catalog fallback fills them with playable sp:dz_* tracks & spotify:dz_album:* releases.
+            val weekndServer = MockWebServer()
+            weekndServer.dispatcher = object : okhttp3.mockwebserver.Dispatcher() {
+                override fun dispatch(request: okhttp3.mockwebserver.RecordedRequest): MockResponse {
+                    val p = request.path.orEmpty()
+                    return when {
+                        p == "/v1/artists/wknd1" -> MockResponse().setResponseCode(200).setBody(
+                            """{"id":"wknd1","name":"The Weeknd","images":[{"url":"https://img/wknd.jpg"}]}"""
+                        )
+                        p.startsWith("/v1/artists/wknd1/albums") -> MockResponse().setResponseCode(429)
+                        p.startsWith("/v1/artists/wknd1/top-tracks") -> MockResponse().setResponseCode(429)
+                        p.startsWith("/v1/search") -> MockResponse().setResponseCode(429)
+                        else -> MockResponse().setResponseCode(200).setBody("{}")
+                    }
+                }
+            }
+            weekndServer.start()
+            try {
+                val wApi = retrofit2.Retrofit.Builder()
+                    .baseUrl(weekndServer.url("/"))
+                    .addConverterFactory(json.asConverterFactory("application/json".toMediaType()))
+                    .build()
+                    .create(com.rexmusic.app.data.spotify.SpotifyWebApiService::class.java)
+                val wAuth = mockk<com.rexmusic.app.data.spotify.SpotifyPkceAuthManager>(relaxed = true)
+                io.mockk.coEvery { wAuth.getValidAccessToken() } returns Result.success("tok_w")
+                io.mockk.coEvery { wAuth.activeAccountId() } returns "acct_w"
+                every { wAuth.authenticatedWebApi } returns wApi
+                every { wAuth.apiBaseUrlOverride } returns weekndServer.url("/").toString()
+                val wSource = com.rexmusic.app.data.spotify.SpotifySource(
+                    wAuth,
+                    mockk(relaxed = true),
+                    db.spotifyImportDao(),
+                    mockk(relaxed = true)
+                )
+                wSource.publicMetadataFetcher = { "14.9M fans" to "Abel Tesfaye is a Canadian singer." }
+                wSource.deezerCatalogFallbackFetcher = {
+                    com.rexmusic.app.data.spotify.DeezerArtistCatalogFallback(
+                        artistId = 4050205L,
+                        fansText = "14.9M fans",
+                        artworkUrl = "https://img/dz_wknd.jpg",
+                        topSongs = listOf(
+                            OnlineCatalogTrack(
+                                videoId = "sp:dz_111",
+                                title = "Blinding Lights",
+                                artist = "The Weeknd",
+                                album = "After Hours",
+                                durationMs = 200_000L,
+                                albumBrowseId = "spotify:dz_album:137"
+                            )
+                        ),
+                        albums = listOf(
+                            OnlineCatalogCard(
+                                itemType = com.rexmusic.app.domain.model.OnlineItemType.ALBUM,
+                                title = "After Hours",
+                                subtitle = "The Weeknd • 2020",
+                                browseId = "spotify:dz_album:137"
+                            )
+                        ),
+                        singles = listOf(
+                            OnlineCatalogCard(
+                                itemType = com.rexmusic.app.domain.model.OnlineItemType.ALBUM,
+                                title = "Heartless",
+                                subtitle = "The Weeknd • 2019",
+                                browseId = "spotify:dz_album:138"
+                            )
+                        )
+                    )
+                }
+                val wknd = wSource.fetchArtistDetail("spotify:artist:wknd1").getOrThrow()
+                assertEquals("The Weeknd", wknd.name)
+                assertEquals(1, wknd.topSongs.size)
+                assertEquals("sp:dz_111", wknd.topSongs.first().videoId)
+                assertEquals(1, wknd.albums.size)
+                assertEquals("spotify:dz_album:137", wknd.albums.first().browseId)
+                assertEquals(1, wknd.singles.size)
+                assertEquals("14.9M fans", wknd.subscribersText)
+                assertTrue(wknd.description.contains("Abel Tesfaye"))
+                // Deezer fallback tracks do not send invalid spotify:track:dz_* URIs to Spotify /v1/me/library
+                val dzTrack = wknd.topSongs.first().toPlayableStreamTrack()
+                assertEquals(com.rexmusic.app.domain.model.TrackSource.SPOTIFY_STREAM, dzTrack.sourceType)
+                assertFalse(wSource.setTrackFavorite(dzTrack, true).getOrThrow())
+            } finally {
+                weekndServer.shutdown()
+            }
         } finally {
             db.close()
             server.shutdown()

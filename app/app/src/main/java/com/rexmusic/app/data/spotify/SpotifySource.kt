@@ -5,6 +5,7 @@ import com.rexmusic.app.data.dao.SpotifyImportDao
 import com.rexmusic.app.data.entity.SpotifyTrackCandidateEntity
 import com.rexmusic.app.data.entity.toDomain
 import com.rexmusic.app.domain.library.LibraryMetadataEngine
+import com.rexmusic.app.domain.model.OnlineAlbumDetail
 import com.rexmusic.app.domain.model.OnlineArtistDetail
 import com.rexmusic.app.domain.model.OnlineCatalogCard
 import com.rexmusic.app.domain.model.OnlineCatalogTrack
@@ -58,6 +59,16 @@ data class SpotifyRecencyIndex(
     val playlistsMs: Map<String, Long> = emptyMap()
 )
 
+data class DeezerArtistCatalogFallback(
+    val artistId: Long = 0L,
+    val fansText: String = "",
+    val artworkUrl: String? = null,
+    val topSongs: List<OnlineCatalogTrack> = emptyList(),
+    val albums: List<OnlineCatalogCard> = emptyList(),
+    val singles: List<OnlineCatalogCard> = emptyList(),
+    val compilations: List<OnlineCatalogCard> = emptyList()
+)
+
 private data class SpotifyRecentlyPlayedBatch(
     val tracks: List<OnlineCatalogTrack> = emptyList(),
     val tracksMs: Map<String, Long> = emptyMap(),
@@ -102,8 +113,11 @@ class SpotifySource @Inject constructor(
     private val localRecentSpotifyTracks = CopyOnWriteArrayList<OnlineCatalogTrack>()
     private val locallyUnfollowedArtistIds = ConcurrentHashMap.newKeySet<String>()
     private val publicMetaCache = ConcurrentHashMap<String, Pair<String, String>>()
+    private val deezerCatalogCache = ConcurrentHashMap<String, DeezerArtistCatalogFallback>()
+    private val deezerAlbumDetailCache = ConcurrentHashMap<String, OnlineAlbumDetail>()
 
     internal var publicMetadataFetcher: (suspend (String) -> Pair<String, String>?)? = null
+    internal var deezerCatalogFallbackFetcher: (suspend (String) -> DeezerArtistCatalogFallback?)? = null
 
     private val publicMetaClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
@@ -194,6 +208,8 @@ class SpotifySource @Inject constructor(
         localRecentSpotifyTracks.clear()
         locallyUnfollowedArtistIds.clear()
         publicMetaCache.clear()
+        deezerCatalogCache.clear()
+        deezerAlbumDetailCache.clear()
         lastHomeLoadedAtMs = 0L
         collectionsLoadedOnce = false
         audioBridge.clearCache()
@@ -932,7 +948,12 @@ class SpotifySource @Inject constructor(
                         }
 
                         val publicMeta = publicMetaDef?.await()
-                        val subText = when {
+                        var finalArtUrl = artUrl
+                        var finalTopSongs = topSongs
+                        var finalAlbums = albums
+                        var finalSingles = singles
+                        var finalAppearsOn = appearsOn
+                        var subText = when {
                             followers > 0L -> "${formatFollowerCount(followers)} followers"
                             publicMeta != null && publicMeta.first.isNotBlank() -> publicMeta.first
                             else -> ""
@@ -944,6 +965,50 @@ class SpotifySource @Inject constructor(
                             else -> genres
                         }
 
+                        // ArtistCompletenessEngine: verify every section loaded; fill any missing
+                        // songs/albums/singles/artwork/fans via Deezer's open public catalog API.
+                        val needsSongs = finalTopSongs.size < 5
+                        val needsAlbums = finalAlbums.isEmpty()
+                        val needsSingles = finalSingles.isEmpty()
+                        val needsArtwork = finalArtUrl.isNullOrBlank()
+                        val needsStats = subText.isBlank()
+                        if (needsSongs || needsAlbums || needsSingles || needsArtwork || needsStats) {
+                            val dzFallback = withTimeoutOrNull(4_500L) {
+                                val custom = deezerCatalogFallbackFetcher
+                                if (custom != null) custom(name)
+                                else if (authManager.apiBaseUrlOverride == null) {
+                                    defaultFetchDeezerArtistCatalogFallback(
+                                        artistName = name,
+                                        spotifyArtistId = artistId,
+                                        includeSongs = needsSongs,
+                                        includeReleases = needsAlbums || needsSingles
+                                    )
+                                } else null
+                            }
+                            if (dzFallback != null) {
+                                if (finalArtUrl.isNullOrBlank() && !dzFallback.artworkUrl.isNullOrBlank()) {
+                                    finalArtUrl = dzFallback.artworkUrl
+                                }
+                                if (subText.isBlank() && dzFallback.fansText.isNotBlank()) {
+                                    subText = dzFallback.fansText
+                                }
+                                if (needsSongs && dzFallback.topSongs.isNotEmpty()) {
+                                    finalTopSongs = (finalTopSongs + dzFallback.topSongs)
+                                        .distinctBy { "${LibraryMetadataEngine.normalizeMatchKey(it.title)}|${it.durationMs / 2000L}" }
+                                        .take(25)
+                                }
+                                if (needsAlbums && dzFallback.albums.isNotEmpty()) {
+                                    finalAlbums = dzFallback.albums
+                                }
+                                if (needsSingles && dzFallback.singles.isNotEmpty()) {
+                                    finalSingles = dzFallback.singles
+                                }
+                                if (finalAppearsOn.isEmpty() && dzFallback.compilations.isNotEmpty()) {
+                                    finalAppearsOn = dzFallback.compilations
+                                }
+                            }
+                        }
+
                         val isFollowed = artistId !in locallyUnfollowedArtistIds &&
                             _followedArtists.value.any { it.browseId == "spotify:artist:$artistId" }
                         OnlineArtistDetail(
@@ -951,13 +1016,13 @@ class SpotifySource @Inject constructor(
                             name = name,
                             description = descriptionText,
                             subscribersText = subText,
-                            artworkUrl = artUrl,
+                            artworkUrl = finalArtUrl,
                             isSubscribed = isFollowed,
                             radioPlaylistId = "spotify:radio:$artistId:$name",
-                            topSongs = topSongs,
-                            albums = albums,
-                            singles = singles,
-                            featuredOn = appearsOn
+                            topSongs = finalTopSongs,
+                            albums = finalAlbums,
+                            singles = finalSingles,
+                            featuredOn = finalAppearsOn
                         )
                     }
                 }
@@ -1097,6 +1162,192 @@ class SpotifySource @Inject constructor(
         return result
     }
 
+    private suspend fun defaultFetchDeezerArtistCatalogFallback(
+        artistName: String,
+        spotifyArtistId: String,
+        includeSongs: Boolean,
+        includeReleases: Boolean
+    ): DeezerArtistCatalogFallback? {
+        val clean = artistName.trim()
+        if (clean.isBlank()) return null
+        val cacheKey = LibraryMetadataEngine.normalizeMatchKey(clean)
+        deezerCatalogCache[cacheKey]?.let { cached ->
+            val hasNeededSongs = !includeSongs || cached.topSongs.isNotEmpty()
+            val hasNeededReleases = !includeReleases || cached.albums.isNotEmpty() || cached.singles.isNotEmpty()
+            if (hasNeededSongs && hasNeededReleases) return cached
+        }
+
+        val enc = URLEncoder.encode(clean, "UTF-8")
+        val matchedArtist = runCatching {
+            val req = Request.Builder().url("https://api.deezer.com/search/artist?q=$enc&limit=5").build()
+            publicMetaClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@use null
+                val root = cacheJson.parseToJsonElement(resp.body.string()).jsonObject
+                val data = root["data"] as? JsonArray ?: return@use null
+                data.firstOrNull { el ->
+                    val nm = (el as? JsonObject)?.get("name")?.jsonPrimitive?.contentOrNull.orEmpty()
+                    LibraryMetadataEngine.normalizeMatchKey(nm) == cacheKey
+                } as? JsonObject
+            }
+        }.getOrNull() ?: return null
+
+        val dzId = matchedArtist["id"]?.jsonPrimitive?.longOrNull ?: return null
+        val fans = matchedArtist["nb_fan"]?.jsonPrimitive?.longOrNull ?: 0L
+        val fansText = if (fans > 0L) "${formatFollowerCount(fans)} fans" else ""
+        val artUrl = matchedArtist["picture_xl"]?.jsonPrimitive?.contentOrNull
+            ?: matchedArtist["picture_big"]?.jsonPrimitive?.contentOrNull
+            ?: matchedArtist["picture_medium"]?.jsonPrimitive?.contentOrNull
+
+        val (topSongs, albumsTriple) = coroutineScope {
+            val songsDef = if (includeSongs) {
+                async {
+                    runCatching {
+                        val req = Request.Builder().url("https://api.deezer.com/artist/$dzId/top?limit=25").build()
+                        publicMetaClient.newCall(req).execute().use { resp ->
+                            if (!resp.isSuccessful) return@use emptyList()
+                            val root = cacheJson.parseToJsonElement(resp.body.string()).jsonObject
+                            val data = root["data"] as? JsonArray ?: return@use emptyList()
+                            data.mapNotNull { el ->
+                                val obj = el as? JsonObject ?: return@mapNotNull null
+                                val id = obj["id"]?.jsonPrimitive?.longOrNull ?: return@mapNotNull null
+                                val title = obj["title"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                                val contribArr = obj["contributors"] as? JsonArray
+                                val artistStr = contribArr
+                                    ?.mapNotNull { (it as? JsonObject)?.get("name")?.jsonPrimitive?.contentOrNull }
+                                    ?.distinct()
+                                    ?.joinToString(", ")
+                                    ?.takeIf { it.isNotBlank() }
+                                    ?: (obj["artist"] as? JsonObject)?.get("name")?.jsonPrimitive?.contentOrNull
+                                    ?: clean
+                                val albObj = obj["album"] as? JsonObject
+                                val albId = albObj?.get("id")?.jsonPrimitive?.longOrNull
+                                val albTitle = albObj?.get("title")?.jsonPrimitive?.contentOrNull.orEmpty()
+                                val albArt = albObj?.get("cover_big")?.jsonPrimitive?.contentOrNull
+                                    ?: albObj?.get("cover_xl")?.jsonPrimitive?.contentOrNull
+                                    ?: albObj?.get("cover_medium")?.jsonPrimitive?.contentOrNull
+                                val durMs = (obj["duration"]?.jsonPrimitive?.longOrNull ?: 0L) * 1000L
+                                OnlineCatalogTrack(
+                                    videoId = "sp:dz_$id",
+                                    title = title,
+                                    artist = artistStr,
+                                    album = albTitle,
+                                    durationMs = durMs,
+                                    artworkUrl = albArt ?: artUrl,
+                                    artistBrowseId = "spotify:artist:$spotifyArtistId",
+                                    albumBrowseId = albId?.let { "spotify:dz_album:$it" }
+                                )
+                            }
+                        }
+                    }.getOrDefault(emptyList())
+                }
+            } else null
+
+            val releasesDef = if (includeReleases) {
+                async {
+                    runCatching {
+                        val req = Request.Builder().url("https://api.deezer.com/artist/$dzId/albums?limit=50").build()
+                        publicMetaClient.newCall(req).execute().use { resp ->
+                            if (!resp.isSuccessful) return@use Triple(emptyList(), emptyList(), emptyList())
+                            val root = cacheJson.parseToJsonElement(resp.body.string()).jsonObject
+                            val data = root["data"] as? JsonArray ?: return@use Triple(emptyList(), emptyList(), emptyList())
+                            val albumsList = mutableListOf<Pair<OnlineCatalogCard, String>>()
+                            val singlesList = mutableListOf<Pair<OnlineCatalogCard, String>>()
+                            val compsList = mutableListOf<Pair<OnlineCatalogCard, String>>()
+                            data.forEach { el ->
+                                val obj = el as? JsonObject ?: return@forEach
+                                val id = obj["id"]?.jsonPrimitive?.longOrNull ?: return@forEach
+                                val title = obj["title"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: return@forEach
+                                val date = obj["release_date"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                                val year = date.take(4)
+                                val recordType = obj["record_type"]?.jsonPrimitive?.contentOrNull?.lowercase().orEmpty()
+                                val cover = obj["cover_big"]?.jsonPrimitive?.contentOrNull
+                                    ?: obj["cover_xl"]?.jsonPrimitive?.contentOrNull
+                                    ?: obj["cover_medium"]?.jsonPrimitive?.contentOrNull
+                                val card = OnlineCatalogCard(
+                                    itemType = OnlineItemType.ALBUM,
+                                    title = title,
+                                    subtitle = listOf(clean, year).filter { it.isNotBlank() }.joinToString(" • "),
+                                    artworkUrl = cover,
+                                    browseId = "spotify:dz_album:$id"
+                                )
+                                when (recordType) {
+                                    "single", "ep" -> singlesList.add(card to date)
+                                    "compile", "compilation" -> compsList.add(card to date)
+                                    else -> albumsList.add(card to date)
+                                }
+                            }
+                            Triple(
+                                albumsList.distinctBy { LibraryMetadataEngine.normalizeMatchKey(it.first.title) }.sortedByDescending { it.second }.map { it.first },
+                                singlesList.distinctBy { LibraryMetadataEngine.normalizeMatchKey(it.first.title) }.sortedByDescending { it.second }.map { it.first },
+                                compsList.distinctBy { LibraryMetadataEngine.normalizeMatchKey(it.first.title) }.sortedByDescending { it.second }.map { it.first }
+                            )
+                        }
+                    }.getOrDefault(Triple(emptyList(), emptyList(), emptyList()))
+                }
+            } else null
+
+            (songsDef?.await().orEmpty()) to (releasesDef?.await() ?: Triple(emptyList(), emptyList(), emptyList()))
+        }
+
+        val fallback = DeezerArtistCatalogFallback(
+            artistId = dzId,
+            fansText = fansText,
+            artworkUrl = artUrl,
+            topSongs = topSongs,
+            albums = albumsTriple.first,
+            singles = albumsTriple.second,
+            compilations = albumsTriple.third
+        )
+        deezerCatalogCache[cacheKey] = fallback
+        return fallback
+    }
+
+    suspend fun fetchDeezerAlbumDetail(rawBrowseId: String): Result<OnlineAlbumDetail> = withContext(Dispatchers.IO) {
+        val dzAlbumId = rawBrowseId.removePrefix("spotify:dz_album:").trim()
+        if (dzAlbumId.isBlank()) return@withContext Result.failure(IllegalArgumentException("Album unavailable"))
+        deezerAlbumDetailCache[dzAlbumId]?.let { return@withContext Result.success(it) }
+        return@withContext runCatching {
+            val req = Request.Builder().url("https://api.deezer.com/album/$dzAlbumId").build()
+            publicMetaClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) error("Couldn't load album details right now.")
+                val root = cacheJson.parseToJsonElement(resp.body.string()).jsonObject
+                val title = root["title"]?.jsonPrimitive?.contentOrNull.orEmpty().ifBlank { "Album" }
+                val artist = (root["artist"] as? JsonObject)?.get("name")?.jsonPrimitive?.contentOrNull.orEmpty()
+                val year = root["release_date"]?.jsonPrimitive?.contentOrNull?.take(4).orEmpty()
+                val cover = root["cover_xl"]?.jsonPrimitive?.contentOrNull
+                    ?: root["cover_big"]?.jsonPrimitive?.contentOrNull
+                    ?: root["cover_medium"]?.jsonPrimitive?.contentOrNull
+                val tracksData = (root["tracks"] as? JsonObject)?.get("data") as? JsonArray
+                val tracks = tracksData?.mapNotNull { el ->
+                    val obj = el as? JsonObject ?: return@mapNotNull null
+                    val tid = obj["id"]?.jsonPrimitive?.longOrNull ?: return@mapNotNull null
+                    val tTitle = obj["title"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                    val tArtist = (obj["artist"] as? JsonObject)?.get("name")?.jsonPrimitive?.contentOrNull ?: artist
+                    val durMs = (obj["duration"]?.jsonPrimitive?.longOrNull ?: 0L) * 1000L
+                    OnlineCatalogTrack(
+                        videoId = "sp:dz_$tid",
+                        title = tTitle,
+                        artist = tArtist,
+                        album = title,
+                        durationMs = durMs,
+                        artworkUrl = cover,
+                        albumBrowseId = "spotify:dz_album:$dzAlbumId"
+                    )
+                }.orEmpty()
+                val detail = OnlineAlbumDetail(
+                    browseId = "spotify:dz_album:$dzAlbumId",
+                    title = title,
+                    artist = artist,
+                    year = year,
+                    artworkUrl = cover,
+                    tracks = tracks
+                )
+                deezerAlbumDetailCache[dzAlbumId] = detail
+                detail
+            }
+        }
+    }
+
     suspend fun fetchArtistRadioTracks(artistId: String, artistName: String): Result<List<OnlineCatalogTrack>> =
         withContext(Dispatchers.IO) {
             val cleanArtistId = artistId.removePrefix("spotify:artist:").trim()
@@ -1204,6 +1455,9 @@ class SpotifySource @Inject constructor(
                     )
                 }
             }
+            if (spId.startsWith("dz_")) {
+                return@withContext Result.success(false)
+            }
             val token = authManager.getValidAccessToken().getOrNull() ?: return@withContext Result.success(false)
             val bearer = "Bearer $token"
             val uri = "spotify:track:$spId"
@@ -1293,6 +1547,9 @@ class SpotifySource @Inject constructor(
                 persistDiskCache(acctId, _cachedHomeFeed.value, _savedAlbums.value, _followedArtists.value)
             }
 
+            if (albumId.startsWith("spotify:dz_album:") || albumId.startsWith("dz_")) {
+                return@withContext Result.success(false)
+            }
             val token = authManager.getValidAccessToken().getOrNull() ?: return@withContext Result.success(false)
             val bearer = "Bearer $token"
             val ok = runCatching {

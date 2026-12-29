@@ -1,21 +1,21 @@
 {
-  "versionCode": 45,
-  "versionName": "1.0.28",
+  "versionCode": 46,
+  "versionName": "1.0.29",
   "publishedAt": "2026-12-29",
   "downloadPageUrl": "https://rexmusic.antideploy.app/download",
-  "apkUrl": "https://github.com/shuban2007/rexmusic/releases/download/v1.0.28/RexMusic-1.0.28.apk",
-  "githubReleaseUrl": "https://github.com/shuban2007/rexmusic/releases/tag/v1.0.28",
-  "fileName": "RexMusic-1.0.28.apk",
-  "fileSizeLabel": "86.1 MB",
+  "apkUrl": "https://github.com/shuban2007/rexmusic/releases/download/v1.0.29/RexMusic-1.0.29.apk",
+  "githubReleaseUrl": "https://github.com/shuban2007/rexmusic/releases/tag/v1.0.29",
+  "fileName": "RexMusic-1.0.29.apk",
+  "fileSizeLabel": "86.2 MB",
   "minAndroid": "Android 8.0 – 15",
   "targetSdk": 35,
-  "sha256": "e19f9b1a506d49eee1a66bdb1bad8b512849cd216a960da06fc0de2b56dba04e",
+  "sha256": "340d79ad796a985cabb8c7ada8fdb70b918695ce0dd33968c287039f6c2729e0",
   "releaseNotes": [
-    "Fixed Spotify Artist Follow/Unfollow (plus Save/Remove Albums & Liked Songs) to use Spotify's Feb 2026 unified PUT/DELETE /v1/me/library?uris= endpoint with legacy fallback on 404/405, updating UI state and disk cache immediately so unfollowed artists stay unfollowed",
-    "Rebuilt Spotify Artist discography & Top Songs loading with 5-layer fallbacks: separate single-group /artists/{id}/albums requests, unfiltered fallback when filtered groups return empty, Spotify Search album fallback, track-derived Albums/Featured On cards, and up to 25 Top Songs so See all reveals more tracks",
-    "Added Spotify-only About bio & fan-count enrichment (Wikipedia summary + Deezer fan count) when Spotify Dev Mode omits followers and genres",
-    "Fixed Recents sorting in Library for Spotify playlists, albums, and artists by tracking played_at and context.uri from /v1/me/player/recently-played, added_at from Saved Albums, and live RexMusic playback events (persisted across restarts)",
-    "Fixed Spotify album pin/favorite keys (sp_alb_ prefix) across Library tabs while keeping YouTube Music session behavior completely untouched",
-    "Kept all v1.0.27 improvements: Turntable Mode lyrics, persistent Library navigation, instant Spotify Home cache, fail-fast HTTP 429 retries, and archived offline-only v1.0.22"
+    "Added dynamic global bottom padding (LocalRexBottomChromeInset) measured directly from the live floating mini-player and navigation dock so bottom cards (like About on Artist pages and App Updates in Settings) always scroll cleanly above the mini-player across tablets, phones, portrait, and landscape",
+    "Added ArtistCompletenessEngine with Deezer catalog fallback for Spotify Artist pages: when Spotify Dev Mode omits or rate-limits an artist's songs, albums, singles/EPs, photo, or fan count (e.g. The Weeknd), RexMusic automatically fills missing sections via Deezer's open API",
+    "Added full album detail modal support for Deezer-backed fallback albums (spotify:dz_album:*) with complete tracklists and playback through RexMusic's audio matcher",
+    "Guarded Deezer-backed fallback tracks (sp:dz_*) and albums from sending invalid URIs to Spotify's /v1/me/library endpoint",
+    "Replaced LibraryScreen's hardcoded landscape bottom padding with the shared dynamic rexChromeBottomPadding() inset",
+    "Kept all Spotify/YouTube Music session isolation, /v1/me/library Follow/Unfollow fixes, Recents sorting, Turntable lyrics, and archived offline-only v1.0.22"
   ]
 }

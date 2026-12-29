@@ -68,6 +68,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -80,7 +81,9 @@ import androidx.compose.runtime.setValue
 import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
@@ -103,6 +106,7 @@ import com.rexmusic.app.domain.model.TransitionPhase
 import com.rexmusic.app.ui.theme.LocalRexGlassEnv
 import com.rexmusic.app.ui.theme.RexColors
 import com.rexmusic.app.ui.components.FloatingMiniPlayer
+import com.rexmusic.app.ui.components.LocalRexBottomChromeInset
 import com.rexmusic.app.ui.components.OnlineDetailModalDialog
 import com.rexmusic.app.ui.components.RexAmbientBackground
 import com.rexmusic.app.ui.components.RexDockTabItem
@@ -402,6 +406,16 @@ fun RexAppShell(
                     LiquidGlassQuality.PERFORMANCE -> Modifier
                 }
             }
+            val density = LocalDensity.current
+            var persistentBottomChromePx by remember { mutableIntStateOf(0) }
+            val dynamicBottomChromeInset = if (persistentBottomChromePx > 0) {
+                with(density) { persistentBottomChromePx.toDp() } + 16.dp
+            } else if (playbackState.currentTrack != null) {
+                188.dp
+            } else {
+                108.dp
+            }
+
             // Captured overlay backdrop layer (strictly outside overlay siblings to avoid RenderNode cycles)
             Box(
                 modifier = Modifier
@@ -432,6 +446,7 @@ fun RexAppShell(
                             else if (prefs.amoledPureBlack) Color(0xFF03050B)
                             else Color(0xFF060B16)
                         )
+                    CompositionLocalProvider(LocalRexBottomChromeInset provides dynamicBottomChromeInset) {
                     NavHost(
                         navController = navController,
                         startDestination = RexRoutes.HOME,
@@ -775,6 +790,7 @@ fun RexAppShell(
                             }
                         }
                     }
+                    }
                 }
             }
 
@@ -784,9 +800,6 @@ fun RexAppShell(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
-                    .navigationBarsPadding()
-                    .displayCutoutPadding()
-                    .padding(bottom = 8.dp)
             ) {
                 val isCompactLandscape = maxWidth > maxHeight && maxWidth >= 560.dp && maxHeight < 580.dp
                 val mappedRoute = when (currentRoute) {
@@ -827,15 +840,30 @@ fun RexAppShell(
 
                 Column(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     SnackbarHost(
                         hostState = snackbarHostState,
-                        modifier = Modifier.widthIn(max = 580.dp)
+                        modifier = Modifier
+                            .widthIn(max = 580.dp)
+                            .padding(bottom = 8.dp)
                     )
 
-                    if (isCompactLandscape) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .onSizeChanged { size ->
+                                if (!hideChrome) {
+                                    persistentBottomChromePx = size.height
+                                }
+                            }
+                            .navigationBarsPadding()
+                            .displayCutoutPadding()
+                            .padding(bottom = 8.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (isCompactLandscape) {
                         AnimatedVisibility(
                             visible = !hideChrome,
                             enter = fadeIn() + slideInVertically { it / 2 },
@@ -915,6 +943,7 @@ fun RexAppShell(
                                 accentColor = dynamicAccent
                             )
                         }
+                    }
                     }
                 }
             }

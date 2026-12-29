@@ -53,6 +53,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -728,12 +729,10 @@ fun PlaybackOriginBadge(
     }
 }
 
+val LocalRexBottomChromeInset = compositionLocalOf<Dp> { 180.dp }
+
 @Composable
-fun rexChromeBottomPadding(): Dp {
-    val cfg = LocalConfiguration.current
-    val isLandscape = cfg.orientation == Configuration.ORIENTATION_LANDSCAPE && cfg.screenWidthDp >= 560
-    return if (isLandscape) 92.dp else 180.dp
-}
+fun rexChromeBottomPadding(): Dp = LocalRexBottomChromeInset.current
 
 fun formatDurationMs(ms: Long): String {
     val totalSec = (ms / 1000L).coerceAtLeast(0L)
