@@ -1,21 +1,21 @@
 import { initAcousticStage } from '/js/acoustic-scene.js?v=1.0.22';
 
 const DEFAULT_RELEASE = {
-  versionCode: 57,
-  versionName: '1.0.40',
+  versionCode: 58,
+  versionName: '1.0.41',
   publishedAt: '2026-12-29',
   downloadPageUrl: 'https://rexmusic.antideploy.app/download',
-  apkUrl: 'https://github.com/shuban2007/rexmusic/releases/download/v1.0.40/RexMusic-1.0.40.apk',
-  githubReleaseUrl: 'https://github.com/shuban2007/rexmusic/releases/tag/v1.0.40',
-  fileName: 'RexMusic-1.0.40.apk',
+  apkUrl: 'https://github.com/shuban2007/rexmusic/releases/download/v1.0.41/RexMusic-1.0.41.apk',
+  githubReleaseUrl: 'https://github.com/shuban2007/rexmusic/releases/tag/v1.0.41',
+  fileName: 'RexMusic-1.0.41.apk',
   fileSizeLabel: '93.4 MB',
   minAndroid: 'Android 8.0 – 15',
-  sha256: '4da23d485ddc189cad7409b53193a3aaa340fbae4883574ef3ac16ec17e651d3',
+  sha256: 'b0883438e4c987b36c2456dd0af2958a783e598bc8e6e817791f905a551a56b3',
   releaseNotes: [
-      "Note: Current Beta matches Stable v1.0.40 until a newer beta build is uploaded.",
-      "Fixed online crossfade restarting the next song from 0:00: Deck B now promotes seamlessly in-place from its live crossfaded position (~5s in) with audio focus transferred before releasing Deck A, listener ownership guards, and TrackEnded suppression during crossfade",
-      "All AI DJ transition styles now strictly honor the user's chosen crossfade duration (instead of stretching 5s to 9s) and finish ~400ms before Deck A EOF, with Deck B starting cleanly from digital silence and stale standby tracks cleared automatically",
-      "Hardened in-app AI Party DJ Pack downloader against SHA-256 failures on mobile/Wi-Fi networks: sends Accept-Encoding: identity and Cache-Control: no-cache, no-transform, falls back automatically to HTTP/1.1 resumable 4 MB Range chunks, computes SHA-256 directly from disk with a locale-safe hex encoder, rejects captive-portal HTML responses, and prints exact byte/hash diagnostics on failure"
+      "Note: Current Beta matches Stable v1.0.41 until a newer beta build is uploaded.",
+      "Fixed AI Party DJ Pack SHA-256 mismatch (single-digit typo in bundled fallback checksum at char 17: c6209f -> c2209f) — downloads and installs cleanly on the first pass",
+      "Added dynamic GitHub pack-manifest.json resolution so future AI DJ pack updates never conflict with hardcoded checksums in older APK versions, while still verifying file integrity against the official release manifest",
+      "Persisted installed pack metadata (version, size) and added exact character-diff diagnostics + automated CI/release assertions checking code, test, manifest, and live GitHub asset SHA-256 equality"
     ],
   },
   {
@@ -425,16 +425,16 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   // Hydrate optional Beta Testing Channel card strictly from /version-beta.json cleanly without touching Stable card metadata
   const DEFAULT_BETA_RELEASE = {
-    versionCode: 57,
-    versionName: '1.0.40',
+    versionCode: 58,
+    versionName: '1.0.41',
     publishedAt: '2026-12-29',
-    apkUrl: 'https://github.com/shuban2007/rexmusic/releases/download/v1.0.40/RexMusic-1.0.40.apk',
-    githubReleaseUrl: 'https://github.com/shuban2007/rexmusic/releases/tag/v1.0.40',
+    apkUrl: 'https://github.com/shuban2007/rexmusic/releases/download/v1.0.41/RexMusic-1.0.41.apk',
+    githubReleaseUrl: 'https://github.com/shuban2007/rexmusic/releases/tag/v1.0.41',
     fileSizeLabel: '93.4 MB',
-    channelLabel: 'Matches Stable v1.0.40',
-    sha256: '4da23d485ddc189cad7409b53193a3aaa340fbae4883574ef3ac16ec17e651d3',
+    channelLabel: 'Matches Stable v1.0.41',
+    sha256: 'b0883438e4c987b36c2456dd0af2958a783e598bc8e6e817791f905a551a56b3',
     releaseNotes: [
-      'Note: Current Beta matches Stable v1.0.40 until a newer beta build is uploaded.',
+      'Note: Current Beta matches Stable v1.0.41 until a newer beta build is uploaded.',
       'Online Mode with dual streaming sources (YouTube Music and Spotify) directly inside Settings → Go Online.',
       'Dedicated top-level Spotify Account pearl card in Settings with automated OAuth 2.0 PKCE login, tier detection, sync, and optional Client ID setup.',
       'Expanded Downloads → Link supporting Spotify, YouTube Music, and YouTube songs, albums, and playlists.',

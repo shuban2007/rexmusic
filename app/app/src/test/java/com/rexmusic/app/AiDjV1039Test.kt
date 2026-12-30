@@ -150,11 +150,44 @@ class AiDjV1039Test {
     fun aiDjPackGitHubConstantsAreValidAndExact() {
         assertTrue(AiDjModelManager.GITHUB_PACK_DOWNLOAD_URL.startsWith("https://github.com/shuban2007/rexmusic/releases/download/"))
         assertEquals(29_704_436L, AiDjModelManager.EXPECTED_SIZE_BYTES)
-        assertEquals(64, AiDjModelManager.EXPECTED_SHA256.length)
+        assertEquals("e02220e80d8253f4c2209f8924298b2b686bbdf2868b788ff5500fb9bd94aadc", AiDjModelManager.EXPECTED_SHA256)
         assertEquals(
             "e0ff80000a",
             AiDjModelManager.bytesToHex(byteArrayOf(0xE0.toByte(), 0xFF.toByte(), 0x80.toByte(), 0x00, 0x0A))
         )
+    }
+
+    @Test
+    fun aiDjManifestFetcherAcceptsFuturePackUpdatesAndFallsBackSafely() {
+        val futureSha = "abcdef0123456789".repeat(4)
+        val server = MockWebServer()
+        try {
+            server.dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse {
+                    return when (request.path) {
+                        "/ok" -> MockResponse()
+                            .setResponseCode(200)
+                            .setBody(
+                                """{"packVersion":"2.0","fileName":"rex-ai-dj-stem-pack-v2.onnx","sizeBytes":12345678,"sha256":"$futureSha"}"""
+                            )
+                        else -> MockResponse().setResponseCode(404)
+                    }
+                }
+            }
+            server.start()
+            val mgr = AiDjModelManager(context, OkHttpClient())
+            val live = mgr.fetchRemoteManifest(server.url("/ok").toString())
+            assertEquals("2.0", live.packVersion)
+            assertEquals("rex-ai-dj-stem-pack-v2.onnx", live.fileName)
+            assertEquals(12_345_678L, live.sizeBytes)
+            assertEquals(futureSha, live.sha256)
+
+            val fb = mgr.fetchRemoteManifest(server.url("/missing").toString())
+            assertEquals(AiDjModelManager.EXPECTED_SHA256, fb.sha256)
+            assertEquals(AiDjModelManager.EXPECTED_SIZE_BYTES, fb.sizeBytes)
+        } finally {
+            server.shutdown()
+        }
     }
 
     @Test
@@ -261,7 +294,7 @@ class AiDjV1039Test {
                     partFile = File(tmpDir, "b.onnx.part")
                 )
             }.exceptionOrNull()?.message.orEmpty()
-            assertTrue("Expected diagnostic hash mismatch message, got: $shaErr", "SHA-256 mismatch" in shaErr && "000000000000" in shaErr)
+            assertTrue("Expected diagnostic hash mismatch message, got: $shaErr", "SHA-256 mismatch" in shaErr && "diff@" in shaErr && "exp '0'" in shaErr)
         } finally {
             server.shutdown()
             tmpDir.deleteRecursively()

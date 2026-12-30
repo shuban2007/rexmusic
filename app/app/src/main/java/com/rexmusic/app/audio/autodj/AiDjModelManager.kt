@@ -14,6 +14,7 @@ import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Request
+import org.json.JSONObject
 import java.io.File
 import java.io.FileInputStream
 import java.io.RandomAccessFile
@@ -68,19 +69,52 @@ class AiDjModelManager @Inject constructor(
     }
     val modelFile: File by lazy { File(packDir, MODEL_FILE_NAME) }
     private val tempFile: File by lazy { File(packDir, "$MODEL_FILE_NAME.part") }
+    private val metaFile: File by lazy { File(packDir, "pack-meta.json") }
+
+    internal data class PackManifest(
+        val packVersion: String,
+        val fileName: String,
+        val sizeBytes: Long,
+        val sha256: String
+    ) {
+        val downloadUrl: String
+            get() = "https://github.com/shuban2007/rexmusic/releases/download/$GITHUB_PACK_RELEASE_TAG/$fileName"
+    }
 
     private val _state = MutableStateFlow(computeInitialState())
     val state: StateFlow<AiDjPackState> = _state.asStateFlow()
 
     val isPackInstalled: Boolean
-        get() = _state.value.isReady && modelFile.exists() && modelFile.length() == EXPECTED_SIZE_BYTES
+        get() = _state.value.isReady && modelFile.exists() && modelFile.length() == expectedInstalledSize()
+
+    private fun expectedInstalledSize(): Long {
+        if (metaFile.exists()) {
+            val saved = runCatching {
+                JSONObject(metaFile.readText()).optLong("sizeBytes", 0L)
+            }.getOrDefault(0L)
+            if (saved > 0L) return saved
+        }
+        return EXPECTED_SIZE_BYTES
+    }
+
+    private fun savedPackVersion(): String {
+        if (metaFile.exists()) {
+            val v = runCatching {
+                JSONObject(metaFile.readText()).optString("packVersion", "")
+            }.getOrDefault("")
+            if (v.isNotBlank()) return v
+        }
+        return PACK_VERSION
+    }
 
     private fun computeInitialState(): AiDjPackState {
-        return if (modelFile.exists() && modelFile.length() == EXPECTED_SIZE_BYTES) {
+        val expected = expectedInstalledSize()
+        return if (modelFile.exists() && modelFile.length() == expected) {
             AiDjPackState(
                 status = AiDjPackStatus.INSTALLED,
                 downloadedBytes = modelFile.length(),
-                totalBytes = EXPECTED_SIZE_BYTES
+                totalBytes = expected,
+                modelVersion = savedPackVersion()
             )
         } else {
             AiDjPackState(status = AiDjPackStatus.NOT_INSTALLED)
@@ -97,10 +131,11 @@ class AiDjModelManager @Inject constructor(
                 totalBytes = EXPECTED_SIZE_BYTES
             )
             try {
+                val manifest = fetchRemoteManifest(GITHUB_PACK_MANIFEST_URL)
                 downloadAndVerify(
-                    url = GITHUB_PACK_DOWNLOAD_URL,
-                    expectedSize = EXPECTED_SIZE_BYTES,
-                    expectedSha256 = EXPECTED_SHA256,
+                    url = manifest.downloadUrl,
+                    expectedSize = manifest.sizeBytes,
+                    expectedSha256 = manifest.sha256,
                     targetFile = modelFile,
                     partFile = tempFile,
                     onProgress = { read, total ->
@@ -108,7 +143,8 @@ class AiDjModelManager @Inject constructor(
                             _state.value = AiDjPackState(
                                 status = AiDjPackStatus.DOWNLOADING,
                                 downloadedBytes = read,
-                                totalBytes = total
+                                totalBytes = total,
+                                modelVersion = manifest.packVersion
                             )
                         }
                     },
@@ -117,16 +153,26 @@ class AiDjModelManager @Inject constructor(
                             _state.value = AiDjPackState(
                                 status = AiDjPackStatus.VERIFYING,
                                 downloadedBytes = total,
-                                totalBytes = total
+                                totalBytes = total,
+                                modelVersion = manifest.packVersion
                             )
                         }
                     }
                 )
+                runCatching {
+                    val meta = JSONObject()
+                        .put("packVersion", manifest.packVersion)
+                        .put("fileName", manifest.fileName)
+                        .put("sizeBytes", manifest.sizeBytes)
+                        .put("sha256", manifest.sha256)
+                    metaFile.writeText(meta.toString())
+                }
                 if (downloadGeneration.get() == myGen) {
                     _state.value = AiDjPackState(
                         status = AiDjPackStatus.INSTALLED,
                         downloadedBytes = modelFile.length(),
-                        totalBytes = modelFile.length()
+                        totalBytes = modelFile.length(),
+                        modelVersion = manifest.packVersion
                     )
                 }
             } catch (ce: CancellationException) {
@@ -147,6 +193,51 @@ class AiDjModelManager @Inject constructor(
                 }
             }
         }
+    }
+
+    /**
+     * Fetches pack metadata dynamically from RexMusic's official GitHub Release so future pack
+     * updates never conflict with older APK builds' hardcoded checksums. Falls back cleanly to
+     * the bundled verified constants if the manifest cannot be reached.
+     */
+    internal fun fetchRemoteManifest(manifestUrl: String): PackManifest {
+        val fallback = PackManifest(
+            packVersion = PACK_VERSION,
+            fileName = MODEL_FILE_NAME,
+            sizeBytes = EXPECTED_SIZE_BYTES,
+            sha256 = EXPECTED_SHA256
+        )
+        return runCatching {
+            val client = okHttpClient.newBuilder()
+                .followRedirects(true)
+                .followSslRedirects(true)
+                .connectTimeout(15, TimeUnit.SECONDS)
+                .readTimeout(15, TimeUnit.SECONDS)
+                .build()
+            val req = Request.Builder()
+                .url(manifestUrl)
+                .header("User-Agent", "RexMusic-Android-AiDj")
+                .header("Cache-Control", "no-cache")
+                .build()
+            client.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return fallback
+                val json = JSONObject(resp.body.string())
+                val fileName = json.optString("fileName", "").trim()
+                    .takeIf { it.isNotEmpty() && !it.contains('/') && !it.contains("..") && it.endsWith(".onnx") }
+                    ?: return fallback
+                val sizeBytes = json.optLong("sizeBytes", 0L).takeIf { it > 1_000_000L } ?: return fallback
+                val sha = json.optString("sha256", "").trim().lowercase()
+                    .takeIf { it.length == 64 && it.all { c -> c in '0'..'9' || c in 'a'..'f' } }
+                    ?: return fallback
+                val version = json.optString("packVersion", PACK_VERSION).trim().ifBlank { PACK_VERSION }
+                PackManifest(
+                    packVersion = version,
+                    fileName = fileName,
+                    sizeBytes = sizeBytes,
+                    sha256 = sha
+                )
+            }
+        }.getOrDefault(fallback)
     }
 
     internal fun downloadAndVerify(
@@ -361,9 +452,15 @@ class AiDjModelManager @Inject constructor(
         }
         val actualSha = computeSha256Hex(file)
         if (!actualSha.equals(expectedSha256, ignoreCase = true)) {
-            error(
-                "SHA-256 mismatch ($label, $actualLen/$expectedSize B, got ${actualSha.take(12)}…, expected ${expectedSha256.take(12)}…)."
-            )
+            val diffIdx = actualSha.indices.firstOrNull { i ->
+                i >= expectedSha256.length || !actualSha[i].equals(expectedSha256[i], ignoreCase = true)
+            } ?: -1
+            val diffNote = if (diffIdx >= 0 && diffIdx < expectedSha256.length) {
+                "diff@$diffIdx: got '${actualSha[diffIdx]}' vs exp '${expectedSha256[diffIdx]}'"
+            } else {
+                "got ${actualSha.take(16)}… vs exp ${expectedSha256.take(16)}…"
+            }
+            error("SHA-256 mismatch ($label, $actualLen/$expectedSize B, $diffNote).")
         }
     }
 
@@ -388,6 +485,7 @@ class AiDjModelManager @Inject constructor(
         cancelDownload()
         runCatching { modelFile.delete() }
         runCatching { tempFile.delete() }
+        runCatching { metaFile.delete() }
         _state.value = AiDjPackState(status = AiDjPackStatus.NOT_INSTALLED)
     }
 
@@ -395,8 +493,10 @@ class AiDjModelManager @Inject constructor(
         const val PACK_VERSION = "1.0"
         const val MODEL_FILE_NAME = "rex-ai-dj-stem-pack-v1.onnx"
         const val EXPECTED_SIZE_BYTES = 29_704_436L
-        const val EXPECTED_SHA256 = "e02220e80d8253f4c6209f8924298b2b686bbdf2868b788ff5500fb9bd94aadc"
+        const val EXPECTED_SHA256 = "e02220e80d8253f4c2209f8924298b2b686bbdf2868b788ff5500fb9bd94aadc"
         const val GITHUB_PACK_RELEASE_TAG = "ai-dj-pack-v1"
+        const val GITHUB_PACK_MANIFEST_URL =
+            "https://github.com/shuban2007/rexmusic/releases/download/$GITHUB_PACK_RELEASE_TAG/pack-manifest.json"
         const val GITHUB_PACK_DOWNLOAD_URL =
             "https://github.com/shuban2007/rexmusic/releases/download/$GITHUB_PACK_RELEASE_TAG/$MODEL_FILE_NAME"
 
