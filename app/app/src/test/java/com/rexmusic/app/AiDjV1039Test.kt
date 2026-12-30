@@ -7,12 +7,23 @@ import com.rexmusic.app.audio.autodj.OnDeviceStemSeparator
 import com.rexmusic.app.audio.autodj.TrackVibeClassifier
 import com.rexmusic.app.audio.autodj.TrackVibeTag
 import com.rexmusic.app.audio.dsp.DjDeckDspProcessor
+import com.rexmusic.app.audio.playback.OnlineExoPlayerController
 import com.rexmusic.app.domain.model.DjTransitionStyle
 import com.rexmusic.app.domain.model.OnlineCatalogTrack
 import io.mockk.mockk
+import okhttp3.OkHttpClient
+import okhttp3.mockwebserver.Dispatcher
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.RecordedRequest
+import okio.Buffer
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
+import java.security.MessageDigest
+import java.util.concurrent.atomic.AtomicInteger
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
@@ -140,5 +151,138 @@ class AiDjV1039Test {
         assertTrue(AiDjModelManager.GITHUB_PACK_DOWNLOAD_URL.startsWith("https://github.com/shuban2007/rexmusic/releases/download/"))
         assertEquals(29_704_436L, AiDjModelManager.EXPECTED_SIZE_BYTES)
         assertEquals(64, AiDjModelManager.EXPECTED_SHA256.length)
+        assertEquals(
+            "e0ff80000a",
+            AiDjModelManager.bytesToHex(byteArrayOf(0xE0.toByte(), 0xFF.toByte(), 0x80.toByte(), 0x00, 0x0A))
+        )
+    }
+
+    @Test
+    fun aiDjDownloaderFollowsRedirectAndFallsBackToChunkedRangeOnTruncatedOrCorruptStream() {
+        val payload = ByteArray(1024 * 64 + 321) { i -> ((i * 37 + 13) and 0xFF).toByte() }
+        val expectedSha = AiDjModelManager.bytesToHex(MessageDigest.getInstance("SHA-256").digest(payload))
+        val tmpDir = File(context.cacheDir, "aidj_dl_test_${System.nanoTime()}").apply { mkdirs() }
+        val server = MockWebServer()
+        val fullPassHits = AtomicInteger(0)
+        try {
+            server.dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse {
+                    val path = request.path.orEmpty()
+                    if (path == "/redirect") {
+                        return MockResponse()
+                            .setResponseCode(302)
+                            .addHeader("Location", server.url("/asset").toString())
+                    }
+                    val range = request.getHeader("Range")
+                    if (range != null && range.startsWith("bytes=")) {
+                        val parts = range.removePrefix("bytes=").split("-")
+                        val start = parts[0].toInt()
+                        val end = parts[1].toInt().coerceAtMost(payload.lastIndex)
+                        val slice = payload.copyOfRange(start, end + 1)
+                        return MockResponse()
+                            .setResponseCode(206)
+                            .addHeader("Content-Type", "application/octet-stream")
+                            .addHeader("Content-Range", "bytes $start-$end/${payload.size}")
+                            .setBody(Buffer().write(slice))
+                    }
+                    val hit = fullPassHits.incrementAndGet()
+                    // First attempt simulates corrupted middlebox stream; second fallback uses Range chunks!
+                    val bodyBytes = if (hit == 1) payload.copyOf().also { it[100] = (it[100].toInt() xor 0xFF).toByte() } else payload
+                    return MockResponse()
+                        .setResponseCode(200)
+                        .addHeader("Content-Type", "application/octet-stream")
+                        .setBody(Buffer().write(bodyBytes))
+                }
+            }
+            server.start()
+
+            val mgr = AiDjModelManager(context, OkHttpClient())
+            val target = File(tmpDir, "model.onnx")
+            val part = File(tmpDir, "model.onnx.part")
+            val downloaded = mgr.downloadAndVerify(
+                url = server.url("/redirect").toString(),
+                expectedSize = payload.size.toLong(),
+                expectedSha256 = expectedSha,
+                targetFile = target,
+                partFile = part
+            )
+            assertTrue(downloaded.exists())
+            assertEquals(payload.size.toLong(), downloaded.length())
+            assertEquals(expectedSha, AiDjModelManager.computeSha256Hex(downloaded))
+            assertTrue("Expected single-stream corruption to trigger chunked Range fallback", fullPassHits.get() == 1)
+        } finally {
+            server.shutdown()
+            tmpDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun aiDjDownloaderReportsClearErrorOnCaptivePortalAndPersistentHashMismatch() {
+        val payload = ByteArray(1024) { it.toByte() }
+        val wrongSha = "0".repeat(64)
+        val tmpDir = File(context.cacheDir, "aidj_err_test_${System.nanoTime()}").apply { mkdirs() }
+        val server = MockWebServer()
+        try {
+            server.dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse {
+                    return if (request.path == "/portal") {
+                        MockResponse()
+                            .setResponseCode(200)
+                            .addHeader("Content-Type", "text/html; charset=utf-8")
+                            .setBody("<html>Wi-Fi login</html>")
+                    } else {
+                        MockResponse()
+                            .setResponseCode(200)
+                            .addHeader("Content-Type", "application/octet-stream")
+                            .setBody(Buffer().write(payload))
+                    }
+                }
+            }
+            server.start()
+            val mgr = AiDjModelManager(context, OkHttpClient())
+
+            val portalErr = runCatching {
+                mgr.downloadAndVerify(
+                    url = server.url("/portal").toString(),
+                    expectedSize = payload.size.toLong(),
+                    expectedSha256 = wrongSha,
+                    targetFile = File(tmpDir, "p.onnx"),
+                    partFile = File(tmpDir, "p.onnx.part")
+                )
+            }.exceptionOrNull()?.message.orEmpty()
+            assertTrue("Expected HTML portal diagnostic, got: $portalErr", "text/html" in portalErr)
+
+            val shaErr = runCatching {
+                mgr.downloadAndVerify(
+                    url = server.url("/bad").toString(),
+                    expectedSize = payload.size.toLong(),
+                    expectedSha256 = wrongSha,
+                    targetFile = File(tmpDir, "b.onnx"),
+                    partFile = File(tmpDir, "b.onnx.part")
+                )
+            }.exceptionOrNull()?.message.orEmpty()
+            assertTrue("Expected diagnostic hash mismatch message, got: $shaErr", "SHA-256 mismatch" in shaErr && "000000000000" in shaErr)
+        } finally {
+            server.shutdown()
+            tmpDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun onlineCrossfadeTimingHonorsUserDurationAndSuppressesRestartOnDeckAEnd() {
+        for (style in DjTransitionStyle.entries) {
+            assertEquals(
+                "Style $style must honor 5s crossfade without stretching past remaining track length",
+                5_000L,
+                OnlineExoPlayerController.computeEffectiveCrossfadeMs(style, 5_000L)
+            )
+        }
+        assertEquals(5_000L, OnlineExoPlayerController.computeClampedCrossfadeDurationMs(5_000L, 10_000L))
+        assertEquals(3_800L, OnlineExoPlayerController.computeClampedCrossfadeDurationMs(5_000L, 4_200L))
+        assertEquals(1_500L, OnlineExoPlayerController.computeClampedCrossfadeDurationMs(5_000L, 1_000L))
+
+        assertFalse(OnlineExoPlayerController.shouldEmitTrackEnded(crossfadeInProgress = true, isCurrentPlayer = true))
+        assertFalse(OnlineExoPlayerController.shouldEmitTrackEnded(crossfadeInProgress = false, isCurrentPlayer = false))
+        assertTrue(OnlineExoPlayerController.shouldEmitTrackEnded(crossfadeInProgress = false, isCurrentPlayer = true))
     }
 }

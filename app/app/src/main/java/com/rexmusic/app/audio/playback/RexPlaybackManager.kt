@@ -852,10 +852,16 @@ class RexPlaybackManager @Inject constructor(
                         consecutivePlaybackErrors = 0
                         val q = _queue.value
                         val newIdx = q.indexOfFirst { it.id == event.newTrack.id }
+                            .takeIf { it >= 0 }
+                            ?: event.newTrack.resolvedYoutubeVideoId?.let { vid ->
+                                q.indexOfFirst { it.resolvedYoutubeVideoId == vid }
+                            }
+                            ?: -1
                         if (newIdx >= 0) {
                             _currentIndex.value = newIdx
                         }
                         userPriorityTrackIds.remove(event.newTrack.id)
+                        bumpTimelineSync()
                         prefetchTrackContextOnChange(event.newTrack)
                         onTrackStarted(event.newTrack, completedPrevious = event.completedTrack)
                     }
@@ -1724,6 +1730,7 @@ class RexPlaybackManager @Inject constructor(
         val curIdx = _currentIndex.value
         val current = queue.getOrNull(curIdx) ?: run {
             engine.preloadNextTrack(null)
+            onlineExoPlayer.clearStandbyTrack()
             return
         }
 
@@ -1731,6 +1738,7 @@ class RexPlaybackManager @Inject constructor(
         val nextIdx = computeNextIndex()
         if (nextIdx == null) {
             engine.preloadNextTrack(null)
+            onlineExoPlayer.clearStandbyTrack()
             return
         }
 

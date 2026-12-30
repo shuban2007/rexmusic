@@ -57,6 +57,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -159,6 +160,9 @@ class OnlineExoPlayerController @Inject constructor(
     private var bufferingWatchdogJob: Job? = null
     private var standbyPrepJob: Job? = null
     private var crossfadeJob: Job? = null
+    private var activeDeckListener: Player.Listener? = null
+    private var finalizeCrossfadeNow: (() -> Unit)? = null
+    private var standbyErrorListener: Player.Listener? = null
 
     @Volatile private var onlineCrossfadeEnabled: Boolean = false
     @Volatile private var onlineCrossfadeDurationMs: Long = 8_000L
@@ -252,11 +256,43 @@ class OnlineExoPlayerController @Inject constructor(
         return false
     }
 
+    fun clearStandbyTrack() {
+        standbyTrack = null
+        standbyResolved = null
+        _standbyTrackFlow.value = null
+        _standbyReadyFlow.value = false
+        scope.launch(Dispatchers.Main.immediate) {
+            if (!crossfadeInProgress) {
+                cancelStandbyAndCrossfade()
+            }
+        }
+    }
+
+    private fun previewEffectiveCrossfadeMs(): Long {
+        val cur = activeTrack
+        val nxt = standbyTrack
+        val style = if (cur != null && nxt != null) {
+            TrackVibeClassifier.selectBestTransitionStyle(
+                requested = djSettings.transitionStyle,
+                tagsA = TrackVibeClassifier.classify(cur, deckADsp.control.snapshotProfile()),
+                tagsB = TrackVibeClassifier.classify(nxt, deckBDsp.control.snapshotProfile()),
+                bpmA = (deckADsp.control.estimatedBpm.takeIf { it in 65f..185f } ?: cur.bpm ?: lastDeckABpm),
+                bpmB = (deckBDsp.control.estimatedBpm.takeIf { it in 65f..185f } ?: nxt.bpm),
+                stemPackReady = aiDjModelManager.isPackInstalled,
+                stemMashupEnabled = djSettings.aiStemMashupEnabled
+            )
+        } else {
+            djSettings.transitionStyle
+        }
+        return computeEffectiveCrossfadeMs(style, onlineCrossfadeDurationMs)
+    }
+
     private fun cancelStandbyAndCrossfade() {
         crossfadeJob?.cancel()
         crossfadeJob = null
         standbyPrepJob?.cancel()
         standbyPrepJob = null
+        finalizeCrossfadeNow = null
         crossfadeInProgress = false
         _isCrossfading.value = false
         _crossfadeProgress.value = 0f
@@ -273,10 +309,14 @@ class OnlineExoPlayerController @Inject constructor(
         deckBDsp.clearVocalStemOverlay()
         runCatching {
             player?.setPlaybackParameters(PlaybackParameters.DEFAULT)
-            standbyPlayer?.stop()
-            standbyPlayer?.clearMediaItems()
-            standbyPlayer?.release()
+            standbyPlayer?.let { aux ->
+                standbyErrorListener?.let { aux.removeListener(it) }
+                aux.stop()
+                aux.clearMediaItems()
+                aux.release()
+            }
         }
+        standbyErrorListener = null
         standbyPlayer = null
         player?.volume = pendingVolume
         emitTelemetry(false, 0f, 1f, 0f, 0f, 0f, 1f, false, false, false)
@@ -468,7 +508,19 @@ class OnlineExoPlayerController @Inject constructor(
             .setAudioAttributes(audioAttrs, /* handleAudioFocus = */ false)
             .setHandleAudioBecomingNoisy(false)
             .build()
-            .also { it.volume = 0f }
+            .also { aux ->
+                aux.volume = 0f
+                val errListener = object : Player.Listener {
+                    override fun onPlayerError(error: PlaybackException) {
+                        if (player !== aux && !crossfadeInProgress) {
+                            standbyPlayerPreparedForVideoId = null
+                            _standbyReadyFlow.value = false
+                        }
+                    }
+                }
+                standbyErrorListener = errListener
+                aux.addListener(errListener)
+            }
     }
 
     private fun maybeWarmStandbyDeck() {
@@ -540,15 +592,86 @@ class OnlineExoPlayerController @Inject constructor(
         dA.echoBeatMs = echoBeatMs
         dB.echoBeatMs = echoBeatMs
 
-        val xfadeMs = when (style) {
-            DjTransitionStyle.ECHO_OUT_SLAM -> onlineCrossfadeDurationMs.coerceIn(2_500L, 6_500L)
-            DjTransitionStyle.FILTER_SWEEP_DROP -> onlineCrossfadeDurationMs.coerceIn(4_000L, 10_000L)
-            DjTransitionStyle.PHRASE_SMOOTH_MIX -> maxOf(onlineCrossfadeDurationMs, 9_000L).coerceAtMost(18_000L)
-            else -> onlineCrossfadeDurationMs.coerceIn(3_000L, 16_000L)
+        val effectiveMs = computeEffectiveCrossfadeMs(style, onlineCrossfadeDurationMs)
+        val remainingMs = deckA.duration.takeIf { it != C.TIME_UNSET && it > 0L }
+            ?.let { (it - deckA.currentPosition).coerceAtLeast(0L) }
+        val xfadeMs = computeClampedCrossfadeDurationMs(effectiveMs, remainingMs)
+
+        val promoted = AtomicBoolean(false)
+        val promoteDeckB: () -> Unit = {
+            if (promoted.compareAndSet(false, true)) {
+                finalizeCrossfadeNow = null
+                crossfadeJob?.cancel()
+                crossfadeJob = null
+
+                // 1. Transfer audio focus + becoming-noisy to Deck B BEFORE releasing Deck A so Deck B never pauses.
+                val focusAttrs = AudioAttributes.Builder()
+                    .setUsage(C.USAGE_MEDIA)
+                    .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
+                    .build()
+                standbyErrorListener?.let { deckB.removeListener(it) }
+                standbyErrorListener = null
+                deckB.setAudioAttributes(focusAttrs, /* handleAudioFocus = */ true)
+                deckB.setHandleAudioBecomingNoisy(true)
+                deckB.setPlaybackParameters(PlaybackParameters.DEFAULT)
+                deckB.volume = pendingVolume
+                if (!userPausedExplicitly && !deckB.playWhenReady) {
+                    deckB.playWhenReady = true
+                    deckB.play()
+                }
+
+                // 2. Detach listener and retire Deck A cleanly.
+                activeDeckListener?.let { deckA.removeListener(it) }
+                activeDeckListener = null
+                player = deckB
+                runCatching {
+                    deckA.stop()
+                    deckA.clearMediaItems()
+                    deckA.release()
+                }
+
+                // 3. Promote Deck B's DSP chain and continue seamlessly from Deck B's live crossfaded position!
+                deckBDsp.control.resetFlat()
+                deckBDsp.clearVocalStemOverlay()
+                deckADsp = deckBDsp
+                deckBDsp = DjDeckDspProcessor()
+                stemPreparedForVideoId = null
+                stemVocalLoadedOnDeckB = false
+                attachDeckListener(deckB)
+
+                standbyPlayer = null
+                standbyPlayerPreparedForVideoId = null
+                standbyTrack = null
+                standbyResolved = null
+                _standbyTrackFlow.value = null
+                _standbyReadyFlow.value = false
+                activeTrack = next
+                activeResolved = resolved
+                activeUrl = resolved.url
+                hasReachedReadyForAttempt = true
+                crossfadeInProgress = false
+                _isCrossfading.value = false
+                _crossfadeProgress.value = 0f
+                _deckAGain.value = 1f
+                _deckBGain.value = 0f
+                emitTelemetry(false, 0f, 1f, 0f, 0f, 0f, 1f, false, false, false)
+
+                val livePos = deckB.currentPosition.coerceAtLeast(0L)
+                _positionMs.value = livePos
+                val dur = deckB.duration.takeIf { it != C.TIME_UNSET && it > 0L }
+                    ?: resolved.durationMs.takeIf { it > 0L }
+                    ?: next.durationMs
+                _durationMs.value = dur
+                _isBuffering.value = false
+                _events.tryEmit(Event.TrackCrossfaded(newTrack = next, completedTrack = completed))
+                _events.tryEmit(Event.StreamInfoReady(next, resolved))
+                syncPlayingState(deckB.isPlaying || (deckB.playWhenReady && !userPausedExplicitly))
+            }
         }
+        finalizeCrossfadeNow = promoteDeckB
 
         crossfadeJob = scope.launch(Dispatchers.Main.immediate) {
-            dB.deckGain = 0f
+            deckBDsp.snapGainTo(0f)
             dB.lowGainDb = if (djSettings.bassSwapEnabled) -36f else 0f
             deckB.volume = pendingVolume
             deckB.setPlaybackParameters(PlaybackParameters(targetStartTempo, 1.0f))
@@ -556,7 +679,8 @@ class OnlineExoPlayerController @Inject constructor(
             deckB.play()
 
             val startAt = android.os.SystemClock.elapsedRealtime()
-            while (isActive) {
+            while (isActive && !promoted.get()) {
+                if (deckA.playbackState == Player.STATE_ENDED) break
                 val elapsed = android.os.SystemClock.elapsedRealtime() - startAt
                 val t = (elapsed.toFloat() / xfadeMs.toFloat()).coerceIn(0f, 1f)
 
@@ -664,50 +788,9 @@ class OnlineExoPlayerController @Inject constructor(
                 delay(33L)
             }
 
-            deckA.removeListener(playerListener)
-            runCatching {
-                deckA.stop()
-                deckA.clearMediaItems()
-                deckA.release()
+            if (isActive && !promoted.get()) {
+                promoteDeckB()
             }
-            deckBDsp.control.resetFlat()
-            deckBDsp.clearVocalStemOverlay()
-            deckADsp = deckBDsp
-            deckBDsp = DjDeckDspProcessor()
-            stemPreparedForVideoId = null
-            stemVocalLoadedOnDeckB = false
-            deckB.setPlaybackParameters(PlaybackParameters.DEFAULT)
-            deckB.volume = pendingVolume
-            val focusAttrs = AudioAttributes.Builder()
-                .setUsage(C.USAGE_MEDIA)
-                .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
-                .build()
-            deckB.setAudioAttributes(focusAttrs, /* handleAudioFocus = */ true)
-            deckB.addListener(playerListener)
-            player = deckB
-            standbyPlayer = null
-            standbyPlayerPreparedForVideoId = null
-            standbyTrack = null
-            standbyResolved = null
-            _standbyTrackFlow.value = null
-            _standbyReadyFlow.value = false
-            activeTrack = next
-            activeResolved = resolved
-            activeUrl = resolved.url
-            hasReachedReadyForAttempt = true
-            crossfadeInProgress = false
-            _isCrossfading.value = false
-            _crossfadeProgress.value = 0f
-            _deckAGain.value = 1f
-            _deckBGain.value = 0f
-            emitTelemetry(false, 0f, 1f, 0f, 0f, 0f, 1f, false, false, false)
-            _positionMs.value = deckB.currentPosition.coerceAtLeast(0L)
-            val dur = deckB.duration.takeIf { it != C.TIME_UNSET && it > 0L } ?: resolved.durationMs.takeIf { it > 0L } ?: next.durationMs
-            _durationMs.value = dur
-            _isBuffering.value = false
-            _events.tryEmit(Event.TrackCrossfaded(newTrack = next, completedTrack = completed))
-            _events.tryEmit(Event.StreamInfoReady(next, resolved))
-            syncPlayingState(deckB.isPlaying)
         }
     }
 
@@ -845,75 +928,97 @@ class OnlineExoPlayerController @Inject constructor(
             .build()
             .also { exo ->
                 exo.volume = pendingVolume
-                exo.addListener(playerListener)
                 player = exo
+                attachDeckListener(exo)
             }
     }
 
-    private val playerListener = object : Player.Listener {
-        override fun onPlaybackStateChanged(playbackState: Int) {
-            val exo = player ?: return
-            when (playbackState) {
-                Player.STATE_BUFFERING -> {
-                    _isBuffering.value = true
-                    startBufferingWatchdog(exo)
-                }
-                Player.STATE_READY -> {
-                    hasReachedReadyForAttempt = true
-                    cancelBufferingWatchdog()
-                    _isBuffering.value = false
-                    val dur = exo.duration.takeIf { it != C.TIME_UNSET && it > 0L }
-                    if (dur != null) {
-                        _durationMs.value = dur
+    private fun attachDeckListener(owner: ExoPlayer) {
+        activeDeckListener?.let { owner.removeListener(it) }
+        val listener = object : Player.Listener {
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                if (player !== owner) return
+                when (playbackState) {
+                    Player.STATE_BUFFERING -> {
+                        _isBuffering.value = true
+                        startBufferingWatchdog(owner)
                     }
-                    // Ensure newly switched songs never stay silently paused in STATE_READY
-                    if (requestedAutoPlay && !userPausedExplicitly && !exo.playWhenReady) {
-                        exo.playWhenReady = true
-                        exo.play()
+                    Player.STATE_READY -> {
+                        hasReachedReadyForAttempt = true
+                        cancelBufferingWatchdog()
+                        _isBuffering.value = false
+                        val dur = owner.duration.takeIf { it != C.TIME_UNSET && it > 0L }
+                        if (dur != null) {
+                            _durationMs.value = dur
+                        }
+                        if (requestedAutoPlay && !userPausedExplicitly && !owner.playWhenReady) {
+                            owner.playWhenReady = true
+                            owner.play()
+                        }
+                        _playbackReadySignal.value = _playbackReadySignal.value + 1L
+                        syncPlayingState(owner.isPlaying || (requestedAutoPlay && !userPausedExplicitly && owner.playWhenReady))
                     }
-                    _playbackReadySignal.value = _playbackReadySignal.value + 1L
-                    syncPlayingState(exo.isPlaying || (requestedAutoPlay && !userPausedExplicitly && exo.playWhenReady))
-                }
-                Player.STATE_ENDED -> {
-                    cancelBufferingWatchdog()
-                    _isBuffering.value = false
-                    syncPlayingState(false)
-                    stopTicker()
-                    activeTrack?.let { finished ->
-                        _events.tryEmit(Event.TrackEnded(finished))
+                    Player.STATE_ENDED -> {
+                        cancelBufferingWatchdog()
+                        if (crossfadeInProgress) {
+                            // Deck A reached EOF while crossfade is active: promote Deck B right where it is (no 0:00 restart!).
+                            finalizeCrossfadeNow?.invoke()
+                            return
+                        }
+                        if (!shouldEmitTrackEnded(crossfadeInProgress = false, isCurrentPlayer = (player === owner))) {
+                            return
+                        }
+                        _isBuffering.value = false
+                        syncPlayingState(false)
+                        stopTicker()
+                        activeTrack?.let { finished ->
+                            _events.tryEmit(Event.TrackEnded(finished))
+                        }
+                    }
+                    Player.STATE_IDLE -> {
+                        cancelBufferingWatchdog()
+                        if (!crossfadeInProgress) {
+                            _isBuffering.value = false
+                            syncPlayingState(false)
+                        }
                     }
                 }
-                Player.STATE_IDLE -> {
-                    cancelBufferingWatchdog()
-                    _isBuffering.value = false
-                    syncPlayingState(false)
+            }
+
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                if (player !== owner) return
+                if (isPlaying) cancelBufferingWatchdog()
+                if (!crossfadeInProgress) {
+                    syncPlayingState(isPlaying)
+                }
+            }
+
+            override fun onPlayerError(error: PlaybackException) {
+                if (player !== owner) return
+                cancelBufferingWatchdog()
+                if (crossfadeInProgress) {
+                    finalizeCrossfadeNow?.invoke()
+                    return
+                }
+                val track = activeTrack ?: return
+                val gen = loadGeneration.get()
+                val httpCode = PlaybackExceptionHandler.findHttpResponseCode(error)
+                val isSoftHttpOrTimeout = httpCode == 403 || httpCode == 410 || httpCode == 416 || hasReachedReadyForAttempt
+                scope.launch {
+                    if (loadGeneration.get() == gen) {
+                        tryRecoverFromStreamError(
+                            track = track,
+                            expectedGen = gen,
+                            error = error,
+                            httpCode = httpCode,
+                            forceFreshDueToExpiry = isSoftHttpOrTimeout
+                        )
+                    }
                 }
             }
         }
-
-        override fun onIsPlayingChanged(isPlaying: Boolean) {
-            if (isPlaying) cancelBufferingWatchdog()
-            syncPlayingState(isPlaying)
-        }
-
-        override fun onPlayerError(error: PlaybackException) {
-            cancelBufferingWatchdog()
-            val track = activeTrack ?: return
-            val gen = loadGeneration.get()
-            val httpCode = PlaybackExceptionHandler.findHttpResponseCode(error)
-            val isSoftHttpOrTimeout = httpCode == 403 || httpCode == 410 || httpCode == 416 || hasReachedReadyForAttempt
-            scope.launch {
-                if (loadGeneration.get() == gen) {
-                    tryRecoverFromStreamError(
-                        track = track,
-                        expectedGen = gen,
-                        error = error,
-                        httpCode = httpCode,
-                        forceFreshDueToExpiry = isSoftHttpOrTimeout
-                    )
-                }
-            }
-        }
+        activeDeckListener = listener
+        owner.addListener(listener)
     }
 
     private fun startBufferingWatchdog(exo: ExoPlayer) {
@@ -1248,6 +1353,9 @@ class OnlineExoPlayerController @Inject constructor(
         userPausedExplicitly = true
         requestedAutoPlay = false
         scope.launch {
+            if (crossfadeInProgress) {
+                cancelStandbyAndCrossfade()
+            }
             player?.let { exo ->
                 exo.playWhenReady = false
                 exo.pause()
@@ -1283,6 +1391,9 @@ class OnlineExoPlayerController @Inject constructor(
         val clamped = positionMs.coerceAtLeast(0L)
         _positionMs.value = clamped
         scope.launch {
+            if (crossfadeInProgress) {
+                cancelStandbyAndCrossfade()
+            }
             player?.seekTo(clamped)
         }
     }
@@ -1300,8 +1411,11 @@ class OnlineExoPlayerController @Inject constructor(
         activeLoadJob?.cancel()
         scope.launch {
             cancelStandbyAndCrossfade()
-            player?.removeListener(playerListener)
-            player?.release()
+            player?.let { exo ->
+                activeDeckListener?.let { exo.removeListener(it) }
+                activeDeckListener = null
+                exo.release()
+            }
             player = null
             progressiveSourceFactory = null
             runCatching { streamDiskCache?.release() }
@@ -1335,11 +1449,12 @@ class OnlineExoPlayerController @Inject constructor(
                         _durationMs.value = dur
                         if (onlineCrossfadeEnabled && !crossfadeInProgress && dur > 20_000L && pos > 0L && standbyTrack != null) {
                             val remainingMs = dur - pos
-                            if (remainingMs <= onlineCrossfadeDurationMs + 14_000L) {
+                            val targetXfadeMs = previewEffectiveCrossfadeMs()
+                            if (remainingMs <= targetXfadeMs + 14_000L) {
                                 maybeWarmStandbyDeck()
                                 maybePrepareOnlineVocalStemTail()
                             }
-                            if (remainingMs <= onlineCrossfadeDurationMs && remainingMs > 400L) {
+                            if (remainingMs <= targetXfadeMs && remainingMs > 400L) {
                                 maybeStartEqualPowerCrossfade()
                             }
                         }
@@ -1370,6 +1485,30 @@ class OnlineExoPlayerController @Inject constructor(
         private const val MAX_FRESH_REEXTRACT_ATTEMPTS = 3
         private const val STREAM_USER_AGENT =
             "Mozilla/5.0 (Linux; Android 14; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+
+        internal fun computeEffectiveCrossfadeMs(
+            style: DjTransitionStyle,
+            baseMs: Long
+        ): Long = when (style) {
+            DjTransitionStyle.ECHO_OUT_SLAM -> baseMs.coerceIn(2_000L, 8_000L)
+            DjTransitionStyle.FILTER_SWEEP_DROP -> baseMs.coerceIn(2_500L, 12_000L)
+            DjTransitionStyle.PHRASE_SMOOTH_MIX -> baseMs.coerceIn(2_500L, 18_000L)
+            else -> baseMs.coerceIn(1_500L, 18_000L)
+        }
+
+        internal fun computeClampedCrossfadeDurationMs(
+            effectiveMs: Long,
+            remainingMs: Long?
+        ): Long {
+            if (remainingMs == null || remainingMs <= 0L) return effectiveMs
+            val safeCap = (remainingMs - 400L).coerceAtLeast(1_500L)
+            return minOf(effectiveMs, safeCap)
+        }
+
+        internal fun shouldEmitTrackEnded(
+            crossfadeInProgress: Boolean,
+            isCurrentPlayer: Boolean
+        ): Boolean = !crossfadeInProgress && isCurrentPlayer
 
         internal fun bufferingTimeoutMsForAttempt(
             quality: OnlineStreamQuality,

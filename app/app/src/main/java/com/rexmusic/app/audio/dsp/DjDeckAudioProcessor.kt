@@ -183,6 +183,12 @@ class DjDeckDspProcessor(
         control.resetAnalysis()
     }
 
+    fun snapGainTo(gain: Float) {
+        val g = gain.coerceIn(0f, 1f)
+        control.deckGain = g
+        smoothedGain = g
+    }
+
     fun processStereoFloat(buf: FloatArray, frameCount: Int) {
         if (frameCount <= 0) return
 

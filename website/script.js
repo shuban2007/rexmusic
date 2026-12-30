@@ -1,22 +1,21 @@
 import { initAcousticStage } from '/js/acoustic-scene.js?v=1.0.22';
 
 const DEFAULT_RELEASE = {
-  versionCode: 56,
-  versionName: '1.0.39',
+  versionCode: 57,
+  versionName: '1.0.40',
   publishedAt: '2026-12-29',
   downloadPageUrl: 'https://rexmusic.antideploy.app/download',
-  apkUrl: 'https://github.com/shuban2007/rexmusic/releases/download/v1.0.39/RexMusic-1.0.39.apk',
-  githubReleaseUrl: 'https://github.com/shuban2007/rexmusic/releases/tag/v1.0.39',
-  fileName: 'RexMusic-1.0.39.apk',
+  apkUrl: 'https://github.com/shuban2007/rexmusic/releases/download/v1.0.40/RexMusic-1.0.40.apk',
+  githubReleaseUrl: 'https://github.com/shuban2007/rexmusic/releases/tag/v1.0.40',
+  fileName: 'RexMusic-1.0.40.apk',
   fileSizeLabel: '93.4 MB',
   minAndroid: 'Android 8.0 – 15',
-  sha256: '11cc97ff7c8f0bb8533b97c2663385c7e7a582b81dde94d1a178b5f869e6f771',
+  sha256: '4da23d485ddc189cad7409b53193a3aaa340fbae4883574ef3ac16ec17e651d3',
   releaseNotes: [
-      "Note: Current Beta matches Stable v1.0.39 until a newer beta build is uploaded.",
-      "New on-device AI Party DJ for BOTH Online (Spotify & YouTube Music) and Offline playback: real-time per-deck 3-band kill EQ (beat-locked Bass Swap <175 Hz), resonant HPF/LPF filter sweeps, tempo-synced stereo dub Echo-Out tails, pitch-safe tempo lock (Sonic), and live BPM/energy/spectral analysis",
-      "In-app GitHub AI DJ Pack downloader (28.3 MB MIT-licensed UVR MDX-Net v3 ONNX stem model hosted on GitHub Releases tag ai-dj-pack-v1) with live progress bar, SHA-256 verification, cancel, and uninstall — never leaves the app and never bloats the base APK",
-      "Removed redundant manual \"Mix Now\" and \"Trigger Manual DJ Transition Now\" buttons; redesigned Auto DJ console with 6 DJ mixing styles (Smart Auto, Bass Swap, Filter Drop, Echo Out, Smooth Phrase, AI Vocal Mashup), live DSP meters, and clear explainer cards",
-      "Added Vibe & Mood tags and filter chips (Energetic, Pop, Hip-Hop, Electronic, Party, Workout, Chill, R&B, Rock, Late Night, Focus, Vocal) across Online Search, Local Search, Liked Songs, and online catalog rows so users and AI Party DJ share musical context"
+      "Note: Current Beta matches Stable v1.0.40 until a newer beta build is uploaded.",
+      "Fixed online crossfade restarting the next song from 0:00: Deck B now promotes seamlessly in-place from its live crossfaded position (~5s in) with audio focus transferred before releasing Deck A, listener ownership guards, and TrackEnded suppression during crossfade",
+      "All AI DJ transition styles now strictly honor the user's chosen crossfade duration (instead of stretching 5s to 9s) and finish ~400ms before Deck A EOF, with Deck B starting cleanly from digital silence and stale standby tracks cleared automatically",
+      "Hardened in-app AI Party DJ Pack downloader against SHA-256 failures on mobile/Wi-Fi networks: sends Accept-Encoding: identity and Cache-Control: no-cache, no-transform, falls back automatically to HTTP/1.1 resumable 4 MB Range chunks, computes SHA-256 directly from disk with a locale-safe hex encoder, rejects captive-portal HTML responses, and prints exact byte/hash diagnostics on failure"
     ],
   },
   {
@@ -426,16 +425,16 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   // Hydrate optional Beta Testing Channel card strictly from /version-beta.json cleanly without touching Stable card metadata
   const DEFAULT_BETA_RELEASE = {
-    versionCode: 56,
-    versionName: '1.0.39',
+    versionCode: 57,
+    versionName: '1.0.40',
     publishedAt: '2026-12-29',
-    apkUrl: 'https://github.com/shuban2007/rexmusic/releases/download/v1.0.39/RexMusic-1.0.39.apk',
-    githubReleaseUrl: 'https://github.com/shuban2007/rexmusic/releases/tag/v1.0.39',
+    apkUrl: 'https://github.com/shuban2007/rexmusic/releases/download/v1.0.40/RexMusic-1.0.40.apk',
+    githubReleaseUrl: 'https://github.com/shuban2007/rexmusic/releases/tag/v1.0.40',
     fileSizeLabel: '93.4 MB',
-    channelLabel: 'Matches Stable v1.0.39',
-    sha256: '11cc97ff7c8f0bb8533b97c2663385c7e7a582b81dde94d1a178b5f869e6f771',
+    channelLabel: 'Matches Stable v1.0.40',
+    sha256: '4da23d485ddc189cad7409b53193a3aaa340fbae4883574ef3ac16ec17e651d3',
     releaseNotes: [
-      'Note: Current Beta matches Stable v1.0.39 until a newer beta build is uploaded.',
+      'Note: Current Beta matches Stable v1.0.40 until a newer beta build is uploaded.',
       'Online Mode with dual streaming sources (YouTube Music and Spotify) directly inside Settings → Go Online.',
       'Dedicated top-level Spotify Account pearl card in Settings with automated OAuth 2.0 PKCE login, tier detection, sync, and optional Client ID setup.',
       'Expanded Downloads → Link supporting Spotify, YouTube Music, and YouTube songs, albums, and playlists.',
