@@ -64,6 +64,9 @@ class SettingsViewModel @Inject constructor(
     val spotifyImportProgress: StateFlow<SpotifyImportProgress> = spotifyRepo.importProgress
     val spotifyWebPlaybackReadiness: StateFlow<com.rexmusic.app.data.spotify.WebPlaybackReadiness> =
         spotifyWebPlaybackEngine.readiness
+    private val _spotifyBanner = MutableStateFlow<String?>(null)
+    val spotifyBanner: StateFlow<String?> = _spotifyBanner.asStateFlow()
+
     val hasBuiltInSpotifyClientId: Boolean = spotifyAuth.hasBuiltInClientId()
 
     init {
@@ -101,9 +104,6 @@ class SettingsViewModel @Inject constructor(
             }
         }
     }
-
-    private val _spotifyBanner = MutableStateFlow<String?>(null)
-    val spotifyBanner: StateFlow<String?> = _spotifyBanner.asStateFlow()
 
     fun setActiveOnlineSource(sourceId: String) {
         viewModelScope.launch { prefsRepo.setActiveOnlineSource(sourceId) }

@@ -17,7 +17,9 @@ import com.rexmusic.app.data.spotify.SpotifySyncValidationEngine
 import com.rexmusic.app.domain.model.RepeatMode
 import com.rexmusic.app.domain.source.MusicSourceKind
 import com.rexmusic.app.service.MusicPlaybackService
+import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
 import kotlinx.serialization.json.Json
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.Dispatcher
@@ -348,6 +350,70 @@ class BugfixV1048RegressionTest {
             assertEquals(2, server.requestCount)
         } finally {
             server.shutdown()
+        }
+    }
+
+    @Test
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    fun settingsViewModelInitSurvivesImmediateSpotifyConnectedEmissionWithoutNpe() = runTest {
+        val prefsFlow = kotlinx.coroutines.flow.MutableStateFlow(
+            com.rexmusic.app.core.preferences.UserPreferencesSnapshot(
+                spotifySession = com.rexmusic.app.domain.model.SpotifyUserSession(isConnected = true)
+            )
+        )
+        val prefsRepo = io.mockk.mockk<UserPreferencesRepository>(relaxed = true)
+        io.mockk.every { prefsRepo.preferences } returns prefsFlow
+        val spotifyAuth = io.mockk.mockk<SpotifyPkceAuthManager>(relaxed = true)
+        io.mockk.every { spotifyAuth.hasBuiltInClientId() } returns false
+        val spotifyRepo = io.mockk.mockk<com.rexmusic.app.data.spotify.SpotifyImportRepository>(relaxed = true)
+        io.mockk.every { spotifyRepo.playlists } returns kotlinx.coroutines.flow.MutableStateFlow(emptyList())
+        io.mockk.every { spotifyRepo.importProgress } returns kotlinx.coroutines.flow.MutableStateFlow(
+            com.rexmusic.app.data.spotify.SpotifyImportProgress()
+        )
+        val ytRepo = io.mockk.mockk<com.rexmusic.app.data.youtube.YouTubeMusicRepository>(relaxed = true)
+        io.mockk.every { ytRepo.playlists } returns kotlinx.coroutines.flow.MutableStateFlow(emptyList())
+        io.mockk.every { ytRepo.importProgress } returns kotlinx.coroutines.flow.MutableStateFlow(
+            com.rexmusic.app.domain.model.YouTubeImportProgress()
+        )
+        val lifecycle = io.mockk.mockk<SpotifySessionLifecycleManager>(relaxed = true)
+        io.mockk.every { lifecycle.reloginNotice } returns kotlinx.coroutines.flow.MutableStateFlow(null)
+        val validation = io.mockk.mockk<SpotifySyncValidationEngine>(relaxed = true)
+        io.mockk.every { validation.report } returns kotlinx.coroutines.flow.MutableStateFlow(
+            com.rexmusic.app.data.spotify.SpotifyDiagnosticReport()
+        )
+        val webPlayback = io.mockk.mockk<com.rexmusic.app.data.spotify.SpotifyWebPlaybackEngine>(relaxed = true)
+        io.mockk.every { webPlayback.readiness } returns kotlinx.coroutines.flow.MutableStateFlow(
+            com.rexmusic.app.data.spotify.WebPlaybackReadiness()
+        )
+        val updateRepo = io.mockk.mockk<com.rexmusic.app.data.update.AppUpdateRepository>(relaxed = true)
+        io.mockk.every { updateRepo.state } returns kotlinx.coroutines.flow.MutableStateFlow(
+            com.rexmusic.app.domain.model.AppUpdateState()
+        )
+        val lyricsRepo = io.mockk.mockk<com.rexmusic.app.data.lyrics.LyricsRepository>(relaxed = true)
+        io.mockk.every { lyricsRepo.observeCachedLyricsCount() } returns kotlinx.coroutines.flow.MutableStateFlow(0)
+        io.mockk.every { lyricsRepo.observeCachedLyricsBytes() } returns kotlinx.coroutines.flow.MutableStateFlow(0L)
+
+        // Force synchronous emission inside init {} (exactly mirrors Dispatchers.Main.immediate on Xiaomi Pad)
+        val mainDispatcher = kotlinx.coroutines.test.UnconfinedTestDispatcher(testScheduler)
+        kotlinx.coroutines.Dispatchers.setMain(mainDispatcher)
+        try {
+            val vm = com.rexmusic.app.ui.viewmodel.SettingsViewModel(
+                context = context,
+                prefsRepo = prefsRepo,
+                lyricsRepository = lyricsRepo,
+                playbackManager = io.mockk.mockk(relaxed = true),
+                appUpdateRepository = updateRepo,
+                youtubeRepo = ytRepo,
+                spotifyAuth = spotifyAuth,
+                spotifyLifecycle = lifecycle,
+                spotifyRepo = spotifyRepo,
+                spotifySource = io.mockk.mockk(relaxed = true),
+                spotifyWebPlaybackEngine = webPlayback,
+                spotifyValidationEngine = validation
+            )
+            assertNull(vm.spotifyBanner.value)
+        } finally {
+            kotlinx.coroutines.Dispatchers.resetMain()
         }
     }
 }

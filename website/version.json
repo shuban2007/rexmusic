@@ -1,20 +1,19 @@
 {
-  "versionCode": 66,
-  "versionName": "1.0.49",
+  "versionCode": 67,
+  "versionName": "1.0.50",
   "publishedAt": "2026-12-30",
   "downloadPageUrl": "https://rexmusic.antideploy.app/download",
-  "apkUrl": "https://github.com/shuban2007/rexmusic/releases/download/v1.0.49/RexMusic-1.0.49.apk",
-  "githubReleaseUrl": "https://github.com/shuban2007/rexmusic/releases/tag/v1.0.49",
-  "fileName": "RexMusic-1.0.49.apk",
+  "apkUrl": "https://github.com/shuban2007/rexmusic/releases/download/v1.0.50/RexMusic-1.0.50.apk",
+  "githubReleaseUrl": "https://github.com/shuban2007/rexmusic/releases/tag/v1.0.50",
+  "fileName": "RexMusic-1.0.50.apk",
   "fileSizeLabel": "93.6 MB",
   "minAndroid": "Android 8.0 – 15",
   "targetSdk": 35,
-  "sha256": "cf20535fcab51ad6100722917ce4d31b41921a7eb4c6b9f9a2a5923740be14bb",
+  "sha256": "195c1f92e61c6a71f34a3aa15fc8b8f901446fb843bac74e93e68b28979bb232",
   "releaseNotes": [
-    "Fixed Spotify HTTP 429 rate-limit lockouts by adding a process-wide Retry-After cooldown circuit-breaker (short-circuiting requests locally while cooling down) and increasing request spacing from 90 ms to 260 ms",
-    "Eliminated stacked 429 retry amplification (removed duplicate retries inside SpotifyImportRepository and capped ResilientRetryInterceptor to a single retry only when Retry-After <= 2 s)",
-    "Cut Spotify API burst traffic sharply: reduced Liked Songs foreground polling from 10 s to 60 s (using incremental head checks on open), lowered parallel playlist sync concurrency to 2, extended validation probe cooldown to 30 s, and added a 2 min cache on Saved Albums / Followed Artists",
-    "Emulator-verified DataStore corruption self-healing (reproduced crash on v1.0.47 and confirmed zero-crash recovery on v1.0.48+), plus all v1.0.48 crossfade spike, Spotify login/sync, and YouTube Music notification control fixes"
+    "Fixed the exact post-update startup NullPointerException in SettingsViewModel (moving _spotifyBanner above the init {} collector so already-connected Spotify accounts no longer crash on Dispatchers.Main.immediate during launch)",
+    "Includes all v1.0.49 Spotify HTTP 429 cooldown circuit-breaker & burst reduction fixes (260 ms pacing, single retry cap, 60 s Liked Songs poll, 30 s probe cooldown, 2x parallel playlist sync, 2 min collections cache)",
+    "Includes all v1.0.48 DataStore corruption self-healing, crossfade spike fix, Spotify login/sync fixes, and YouTube Music notification control swap (Like + Shuffle/Repeat cycle)"
   ],
   "archived": [
     {
@@ -30,24 +29,23 @@
     }
   ],
   "beta": {
-    "versionCode": 66,
-    "versionName": "1.0.49",
+    "versionCode": 67,
+    "versionName": "1.0.50",
     "publishedAt": "2026-12-30",
     "downloadPageUrl": "https://rexmusic.antideploy.app/download#beta-release",
-    "apkUrl": "https://github.com/shuban2007/rexmusic/releases/download/v1.0.49/RexMusic-1.0.49.apk",
-    "githubReleaseUrl": "https://github.com/shuban2007/rexmusic/releases/tag/v1.0.49",
-    "fileName": "RexMusic-1.0.49.apk",
+    "apkUrl": "https://github.com/shuban2007/rexmusic/releases/download/v1.0.50/RexMusic-1.0.50.apk",
+    "githubReleaseUrl": "https://github.com/shuban2007/rexmusic/releases/tag/v1.0.50",
+    "fileName": "RexMusic-1.0.50.apk",
     "fileSizeLabel": "93.6 MB",
-    "channelLabel": "Matches Stable v1.0.49",
+    "channelLabel": "Matches Stable v1.0.50",
     "minAndroid": "Android 8.0 – 15",
     "targetSdk": 35,
-    "sha256": "cf20535fcab51ad6100722917ce4d31b41921a7eb4c6b9f9a2a5923740be14bb",
+    "sha256": "195c1f92e61c6a71f34a3aa15fc8b8f901446fb843bac74e93e68b28979bb232",
     "releaseNotes": [
-      "Note: Current Beta matches Stable v1.0.49 until a newer beta build is uploaded.",
-      "Fixed Spotify HTTP 429 rate-limit lockouts by adding a process-wide Retry-After cooldown circuit-breaker (short-circuiting requests locally while cooling down) and increasing request spacing from 90 ms to 260 ms",
-      "Eliminated stacked 429 retry amplification (removed duplicate retries inside SpotifyImportRepository and capped ResilientRetryInterceptor to a single retry only when Retry-After <= 2 s)",
-      "Cut Spotify API burst traffic sharply: reduced Liked Songs foreground polling from 10 s to 60 s (using incremental head checks on open), lowered parallel playlist sync concurrency to 2, extended validation probe cooldown to 30 s, and added a 2 min cache on Saved Albums / Followed Artists",
-      "Emulator-verified DataStore corruption self-healing (reproduced crash on v1.0.47 and confirmed zero-crash recovery on v1.0.48+), plus all v1.0.48 crossfade spike, Spotify login/sync, and YouTube Music notification control fixes"
+      "Note: Current Beta matches Stable v1.0.50 until a newer beta build is uploaded.",
+      "Fixed the exact post-update startup NullPointerException in SettingsViewModel (moving _spotifyBanner above the init {} collector so already-connected Spotify accounts no longer crash on Dispatchers.Main.immediate during launch)",
+      "Includes all v1.0.49 Spotify HTTP 429 cooldown circuit-breaker & burst reduction fixes (260 ms pacing, single retry cap, 60 s Liked Songs poll, 30 s probe cooldown, 2x parallel playlist sync, 2 min collections cache)",
+      "Includes all v1.0.48 DataStore corruption self-healing, crossfade spike fix, Spotify login/sync fixes, and YouTube Music notification control swap (Like + Shuffle/Repeat cycle)"
     ]
   }
 }
