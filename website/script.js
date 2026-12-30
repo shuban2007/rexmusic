@@ -1,21 +1,22 @@
 import { initAcousticStage } from '/js/acoustic-scene.js?v=1.0.22';
 
 const DEFAULT_RELEASE = {
-  versionCode: 53,
-  versionName: '1.0.36',
+  versionCode: 54,
+  versionName: '1.0.37',
   publishedAt: '2026-12-29',
   downloadPageUrl: 'https://rexmusic.antideploy.app/download',
-  apkUrl: 'https://github.com/shuban2007/rexmusic/releases/download/v1.0.36/RexMusic-1.0.36.apk',
-  githubReleaseUrl: 'https://github.com/shuban2007/rexmusic/releases/tag/v1.0.36',
-  fileName: 'RexMusic-1.0.36.apk',
+  apkUrl: 'https://github.com/shuban2007/rexmusic/releases/download/v1.0.37/RexMusic-1.0.37.apk',
+  githubReleaseUrl: 'https://github.com/shuban2007/rexmusic/releases/tag/v1.0.37',
+  fileName: 'RexMusic-1.0.37.apk',
   fileSizeLabel: '86.1 MB',
   minAndroid: 'Android 8.0 – 15',
-  sha256: '7a450251524c60b6e6f9167417dd5a38107552a7ac855caf6b45b7e06b353d33',
+  sha256: '628fcef57603718411d0787da5554277e38b03b4ecd4b7e7789c57cce01aac87',
   releaseNotes: [
-      "Note: Current Beta matches Stable v1.0.36 until a newer beta build is uploaded.",
-      "Spotify Liked Songs Sync Validation Engine: eliminated duplicate inserts when liking from Home/Mini-Player/Player, placed newly liked tracks strictly at index 0 (newest first), and reconciled Liked Songs 1:1 with your real Spotify account on open, after every like/unlike, and every 10s while viewing Liked Songs",
-      "Real album covers inside curated & public Spotify playlists (like Today's Top Hits) and active queue via fast cached Spotify oEmbed lookups instead of reusing the playlist cover",
-      "Smooth zero-jitter Up Next Queue drag-and-drop: local synchronous snapshot, absolute finger-coordinate tracking with swap hysteresis, viewport clamping (no header clipping), proportional edge auto-scroll above top/below bottom, and single atomic commit on release"
+      "Note: Current Beta matches Stable v1.0.37 until a newer beta build is uploaded.",
+      "Fixed Up Next Queue top & bottom drag swaps: dragging the 2nd song above the playing 1st song (or above the queue box) and dragging near the bottom now swaps cleanly using unclamped finger coordinates, dynamically sliding the displaced track down/up",
+      "Removed clipped left/right pill borders while dragging in Up Next Queue and gave the dragged row a solid opaque tinted fill with crisp highlight border so text never bleeds through",
+      "Full online Auto DJ & Mix Now support: tapping Mix Now during online playback now warms standby Deck B and performs an immediate equal-power crossfade, and next-track preloading runs only when Auto DJ / Crossfade is enabled to save mobile data",
+      "Player Auto DJ / Mix Now controls (both Liquid Glass and Turntable players, plus Up Next mix banner) are now hidden when Auto DJ is turned off in Settings and appear only when Auto DJ is enabled"
     ],
   },
   {
@@ -425,16 +426,16 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   // Hydrate optional Beta Testing Channel card strictly from /version-beta.json cleanly without touching Stable card metadata
   const DEFAULT_BETA_RELEASE = {
-    versionCode: 53,
-    versionName: '1.0.36',
+    versionCode: 54,
+    versionName: '1.0.37',
     publishedAt: '2026-12-29',
-    apkUrl: 'https://github.com/shuban2007/rexmusic/releases/download/v1.0.36/RexMusic-1.0.36.apk',
-    githubReleaseUrl: 'https://github.com/shuban2007/rexmusic/releases/tag/v1.0.36',
+    apkUrl: 'https://github.com/shuban2007/rexmusic/releases/download/v1.0.37/RexMusic-1.0.37.apk',
+    githubReleaseUrl: 'https://github.com/shuban2007/rexmusic/releases/tag/v1.0.37',
     fileSizeLabel: '86.1 MB',
-    channelLabel: 'Matches Stable v1.0.36',
-    sha256: '7a450251524c60b6e6f9167417dd5a38107552a7ac855caf6b45b7e06b353d33',
+    channelLabel: 'Matches Stable v1.0.37',
+    sha256: '628fcef57603718411d0787da5554277e38b03b4ecd4b7e7789c57cce01aac87',
     releaseNotes: [
-      'Note: Current Beta matches Stable v1.0.36 until a newer beta build is uploaded.',
+      'Note: Current Beta matches Stable v1.0.37 until a newer beta build is uploaded.',
       'Online Mode with dual streaming sources (YouTube Music and Spotify) directly inside Settings → Go Online.',
       'Dedicated top-level Spotify Account pearl card in Settings with automated OAuth 2.0 PKCE login, tier detection, sync, and optional Client ID setup.',
       'Expanded Downloads → Link supporting Spotify, YouTube Music, and YouTube songs, albums, and playlists.',

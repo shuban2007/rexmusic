@@ -292,7 +292,7 @@ fun PlayerScreen(
                 onOpenAutoDj = onOpenAutoDj,
                 onOpenDeviceProfiles = onOpenDeviceProfiles,
                 onShowQueue = { showQueueSheet = true },
-                automixEnabled = autoDjSettings.automixEnabled,
+                automixEnabled = autoDjSettings.automixEnabled && autoDjSettings.autoDjEnabled,
                 onArtistClick = { clickedArtist -> onOpenArtist(clickedArtist, "") },
                 downloadState = trackDownloadState,
                 onDownloadClick = { playbackViewModel.downloadCurrentTrack() }
@@ -438,7 +438,7 @@ fun PlayerScreen(
                                     .weight(0.43f)
                                     .fillMaxHeight()
                             ) {
-                                val hasUpNext = autoDjSettings.automixEnabled &&
+                                val hasUpNext = autoDjSettings.automixEnabled && autoDjSettings.autoDjEnabled &&
                                     (autoDjState.phase == TransitionPhase.CROSSFADING || autoDjState.nextRecommendedTrack != null)
                                 val artStageSize = minOf(maxWidth - 4.dp, maxHeight - if (hasUpNext) 40.dp else 6.dp)
                                     .coerceIn(136.dp, 310.dp)
@@ -500,6 +500,7 @@ fun PlayerScreen(
                                     heartPressedBump = heartPressedBump,
                                     mediaVolumeFraction = mediaVolumeFraction,
                                     compact = true,
+                                    showMixButton = autoDjSettings.automixEnabled && autoDjSettings.autoDjEnabled,
                                     playbackViewModel = playbackViewModel,
                                     onFavoriteClick = {
                                         heartPressedBump = true
@@ -624,7 +625,7 @@ fun PlayerScreen(
                             )
 
                             AnimatedVisibility(
-                                visible = autoDjSettings.automixEnabled &&
+                                visible = autoDjSettings.automixEnabled && autoDjSettings.autoDjEnabled &&
                                     (autoDjState.phase == TransitionPhase.CROSSFADING || autoDjState.nextRecommendedTrack != null),
                                 enter = fadeIn(),
                                 exit = fadeOut()
@@ -642,6 +643,7 @@ fun PlayerScreen(
                                 heartPressedBump = heartPressedBump,
                                 mediaVolumeFraction = mediaVolumeFraction,
                                 compact = false,
+                                showMixButton = autoDjSettings.automixEnabled && autoDjSettings.autoDjEnabled,
                                 playbackViewModel = playbackViewModel,
                                 onFavoriteClick = {
                                     heartPressedBump = true
@@ -764,9 +766,10 @@ fun PlayerScreen(
                         if (curIdx !in localQueue.indices || viewportHeightPx <= 0f) return
                         val layoutInfo = queueListState.layoutInfo
                         val vpStart = layoutInfo.viewportStartOffset.toFloat()
-                        val maxTop = (viewportHeightPx - draggedItemHeightPx).coerceAtLeast(0f)
-                        val desiredTop = (fingerYInViewportPx - grabOffsetInItemPx).coerceIn(0f, maxTop)
-                        val desiredCenter = desiredTop + draggedItemHeightPx * 0.5f
+                        // Use UNCLAMPED finger position for swap detection so dragging row #1 above #0
+                        // (or above the queue box) and row #N-2 below #N-1 ALWAYS swaps cleanly!
+                        val rawTop = fingerYInViewportPx - grabOffsetInItemPx
+                        val rawCenter = rawTop + draggedItemHeightPx * 0.5f
 
                         // Small hysteresis deadzone prevents back-and-forth oscillation right on row boundaries
                         val hysteresis = (draggedItemHeightPx * 0.14f).coerceAtLeast(10f)
@@ -779,8 +782,8 @@ fun PlayerScreen(
                         } else null
 
                         val swapTarget = when {
-                            prevInfo != null && desiredCenter < ((prevInfo.offset - vpStart) + prevInfo.size * 0.5f - hysteresis) -> curIdx - 1
-                            nextInfo != null && desiredCenter > ((nextInfo.offset - vpStart) + nextInfo.size * 0.5f + hysteresis) -> curIdx + 1
+                            prevInfo != null && rawCenter < ((prevInfo.offset - vpStart) + prevInfo.size * 0.5f - hysteresis) -> curIdx - 1
+                            nextInfo != null && rawCenter > ((nextInfo.offset - vpStart) + nextInfo.size * 0.5f + hysteresis) -> curIdx + 1
                             else -> null
                         } ?: return
 
@@ -1017,15 +1020,18 @@ fun PlayerScreen(
                                         val isCurrent = currentPlayingTrackId != null && qTrack.id == currentPlayingTrackId
                                         val isDragging = draggingKey == rowKey
                                         val pillTint = when {
-                                            isDragging -> parentEnv.accentColor.copy(alpha = if (parentEnv.isVinylStudio) 0.24f else 0.36f)
+                                            isDragging -> if (parentEnv.isVinylStudio) {
+                                                androidx.compose.ui.graphics.lerp(
+                                                    if (parentEnv.isLightTheme) Color(0xFFF1F5F9) else Color(0xFF1E2430),
+                                                    parentEnv.accentColor,
+                                                    0.22f
+                                                )
+                                            } else {
+                                                androidx.compose.ui.graphics.lerp(Color(0xFF161F33), parentEnv.accentColor, 0.28f)
+                                            }
                                             isCurrent -> parentEnv.accentColor.copy(alpha = if (parentEnv.isVinylStudio) 0.14f else 0.24f)
                                             else -> qNeutralBg
                                         }
-                                        val pillScale by animateFloatAsState(
-                                            targetValue = if (isDragging) 1.028f else 1f,
-                                            animationSpec = spring(stiffness = 520f, dampingRatio = 0.82f),
-                                            label = "queuePillDragScale"
-                                        )
 
                                         Row(
                                             modifier = Modifier
@@ -1052,15 +1058,14 @@ fun PlayerScreen(
                                                     } else {
                                                         translationY = 0f
                                                     }
-                                                    scaleX = pillScale
-                                                    scaleY = pillScale
                                                 }
                                                 .clip(RoundedCornerShape(18.dp))
                                                 .background(pillTint)
                                                 .border(
                                                     BorderStroke(
-                                                        0.85.dp,
-                                                        if (isDragging || isCurrent) parentEnv.accentColor.copy(alpha = 0.60f)
+                                                        if (isDragging) 1.35.dp else 0.85.dp,
+                                                        if (isDragging) parentEnv.accentColor.copy(alpha = 0.92f)
+                                                        else if (isCurrent) parentEnv.accentColor.copy(alpha = 0.60f)
                                                         else qBorderNeutral
                                                     ),
                                                     RoundedCornerShape(18.dp)
@@ -1180,6 +1185,7 @@ private fun PlayerControlConsole(
     heartPressedBump: Boolean,
     mediaVolumeFraction: Float,
     compact: Boolean,
+    showMixButton: Boolean = false,
     playbackViewModel: PlaybackViewModel,
     onFavoriteClick: () -> Unit,
     onOpenDeviceProfiles: () -> Unit,
@@ -1449,16 +1455,18 @@ private fun PlayerControlConsole(
                 Spacer(Modifier.width(6.dp))
                 Text("Lyrics", color = Color.White)
             }
-            val canMixNow = autoDjState.nextRecommendedTrack != null || uiState.queue.size > 1
-            TextButton(
-                onClick = { playbackViewModel.triggerManualMixNow() },
-                enabled = canMixNow,
-                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
-            ) {
-                val mixTint = if (canMixNow) RexColors.EmeraldGlow else Color.White.copy(alpha = 0.35f)
-                Icon(Icons.Rounded.AutoAwesome, null, tint = mixTint, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("Mix Now", color = mixTint)
+            if (showMixButton) {
+                val canMixNow = autoDjState.nextRecommendedTrack != null || uiState.queue.size > 1
+                TextButton(
+                    onClick = { playbackViewModel.triggerManualMixNow() },
+                    enabled = canMixNow,
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                ) {
+                    val mixTint = if (canMixNow) RexColors.EmeraldGlow else Color.White.copy(alpha = 0.35f)
+                    Icon(Icons.Rounded.AutoAwesome, null, tint = mixTint, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Mix Now", color = mixTint)
+                }
             }
             TextButton(onClick = onShowQueue, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) {
                 Icon(Icons.AutoMirrored.Rounded.QueueMusic, null, tint = Color.White, modifier = Modifier.size(18.dp))

@@ -136,6 +136,46 @@ class OnlineExoPlayerController @Inject constructor(
         }
     }
 
+    /**
+     * Triggers an immediate equal-power online crossfade on demand ("Mix Now"), lazily warming
+     * the standby deck if not yet prepared so online Auto DJ feels as responsive as offline mode.
+     */
+    suspend fun triggerManualCrossfadeNow(fallbackNextTrack: Track?, quality: OnlineStreamQuality): Boolean {
+        if (crossfadeInProgress) return true
+        val target = standbyTrack ?: fallbackNextTrack ?: return false
+        val targetVid = target.resolvedYoutubeVideoId ?: return false
+        standbyTrack = target
+        standbyQuality = quality
+        if (standbyResolved == null || standbyPlayerPreparedForVideoId != targetVid) {
+            val resolved = runCatching {
+                streamResolver.resolveAudioStream(targetVid, quality, forceRefresh = false).getOrNull()
+            }.getOrNull() ?: return false
+            standbyResolved = resolved
+        }
+        val prevEnabled = onlineCrossfadeEnabled
+        onlineCrossfadeEnabled = true
+        withContext(Dispatchers.Main.immediate) {
+            maybeWarmStandbyDeck()
+        }
+        val deadline = android.os.SystemClock.elapsedRealtime() + 4_500L
+        while (android.os.SystemClock.elapsedRealtime() < deadline) {
+            val ready = withContext(Dispatchers.Main.immediate) {
+                standbyPlayer?.playbackState == Player.STATE_READY &&
+                    standbyPlayerPreparedForVideoId == targetVid
+            }
+            if (ready) {
+                withContext(Dispatchers.Main.immediate) {
+                    maybeStartEqualPowerCrossfade()
+                }
+                onlineCrossfadeEnabled = prevEnabled
+                return true
+            }
+            delay(60L)
+        }
+        onlineCrossfadeEnabled = prevEnabled
+        return false
+    }
+
     private fun cancelStandbyAndCrossfade() {
         crossfadeJob?.cancel()
         crossfadeJob = null

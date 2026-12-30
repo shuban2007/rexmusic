@@ -654,11 +654,18 @@ class RexPlaybackManager @Inject constructor(
         scope.launch {
             prefsRepo.preferences.collect { prefs ->
                 val wasSkipSilence = currentAutoDjSettings.autoSkipSilenceEnabled
+                val wasOnlineMix = currentAutoDjSettings.automixEnabled &&
+                    (currentAutoDjSettings.crossfadeEnabled || currentAutoDjSettings.autoDjEnabled)
                 currentAutoDjSettings = prefs.autoDjSettings
+                val nowOnlineMix = prefs.autoDjSettings.automixEnabled &&
+                    (prefs.autoDjSettings.crossfadeEnabled || prefs.autoDjSettings.autoDjEnabled)
                 onlineExoPlayer.configureOnlineAutoDj(
-                    enabled = prefs.autoDjSettings.automixEnabled && prefs.autoDjSettings.crossfadeEnabled,
+                    enabled = nowOnlineMix,
                     crossfadeDurationSec = prefs.autoDjSettings.crossfadeDurationSec
                 )
+                if (!wasOnlineMix && nowOnlineMix && _activeEngineOnline.value) {
+                    prepareNextForPreload()
+                }
                 lyricsAutoFetchEnabled = prefs.lyricsAutoFetch
                 val prevProvider = currentLyricsProvider
                 val prevYtSignedIn = isYouTubeSignedIn
@@ -1450,6 +1457,22 @@ class RexPlaybackManager @Inject constructor(
     }
 
     fun triggerManualMixNow() {
+        if (_activeEngineOnline.value) {
+            val nextIdx = computeNextIndex() ?: return
+            val nextTrack = _queue.value.getOrNull(nextIdx) ?: return
+            scope.launch(Dispatchers.IO) {
+                val resolvedNext = runCatching { unifiedResolver.resolveForPlayback(nextTrack) }.getOrNull()
+                if (resolvedNext != null && resolvedNext.useOnlineExoEngine) {
+                    val mixed = onlineExoPlayer.triggerManualCrossfadeNow(resolvedNext.track, currentOnlineQuality)
+                    if (!mixed) {
+                        withContext(Dispatchers.Main.immediate) { skipNext() }
+                    }
+                } else {
+                    withContext(Dispatchers.Main.immediate) { skipNext() }
+                }
+            }
+            return
+        }
         if (engine.autoDjState.value.nextRecommendedTrack == null) {
             prepareNextForPreload()
         }
@@ -1640,7 +1663,10 @@ class RexPlaybackManager @Inject constructor(
                 engine.preloadNextTrack(null)
                 // Let the active song reach STATE_READY first before warming up the single next track URL
                 // and arming the lazy equal-power Auto DJ standby deck (~10s before crossfade).
-                if (resolvedNext.useOnlineExoEngine) {
+                if (resolvedNext.useOnlineExoEngine &&
+                    currentAutoDjSettings.automixEnabled &&
+                    (currentAutoDjSettings.autoDjEnabled || currentAutoDjSettings.crossfadeEnabled)
+                ) {
                     delay(650L)
                     onlineExoPlayer.preloadNextForAutoDj(resolvedNext.track, currentOnlineQuality)
                 }
