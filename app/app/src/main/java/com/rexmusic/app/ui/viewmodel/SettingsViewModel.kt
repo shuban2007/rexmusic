@@ -102,18 +102,25 @@ class SettingsViewModel @Inject constructor(
     }
 
     fun saveSpotifyClientId(clientId: String) {
+        val trimmed = clientId.trim()
         viewModelScope.launch {
-            prefsRepo.setSpotifyClientId(clientId)
-            _spotifyBanner.value = if (clientId.isBlank()) {
-                "Using default Spotify sign-in configuration"
+            prefsRepo.setSpotifyClientId(trimmed)
+            _spotifyBanner.value = if (trimmed.isBlank()) {
+                "Spotify Client ID cleared"
             } else {
-                "Optional Spotify Client ID saved"
+                "Spotify Client ID saved"
             }
         }
     }
 
-    fun connectSpotify(activityContext: Context) {
+    fun connectSpotify(activityContext: Context, clientIdOverride: String? = null) {
         viewModelScope.launch {
+            if (clientIdOverride != null) {
+                val trimmed = clientIdOverride.trim()
+                if (trimmed != preferences.value.spotifyClientId.trim()) {
+                    prefsRepo.setSpotifyClientId(trimmed)
+                }
+            }
             val res = spotifyAuth.launchAuthorizationFlow(activityContext)
             res.onFailure { err ->
                 _spotifyBanner.value = err.message

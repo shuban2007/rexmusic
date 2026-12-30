@@ -30,6 +30,7 @@ import com.rexmusic.app.domain.model.OnlineCatalogTrack
 import com.rexmusic.app.domain.model.PlaybackUiState
 import com.rexmusic.app.domain.model.RepeatMode
 import com.rexmusic.app.domain.model.SpotifyAccountTier
+import com.rexmusic.app.ui.components.SpotifyClientIdValidator
 import com.rexmusic.app.domain.model.Track
 import com.rexmusic.app.domain.model.TrackSource
 import com.rexmusic.app.domain.source.MusicSourceKind
@@ -99,6 +100,33 @@ class DualPipelineSpotifyAndParityTest {
         val dlErr = RexErrorTranslator.translateDownloadFailure("Blinding Lights", rawMessage = "ENOSPC: no space left")
         assertEquals(RexNoticeCategory.UNRECOVERABLE_FAILURE, dlErr.category)
         assertTrue(dlErr.message.contains("storage"))
+
+        val missingCfg = RexErrorTranslator.translateSpotifyAuthError(missingClientConfig = true)
+        assertEquals(RexNoticeCategory.UNRECOVERABLE_FAILURE, missingCfg.category)
+        assertFalse(missingCfg.message.contains("Optional Setup", ignoreCase = true))
+        assertTrue(missingCfg.message.contains("Client ID"))
+
+        val forbidden = RexErrorTranslator.translateSpotifyAuthError(httpCode = 403)
+        assertFalse(forbidden.message.contains("Optional Setup", ignoreCase = true))
+        assertTrue(forbidden.message.contains("User Management"))
+    }
+
+    @Test
+    fun spotifyClientIdValidatorCatchesCommonPasteMistakes() {
+        assertEquals(null, SpotifyClientIdValidator.validateDraft(""))
+        assertFalse(SpotifyClientIdValidator.isReadyToConnect("", hasBuiltInClientId = false))
+        assertTrue(SpotifyClientIdValidator.isReadyToConnect("", hasBuiltInClientId = true))
+
+        val validId = "0123456789abcdefABCDEF0123456789"
+        assertEquals(null, SpotifyClientIdValidator.validateDraft("  $validId  "))
+        assertTrue(SpotifyClientIdValidator.isReadyToConnect("  $validId  ", hasBuiltInClientId = false))
+
+        assertTrue(SpotifyClientIdValidator.validateDraft("rexmusic://spotify-callback")!!.contains("Redirect URI"))
+        assertTrue(SpotifyClientIdValidator.validateDraft("https://developer.spotify.com/dashboard")!!.contains("URL"))
+        assertTrue(SpotifyClientIdValidator.validateDraft("01234567 89abcdef0123456789abcdef")!!.contains("spaces"))
+        assertTrue(SpotifyClientIdValidator.validateDraft("0123456789abcdef")!!.contains("32 characters"))
+        assertTrue(SpotifyClientIdValidator.validateDraft("0123456789abcdef0123456789abcdzz")!!.contains("a–f"))
+        assertFalse(SpotifyClientIdValidator.isReadyToConnect("short", hasBuiltInClientId = true))
     }
 
     @Test

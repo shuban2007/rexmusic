@@ -11,18 +11,18 @@
   <meta property="og:site_name" content="RexMusic" />
   <meta property="og:title" content="Spotify Setup Guide — RexMusic" />
   <meta property="og:description" content="Get your own Spotify Developer Client ID in 2 minutes, add rexmusic://spotify-callback, and unlock your playlists, Liked Songs, Top Tracks &amp; Followed Artists." />
-  <meta property="og:image" content="https://rexmusic.antideploy.app/assets/logo.jpeg?v=1.0.43" />
-  <meta property="og:image:secure_url" content="https://rexmusic.antideploy.app/assets/logo.jpeg?v=1.0.43" />
+  <meta property="og:image" content="https://rexmusic.antideploy.app/assets/logo.jpeg?v=1.0.44" />
+  <meta property="og:image:secure_url" content="https://rexmusic.antideploy.app/assets/logo.jpeg?v=1.0.44" />
   <meta property="og:image:type" content="image/jpeg" />
   <meta property="og:image:width" content="1230" />
   <meta property="og:image:height" content="1278" />
   <meta property="og:image:alt" content="RexMusic Official Logo" />
   <meta property="og:url" content="https://rexmusic.antideploy.app/spotify-guide" />
   <meta name="twitter:card" content="summary_large_image" />
-  <meta name="twitter:image" content="https://rexmusic.antideploy.app/assets/logo.jpeg?v=1.0.43" />
+  <meta name="twitter:image" content="https://rexmusic.antideploy.app/assets/logo.jpeg?v=1.0.44" />
   <link rel="icon" type="image/jpeg" href="/assets/logo.jpeg" />
   <script>try{var t=localStorage.getItem('rexmusic_theme_v1');if(!t&&window.matchMedia&&window.matchMedia('(prefers-color-scheme:light)').matches)t='light';if(t==='light'||t==='dark'){document.documentElement.setAttribute('data-theme',t);}if(location.pathname!=='/'&&location.pathname.endsWith('/')){history.replaceState(null,'',location.pathname.replace(/\/+$/,''));}}catch(e){}</script>
-  <link rel="stylesheet" href="/styles.css?v=1.0.43" />
+  <link rel="stylesheet" href="/styles.css?v=1.0.44" />
 </head>
 <body data-page="spotify-guide">
   <canvas id="acousticStageCanvas" class="stage-canvas" aria-hidden="true"></canvas>
@@ -101,7 +101,7 @@
 
         <div class="legal-section">
           <p>
-            RexMusic keeps Spotify sign-in clean, private, and compliant with Spotify&rsquo;s official APIs. Because RexMusic never asks for your password or bundles a private Client Secret inside the APK, you paste your own free <strong>Client ID</strong> once — and RexMusic securely encrypts your tokens on-device using Android Keystore.
+            RexMusic keeps Spotify sign-in clean, private, and compliant with Spotify&rsquo;s official APIs. Because RexMusic never asks for your password or bundles a private Client Secret inside the APK, a free <strong>Spotify Client ID is required</strong> once to connect your account &mdash; and RexMusic securely encrypts your tokens on-device using Android Keystore.
           </p>
           <div style="display: flex; flex-wrap: wrap; gap: 10px; margin-top: 14px;">
             <a href="https://developer.spotify.com/dashboard" target="_blank" rel="noopener noreferrer" class="btn btn-emerald">
@@ -167,8 +167,8 @@
           <h2>Step 6 — Paste Into RexMusic &amp; Connect</h2>
           <ol style="padding-left: 20px; line-height: 1.75; color: var(--text-secondary);">
             <li>Open RexMusic on Android and go to <strong>Settings → Spotify Account</strong> (or <strong>Downloads → Spotify Account</strong>).</li>
-            <li>Expand <strong>Optional Setup (Custom Client ID)</strong>, paste your Client ID, and tap <strong>Save ID</strong>.</li>
-            <li>Tap <strong>Connect Spotify</strong>, approve in your browser, and wait for parallel sync to finish loading your Playlists, Liked Songs, Top Tracks (Wrapped Highlights), Saved Albums, and Followed Artists.</li>
+            <li>Paste your 32-character <strong>Client ID</strong> into the required <strong>Spotify Client ID</strong> box (tap <strong>Paste</strong> for one-tap clipboard fill).</li>
+            <li>Tap <strong>Connect Spotify</strong> &mdash; RexMusic saves your Client ID automatically, opens your browser to approve access, and syncs your Playlists, Liked Songs, Top Tracks (Wrapped Highlights), Saved Albums, and Followed Artists in parallel.</li>
             <li>Turn on <strong>Use Spotify for Online Playback</strong> to switch Home, Library, Search, and notification controls to Spotify. Your Google / YouTube Music session stays saved separately so you can switch back anytime.</li>
           </ol>
         </div>
@@ -264,6 +264,6 @@
 
   <div class="toast-banner" id="siteToast" hidden role="status" aria-live="polite"></div>
 
-  <script type="module" src="/script.js?v=1.0.43"></script>
+  <script type="module" src="/script.js?v=1.0.44"></script>
 </body>
 </html>

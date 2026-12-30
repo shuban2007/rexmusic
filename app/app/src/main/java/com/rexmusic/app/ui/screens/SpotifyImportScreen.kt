@@ -44,6 +44,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.rexmusic.app.domain.model.MatchStatus
 import com.rexmusic.app.ui.components.RexGlassCard
+import com.rexmusic.app.ui.components.SpotifyConnectCard
 import com.rexmusic.app.ui.components.rexChromeBottomPadding
 import com.rexmusic.app.ui.theme.LocalRexGlassEnv
 import com.rexmusic.app.ui.theme.RexColors
@@ -58,19 +59,13 @@ fun SpotifyImportScreen(
     val env = LocalRexGlassEnv.current
     val storedClientId by viewModel.spotifyClientId.collectAsStateWithLifecycle()
     val session by viewModel.spotifySession.collectAsStateWithLifecycle()
+    val reloginNotice by viewModel.spotifyReloginNotice.collectAsStateWithLifecycle()
     val playlists by viewModel.spotifyPlaylists.collectAsStateWithLifecycle()
     val candidates by viewModel.spotifyCandidates.collectAsStateWithLifecycle()
     val importProgress by viewModel.importProgress.collectAsStateWithLifecycle()
     val banner by viewModel.statusBanner.collectAsStateWithLifecycle()
 
-    var clientIdInput by remember { mutableStateOf("") }
-    var quickLinkInput by remember { mutableStateOf("") }
     var filterPlaylistId by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(storedClientId) {
-        if (clientIdInput.isBlank() && storedClientId.isNotBlank()) {
-            clientIdInput = storedClientId
-        }
-    }
 
     val displayedCandidates = remember(candidates, filterPlaylistId) {
         if (filterPlaylistId == null) candidates else candidates.filter { it.playlistSpotifyId == filterPlaylistId }
@@ -115,71 +110,20 @@ fun SpotifyImportScreen(
 
         // Connection Card
         item {
-            RexGlassCard(tint = RexColors.EmeraldGlow.copy(alpha = 0.12f)) {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    if (!session.isConnected) {
-                        Text("Connect Spotify Account (Personal Playlists)", style = MaterialTheme.typography.titleLarge, color = RexColors.TextPrimary)
-                        Text(
-                            "Optional: Your Spotify Developer Client ID is ONLY used to sign in and import your own Liked Songs & playlists. Downloading public Spotify links in Downloads works standalone via spotDL with zero key required.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = RexColors.TextSecondary
-                        )
-                        OutlinedTextField(
-                            value = clientIdInput,
-                            onValueChange = { clientIdInput = it },
-                            label = { Text("Spotify Developer Client ID") },
-                            placeholder = { Text("Paste Client ID (Redirect: rexmusic://spotify-callback)") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            OutlinedButton(onClick = { viewModel.saveSpotifyClientId(clientIdInput) }) {
-                                Text("Save ID")
-                            }
-                            Button(
-                                onClick = {
-                                    if (clientIdInput.isNotBlank()) {
-                                        viewModel.saveSpotifyClientId(clientIdInput)
-                                    }
-                                    viewModel.connectSpotify(context)
-                                },
-                                colors = ButtonDefaults.buttonColors(containerColor = RexColors.EmeraldGlow)
-                            ) {
-                                Text("Connect Spotify", color = Color.Black)
-                            }
-                        }
-                    } else {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column {
-                                Text("Connected: ${session.displayName}", style = MaterialTheme.typography.titleMedium, color = RexColors.EmeraldGlow)
-                                Text("User ID: ${session.spotifyUserId}", style = MaterialTheme.typography.labelSmall, color = RexColors.TextSecondary)
-                            }
-                            IconButton(onClick = { viewModel.disconnectSpotify() }) {
-                                Icon(Icons.Rounded.LinkOff, "Disconnect", tint = RexColors.CrimsonRose)
-                            }
-                        }
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Button(
-                                onClick = { viewModel.syncSpotifyLibrary() },
-                                colors = ButtonDefaults.buttonColors(containerColor = RexColors.EmeraldGlow)
-                            ) {
-                                Icon(Icons.Rounded.Sync, null, tint = Color.Black)
-                                Spacer(Modifier.width(6.dp))
-                                Text("Sync Library", color = Color.Black)
-                            }
-                            OutlinedButton(onClick = { viewModel.rematchSpotifyWithLocal() }) {
-                                Icon(Icons.Rounded.Refresh, null)
-                                Spacer(Modifier.width(4.dp))
-                                Text("Re-Match Local")
-                            }
-                        }
-                    }
-                }
-            }
+            SpotifyConnectCard(
+                session = session,
+                savedClientId = storedClientId,
+                hasBuiltInClientId = viewModel.hasBuiltInSpotifyClientId,
+                reloginNotice = reloginNotice,
+                isSyncing = importProgress.isImporting,
+                syncStatusText = importProgress.statusText,
+                playlistCount = playlists.size,
+                onConnect = { id -> viewModel.connectSpotify(context, id) },
+                onSaveClientId = viewModel::saveSpotifyClientId,
+                onSync = viewModel::syncSpotifyLibrary,
+                onDisconnect = viewModel::disconnectSpotify,
+                onRematch = viewModel::rematchSpotifyWithLocal
+            )
         }
 
         if (importProgress.isImporting || importProgress.totalTracksFetched > 0 || importProgress.lastError != null) {

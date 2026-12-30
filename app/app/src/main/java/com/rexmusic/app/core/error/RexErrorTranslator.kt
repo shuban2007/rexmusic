@@ -67,9 +67,9 @@ object RexErrorTranslator {
         if (missingClientConfig) {
             return RexUserNotice(
                 category = RexNoticeCategory.UNRECOVERABLE_FAILURE,
-                title = "Spotify sign-in unavailable",
-                message = "Spotify sign-in isn’t configured in this build yet. You can still paste Spotify links in Downloads, or add your own Client ID under Optional Setup.",
-                actionLabel = "Optional Setup"
+                title = "Client ID required",
+                message = "Paste your free Spotify Client ID first to sign in. Follow the 3-step guide inside Settings → Spotify Account or at rexmusic.antideploy.app/spotify-guide.",
+                actionLabel = "Setup Guide"
             )
         }
         val oauthNorm = oauthError?.trim()?.lowercase().orEmpty()
@@ -90,7 +90,7 @@ object RexErrorTranslator {
             return RexUserNotice(
                 category = RexNoticeCategory.UNRECOVERABLE_FAILURE,
                 title = "Account not enabled yet",
-                message = "This Spotify account couldn’t be accessed right now. Try again later or use Optional Setup.",
+                message = "Add your Spotify account email under User Management in your Spotify Developer app, then try again.",
                 actionLabel = "Tap to retry"
             )
         }

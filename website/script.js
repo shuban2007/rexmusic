@@ -1,22 +1,22 @@
 import { initAcousticStage } from '/js/acoustic-scene.js?v=1.0.22';
 
 const DEFAULT_RELEASE = {
-  versionCode: 60,
-  versionName: '1.0.43',
+  versionCode: 61,
+  versionName: '1.0.44',
   publishedAt: '2026-12-29',
   downloadPageUrl: 'https://rexmusic.antideploy.app/download',
-  apkUrl: 'https://github.com/shuban2007/rexmusic/releases/download/v1.0.43/RexMusic-1.0.43.apk',
-  githubReleaseUrl: 'https://github.com/shuban2007/rexmusic/releases/tag/v1.0.43',
-  fileName: 'RexMusic-1.0.43.apk',
+  apkUrl: 'https://github.com/shuban2007/rexmusic/releases/download/v1.0.44/RexMusic-1.0.44.apk',
+  githubReleaseUrl: 'https://github.com/shuban2007/rexmusic/releases/tag/v1.0.44',
+  fileName: 'RexMusic-1.0.44.apk',
   fileSizeLabel: '93.5 MB',
   minAndroid: 'Android 8.0 – 15',
-  sha256: '87a1679253703cc8146ea458f0db7dc7d337ece7ebd69620d3e8fd76debd0897',
+  sha256: 'a84f51c51ad6b3637c7a29b70043341bfe4729a96faa1e0530887234ac90bee3',
   releaseNotes: [
-      "Note: Current Beta matches Stable v1.0.43 until a newer beta build is uploaded.",
-      "Rebuilt circular Liquid Glass visualizers using the open-source miller198/ComposeCircleAudioVisualizer (Apache-2.0) Catmull-Rom spline & radial bar engine — adapted directly to RexMusic's zero-permission Float32 audio stream (no RECORD_AUDIO permission required)",
-      "Silky 60–120fps motion: moved visualizer updates into a dedicated withFrameNanos GPU-only draw loop with exponential attack/release smoothing, circular 3-tap spatial filtering, zero Compose tree recomposition, and zero per-frame allocations",
-      "Added 3rd visualizer preset Neon Wave Stroke (multi-ribbon glowing Catmull-Rom waveform rings) alongside upgraded Radial Pulse Bars, Layered Wave Halo, and Static Cover",
-      "Upgraded RexDspEngine analyzer from 16 to 32 spectral bands with dedicated sub-bass crossover and smooth sample-clock phase modulation"
+      "Note: Current Beta matches Stable v1.0.44 until a newer beta build is uploaded.",
+      "Redesigned the Spotify Account connection card across Settings and Downloads with a clean, uncluttered layout and a built-in 3-step Quick Setup guide (Open Dashboard, copy Redirect URI, paste Client ID) plus a direct link to the full website guide",
+      "Removed misleading 'Optional Setup' Client ID labels — Client ID is now clearly shown as required with one-tap Paste/Clear, live 32-character validation, auto-save before OAuth, and smart disabled/ready Connect Spotify button state",
+      "De-cluttered the connected Spotify card with collapsible Connection Details & Client ID, high-contrast button colors across Dark/Light/AMOLED themes, and accurate User Management error guidance",
+      "Fixed an async race condition where saving a newly pasted Client ID and launching Spotify sign-in could overlap, and updated rexmusic.antideploy.app/spotify-guide to match the new flow"
     ],
   },
   {
@@ -426,16 +426,16 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   // Hydrate optional Beta Testing Channel card strictly from /version-beta.json cleanly without touching Stable card metadata
   const DEFAULT_BETA_RELEASE = {
-    versionCode: 60,
-    versionName: '1.0.43',
+    versionCode: 61,
+    versionName: '1.0.44',
     publishedAt: '2026-12-29',
-    apkUrl: 'https://github.com/shuban2007/rexmusic/releases/download/v1.0.43/RexMusic-1.0.43.apk',
-    githubReleaseUrl: 'https://github.com/shuban2007/rexmusic/releases/tag/v1.0.43',
+    apkUrl: 'https://github.com/shuban2007/rexmusic/releases/download/v1.0.44/RexMusic-1.0.44.apk',
+    githubReleaseUrl: 'https://github.com/shuban2007/rexmusic/releases/tag/v1.0.44',
     fileSizeLabel: '93.5 MB',
-    channelLabel: 'Matches Stable v1.0.43',
-    sha256: '87a1679253703cc8146ea458f0db7dc7d337ece7ebd69620d3e8fd76debd0897',
+    channelLabel: 'Matches Stable v1.0.44',
+    sha256: 'a84f51c51ad6b3637c7a29b70043341bfe4729a96faa1e0530887234ac90bee3',
     releaseNotes: [
-      'Note: Current Beta matches Stable v1.0.43 until a newer beta build is uploaded.',
+      'Note: Current Beta matches Stable v1.0.44 until a newer beta build is uploaded.',
       'Online Mode with dual streaming sources (YouTube Music and Spotify) directly inside Settings → Go Online.',
       'Dedicated top-level Spotify Account pearl card in Settings with automated OAuth 2.0 PKCE login, tier detection, sync, and optional Client ID setup.',
       'Expanded Downloads → Link supporting Spotify, YouTube Music, and YouTube songs, albums, and playlists.',

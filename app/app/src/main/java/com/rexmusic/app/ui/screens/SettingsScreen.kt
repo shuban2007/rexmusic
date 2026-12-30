@@ -115,6 +115,7 @@ import com.rexmusic.app.ui.components.RexGlassCard
 import com.rexmusic.app.ui.components.RexLiquidToggle
 import com.rexmusic.app.ui.components.RexLiquidButton
 import com.rexmusic.app.ui.components.RexLiquidSlider
+import com.rexmusic.app.ui.components.SpotifyConnectCard
 import com.rexmusic.app.ui.components.YouTubeMusicLoginDialog
 import com.rexmusic.app.ui.components.rexChromeBottomPadding
 import com.rexmusic.app.ui.theme.LocalRexGlassEnv
@@ -236,17 +237,21 @@ fun SettingsScreen(
                         append(spSession.productTier.displayLabel)
                         if (spotifyPlaylists.isNotEmpty()) append(" • ${spotifyPlaylists.size} playlists")
                     }
-                    else -> "Connect your Spotify for playback & sync"
+                    !viewModel.hasBuiltInSpotifyClientId && prefs.spotifyClientId.isBlank() ->
+                        "Add your free Client ID to connect"
+                    else -> "Client ID ready • Tap to sign in"
                 },
                 badge = when {
                     spotifyRelogin != null || spSession.needsReauth -> "Refresh"
                     spSession.isConnected -> if (prefs.activeOnlineSource == "SPOTIFY") "Primary" else spSession.productTier.displayLabel
+                    !viewModel.hasBuiltInSpotifyClientId && prefs.spotifyClientId.isBlank() -> "Setup"
                     else -> "Sign In"
                 },
                 icon = Icons.Rounded.AccountCircle,
                 tint = when {
                     spotifyRelogin != null || spSession.needsReauth -> RexColors.WarmAmber
                     spSession.isConnected -> RexColors.EmeraldGlow
+                    !viewModel.hasBuiltInSpotifyClientId && prefs.spotifyClientId.isBlank() -> RexColors.WarmAmber
                     else -> RexColors.IceCyan
                 }
             ),
@@ -673,7 +678,11 @@ fun SettingsScreen(
                                                 } else {
                                                     "Connect Spotify Account"
                                                 },
-                                                subtitle = com.rexmusic.app.core.error.RexErrorTranslator.SPOTIFY_SETUP_INFO_MESSAGE,
+                                                subtitle = if (prefs.spotifySession.isConnected) {
+                                                    com.rexmusic.app.core.error.RexErrorTranslator.SPOTIFY_SETUP_INFO_MESSAGE
+                                                } else {
+                                                    "Requires your free Spotify Client ID • 3-step guide inside"
+                                                },
                                                 icon = Icons.Rounded.AccountCircle,
                                                 onClick = { activePearlName = SettingsPearlCategory.SPOTIFY_LOGIN.name }
                                             )
@@ -1086,7 +1095,7 @@ fun SettingsScreen(
                                             }
                                             SettingsLinkRow(
                                                 "Spotify Account Sync",
-                                                if (prefs.spotifySession.isConnected) "Connected as ${prefs.spotifySession.displayName}" else "Optional — sync personal playlists",
+                                                if (prefs.spotifySession.isConnected) "Connected as ${prefs.spotifySession.displayName}" else "Set up with your free Spotify Client ID",
                                                 Icons.Rounded.AutoAwesome
                                             ) {
                                                 activePearlName = null
@@ -1118,164 +1127,22 @@ fun SettingsScreen(
                                                     spSession.productTier == com.rexmusic.app.domain.model.SpotifyAccountTier.PREMIUM
                                                 )
                                             }
-                                            var showOptionalSetup by rememberSaveable { mutableStateOf(!viewModel.hasBuiltInSpotifyClientId && prefs.spotifyClientId.isBlank()) }
-                                            var clientIdDraft by remember(prefs.spotifyClientId) { mutableStateOf(prefs.spotifyClientId) }
 
-                                            if (spotifyRelogin != null || spSession.needsReauth) {
-                                                RexGlassCard(
-                                                    tint = RexColors.WarmAmber.copy(alpha = 0.16f),
-                                                    contentPadding = PaddingValues(12.dp),
-                                                    onClick = { viewModel.connectSpotify(context) }
-                                                ) {
-                                                    Row(
-                                                        verticalAlignment = Alignment.CenterVertically,
-                                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                                    ) {
-                                                        Icon(Icons.Rounded.Refresh, null, tint = RexColors.WarmAmber)
-                                                        Text(
-                                                            text = com.rexmusic.app.core.error.RexErrorTranslator.SPOTIFY_RELOGIN_MESSAGE,
-                                                            style = MaterialTheme.typography.bodySmall,
-                                                            color = RexColors.TextPrimary,
-                                                            modifier = Modifier.weight(1f)
-                                                        )
-                                                    }
-                                                }
-                                            }
-
-                                            RexGlassCard(
-                                                tint = if (spSession.isConnected) {
-                                                    RexColors.EmeraldGlow.copy(alpha = 0.14f)
-                                                } else {
-                                                    RexColors.IceCyan.copy(alpha = 0.10f)
-                                                },
-                                                contentPadding = PaddingValues(14.dp)
-                                            ) {
-                                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                                    if (!spSession.isConnected) {
-                                                        Text(
-                                                            text = "Connect Your Spotify Account",
-                                                            style = MaterialTheme.typography.titleMedium,
-                                                            fontWeight = FontWeight.SemiBold,
-                                                            color = RexColors.TextPrimary
-                                                        )
-                                                        Text(
-                                                            text = "Use your own Spotify library, Liked Songs, playlists, and seamless in-app playback without installing the Spotify app.",
-                                                            style = MaterialTheme.typography.bodySmall,
-                                                            color = RexColors.TextSecondary
-                                                        )
-                                                        Text(
-                                                            text = com.rexmusic.app.core.error.RexErrorTranslator.SPOTIFY_SETUP_INFO_MESSAGE,
-                                                            style = MaterialTheme.typography.bodySmall,
-                                                            color = RexColors.IceCyan
-                                                        )
-                                                        RexLiquidButton(
-                                                            onClick = {
-                                                                if (clientIdDraft.trim() != prefs.spotifyClientId.trim()) {
-                                                                    viewModel.saveSpotifyClientId(clientIdDraft)
-                                                                }
-                                                                viewModel.connectSpotify(context)
-                                                            },
-                                                            tint = RexColors.EmeraldGlow,
-                                                            modifier = Modifier.fillMaxWidth()
-                                                        ) {
-                                                            Icon(Icons.Rounded.AccountCircle, null, tint = Color.White)
-                                                            Spacer(Modifier.width(8.dp))
-                                                            Text(
-                                                                text = if (spSession.needsReauth) "Sign in to Spotify again" else "Connect Spotify",
-                                                                color = Color.White,
-                                                                fontWeight = FontWeight.SemiBold
-                                                            )
-                                                        }
-                                                    } else {
-                                                        Text(
-                                                            text = spSession.displayName.ifBlank { "Spotify Connected" },
-                                                            style = MaterialTheme.typography.titleMedium,
-                                                            fontWeight = FontWeight.SemiBold,
-                                                            color = RexColors.EmeraldGlow
-                                                        )
-                                                        val details = buildString {
-                                                            append(spSession.productTier.displayLabel)
-                                                            if (spSession.email.isNotBlank()) append(" • ${spSession.email}")
-                                                            if (spotifyPlaylists.isNotEmpty()) append(" • ${spotifyPlaylists.size} playlists")
-                                                        }
-                                                        Text(
-                                                            text = details,
-                                                            style = MaterialTheme.typography.bodySmall,
-                                                            color = RexColors.TextSecondary
-                                                        )
-                                                        Text(
-                                                            text = com.rexmusic.app.core.error.RexErrorTranslator.SPOTIFY_SETUP_INFO_MESSAGE,
-                                                            style = MaterialTheme.typography.labelSmall,
-                                                            color = RexColors.TextSecondary
-                                                        )
-                                                        Text(
-                                                            text = webReadiness.summary,
-                                                            style = MaterialTheme.typography.labelSmall,
-                                                            color = RexColors.IceCyan
-                                                        )
-                                                        if (spSession.requiresScopeUpgrade) {
-                                                            RexGlassCard(
-                                                                tint = RexColors.WarmAmber.copy(alpha = 0.16f),
-                                                                contentPadding = PaddingValues(12.dp)
-                                                            ) {
-                                                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                                                    Text(
-                                                                        text = "Upgrade Spotify permissions for full two-way sync",
-                                                                        style = MaterialTheme.typography.labelLarge,
-                                                                        fontWeight = FontWeight.SemiBold,
-                                                                        color = RexColors.WarmAmber
-                                                                    )
-                                                                    Text(
-                                                                        text = "Read-only library access keeps working. Tap below once to enable playlist editing & live sync.",
-                                                                        style = MaterialTheme.typography.bodySmall,
-                                                                        color = RexColors.TextSecondary
-                                                                    )
-                                                                    RexLiquidButton(
-                                                                        onClick = { viewModel.connectSpotify(context) },
-                                                                        tint = RexColors.WarmAmber,
-                                                                        modifier = Modifier.fillMaxWidth()
-                                                                    ) {
-                                                                        Text("Upgrade Permissions", color = Color.Black, fontWeight = FontWeight.SemiBold)
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                        Text(
-                                                            text = "Upgraded from v1.0.24 or earlier? Tap Disconnect & reconnect once to enable Top Mixes, Wrapped Highlights, Followed Artists & two-way Likes.",
-                                                            style = MaterialTheme.typography.labelSmall,
-                                                            color = RexColors.WarmAmber
-                                                        )
-                                                        if (spotifyProgress.isImporting) {
-                                                            androidx.compose.material3.LinearProgressIndicator(
-                                                                modifier = Modifier.fillMaxWidth(),
-                                                                color = RexColors.EmeraldGlow
-                                                            )
-                                                            Text(
-                                                                text = spotifyProgress.statusText.ifBlank { "Syncing your Spotify library..." },
-                                                                style = MaterialTheme.typography.labelSmall,
-                                                                color = RexColors.TextSecondary
-                                                            )
-                                                        }
-                                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                                            Button(
-                                                                onClick = { viewModel.syncSpotifyLibrary() },
-                                                                colors = ButtonDefaults.buttonColors(containerColor = RexColors.EmeraldGlow),
-                                                                modifier = Modifier.weight(1f)
-                                                            ) {
-                                                                Icon(Icons.Rounded.Sync, null, tint = Color.Black, modifier = Modifier.size(16.dp))
-                                                                Spacer(Modifier.width(6.dp))
-                                                                Text("Sync Now", color = Color.Black, fontWeight = FontWeight.SemiBold)
-                                                            }
-                                                            OutlinedButton(
-                                                                onClick = { viewModel.disconnectSpotify() },
-                                                                modifier = Modifier.weight(1f)
-                                                            ) {
-                                                                Text("Disconnect", color = RexColors.CrimsonRose)
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
+                                            SpotifyConnectCard(
+                                                session = spSession,
+                                                savedClientId = prefs.spotifyClientId,
+                                                hasBuiltInClientId = viewModel.hasBuiltInSpotifyClientId,
+                                                reloginNotice = spotifyRelogin,
+                                                isSyncing = spotifyProgress.isImporting,
+                                                syncStatusText = spotifyProgress.statusText,
+                                                playlistCount = spotifyPlaylists.size,
+                                                webPlaybackSummary = webReadiness.summary,
+                                                statusMessage = spotifyBanner,
+                                                onConnect = { id -> viewModel.connectSpotify(context, id) },
+                                                onSaveClientId = viewModel::saveSpotifyClientId,
+                                                onSync = viewModel::syncSpotifyLibrary,
+                                                onDisconnect = viewModel::disconnectSpotify
+                                            )
 
                                             ToggleRow(
                                                 title = "Use Spotify for Online Playback",
@@ -1288,92 +1155,6 @@ fun SettingsScreen(
                                                 subtitle = "Updates your Spotify-session Recently Played mixes locally (turn off anytime for private listening)",
                                                 checked = prefs.spotifyShareListeningActivity,
                                                 onCheckedChange = viewModel::setSpotifyShareListeningActivity
-                                            )
-
-                                            if (!spotifyBanner.isNullOrBlank()) {
-                                                Text(
-                                                    text = spotifyBanner.orEmpty(),
-                                                    style = MaterialTheme.typography.bodySmall,
-                                                    color = RexColors.IceCyan
-                                                )
-                                            }
-
-                                            TextButton(
-                                                onClick = { showOptionalSetup = !showOptionalSetup },
-                                                contentPadding = PaddingValues(0.dp)
-                                            ) {
-                                                Text(
-                                                    text = if (showOptionalSetup) "Hide Optional Setup" else "Optional Setup (Custom Client ID)",
-                                                    style = MaterialTheme.typography.labelMedium,
-                                                    color = RexColors.TextSecondary
-                                                )
-                                            }
-                                            AnimatedVisibility(visible = showOptionalSetup) {
-                                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                                    if (!viewModel.hasBuiltInSpotifyClientId && prefs.spotifyClientId.isBlank()) {
-                                                        Text(
-                                                            text = "This build doesn’t include a built-in Spotify Client ID yet. Create a free app on the Spotify Dashboard, add the redirect URI below, and paste your Client ID once.",
-                                                            style = MaterialTheme.typography.bodySmall,
-                                                            color = RexColors.TextSecondary
-                                                        )
-                                                    }
-                                                    androidx.compose.material3.OutlinedTextField(
-                                                        value = clientIdDraft,
-                                                        onValueChange = { clientIdDraft = it },
-                                                        label = { Text("Spotify Client ID (Optional)") },
-                                                        placeholder = { Text("Paste Client ID") },
-                                                        singleLine = true,
-                                                        modifier = Modifier.fillMaxWidth()
-                                                    )
-                                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                                        OutlinedButton(
-                                                            onClick = { viewModel.saveSpotifyClientId(clientIdDraft) },
-                                                            modifier = Modifier.weight(1f)
-                                                        ) {
-                                                            Text("Save ID")
-                                                        }
-                                                        OutlinedButton(
-                                                            onClick = {
-                                                                val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
-                                                                cm?.setPrimaryClip(
-                                                                    android.content.ClipData.newPlainText(
-                                                                        "Spotify Redirect URI",
-                                                                        BuildConfig.SPOTIFY_REDIRECT_URI
-                                                                    )
-                                                                )
-                                                            },
-                                                            modifier = Modifier.weight(1f)
-                                                        ) {
-                                                            Text("Copy URI")
-                                                        }
-                                                    }
-                                                    TextButton(
-                                                        onClick = {
-                                                            runCatching {
-                                                                context.startActivity(
-                                                                    Intent(Intent.ACTION_VIEW, Uri.parse("https://developer.spotify.com/dashboard"))
-                                                                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                                                )
-                                                            }
-                                                        }
-                                                    ) {
-                                                        Text("Open Spotify Dashboard")
-                                                    }
-                                                }
-                                            }
-
-                                            SettingsLinkRow(
-                                                title = "Setup Guide (Step-by-Step)",
-                                                subtitle = "Open rexmusic.antideploy.app/spotify-guide for Client ID, Redirect URI & Development Mode steps",
-                                                icon = Icons.Rounded.Info,
-                                                onClick = {
-                                                    runCatching {
-                                                        context.startActivity(
-                                                            Intent(Intent.ACTION_VIEW, Uri.parse("https://rexmusic.antideploy.app/spotify-guide"))
-                                                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                                        )
-                                                    }
-                                                }
                                             )
 
                                             SettingsLinkRow(

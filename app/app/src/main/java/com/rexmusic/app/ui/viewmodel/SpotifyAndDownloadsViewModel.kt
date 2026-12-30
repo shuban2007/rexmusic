@@ -197,14 +197,25 @@ class SpotifyAndDownloadsViewModel @Inject constructor(
     }
 
     fun saveSpotifyClientId(clientId: String) {
+        val trimmed = clientId.trim()
         viewModelScope.launch {
-            prefsRepo.setSpotifyClientId(clientId)
-            _statusBanner.value = "Spotify Client ID saved"
+            prefsRepo.setSpotifyClientId(trimmed)
+            _statusBanner.value = if (trimmed.isBlank()) {
+                "Spotify Client ID cleared"
+            } else {
+                "Spotify Client ID saved"
+            }
         }
     }
 
-    fun connectSpotify(activityContext: Context) {
+    fun connectSpotify(activityContext: Context, clientIdOverride: String? = null) {
         viewModelScope.launch {
+            if (clientIdOverride != null) {
+                val trimmed = clientIdOverride.trim()
+                if (trimmed != spotifyClientId.value.trim()) {
+                    prefsRepo.setSpotifyClientId(trimmed)
+                }
+            }
             val res = spotifyAuth.launchAuthorizationFlow(activityContext)
             res.onFailure { err ->
                 _statusBanner.value = err.message ?: "Unable to launch Spotify OAuth"
