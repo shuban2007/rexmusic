@@ -395,6 +395,47 @@ class LibraryLyricsAndDeviceProfileIntegrationTest {
         assertFalse(RexColors.isLightVinylMode)
         assertEquals(androidx.compose.ui.graphics.Color(0xFF05070D), RexColors.Obsidian)
         assertEquals(androidx.compose.ui.graphics.Color(0xFFF6F9FF), RexColors.TextPrimary)
+
+        // Material 3 + AMOLED Pure Black across all 3 themes + new Visualizer & Liquid Glass defaults
+        assertEquals(1.0f, initial.visualizerIntensity, 0.001f)
+        assertEquals(
+            com.rexmusic.app.domain.model.AlbumVisualizerStyle.RADIAL_BARS,
+            initial.albumVisualizerStyle
+        )
+        assertEquals(
+            listOf(
+                com.rexmusic.app.domain.model.AlbumVisualizerStyle.OFF,
+                com.rexmusic.app.domain.model.AlbumVisualizerStyle.RADIAL_BARS,
+                com.rexmusic.app.domain.model.AlbumVisualizerStyle.LAYERED_WAVES
+            ),
+            com.rexmusic.app.domain.model.AlbumVisualizerStyle.selectableEntries
+        )
+        assertEquals(
+            com.rexmusic.app.domain.model.AlbumVisualizerStyle.RADIAL_BARS,
+            com.rexmusic.app.domain.model.AlbumVisualizerStyle.ORBITAL_SPECTRUM.canonical()
+        )
+        assertEquals(
+            com.rexmusic.app.domain.model.AlbumVisualizerStyle.LAYERED_WAVES,
+            com.rexmusic.app.domain.model.AlbumVisualizerStyle.WAVEFORM_HALO.canonical()
+        )
+        assertEquals(
+            listOf(
+                com.rexmusic.app.domain.model.LiquidGlassQuality.FULL_REFRACTION,
+                com.rexmusic.app.domain.model.LiquidGlassQuality.PERFORMANCE
+            ),
+            com.rexmusic.app.domain.model.LiquidGlassQuality.selectableEntries
+        )
+
+        prefsRepo.setAppThemeStyle(RexAppThemeStyle.MATERIAL_3)
+        assertEquals(RexAppThemeStyle.MATERIAL_3, prefsRepo.preferences.first().appThemeStyle)
+        RexColors.applyPalette(RexAppThemeStyle.MATERIAL_3, isLightTheme = true, amoledPureBlack = true)
+        assertEquals(androidx.compose.ui.graphics.Color(0xFFF7F9FC), RexColors.Obsidian)
+        RexColors.applyPalette(RexAppThemeStyle.MATERIAL_3, isLightTheme = false, amoledPureBlack = true)
+        assertEquals(RexColors.PureBlack, RexColors.Obsidian)
+        RexColors.applyPalette(RexAppThemeStyle.VINYL_STUDIO, isLightTheme = false, amoledPureBlack = true)
+        assertEquals(RexColors.PureBlack, RexColors.Obsidian)
+        RexColors.applyPalette(RexAppThemeStyle.LIQUID_GLASS, isLightTheme = false, amoledPureBlack = true)
+        assertEquals(RexColors.PureBlack, RexColors.Obsidian)
     }
 
     @Test

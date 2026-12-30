@@ -33,8 +33,16 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -411,7 +419,27 @@ fun RexLiquidButton(
     content: @Composable RowScope.() -> Unit
 ) {
     val env = LocalRexGlassEnv.current
-    val canShader = !env.isVinylStudio &&
+    if (env.isMaterial3) {
+        val m3Bg = when {
+            surfaceColor.isSpecified && surfaceColor.alpha >= 0.85f -> surfaceColor
+            tint.isSpecified -> tint
+            else -> MaterialTheme.colorScheme.secondaryContainer
+        }
+        Row(
+            modifier = modifier
+                .alpha(if (enabled) 1f else 0.45f)
+                .height(height)
+                .clip(CircleShape)
+                .background(m3Bg, CircleShape)
+                .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+                .padding(horizontal = horizontalPadding),
+            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+            verticalAlignment = Alignment.CenterVertically,
+            content = content
+        )
+        return
+    }
+    val canShader = env.isLiquidGlass &&
         env.liveShadersEnabled &&
         env.quality == LiquidGlassQuality.FULL_REFRACTION &&
         Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
@@ -547,7 +575,24 @@ fun RexLiquidIconCircle(
     content: @Composable BoxScope.() -> Unit
 ) {
     val env = LocalRexGlassEnv.current
-    val canShader = !env.isVinylStudio &&
+    if (env.isMaterial3) {
+        val m3Fill = when {
+            tint.isSpecified -> tint
+            surfaceColor.isSpecified && surfaceColor.alpha >= 0.8f -> surfaceColor
+            else -> MaterialTheme.colorScheme.secondaryContainer
+        }
+        Box(
+            modifier = modifier
+                .size(size)
+                .clip(CircleShape)
+                .background(m3Fill, CircleShape)
+                .clickable(role = Role.Button, onClick = onClick),
+            contentAlignment = Alignment.Center,
+            content = content
+        )
+        return
+    }
+    val canShader = env.isLiquidGlass &&
         env.liveShadersEnabled &&
         env.quality == LiquidGlassQuality.FULL_REFRACTION &&
         Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
@@ -668,7 +713,22 @@ fun RexLiquidSlider(
     isOverlaySurface: Boolean = false
 ) {
     val env = LocalRexGlassEnv.current
-    val canShader = !env.isVinylStudio &&
+    if (env.isMaterial3) {
+        Slider(
+            value = value.coerceIn(valueRange),
+            onValueChange = onValueChange,
+            valueRange = valueRange,
+            onValueChangeFinished = onValueChangeFinished,
+            colors = SliderDefaults.colors(
+                thumbColor = activeColor,
+                activeTrackColor = activeColor,
+                inactiveTrackColor = MaterialTheme.colorScheme.surfaceVariant
+            ),
+            modifier = modifier.fillMaxWidth()
+        )
+        return
+    }
+    val canShader = env.isLiquidGlass &&
         env.liveShadersEnabled &&
         env.quality == LiquidGlassQuality.FULL_REFRACTION &&
         Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
@@ -864,7 +924,19 @@ fun RexLiquidToggle(
     isOverlaySurface: Boolean = false
 ) {
     val env = LocalRexGlassEnv.current
-    val canShader = !env.isVinylStudio &&
+    if (env.isMaterial3) {
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+                checkedTrackColor = activeColor
+            ),
+            modifier = modifier
+        )
+        return
+    }
+    val canShader = env.isLiquidGlass &&
         env.liveShadersEnabled &&
         env.quality == LiquidGlassQuality.FULL_REFRACTION &&
         Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
@@ -1076,7 +1148,7 @@ private fun RowScope.RexLiquidDockTabContent(
 ) {
     val scaleProvider = LocalRexDockTabScale.current
     val activeColor = if (selected) {
-        if (LocalRexGlassEnv.current.isVinylStudio) RexColors.TextPrimary else Color.White
+        if (LocalRexGlassEnv.current.isSolidNativeSurface) RexColors.TextPrimary else Color.White
     } else {
         RexColors.TextSecondary
     }
@@ -1134,13 +1206,68 @@ fun RexLiquidBottomDock(
     modifier: Modifier = Modifier
 ) {
     val env = LocalRexGlassEnv.current
-    val canShader = !env.isVinylStudio &&
+    if (env.isMaterial3) {
+        val barContainer = when {
+            env.isLightTheme -> Color(0xFFFFFFFF)
+            env.amoledPureBlack -> Color(0xFF0A0C10)
+            else -> Color(0xFF1A1D24)
+        }
+        NavigationBar(
+            modifier = modifier
+                .fillMaxWidth()
+                .widthIn(max = 620.dp)
+                .padding(horizontal = 10.dp)
+                .clip(RoundedCornerShape(28.dp))
+                .border(
+                    BorderStroke(
+                        1.dp,
+                        if (env.isLightTheme) Color(0xFFE0E4EB) else Color.White.copy(alpha = 0.08f)
+                    ),
+                    RoundedCornerShape(28.dp)
+                ),
+            containerColor = barContainer,
+            tonalElevation = 0.dp
+        ) {
+            tabs.forEachIndexed { idx, tab ->
+                val isSel = idx == selectedIndex
+                NavigationBarItem(
+                    selected = isSel,
+                    onClick = { onTabSelected(idx) },
+                    icon = {
+                        Icon(
+                            imageVector = tab.icon,
+                            contentDescription = tab.label,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    },
+                    label = {
+                        Text(
+                            text = tab.label,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = if (isSel) FontWeight.SemiBold else FontWeight.Medium,
+                            maxLines = 1
+                        )
+                    },
+                    colors = NavigationBarItemDefaults.colors(
+                        selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                        selectedTextColor = MaterialTheme.colorScheme.primary,
+                        indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                        unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                        unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                )
+            }
+        }
+        return
+    }
+    val canShader = env.isLiquidGlass &&
         env.liveShadersEnabled &&
         env.quality == LiquidGlassQuality.FULL_REFRACTION &&
         Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
         isRuntimeShaderSupported()
     val activeOverlayBackdrop = if (canShader) env.overlayBackdrop else null
     val useFullGlass = activeOverlayBackdrop != null
+    val tabsBackdrop = rememberLayerBackdrop()
 
     val tabsCount = tabs.size.coerceAtLeast(1)
     val containerTint = Color(0xFF0C1428).copy(alpha = 0.64f)
@@ -1320,7 +1447,52 @@ fun RexLiquidBottomDock(
                 .fillMaxWidth()
         )
 
-        // Layer 2: Frosted Liquid Glass Selected Page Bubble (blurred background + refraction + frosted tint)
+        // Layer 2: Authentic Kyant0 AndroidLiquidGlass combined backdrop pill (refracts BOTH page + accent icons)
+        if (activeOverlayBackdrop != null) {
+            CompositionLocalProvider(
+                LocalRexDockTabScale provides { lerp(1f, 1.2f, dampedDragAnimation.pressProgress) }
+            ) {
+                Row(
+                    modifier = Modifier
+                        .clearAndSetSemantics {}
+                        .alpha(0f)
+                        .layerBackdrop(tabsBackdrop)
+                        .graphicsLayer { translationX = panelOffset }
+                        .drawBackdrop(
+                            backdrop = activeOverlayBackdrop,
+                            shape = { dockShape },
+                            effects = {
+                                val p = dampedDragAnimation.pressProgress
+                                vibrancy()
+                                blur(10f.dp.toPx())
+                                if (size.width > 4f && size.height > 4f) {
+                                    lens(
+                                        refractionHeight = 20f.dp.toPx() * p,
+                                        refractionAmount = 24f.dp.toPx() * p
+                                    )
+                                }
+                            },
+                            highlight = {
+                                Highlight.Default.copy(alpha = dampedDragAnimation.pressProgress)
+                            },
+                            onDrawSurface = { drawRect(containerTint) }
+                        )
+                        .height(dockHeight)
+                        .fillMaxWidth()
+                        .padding(4.dp)
+                        .graphicsLayer(colorFilter = ColorFilter.tint(accentColor)),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    tabs.forEachIndexed { idx, tab ->
+                        RexLiquidDockTabContent(
+                            item = tab,
+                            selected = idx == currentIndex,
+                            onClick = null
+                        )
+                    }
+                }
+            }
+        }
         Box(
             Modifier
                 .padding(horizontal = 4.dp)
@@ -1331,16 +1503,16 @@ fun RexLiquidBottomDock(
                 .then(
                     if (activeOverlayBackdrop != null) {
                         Modifier.drawBackdrop(
-                            backdrop = activeOverlayBackdrop,
+                            backdrop = rememberCombinedBackdrop(activeOverlayBackdrop, tabsBackdrop),
                             shape = { dockShape },
                             effects = {
                                 val p = dampedDragAnimation.pressProgress
                                 vibrancy()
-                                blur((20f - 2f * p).dp.toPx())
+                                blur((18f - 4f * p).dp.toPx())
                                 if (size.width > 4f && size.height > 4f) {
                                     lens(
-                                        refractionHeight = (8f + 6f * p).dp.toPx(),
-                                        refractionAmount = (14f + 10f * p).dp.toPx(),
+                                        refractionHeight = (10f + 8f * p).dp.toPx(),
+                                        refractionAmount = (16f + 12f * p).dp.toPx(),
                                         depthEffect = true,
                                         chromaticAberration = true
                                     )
@@ -1348,18 +1520,18 @@ fun RexLiquidBottomDock(
                             },
                             highlight = {
                                 val p = dampedDragAnimation.pressProgress
-                                Highlight.Default.copy(alpha = (0.58f + p * 0.40f).coerceIn(0f, 1f))
+                                Highlight.Default.copy(alpha = (0.64f + p * 0.36f).coerceIn(0f, 1f))
                             },
                             shadow = {
                                 val p = dampedDragAnimation.pressProgress
-                                Shadow(radius = 2.dp + 7.dp * p, color = Color.Black.copy(alpha = 0.28f + 0.16f * p))
+                                Shadow(radius = 2.dp + 8.dp * p, color = Color.Black.copy(alpha = 0.28f + 0.18f * p))
                             },
                             innerShadow = {
                                 val p = dampedDragAnimation.pressProgress
                                 InnerShadow(
-                                    radius = 2.dp + 5.dp * p,
+                                    radius = 3.dp + 5.dp * p,
                                     color = Color.White,
-                                    alpha = (0.38f + 0.44f * p).coerceIn(0f, 0.88f)
+                                    alpha = (0.40f + 0.44f * p).coerceIn(0f, 0.90f)
                                 )
                             },
                             layerBlock = {
@@ -1374,9 +1546,9 @@ fun RexLiquidBottomDock(
                                 drawRect(
                                     Brush.verticalGradient(
                                         colors = listOf(
-                                            Color.White.copy(alpha = (0.24f - p * 0.08f).coerceAtLeast(0.10f)),
-                                            Color(0xFF121C34).copy(alpha = (0.56f - p * 0.16f).coerceAtLeast(0.32f)),
-                                            accentColor.copy(alpha = (0.28f - p * 0.10f).coerceAtLeast(0.12f))
+                                            Color.White.copy(alpha = (0.26f - p * 0.08f).coerceAtLeast(0.10f)),
+                                            Color(0xFF121C34).copy(alpha = (0.52f - p * 0.18f).coerceAtLeast(0.28f)),
+                                            accentColor.copy(alpha = (0.30f - p * 0.10f).coerceAtLeast(0.12f))
                                         )
                                     )
                                 )

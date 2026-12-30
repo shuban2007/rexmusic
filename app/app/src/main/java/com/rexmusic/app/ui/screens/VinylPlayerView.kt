@@ -168,6 +168,7 @@ fun VinylPlayerContent(
     activeDeviceLabel: String,
     activeProfile: DeviceAudioProfile?,
     isLightTheme: Boolean,
+    amoledPureBlack: Boolean = false,
     reducedMotion: Boolean,
     mediaVolumeFraction: Float,
     playbackViewModel: PlaybackViewModel,
@@ -207,7 +208,7 @@ fun VinylPlayerContent(
         }
     }
 
-    val palette = remember(isLightTheme) { vinylDeckPalette(isLightTheme) }
+    val palette = remember(isLightTheme, amoledPureBlack) { vinylDeckPalette(isLightTheme, amoledPureBlack) }
 
     BoxWithConstraints(
         modifier = Modifier
@@ -428,7 +429,7 @@ internal data class VinylDeckPalette(
     val activeLedColor: Color
 )
 
-internal fun vinylDeckPalette(isLight: Boolean): VinylDeckPalette = if (isLight) {
+internal fun vinylDeckPalette(isLight: Boolean, amoledPureBlack: Boolean = false): VinylDeckPalette = if (isLight) {
     VinylDeckPalette(
         isLight = true,
         chassisTop = Color(0xFFF6F4EF),
@@ -444,6 +445,23 @@ internal fun vinylDeckPalette(isLight: Boolean): VinylDeckPalette = if (isLight)
         gimbalRecessBg = Color(0xFFE8E4DC),
         gimbalRecessStroke = Color(0xFFCDC7BC),
         activeLedColor = Color(0xFFD9641E)
+    )
+} else if (amoledPureBlack) {
+    VinylDeckPalette(
+        isLight = false,
+        chassisTop = Color(0xFF000000),
+        chassisMid = Color(0xFF000000),
+        chassisBottom = Color(0xFF000000),
+        textPrimary = Color(0xFFF4F5F7),
+        textSecondary = Color(0xFF9C9FA6),
+        hardwareCapTop = Color(0xFF191B20),
+        hardwareCapBottom = Color(0xFF0D0E11),
+        hardwareCapBorderTop = Color.White.copy(alpha = 0.16f),
+        hardwareCapBorderBottom = Color.Black.copy(alpha = 0.90f),
+        hardwareShadow = Color.Black.copy(alpha = 0.85f),
+        gimbalRecessBg = Color(0xFF090A0D),
+        gimbalRecessStroke = Color(0xFF23262D),
+        activeLedColor = Color(0xFF19D18B)
     )
 } else {
     VinylDeckPalette(
@@ -513,6 +531,7 @@ internal fun TurntableStage(
     positionMs: Long,
     durationMs: Long,
     isLightTheme: Boolean,
+    amoledPureBlack: Boolean = false,
     reducedMotion: Boolean,
     isLandscape: Boolean,
     palette: VinylDeckPalette,

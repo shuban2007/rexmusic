@@ -125,27 +125,45 @@ enum class LibraryScanMode(val label: String) {
 }
 
 enum class RexAppThemeStyle(val label: String, val subtitle: String) {
-    LIQUID_GLASS("Liquid Glass", "Apple Music optical refraction & AMOLED glass"),
-    VINYL_STUDIO("Vinyl Turntable", "Tactile Dieter Rams turntable UI with Light & Dark modes")
+    VINYL_STUDIO("Vinyl Turntable", "Tactile studio turntable with Light, Dark & AMOLED modes"),
+    MATERIAL_3("Material 3", "Minimal Google Pixel Player-inspired native Android UI"),
+    LIQUID_GLASS("Liquid Glass", "Kyant0 AndroidLiquidGlass optical refraction & wave visualizers")
 }
 
 enum class RexThemeColorMode(val label: String, val subtitle: String) {
     SYSTEM("Auto (System)", "Matches your Android system Light / Dark mode"),
-    LIGHT("Cream Light", "Warm ceramic studio palette"),
-    DARK("Charcoal Dark", "Matte anodized obsidian studio palette")
+    LIGHT("Light", "Clean bright studio palette"),
+    DARK("Dark", "Deep charcoal or AMOLED pure black palette")
 }
 
 enum class LiquidGlassQuality(val label: String, val description: String) {
-    FULL_REFRACTION("Full Refraction", "Real-time AGSL lens refraction + blur (Android 13+)"),
-    FROSTED("Frosted", "Smooth RenderEffect / Haze frosted glass surfaces"),
-    PERFORMANCE("Performance", "Lightweight translucent surfaces for older devices & max battery")
+    FULL_REFRACTION("Quality", "Full Kyant0 optical refraction, lens dispersion, blur & touch highlight"),
+    FROSTED("Performance", "Legacy alias mapped cleanly to Performance mode"),
+    PERFORMANCE("Performance", "Tuned-down lightweight glass for older devices & smooth 60fps");
+
+    companion object {
+        val selectableEntries: List<LiquidGlassQuality> = listOf(FULL_REFRACTION, PERFORMANCE)
+    }
 }
 
 enum class AlbumVisualizerStyle(val label: String, val description: String) {
-    PULSE_AURA("Bass Pulse & Aura", "Album art breathes smoothly with live sub-bass & kick energy"),
-    ORBITAL_SPECTRUM("Orbital Spectrum", "Breathing art framed by radial frequency equalizer bars"),
-    WAVEFORM_HALO("Reactive Halo", "Concentric liquid shockwave rings synced to bass hits"),
-    OFF("Static Cover", "Clean album artwork without beat animation")
+    OFF("Static Cover", "Clean album artwork without beat waves"),
+    RADIAL_BARS("Radial Pulse Bars", "Symmetric bass-reactive equalizer bars wrapping circular art"),
+    LAYERED_WAVES("Layered Wave Halo", "Smooth layered fluid wave rings pulsing around circular art"),
+    // Legacy aliases retained so existing DataStore values deserialize safely without crashing
+    PULSE_AURA("Radial Pulse Bars", "Migrated to Radial Pulse Bars"),
+    ORBITAL_SPECTRUM("Radial Pulse Bars", "Migrated to Radial Pulse Bars"),
+    WAVEFORM_HALO("Layered Wave Halo", "Migrated to Layered Wave Halo");
+
+    fun canonical(): AlbumVisualizerStyle = when (this) {
+        PULSE_AURA, ORBITAL_SPECTRUM -> RADIAL_BARS
+        WAVEFORM_HALO -> LAYERED_WAVES
+        else -> this
+    }
+
+    companion object {
+        val selectableEntries: List<AlbumVisualizerStyle> = listOf(OFF, RADIAL_BARS, LAYERED_WAVES)
+    }
 }
 
 data class VisualizerFrame(

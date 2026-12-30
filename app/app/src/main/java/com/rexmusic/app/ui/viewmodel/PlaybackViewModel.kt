@@ -51,12 +51,12 @@ class PlaybackViewModel @Inject constructor(
     val visualizerFrame: StateFlow<VisualizerFrame> = playbackManager.visualizerFrame
 
     val albumVisualizerStyle: StateFlow<AlbumVisualizerStyle> = prefsRepo.preferences
-        .map { it.albumVisualizerStyle }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), AlbumVisualizerStyle.PULSE_AURA)
+        .map { it.albumVisualizerStyle.canonical() }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), AlbumVisualizerStyle.RADIAL_BARS)
 
     val visualizerIntensity: StateFlow<Float> = prefsRepo.preferences
         .map { it.visualizerIntensity }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0.85f)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 1.0f)
 
     val lyricsProvider: StateFlow<LyricsProviderPreference> = prefsRepo.preferences
         .map { it.lyricsProvider }

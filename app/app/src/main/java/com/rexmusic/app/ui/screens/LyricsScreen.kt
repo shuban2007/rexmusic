@@ -185,11 +185,13 @@ fun LyricsScreen(
     }
 
     if (env.isVinylStudio && track != null) {
-        val vinylPalette = remember(env.isLightTheme) { vinylDeckPalette(env.isLightTheme) }
+        val vinylPalette = remember(env.isLightTheme, env.amoledPureBlack) {
+            vinylDeckPalette(env.isLightTheme, env.amoledPureBlack)
+        }
         var lyricsTurntableAngle by remember { mutableFloatStateOf(0f) }
         var isLyricsScrubbing by remember { mutableStateOf(false) }
-        LaunchedEffect(uiState.isPlaying, track.id, env.reducedMotion, isLyricsScrubbing) {
-            if (!uiState.isPlaying || env.reducedMotion || isLyricsScrubbing) return@LaunchedEffect
+        LaunchedEffect(uiState.isPlaying, track.id, env.reducedMotion, isLyricsScrubbing, isLandscape) {
+            if (!isLandscape || !uiState.isPlaying || env.reducedMotion || isLyricsScrubbing) return@LaunchedEffect
             var lastNs = 0L
             while (true) {
                 withFrameNanos { frameNs ->
@@ -333,24 +335,6 @@ fun LyricsScreen(
                             onOpenPasteLrc = { customLrcInput = ""; showEditLrcDialog = true }
                         )
                     }
-                    Box(modifier = Modifier.fillMaxWidth().height(232.dp)) {
-                        TurntableStage(
-                            artworkUri = track.artworkUri,
-                            trackTitle = track.title,
-                            isPlaying = uiState.isPlaying,
-                            rotationDeg = lyricsTurntableAngle,
-                            positionMs = positionMs,
-                            durationMs = uiState.durationMs.coerceAtLeast(1L),
-                            isLightTheme = env.isLightTheme,
-                            reducedMotion = env.reducedMotion,
-                            isLandscape = true,
-                            palette = vinylPalette,
-                            onTonearmClick = { playbackViewModel.togglePlayPause() },
-                            onScrubStateChange = { isLyricsScrubbing = it },
-                            onApplyVisualSpinDelta = { d -> lyricsTurntableAngle = (lyricsTurntableAngle + d) % 360f },
-                            onScrubSeekTo = playbackViewModel::seekTo
-                        )
-                    }
                     Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                         KaraokeLyricsBody(
                             lines = effectiveLines,
@@ -365,17 +349,47 @@ fun LyricsScreen(
                             onOpenPasteLrc = { customLrcInput = ""; showEditLrcDialog = true }
                         )
                     }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 6.dp, bottom = 4.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        IconButton(onClick = { playbackViewModel.skipPrevious() }) {
+                            Icon(Icons.Rounded.SkipPrevious, "Previous", tint = vinylPalette.textPrimary)
+                        }
+                        Spacer(Modifier.width(14.dp))
+                        IconButton(onClick = { playbackViewModel.togglePlayPause() }) {
+                            Icon(
+                                if (uiState.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                "Play/Pause",
+                                tint = vinylPalette.textPrimary,
+                                modifier = Modifier.size(34.dp)
+                            )
+                        }
+                        Spacer(Modifier.width(14.dp))
+                        IconButton(onClick = { playbackViewModel.skipNext() }) {
+                            Icon(Icons.Rounded.SkipNext, "Next", tint = vinylPalette.textPrimary)
+                        }
+                    }
                 }
             }
         }
     } else Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xFF040710))
+            .background(
+                when {
+                    env.isMaterial3 -> MaterialTheme.colorScheme.background
+                    env.amoledPureBlack -> Color.Black
+                    else -> Color(0xFF040710)
+                }
+            )
     ) {
-        // Apple Music Sing full-screen blurred artwork backdrop
+        // Apple Music Sing full-screen blurred artwork backdrop (Liquid Glass only; keep Material 3 clean)
         val artworkUri = track?.artworkUri
-        if (!artworkUri.isNullOrBlank()) {
+        if (!env.isMaterial3 && !artworkUri.isNullOrBlank()) {
             AsyncImage(
                 model = ImageRequest.Builder(context)
                     .data(artworkUri)
@@ -905,7 +919,7 @@ private fun KaraokeLyricsBody(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Text("Lyrics Not Available", style = MaterialTheme.typography.titleLarge, color = Color.White)
+                        Text("Lyrics Not Available", style = MaterialTheme.typography.titleLarge, color = RexColors.TextPrimary)
                         Text(
                             "RexMusic checks YouTube Music, open-source LRCLIB fallback, local .lrc files, and embedded tags.",
                             style = MaterialTheme.typography.bodyMedium,

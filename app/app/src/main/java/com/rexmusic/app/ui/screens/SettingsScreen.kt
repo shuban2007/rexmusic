@@ -278,12 +278,21 @@ fun SettingsScreen(
             SettingsPearlSpec(
                 category = SettingsPearlCategory.APPEARANCE,
                 title = "Appearance & Visualizer",
-                summary = if (prefs.appThemeStyle == RexAppThemeStyle.VINYL_STUDIO) {
-                    "Vinyl • ${prefs.themeColorMode.label} • ${prefs.albumVisualizerStyle.label}"
-                } else {
-                    "Liquid Glass • ${prefs.liquidGlassQuality.label.substringBefore(' ')} • ${prefs.albumVisualizerStyle.label}"
+                summary = when (prefs.appThemeStyle) {
+                    RexAppThemeStyle.VINYL_STUDIO ->
+                        "Vinyl • ${prefs.themeColorMode.label}" + if (prefs.amoledPureBlack) " • AMOLED" else ""
+                    RexAppThemeStyle.MATERIAL_3 ->
+                        "Material 3 • ${prefs.themeColorMode.label}" + if (prefs.amoledPureBlack) " • AMOLED" else ""
+                    RexAppThemeStyle.LIQUID_GLASS -> {
+                        val modeLabel = if (prefs.liquidGlassQuality == LiquidGlassQuality.FULL_REFRACTION) "Quality" else "Performance"
+                        "Liquid Glass • $modeLabel • ${prefs.albumVisualizerStyle.canonical().label}"
+                    }
                 },
-                badge = if (prefs.appThemeStyle == RexAppThemeStyle.VINYL_STUDIO) "Vinyl" else "Glass",
+                badge = when (prefs.appThemeStyle) {
+                    RexAppThemeStyle.VINYL_STUDIO -> "Vinyl"
+                    RexAppThemeStyle.MATERIAL_3 -> "M3"
+                    RexAppThemeStyle.LIQUID_GLASS -> "Glass"
+                },
                 icon = Icons.Rounded.Palette,
                 tint = env.accentColor
             ),
@@ -515,7 +524,7 @@ fun SettingsScreen(
             enter = fadeIn(tween(if (env.reducedMotion) 0 else 180)),
             exit = fadeOut(tween(if (env.reducedMotion) 0 else 150))
         ) {
-            val scrimColor = if (env.isVinylStudio && env.isLightTheme) {
+            val scrimColor = if (env.isSolidNativeSurface && env.isLightTheme) {
                 Color.Black.copy(alpha = 0.36f)
             } else {
                 Color(0xFF040710).copy(alpha = 0.78f)
@@ -556,7 +565,7 @@ fun SettingsScreen(
                     if (selectedCategory != null) {
                         val activeSpec = pearlSpecs.first { it.category == selectedCategory }
                         val toastBackingColor = when {
-                            env.isVinylStudio -> Color.Transparent
+                            env.isSolidNativeSurface -> Color.Transparent
                             env.quality == LiquidGlassQuality.FULL_REFRACTION -> Color(0xFF0C1426).copy(alpha = 0.56f)
                             else -> Color(0xFF0C1426).copy(alpha = 0.90f)
                         }
@@ -798,7 +807,11 @@ fun SettingsScreen(
                                                         )
                                                         Spacer(Modifier.width(6.dp))
                                                         Icon(
-                                                            imageVector = if (style == RexAppThemeStyle.VINYL_STUDIO) Icons.Rounded.Album else Icons.Rounded.BlurOn,
+                                                            imageVector = when (style) {
+                                                                RexAppThemeStyle.VINYL_STUDIO -> Icons.Rounded.Album
+                                                                RexAppThemeStyle.MATERIAL_3 -> Icons.Rounded.Palette
+                                                                RexAppThemeStyle.LIQUID_GLASS -> Icons.Rounded.BlurOn
+                                                            },
                                                             contentDescription = null,
                                                             tint = if (isChosen) env.accentColor else RexColors.TextSecondary,
                                                             modifier = Modifier.size(20.dp)
@@ -820,9 +833,15 @@ fun SettingsScreen(
                                                 }
                                             }
 
-                                            if (prefs.appThemeStyle == RexAppThemeStyle.VINYL_STUDIO) {
+                                            if (prefs.appThemeStyle == RexAppThemeStyle.VINYL_STUDIO ||
+                                                prefs.appThemeStyle == RexAppThemeStyle.MATERIAL_3
+                                            ) {
                                                 Text(
-                                                    "Vinyl Theme Appearance",
+                                                    if (prefs.appThemeStyle == RexAppThemeStyle.MATERIAL_3) {
+                                                        "Material 3 Appearance"
+                                                    } else {
+                                                        "Vinyl Theme Appearance"
+                                                    },
                                                     style = MaterialTheme.typography.titleMedium,
                                                     color = RexColors.TextPrimary
                                                 )
@@ -860,11 +879,16 @@ fun SettingsScreen(
                                                 }
                                             } else {
                                                 Text(
-                                                    "Liquid Glass Optical Quality",
+                                                    "Liquid Glass Mode",
                                                     style = MaterialTheme.typography.titleMedium,
                                                     color = RexColors.TextPrimary
                                                 )
-                                                LiquidGlassQuality.entries.forEach { quality ->
+                                                LiquidGlassQuality.selectableEntries.forEach { quality ->
+                                                    val isSelectedQuality = if (quality == LiquidGlassQuality.PERFORMANCE) {
+                                                        prefs.liquidGlassQuality != LiquidGlassQuality.FULL_REFRACTION
+                                                    } else {
+                                                        prefs.liquidGlassQuality == LiquidGlassQuality.FULL_REFRACTION
+                                                    }
                                                     Row(
                                                         modifier = Modifier
                                                             .fillMaxWidth()
@@ -874,7 +898,7 @@ fun SettingsScreen(
                                                         verticalAlignment = Alignment.CenterVertically
                                                     ) {
                                                         RadioButton(
-                                                            selected = prefs.liquidGlassQuality == quality,
+                                                            selected = isSelectedQuality,
                                                             onClick = { viewModel.setLiquidGlassQuality(quality) }
                                                         )
                                                         Spacer(Modifier.width(6.dp))
@@ -884,13 +908,15 @@ fun SettingsScreen(
                                                         }
                                                     }
                                                 }
-                                                ToggleRow(
-                                                    title = "AMOLED Pure Black Canvas",
-                                                    subtitle = "True #000000 OLED background depth",
-                                                    checked = prefs.amoledPureBlack,
-                                                    onCheckedChange = viewModel::setAmoledPureBlack
-                                                )
                                             }
+
+                                            // AMOLED Pure Black is now available across ALL 3 themes (Vinyl, Material 3 & Liquid Glass)
+                                            ToggleRow(
+                                                title = "AMOLED Mode",
+                                                subtitle = "True #000000 pure-black canvas across Dark modes of all 3 themes",
+                                                checked = prefs.amoledPureBlack,
+                                                onCheckedChange = viewModel::setAmoledPureBlack
+                                            )
 
                                             ToggleRow(
                                                 title = "Reduced Motion",
@@ -899,47 +925,60 @@ fun SettingsScreen(
                                                 onCheckedChange = viewModel::setReducedMotion
                                             )
 
-                                            Spacer(Modifier.height(4.dp))
-                                            Text(
-                                                "Now Playing Beat Visualizer",
-                                                style = MaterialTheme.typography.titleMedium,
-                                                color = RexColors.TextPrimary
-                                            )
-                                            AlbumVisualizerStyle.entries.forEach { style ->
-                                                Row(
-                                                    modifier = Modifier
-                                                        .fillMaxWidth()
-                                                        .clip(RoundedCornerShape(14.dp))
-                                                        .clickable { viewModel.setAlbumVisualizerStyle(style) }
-                                                        .padding(vertical = 4.dp, horizontal = 2.dp),
-                                                    verticalAlignment = Alignment.CenterVertically
-                                                ) {
-                                                    RadioButton(
-                                                        selected = prefs.albumVisualizerStyle == style,
-                                                        onClick = { viewModel.setAlbumVisualizerStyle(style) }
-                                                    )
-                                                    Spacer(Modifier.width(6.dp))
-                                                    Column(Modifier.weight(1f)) {
-                                                        Text(style.label, style = MaterialTheme.typography.titleMedium, color = RexColors.TextPrimary)
-                                                        Text(style.description, style = MaterialTheme.typography.bodyMedium, color = RexColors.TextSecondary)
+                                            if (prefs.appThemeStyle == RexAppThemeStyle.LIQUID_GLASS) {
+                                                Spacer(Modifier.height(4.dp))
+                                                Text(
+                                                    "Now Playing Beat Visualizer",
+                                                    style = MaterialTheme.typography.titleMedium,
+                                                    color = RexColors.TextPrimary
+                                                )
+                                                val activeViz = prefs.albumVisualizerStyle.canonical()
+                                                AlbumVisualizerStyle.selectableEntries.forEach { style ->
+                                                    Row(
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .clip(RoundedCornerShape(14.dp))
+                                                            .clickable { viewModel.setAlbumVisualizerStyle(style) }
+                                                            .padding(vertical = 4.dp, horizontal = 2.dp),
+                                                        verticalAlignment = Alignment.CenterVertically
+                                                    ) {
+                                                        RadioButton(
+                                                            selected = activeViz == style,
+                                                            onClick = { viewModel.setAlbumVisualizerStyle(style) }
+                                                        )
+                                                        Spacer(Modifier.width(6.dp))
+                                                        Column(Modifier.weight(1f)) {
+                                                            Text(style.label, style = MaterialTheme.typography.titleMedium, color = RexColors.TextPrimary)
+                                                            Text(style.description, style = MaterialTheme.typography.bodyMedium, color = RexColors.TextSecondary)
+                                                        }
                                                     }
                                                 }
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    Text("Bass Breathe Intensity", style = MaterialTheme.typography.titleMedium, color = RexColors.TextPrimary)
+                                                    Text("${(prefs.visualizerIntensity * 100).toInt()}%", style = MaterialTheme.typography.labelLarge, color = env.accentColor)
+                                                }
+                                                RexLiquidSlider(
+                                                    value = prefs.visualizerIntensity,
+                                                    onValueChange = viewModel::setVisualizerIntensity,
+                                                    valueRange = 0.0f..2.0f,
+                                                    activeColor = env.accentColor,
+                                                    isOverlaySurface = false
+                                                )
+                                            } else {
+                                                Text(
+                                                    text = if (prefs.appThemeStyle == RexAppThemeStyle.MATERIAL_3) {
+                                                        "Material 3 keeps the player minimal and distraction-free with no visualizer. Switch to Liquid Glass for circular wave visualizers."
+                                                    } else {
+                                                        "Vinyl Turntable uses the interactive spinning platter. Switch to Liquid Glass for circular wave visualizers."
+                                                    },
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = RexColors.TextSecondary
+                                                )
                                             }
-                                            Row(
-                                                modifier = Modifier.fillMaxWidth(),
-                                                horizontalArrangement = Arrangement.SpaceBetween,
-                                                verticalAlignment = Alignment.CenterVertically
-                                            ) {
-                                                Text("Bass Breathe Intensity", style = MaterialTheme.typography.titleMedium, color = RexColors.TextPrimary)
-                                                Text("${(prefs.visualizerIntensity * 100).toInt()}%", style = MaterialTheme.typography.labelLarge, color = env.accentColor)
-                                            }
-                                            RexLiquidSlider(
-                                                value = prefs.visualizerIntensity,
-                                                onValueChange = viewModel::setVisualizerIntensity,
-                                                valueRange = 0.3f..1.5f,
-                                                activeColor = env.accentColor,
-                                                isOverlaySurface = false
-                                            )
                                         }
 
                                         SettingsPearlCategory.PLAYBACK -> {

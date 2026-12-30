@@ -142,9 +142,30 @@ fun RexAmbientBackground(
     modifier: Modifier = Modifier
 ) {
     val env = LocalRexGlassEnv.current
+    if (env.isMaterial3) {
+        val m3Base = when {
+            env.isLightTheme -> Color(0xFFF7F9FC)
+            amoledPureBlack -> Color(0xFF000000)
+            else -> Color(0xFF121316)
+        }
+        Box(
+            modifier = modifier
+                .fillMaxSize()
+                .background(m3Base)
+        )
+        return
+    }
     if (env.isVinylStudio) {
-        val top = if (env.isLightTheme) Color(0xFFF6F3ED) else Color(0xFF28292C)
-        val bottom = if (env.isLightTheme) Color(0xFFEDE9E0) else Color(0xFF202123)
+        val top = when {
+            env.isLightTheme -> Color(0xFFF6F3ED)
+            amoledPureBlack -> Color(0xFF000000)
+            else -> Color(0xFF28292C)
+        }
+        val bottom = when {
+            env.isLightTheme -> Color(0xFFEDE9E0)
+            amoledPureBlack -> Color(0xFF000000)
+            else -> Color(0xFF202123)
+        }
         Box(
             modifier = modifier
                 .fillMaxSize()
@@ -236,12 +257,12 @@ fun RexArtwork(
     val context = LocalContext.current
     val env = LocalRexGlassEnv.current
     val shape = RoundedCornerShape(cornerRadius)
-    val placeholderBg = if (env.isVinylStudio) {
+    val placeholderBg = if (env.isSolidNativeSurface) {
         Brush.linearGradient(
-            colors = if (env.isLightTheme) {
-                listOf(Color(0xFFE7E2D8), Color(0xFFDAD3C6))
-            } else {
-                listOf(Color(0xFF313338), Color(0xFF242528))
+            colors = when {
+                env.isLightTheme -> listOf(Color(0xFFE7E9EF), Color(0xFFDADEE6))
+                env.amoledPureBlack -> listOf(Color(0xFF14161A), Color(0xFF0C0D10))
+                else -> listOf(Color(0xFF313338), Color(0xFF242528))
             }
         )
     } else {
@@ -257,7 +278,7 @@ fun RexArtwork(
         Icon(
             imageVector = Icons.Rounded.MusicNote,
             contentDescription = title,
-            tint = if (env.isVinylStudio) RexColors.TextSecondary.copy(alpha = 0.72f) else RexColors.IceCyan.copy(alpha = 0.65f),
+            tint = if (env.isSolidNativeSurface) RexColors.TextSecondary.copy(alpha = 0.72f) else RexColors.IceCyan.copy(alpha = 0.65f),
             modifier = Modifier.size(size * 0.45f)
         )
         if (!artworkUri.isNullOrBlank()) {
@@ -530,11 +551,13 @@ fun FloatingMiniPlayer(
             }
             Spacer(Modifier.width(2.dp))
             val playCircleTint = when {
+                env.isMaterial3 -> MaterialTheme.colorScheme.primary
                 env.isVinylStudio && env.isLightTheme -> Color(0xFF1E2024)
                 env.isVinylStudio -> Color(0xFFECEEF2)
                 else -> env.accentColor.copy(alpha = 0.72f)
             }
             val playIconTint = when {
+                env.isMaterial3 -> MaterialTheme.colorScheme.onPrimary
                 env.isVinylStudio && env.isLightTheme -> Color(0xFFFAF8F4)
                 env.isVinylStudio -> Color(0xFF18191C)
                 else -> Color.White

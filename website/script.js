@@ -1,21 +1,22 @@
 import { initAcousticStage } from '/js/acoustic-scene.js?v=1.0.22';
 
 const DEFAULT_RELEASE = {
-  versionCode: 58,
-  versionName: '1.0.41',
+  versionCode: 59,
+  versionName: '1.0.42',
   publishedAt: '2026-12-29',
   downloadPageUrl: 'https://rexmusic.antideploy.app/download',
-  apkUrl: 'https://github.com/shuban2007/rexmusic/releases/download/v1.0.41/RexMusic-1.0.41.apk',
-  githubReleaseUrl: 'https://github.com/shuban2007/rexmusic/releases/tag/v1.0.41',
-  fileName: 'RexMusic-1.0.41.apk',
-  fileSizeLabel: '93.4 MB',
+  apkUrl: 'https://github.com/shuban2007/rexmusic/releases/download/v1.0.42/RexMusic-1.0.42.apk',
+  githubReleaseUrl: 'https://github.com/shuban2007/rexmusic/releases/tag/v1.0.42',
+  fileName: 'RexMusic-1.0.42.apk',
+  fileSizeLabel: '93.5 MB',
   minAndroid: 'Android 8.0 – 15',
-  sha256: 'b0883438e4c987b36c2456dd0af2958a783e598bc8e6e817791f905a551a56b3',
+  sha256: 'e5a4038dab89d1b2b2b952252b61a48ce5da787f53762b1887b85e91ff3c0511',
   releaseNotes: [
-      "Note: Current Beta matches Stable v1.0.41 until a newer beta build is uploaded.",
-      "Fixed AI Party DJ Pack SHA-256 mismatch (single-digit typo in bundled fallback checksum at char 17: c6209f -> c2209f) — downloads and installs cleanly on the first pass",
-      "Added dynamic GitHub pack-manifest.json resolution so future AI DJ pack updates never conflict with hardcoded checksums in older APK versions, while still verifying file integrity against the official release manifest",
-      "Persisted installed pack metadata (version, size) and added exact character-diff diagnostics + automated CI/release assertions checking code, test, manifest, and live GitHub asset SHA-256 equality"
+      "Note: Current Beta matches Stable v1.0.42 until a newer beta build is uploaded.",
+      "Revamped Appearance & Visualizer with 3 themes: Vinyl Turntable, new Google Pixel Player-inspired Material 3 (minimal native Android components, no visualizer), and upgraded Liquid Glass with Quality (full Kyant0 AndroidLiquidGlass combined-backdrop lens, chromatic dispersion, blur & touch highlights) and Performance modes",
+      "AMOLED Pure Black (#000000) toggle now works across Dark modes of all 3 themes (Vinyl Turntable, Material 3 & Liquid Glass)",
+      "Replaced Liquid Glass visualizers with Static Cover, Radial Pulse Bars (4-point symmetric circular equalizer rays), and Layered Wave Halo (smooth layered fluid wave rings orbiting circular art), with Bass Breathe Intensity defaulting to 100% (0%–200%)",
+      "Vinyl Turntable full-screen Lyrics now hides the turntable disc in Portrait mode while keeping the side-by-side spinning turntable in Landscape"
     ],
   },
   {
@@ -425,16 +426,16 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   // Hydrate optional Beta Testing Channel card strictly from /version-beta.json cleanly without touching Stable card metadata
   const DEFAULT_BETA_RELEASE = {
-    versionCode: 58,
-    versionName: '1.0.41',
+    versionCode: 59,
+    versionName: '1.0.42',
     publishedAt: '2026-12-29',
-    apkUrl: 'https://github.com/shuban2007/rexmusic/releases/download/v1.0.41/RexMusic-1.0.41.apk',
-    githubReleaseUrl: 'https://github.com/shuban2007/rexmusic/releases/tag/v1.0.41',
-    fileSizeLabel: '93.4 MB',
-    channelLabel: 'Matches Stable v1.0.41',
-    sha256: 'b0883438e4c987b36c2456dd0af2958a783e598bc8e6e817791f905a551a56b3',
+    apkUrl: 'https://github.com/shuban2007/rexmusic/releases/download/v1.0.42/RexMusic-1.0.42.apk',
+    githubReleaseUrl: 'https://github.com/shuban2007/rexmusic/releases/tag/v1.0.42',
+    fileSizeLabel: '93.5 MB',
+    channelLabel: 'Matches Stable v1.0.42',
+    sha256: 'e5a4038dab89d1b2b2b952252b61a48ce5da787f53762b1887b85e91ff3c0511',
     releaseNotes: [
-      'Note: Current Beta matches Stable v1.0.41 until a newer beta build is uploaded.',
+      'Note: Current Beta matches Stable v1.0.42 until a newer beta build is uploaded.',
       'Online Mode with dual streaming sources (YouTube Music and Spotify) directly inside Settings → Go Online.',
       'Dedicated top-level Spotify Account pearl card in Settings with automated OAuth 2.0 PKCE login, tier detection, sync, and optional Client ID setup.',
       'Expanded Downloads → Link supporting Spotify, YouTube Music, and YouTube songs, albums, and playlists.',

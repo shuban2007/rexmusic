@@ -374,9 +374,9 @@ fun RexAppShell(
         themeColorMode = prefs.themeColorMode
     ) { ambientBackdrop, overlayBackdrop, overlayHaze ->
         val glassEnv = LocalRexGlassEnv.current
-        LaunchedEffect(glassEnv.isVinylStudio, glassEnv.isLightTheme) {
+        LaunchedEffect(glassEnv.isSolidNativeSurface, glassEnv.isLightTheme) {
             val activity = context as? ComponentActivity ?: return@LaunchedEffect
-            val barStyle = if (glassEnv.isVinylStudio && glassEnv.isLightTheme) {
+            val barStyle = if (glassEnv.isSolidNativeSurface && glassEnv.isLightTheme) {
                 SystemBarStyle.light(
                     android.graphics.Color.TRANSPARENT,
                     android.graphics.Color.TRANSPARENT
@@ -442,8 +442,8 @@ fun RexAppShell(
                     val opaqueScreenModifier = Modifier
                         .fillMaxSize()
                         .background(
-                            if (glassEnv.isVinylStudio) MaterialTheme.colorScheme.background
-                            else if (prefs.amoledPureBlack) Color(0xFF03050B)
+                            if (glassEnv.isSolidNativeSurface) MaterialTheme.colorScheme.background
+                            else if (prefs.amoledPureBlack) Color(0xFF000000)
                             else Color(0xFF060B16)
                         )
                     CompositionLocalProvider(LocalRexBottomChromeInset provides dynamicBottomChromeInset) {

@@ -114,6 +114,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
@@ -264,9 +265,47 @@ fun PlayerScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(if (parentEnv.isVinylStudio) RexColors.Obsidian else Color(0xFF040710))
+            .background(
+                when {
+                    parentEnv.isVinylStudio || parentEnv.isMaterial3 -> RexColors.Obsidian
+                    parentEnv.amoledPureBlack -> Color.Black
+                    else -> Color(0xFF040710)
+                }
+            )
     ) {
-        if (parentEnv.isVinylStudio) {
+        if (parentEnv.isMaterial3) {
+            Material3PlayerContent(
+                track = track,
+                uiState = uiState,
+                autoDjState = autoDjState,
+                activeDeviceLabel = "${activeDevice.displayName} • ${activeProfile?.profileName ?: "Flat"}",
+                isLightTheme = parentEnv.isLightTheme,
+                amoledPureBlack = parentEnv.amoledPureBlack,
+                reducedMotion = parentEnv.reducedMotion,
+                karaokeModeEnabled = karaokeModeEnabled,
+                automixEnabled = autoDjSettings.automixEnabled && autoDjSettings.autoDjEnabled,
+                mediaVolumeFraction = mediaVolumeFraction,
+                playbackViewModel = playbackViewModel,
+                onVolumeChange = { fraction ->
+                    isAdjustingVolume = true
+                    mediaVolumeFraction = fraction.coerceIn(0f, 1f)
+                    val targetStep = round(mediaVolumeFraction * maxVolume).toInt().coerceIn(0, maxVolume)
+                    audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, targetStep, 0)
+                    if (targetStep > 0) previousNonZeroVolume = targetStep
+                },
+                onVolumeChangeFinished = { isAdjustingVolume = false },
+                onToggleMute = toggleMute,
+                onBack = onClose,
+                onOpenEqualizer = onOpenAudioLab,
+                onOpenLyrics = onOpenLyrics,
+                onOpenAutoDj = onOpenAutoDj,
+                onOpenDeviceProfiles = onOpenDeviceProfiles,
+                onShowQueue = { showQueueSheet = true },
+                onArtistClick = { clickedArtist -> onOpenArtist(clickedArtist, "") },
+                downloadState = trackDownloadState,
+                onDownloadClick = { playbackViewModel.downloadCurrentTrack() }
+            )
+        } else if (parentEnv.isVinylStudio) {
             VinylPlayerContent(
                 track = track,
                 uiState = uiState,
@@ -274,6 +313,7 @@ fun PlayerScreen(
                 activeDeviceLabel = "${activeDevice.displayName} • ${activeProfile?.profileName ?: "Flat"}",
                 activeProfile = activeProfile,
                 isLightTheme = parentEnv.isLightTheme,
+                amoledPureBlack = parentEnv.amoledPureBlack,
                 reducedMotion = parentEnv.reducedMotion,
                 mediaVolumeFraction = mediaVolumeFraction,
                 playbackViewModel = playbackViewModel,
@@ -1541,159 +1581,179 @@ private fun BeatReactiveArtworkStage(
     intensity: Float,
     accentColor: Color
 ) {
-    val active = isPlaying && visualizerStyle != AlbumVisualizerStyle.OFF
+    val style = visualizerStyle.canonical()
+    val active = isPlaying && style != AlbumVisualizerStyle.OFF && intensity > 0.01f
     val visualizerFrame by visualizerFrameFlow.collectAsStateWithLifecycle()
-    val bass = if (active) (visualizerFrame.bassEnergy * intensity).coerceIn(0f, 1.45f) else 0f
-    val mid = if (active) (visualizerFrame.midEnergy * intensity).coerceIn(0f, 1.45f) else 0f
-    val high = if (active) (visualizerFrame.highEnergy * intensity).coerceIn(0f, 1.45f) else 0f
-    val overall = if (active) (visualizerFrame.overallEnergy * intensity).coerceIn(0f, 1.45f) else 0f
+    val bass = if (active) (visualizerFrame.bassEnergy * intensity).coerceIn(0f, 1.8f) else 0f
+    val mid = if (active) (visualizerFrame.midEnergy * intensity).coerceIn(0f, 1.8f) else 0f
+    val high = if (active) (visualizerFrame.highEnergy * intensity).coerceIn(0f, 1.8f) else 0f
+    val overall = if (active) (visualizerFrame.overallEnergy * intensity).coerceIn(0f, 1.8f) else 0f
+
+    var wavePhase by remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(active, style) {
+        if (!active || style != AlbumVisualizerStyle.LAYERED_WAVES) return@LaunchedEffect
+        var lastNs = 0L
+        while (true) {
+            androidx.compose.runtime.withFrameNanos { ns ->
+                if (lastNs != 0L) {
+                    val dt = ((ns - lastNs).coerceIn(0L, 64_000_000L)) / 1_000_000_000f
+                    wavePhase = (wavePhase + dt * (1.2f + bass * 2.2f)) % (2f * PI.toFloat())
+                }
+                lastNs = ns
+            }
+        }
+    }
 
     val breatheScale by animateFloatAsState(
-        targetValue = if (active) 1f + (bass * 0.125f) + (overall * 0.025f) else 1f,
-        animationSpec = spring(
-            dampingRatio = 0.56f,
-            stiffness = 340f
-        ),
+        targetValue = if (active) 1f + (bass * 0.085f) + (overall * 0.02f) else 1f,
+        animationSpec = spring(dampingRatio = 0.58f, stiffness = 360f),
         label = "artworkBassBreathe"
     )
     val glowElevation by animateDpAsState(
-        targetValue = if (active) (22f + bass * 18f).dp else 20.dp,
+        targetValue = if (active) (18f + bass * 20f).dp else 18.dp,
         animationSpec = spring(stiffness = 280f),
         label = "artworkShadowBloom"
     )
 
-    val artCardSize = stageSize * 0.83f
+    val isCircular = style != AlbumVisualizerStyle.OFF
+    val artCardSize = if (isCircular) stageSize * 0.64f else stageSize * 0.84f
+    val artShape = if (isCircular) CircleShape else RoundedCornerShape(28.dp)
 
     Box(
         modifier = Modifier.size(stageSize),
         contentAlignment = Alignment.Center
     ) {
-        if (visualizerStyle != AlbumVisualizerStyle.OFF) {
+        if (style != AlbumVisualizerStyle.OFF) {
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val center = Offset(size.width / 2f, size.height / 2f)
-                val baseRadius = size.minDimension * 0.415f
+                val coverRadius = (artCardSize.toPx() * 0.5f) * breatheScale
+                val ringBase = coverRadius + 5.dp.toPx()
+                val maxOutward = (size.minDimension * 0.5f - ringBase - 4.dp.toPx()).coerceAtLeast(16.dp.toPx())
 
-                when (visualizerStyle) {
-                    AlbumVisualizerStyle.PULSE_AURA -> {
-                        val haloAlpha = (0.22f + bass * 0.44f).coerceIn(0.14f, 0.72f)
-                        // Expansive ambient multi-stop iridescent bloom
+                when (style) {
+                    AlbumVisualizerStyle.RADIAL_BARS -> {
+                        // Reference img1: symmetric 4-point diamond-peaked circular radial equalizer rays
                         drawCircle(
                             brush = Brush.radialGradient(
                                 colors = listOf(
-                                    accentColor.copy(alpha = haloAlpha),
-                                    RexColors.NeonViolet.copy(alpha = haloAlpha * 0.62f),
-                                    RexColors.IceCyan.copy(alpha = (haloAlpha * 0.28f + high * 0.18f).coerceIn(0f, 0.45f)),
+                                    RexColors.IceCyan.copy(alpha = (0.18f + bass * 0.28f).coerceIn(0.10f, 0.48f)),
+                                    accentColor.copy(alpha = (0.12f + mid * 0.18f).coerceIn(0.06f, 0.30f)),
                                     Color.Transparent
                                 ),
                                 center = center,
-                                radius = size.minDimension * (0.50f + bass * 0.16f)
+                                radius = size.minDimension * (0.50f + bass * 0.04f)
                             )
                         )
-                        if (active) {
-                            // Inner punchy sub-bass shock ring
-                            drawCircle(
-                                color = accentColor.copy(alpha = (0.34f + bass * 0.54f).coerceIn(0f, 0.88f)),
-                                radius = baseRadius * (1.03f + bass * 0.14f),
-                                style = Stroke(width = (3.2f + bass * 3.0f).dp.toPx())
-                            )
-                            // Outer mid-frequency harmonic wave ring
-                            drawCircle(
-                                color = RexColors.IceCyan.copy(alpha = (0.18f + mid * 0.42f).coerceIn(0f, 0.68f)),
-                                radius = baseRadius * (1.10f + overall * 0.18f),
-                                style = Stroke(width = (1.8f + high * 1.4f).dp.toPx())
-                            )
-                        }
-                    }
-
-                    AlbumVisualizerStyle.ORBITAL_SPECTRUM -> {
-                        drawCircle(
-                            brush = Brush.radialGradient(
-                                colors = listOf(
-                                    accentColor.copy(alpha = 0.22f + bass * 0.34f),
-                                    RexColors.NeonViolet.copy(alpha = 0.12f + mid * 0.18f),
-                                    Color.Transparent
-                                ),
-                                center = center,
-                                radius = size.minDimension * (0.52f + bass * 0.08f)
-                            )
-                        )
-                        val barCount = 64
+                        val barCount = 72
                         val bands = visualizerFrame.bands
-                        val maxBarLen = 28.dp.toPx() * intensity
-                        val ringRadius = size.minDimension * 0.425f
+                        val baseLen = 4.dp.toPx()
                         for (i in 0 until barCount) {
                             val angle = (i.toFloat() / barCount) * (2f * PI.toFloat()) - (PI.toFloat() / 2f)
-                            val bandIdx = ((i * bands.size) / barCount).coerceIn(0, bands.lastIndex)
-                            val rawLevel = bands[bandIdx]
-                            val level = if (active) (rawLevel * 0.82f + bass * 0.24f + high * 0.08f).coerceIn(0.06f, 1.30f) else 0.06f
-                            val barLen = 5.dp.toPx() + maxBarLen * level
+                            // 4-point cardinal symmetry (peaks at N/E/S/W like img1!)
+                            val quad = kotlin.math.abs(sin(angle * 2f + PI.toFloat() / 2f))
+                            val cardinalEnvelope = 0.28f + 0.72f * (quad * quad * quad)
+                            val mirroredIdx = if (i < barCount / 2) i else (barCount - 1 - i)
+                            val bandIdx = ((mirroredIdx * bands.size) / (barCount / 2)).coerceIn(0, bands.lastIndex)
+                            val bandEnergy = if (active) (bands[bandIdx] * intensity).coerceIn(0f, 1.4f) else 0f
+                            val waveLevel = if (active) {
+                                ((bandEnergy * 0.62f + bass * 0.42f + high * 0.10f) * cardinalEnvelope)
+                                    .coerceIn(0.08f, 1.0f)
+                            } else {
+                                0.12f * cardinalEnvelope
+                            }
+                            val barLen = baseLen + maxOutward * 0.92f * waveLevel
                             val cosA = cos(angle)
                             val sinA = sin(angle)
-                            val start = Offset(center.x + cosA * ringRadius, center.y + sinA * ringRadius)
-                            val end = Offset(center.x + cosA * (ringRadius + barLen), center.y + sinA * (ringRadius + barLen))
-                            // Outer soft glow bloom pass
+                            val start = Offset(center.x + cosA * ringBase, center.y + sinA * ringBase)
+                            val end = Offset(center.x + cosA * (ringBase + barLen), center.y + sinA * (ringBase + barLen))
                             drawLine(
-                                color = accentColor.copy(alpha = (0.16f + level * 0.24f).coerceIn(0.10f, 0.42f)),
+                                color = RexColors.IceCyan.copy(alpha = (0.14f + waveLevel * 0.26f).coerceIn(0.08f, 0.44f)),
                                 start = start,
                                 end = end,
-                                strokeWidth = 6.5.dp.toPx(),
+                                strokeWidth = 5.4.dp.toPx(),
                                 cap = StrokeCap.Round
                             )
-                            // Sharp vibrant spectrum bar
                             drawLine(
                                 brush = Brush.linearGradient(
-                                    colors = listOf(accentColor, RexColors.IceCyan, Color.White.copy(alpha = 0.90f)),
+                                    colors = listOf(accentColor, RexColors.IceCyan, Color.White.copy(alpha = 0.92f)),
                                     start = start,
                                     end = end
                                 ),
                                 start = start,
                                 end = end,
-                                strokeWidth = 3.2.dp.toPx(),
+                                strokeWidth = 2.6.dp.toPx(),
                                 cap = StrokeCap.Round,
-                                alpha = (0.45f + level * 0.55f).coerceIn(0.32f, 1f)
+                                alpha = if (active) (0.55f + waveLevel * 0.45f).coerceIn(0.45f, 1f) else 0.40f
                             )
                         }
+                        drawCircle(
+                            color = RexColors.IceCyan.copy(alpha = (0.45f + bass * 0.40f).coerceIn(0.35f, 0.92f)),
+                            radius = ringBase - 1.dp.toPx(),
+                            style = Stroke(width = 2.dp.toPx())
+                        )
                     }
 
-                    AlbumVisualizerStyle.WAVEFORM_HALO -> {
+                    AlbumVisualizerStyle.LAYERED_WAVES -> {
+                        // Reference img2: 3 smooth layered fluid wave blobs orbiting circular album art
+                        val layers = listOf(
+                            Triple(0.95f, 0.36f, accentColor.copy(alpha = 0.38f)),
+                            Triple(0.70f, 0.62f, RexColors.IceCyan.copy(alpha = 0.56f)),
+                            Triple(0.40f, 0.88f, Color.White.copy(alpha = 0.92f))
+                        )
                         drawCircle(
                             brush = Brush.radialGradient(
                                 colors = listOf(
-                                    accentColor.copy(alpha = 0.20f + bass * 0.30f),
-                                    RexColors.IceCyan.copy(alpha = 0.10f + mid * 0.20f),
+                                    RexColors.IceCyan.copy(alpha = (0.20f + bass * 0.30f).coerceIn(0.10f, 0.52f)),
+                                    accentColor.copy(alpha = (0.10f + mid * 0.16f).coerceIn(0.05f, 0.28f)),
                                     Color.Transparent
                                 ),
                                 center = center,
-                                radius = size.minDimension * 0.55f
+                                radius = size.minDimension * 0.52f
                             )
                         )
-                        val ringScales = floatArrayOf(
-                            1.01f + bass * 0.14f,
-                            1.06f + overall * 0.17f,
-                            1.12f + mid * 0.18f,
-                            1.18f + high * 0.16f
-                        )
-                        val ringColors = listOf(accentColor, RexColors.IceCyan, RexColors.NeonViolet, RexColors.EmeraldGlow)
-                        for (rIdx in ringScales.indices) {
-                            val energy = when (rIdx) {
-                                0 -> bass
-                                1 -> overall
-                                2 -> mid
-                                else -> high
+                        val steps = 96
+                        val bands = visualizerFrame.bands
+                        layers.forEachIndexed { layerIdx, (ampScale, baseAlpha, layerColor) ->
+                            val path = Path()
+                            val phaseShift = wavePhase * (if (layerIdx % 2 == 0) 1f else -1.25f) + layerIdx * 1.15f
+                            val layerEnergy = when (layerIdx) {
+                                0 -> bass * 0.72f + overall * 0.28f
+                                1 -> bass * 0.48f + mid * 0.52f
+                                else -> bass * 0.35f + high * 0.35f + mid * 0.30f
+                            }.coerceIn(0f, 1.3f)
+                            val baseLayerRadius = coverRadius + (6.dp.toPx() + (2 - layerIdx) * 6.dp.toPx())
+                            val pts = Array(steps) { idx ->
+                                val theta = (idx.toFloat() / steps) * (2f * PI.toFloat())
+                                val bandIdx = (((idx * bands.size) / steps) % bands.size).coerceAtLeast(0)
+                                val bVal = if (active) (bands[bandIdx] * intensity).coerceIn(0f, 1.2f) else 0f
+                                val lobe =
+                                    0.48f * kotlin.math.abs(sin(theta * 2f + phaseShift)) +
+                                    0.32f * kotlin.math.abs(sin(theta * 3f - phaseShift * 0.8f)) +
+                                    0.20f * kotlin.math.abs(cos(theta * 5f + phaseShift * 1.3f))
+                                val extra = if (active) {
+                                    maxOutward * 0.86f * ampScale * (0.28f + lobe * 0.72f) * (layerEnergy * 0.65f + bVal * 0.45f)
+                                } else {
+                                    maxOutward * 0.14f * ampScale * lobe
+                                }
+                                val r = (baseLayerRadius + extra).coerceAtMost(size.minDimension * 0.495f)
+                                Offset(center.x + cos(theta) * r, center.y + sin(theta) * r)
                             }
-                            val rAlpha = if (active) (0.72f - rIdx * 0.12f) * (0.42f + energy * 0.58f) else 0.14f
-                            val side = size.width * 0.80f * ringScales[rIdx]
-                            drawRoundRect(
-                                color = ringColors[rIdx].copy(alpha = rAlpha.coerceIn(0f, 0.85f)),
-                                topLeft = Offset(center.x - side * 0.5f, center.y - side * 0.5f),
-                                size = Size(side, side),
-                                cornerRadius = CornerRadius(34.dp.toPx(), 34.dp.toPx()),
-                                style = Stroke(width = (3.0f - rIdx * 0.45f + energy * 1.4f).dp.toPx())
+                            path.moveTo(pts[0].x, pts[0].y)
+                            for (idx in 0 until steps) {
+                                val p1 = pts[idx]
+                                val p2 = pts[(idx + 1) % steps]
+                                val midPt = Offset((p1.x + p2.x) * 0.5f, (p1.y + p2.y) * 0.5f)
+                                path.quadraticTo(p1.x, p1.y, midPt.x, midPt.y)
+                            }
+                            path.close()
+                            drawPath(
+                                path = path,
+                                color = layerColor.copy(alpha = (baseAlpha * if (active) 1f else 0.62f).coerceIn(0.18f, 0.96f))
                             )
                         }
                     }
 
-                    AlbumVisualizerStyle.OFF -> Unit
+                    else -> Unit
                 }
             }
         }
@@ -1707,21 +1767,30 @@ private fun BeatReactiveArtworkStage(
                 }
                 .shadow(
                     elevation = glowElevation,
-                    shape = RoundedCornerShape(28.dp),
+                    shape = artShape,
                     ambientColor = accentColor,
                     spotColor = RexColors.IceCyan
                 )
-                .adaptiveLiquidGlass(
-                    shape = RoundedCornerShape(28.dp),
-                    tint = Color.Black.copy(alpha = 0.22f)
-                ),
+                .let { mod ->
+                    if (isCircular) {
+                        mod
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.25f), CircleShape)
+                            .border(BorderStroke(2.dp, Color.White.copy(alpha = 0.68f)), CircleShape)
+                    } else {
+                        mod.adaptiveLiquidGlass(
+                            shape = RoundedCornerShape(28.dp),
+                            tint = Color.Black.copy(alpha = 0.22f)
+                        )
+                    }
+                },
             contentAlignment = Alignment.Center
         ) {
             RexArtwork(
                 artworkUri = artworkUri,
                 title = title,
-                size = artCardSize - 6.dp,
-                cornerRadius = 26.dp
+                size = if (isCircular) artCardSize else artCardSize - 6.dp,
+                cornerRadius = if (isCircular) artCardSize else 26.dp
             )
         }
     }

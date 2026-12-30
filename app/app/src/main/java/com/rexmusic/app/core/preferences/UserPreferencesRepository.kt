@@ -42,7 +42,7 @@ private val Context.rexDataStore: DataStore<Preferences> by preferencesDataStore
 
 fun defaultGlassQualityForDevice(): LiquidGlassQuality {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
-        return LiquidGlassQuality.FROSTED
+        return LiquidGlassQuality.PERFORMANCE
     }
     val isEmulator = Build.FINGERPRINT.contains("generic", ignoreCase = true) ||
         Build.FINGERPRINT.contains("emulator", ignoreCase = true) ||
@@ -50,7 +50,7 @@ fun defaultGlassQualityForDevice(): LiquidGlassQuality {
         Build.HARDWARE.contains("goldfish", ignoreCase = true) ||
         Build.MODEL.contains("Emulator", ignoreCase = true) ||
         Build.MODEL.contains("sdk_gphone", ignoreCase = true)
-    return if (isEmulator) LiquidGlassQuality.FROSTED else LiquidGlassQuality.FULL_REFRACTION
+    return if (isEmulator) LiquidGlassQuality.PERFORMANCE else LiquidGlassQuality.FULL_REFRACTION
 }
 
 data class UserPreferencesSnapshot(
@@ -60,8 +60,8 @@ data class UserPreferencesSnapshot(
     val appThemeStyle: RexAppThemeStyle = RexAppThemeStyle.LIQUID_GLASS,
     val themeColorMode: RexThemeColorMode = RexThemeColorMode.SYSTEM,
     val liquidGlassQuality: LiquidGlassQuality = defaultGlassQualityForDevice(),
-    val albumVisualizerStyle: AlbumVisualizerStyle = AlbumVisualizerStyle.PULSE_AURA,
-    val visualizerIntensity: Float = 0.85f,
+    val albumVisualizerStyle: AlbumVisualizerStyle = AlbumVisualizerStyle.RADIAL_BARS,
+    val visualizerIntensity: Float = 1.0f,
     val amoledPureBlack: Boolean = true,
     val autoApplyDeviceProfile: Boolean = true,
     val reducedMotion: Boolean = false,
@@ -251,12 +251,13 @@ class UserPreferencesRepository @Inject constructor(
                 runCatching { RexThemeColorMode.valueOf(it) }.getOrNull()
             } ?: RexThemeColorMode.SYSTEM,
             liquidGlassQuality = prefs[Keys.LIQUID_GLASS_QUALITY]?.let {
-                runCatching { LiquidGlassQuality.valueOf(it) }.getOrNull()
+                val parsed = runCatching { LiquidGlassQuality.valueOf(it) }.getOrNull()
+                if (parsed == LiquidGlassQuality.FROSTED) LiquidGlassQuality.PERFORMANCE else parsed
             } ?: defaultGlassQualityForDevice(),
             albumVisualizerStyle = prefs[Keys.ALBUM_VISUALIZER_STYLE]?.let {
-                runCatching { AlbumVisualizerStyle.valueOf(it) }.getOrNull()
-            } ?: AlbumVisualizerStyle.PULSE_AURA,
-            visualizerIntensity = prefs[Keys.VISUALIZER_INTENSITY] ?: 0.85f,
+                runCatching { AlbumVisualizerStyle.valueOf(it).canonical() }.getOrNull()
+            } ?: AlbumVisualizerStyle.RADIAL_BARS,
+            visualizerIntensity = prefs[Keys.VISUALIZER_INTENSITY] ?: 1.0f,
             amoledPureBlack = prefs[Keys.AMOLED_PURE_BLACK] ?: true,
             autoApplyDeviceProfile = prefs[Keys.AUTO_APPLY_DEVICE_PROFILE] ?: true,
             reducedMotion = prefs[Keys.REDUCED_MOTION] ?: false,
