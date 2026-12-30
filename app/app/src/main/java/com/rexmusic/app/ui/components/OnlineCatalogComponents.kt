@@ -179,9 +179,10 @@ fun OnlineCatalogTrackRow(
             Spacer(Modifier.height(2.dp))
             val sub = buildString {
                 append(track.artist)
-                if (track.album.isNotBlank()) {
+                val extra = track.releaseDate.ifBlank { track.album }
+                if (extra.isNotBlank()) {
                     append(" • ")
-                    append(track.album)
+                    append(extra)
                 }
             }
             Text(
@@ -191,22 +192,44 @@ fun OnlineCatalogTrackRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
-            val vibeLabels = androidx.compose.runtime.remember(track.videoId, track.title, track.artist) {
-                com.rexmusic.app.audio.autodj.TrackVibeClassifier.classify(track).take(2).map { it.label }
-            }
-            if (vibeLabels.isNotEmpty()) {
+            val isSpokenOrVideo = track.contentType == OnlineItemType.EPISODE ||
+                track.contentType == OnlineItemType.AUDIOBOOK ||
+                track.contentType == OnlineItemType.VIDEO
+            if (isSpokenOrVideo) {
                 Spacer(Modifier.height(3.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                    vibeLabels.forEach { tag ->
-                        Text(
-                            text = tag,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = env.accentColor.copy(alpha = 0.88f),
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(env.accentColor.copy(alpha = 0.12f))
-                                .padding(horizontal = 5.dp, vertical = 1.dp)
-                        )
+                val typeTag = when (track.contentType) {
+                    OnlineItemType.EPISODE -> "Episode"
+                    OnlineItemType.AUDIOBOOK -> "Chapter"
+                    OnlineItemType.VIDEO -> "Video"
+                    else -> ""
+                }
+                Text(
+                    text = typeTag,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = env.accentColor.copy(alpha = 0.9f),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(env.accentColor.copy(alpha = 0.14f))
+                        .padding(horizontal = 6.dp, vertical = 1.dp)
+                )
+            } else {
+                val vibeLabels = androidx.compose.runtime.remember(track.videoId, track.title, track.artist) {
+                    com.rexmusic.app.audio.autodj.TrackVibeClassifier.classify(track).take(2).map { it.label }
+                }
+                if (vibeLabels.isNotEmpty()) {
+                    Spacer(Modifier.height(3.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                        vibeLabels.forEach { tag ->
+                            Text(
+                                text = tag,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = env.accentColor.copy(alpha = 0.88f),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(env.accentColor.copy(alpha = 0.12f))
+                                    .padding(horizontal = 5.dp, vertical = 1.dp)
+                            )
+                        }
                     }
                 }
             }
@@ -297,7 +320,15 @@ fun OnlineCatalogCardTile(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val isArtist = card.itemType == OnlineItemType.ARTIST
+    val env = LocalRexGlassEnv.current
+    val isCircular = card.itemType == OnlineItemType.ARTIST || card.itemType == OnlineItemType.PROFILE
+    val typeBadge = when (card.itemType) {
+        OnlineItemType.PODCAST -> "Podcast"
+        OnlineItemType.AUDIOBOOK -> "Audiobook"
+        OnlineItemType.PROFILE -> "Profile"
+        OnlineItemType.VIDEO -> "Video"
+        else -> null
+    }
     RexGlassCard(
         modifier = modifier.width(148.dp),
         shape = RoundedCornerShape(20.dp),
@@ -305,22 +336,33 @@ fun OnlineCatalogCardTile(
         onClick = onClick
     ) {
         Column(
-            horizontalAlignment = if (isArtist) Alignment.CenterHorizontally else Alignment.Start,
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalAlignment = if (isCircular) Alignment.CenterHorizontally else Alignment.Start,
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             RexArtwork(
                 artworkUri = card.artworkUrl,
                 title = card.title,
                 size = 128.dp,
-                cornerRadius = if (isArtist) 64.dp else 14.dp
+                cornerRadius = if (isCircular) 64.dp else 14.dp
             )
+            if (typeBadge != null) {
+                Text(
+                    text = typeBadge,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = env.accentColor,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(env.accentColor.copy(alpha = 0.14f))
+                        .padding(horizontal = 6.dp, vertical = 1.dp)
+                )
+            }
             Text(
                 text = card.title,
                 style = MaterialTheme.typography.titleMedium,
                 color = RexColors.TextPrimary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                textAlign = if (isArtist) TextAlign.Center else TextAlign.Start,
+                textAlign = if (isCircular) TextAlign.Center else TextAlign.Start,
                 modifier = Modifier.fillMaxWidth()
             )
             if (card.subtitle.isNotBlank()) {
@@ -330,7 +372,7 @@ fun OnlineCatalogCardTile(
                     color = RexColors.TextSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    textAlign = if (isArtist) TextAlign.Center else TextAlign.Start,
+                    textAlign = if (isCircular) TextAlign.Center else TextAlign.Start,
                     modifier = Modifier.fillMaxWidth()
                 )
             }
@@ -487,13 +529,23 @@ fun OnlineDetailModalDialog(
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
-                                        if (detailState is OnlineDetailModalState.Playlist && !detailState.detail.isEditable) {
-                                            Text(
-                                                text = "Read-only playlist",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = RexColors.TextSecondary.copy(alpha = 0.78f),
-                                                maxLines = 1
-                                            )
+                                        if (detailState is OnlineDetailModalState.Playlist) {
+                                            val badge = detailState.detail.badgeLabel
+                                            if (!badge.isNullOrBlank()) {
+                                                Text(
+                                                    text = badge,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = env.accentColor,
+                                                    maxLines = 1
+                                                )
+                                            } else if (!detailState.detail.isEditable) {
+                                                Text(
+                                                    text = "Read-only playlist",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = RexColors.TextSecondary.copy(alpha = 0.78f),
+                                                    maxLines = 1
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -545,6 +597,18 @@ fun OnlineDetailModalDialog(
                                 IconButton(onClick = onDismiss) {
                                     Icon(Icons.Rounded.Close, "Close", tint = RexColors.TextPrimary)
                                 }
+                            }
+                        }
+
+                        if (detailState is OnlineDetailModalState.Playlist && detailState.detail.description.isNotBlank()) {
+                            item {
+                                Text(
+                                    text = detailState.detail.description,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = RexColors.TextSecondary,
+                                    maxLines = 4,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
                         }
 

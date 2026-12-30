@@ -82,10 +82,23 @@ data class YouTubeImportProgress(
 enum class OnlineSearchFilter(val label: String) {
     ALL("All"),
     SONGS("Songs"),
+    VIDEOS("Videos"),
+    PODCASTS("Podcasts"),
+    EPISODES("Episodes"),
     ARTISTS("Artists"),
     ALBUMS("Albums"),
     PLAYLISTS("Playlists"),
-    DEVICE_FOLDER("Device Folder")
+    AUDIOBOOKS("Audiobooks"),
+    PROFILES("Profiles"),
+    DEVICE_FOLDER("Device Folder");
+
+    companion object {
+        fun visibleForSource(isSpotify: Boolean): List<OnlineSearchFilter> = if (isSpotify) {
+            listOf(ALL, SONGS, ARTISTS, ALBUMS, PLAYLISTS, PODCASTS, EPISODES, AUDIOBOOKS, DEVICE_FOLDER)
+        } else {
+            listOf(ALL, SONGS, VIDEOS, PODCASTS, EPISODES, ARTISTS, ALBUMS, PLAYLISTS, PROFILES, DEVICE_FOLDER)
+        }
+    }
 }
 
 enum class OnlineItemType {
@@ -93,7 +106,11 @@ enum class OnlineItemType {
     VIDEO,
     ALBUM,
     ARTIST,
-    PLAYLIST
+    PLAYLIST,
+    PODCAST,
+    EPISODE,
+    AUDIOBOOK,
+    PROFILE
 }
 
 data class OnlineCatalogTrack(
@@ -109,12 +126,31 @@ data class OnlineCatalogTrack(
     val matchedLocalTrackId: Long? = null,
     val isrc: String? = null,
     val isLocalDownloaded: Boolean = false,
-    val localFolderName: String? = null
+    val localFolderName: String? = null,
+    val contentType: OnlineItemType = OnlineItemType.SONG,
+    val showBrowseId: String? = null,
+    val releaseDate: String = "",
+    val description: String = ""
 ) {
     fun toPlayableStreamTrack(): Track {
         val stableSyntheticId = stableOnlineTrackId(videoId)
-        val isSpotify = videoId.startsWith("sp:")
-        val spId = if (isSpotify) videoId.removePrefix("sp:") else null
+        val isSpotifyEpisode = videoId.startsWith("sp_ep:")
+        val isSpotify = isSpotifyEpisode || videoId.startsWith("sp:")
+        val spId = when {
+            isSpotifyEpisode -> "ep:${videoId.removePrefix("sp_ep:")}"
+            isSpotify -> videoId.removePrefix("sp:")
+            else -> null
+        }
+        val originLabel = when {
+            isLocalDownloaded -> "Downloaded"
+            matchedLocalTrackId != null -> "Saved Folder"
+            isSpotifyEpisode -> "Spotify Podcast"
+            isSpotify && contentType == OnlineItemType.AUDIOBOOK -> "Spotify Audiobook"
+            isSpotify -> "Spotify"
+            contentType == OnlineItemType.EPISODE -> "Podcast Episode"
+            contentType == OnlineItemType.VIDEO -> "YouTube Video"
+            else -> "Streaming Online"
+        }
         return Track(
             id = stableSyntheticId,
             contentUri = if (isSpotify) "rexstream://sp/$spId" else "rexstream://yt/$videoId",
@@ -124,18 +160,14 @@ data class OnlineCatalogTrack(
             albumArtist = artist,
             durationMs = durationMs,
             artworkUri = artworkUrl,
+            genre = if (contentType == OnlineItemType.EPISODE) "Podcast" else "",
             mimeType = "audio/webm",
             folderName = localFolderName ?: if (isSpotify) "Spotify" else "YouTube Music",
             sourceType = if (isSpotify) TrackSource.SPOTIFY_STREAM else TrackSource.ONLINE_STREAM,
             youtubeVideoId = if (isSpotify) null else videoId,
             spotifyTrackId = spId,
             isrc = isrc,
-            streamOriginNote = when {
-                isLocalDownloaded -> "Downloaded"
-                matchedLocalTrackId != null -> "Saved Folder"
-                isSpotify -> "Spotify"
-                else -> "Streaming Online"
-            }
+            streamOriginNote = originLabel
         )
     }
 
@@ -183,12 +215,28 @@ data class OnlineSearchBundle(
     val query: String = "",
     val topResult: OnlineCatalogCard? = null,
     val songs: List<OnlineCatalogTrack> = emptyList(),
+    val videos: List<OnlineCatalogTrack> = emptyList(),
+    val podcasts: List<OnlineCatalogCard> = emptyList(),
+    val episodes: List<OnlineCatalogTrack> = emptyList(),
     val artists: List<OnlineCatalogCard> = emptyList(),
     val albums: List<OnlineCatalogCard> = emptyList(),
     val playlists: List<OnlineCatalogCard> = emptyList(),
+    val audiobooks: List<OnlineCatalogCard> = emptyList(),
+    val profiles: List<OnlineCatalogCard> = emptyList(),
     val localFolderTracks: List<Track> = emptyList(),
     val suggestions: List<String> = emptyList()
-)
+) {
+    val isCatalogEmpty: Boolean
+        get() = songs.isEmpty() &&
+            videos.isEmpty() &&
+            podcasts.isEmpty() &&
+            episodes.isEmpty() &&
+            artists.isEmpty() &&
+            albums.isEmpty() &&
+            playlists.isEmpty() &&
+            audiobooks.isEmpty() &&
+            profiles.isEmpty()
+}
 
 data class OnlineAlbumDetail(
     val browseId: String,
@@ -235,7 +283,9 @@ data class OnlinePlaylistDetail(
     val artworkUrl: String? = null,
     val tracks: List<OnlineCatalogTrack> = emptyList(),
     val isEditable: Boolean = false,
-    val shareUrl: String? = null
+    val shareUrl: String? = null,
+    val description: String = "",
+    val badgeLabel: String? = null
 )
 
 data class ResolvedAudioStream(

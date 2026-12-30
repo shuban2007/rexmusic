@@ -588,7 +588,12 @@ class OnlineMusicViewModel @Inject constructor(
     }
 
     private suspend fun runSearchInternal(query: String, filter: OnlineSearchFilter) {
-        if (query.isBlank() && filter != OnlineSearchFilter.DEVICE_FOLDER) {
+        val allowed = OnlineSearchFilter.visibleForSource(activeOnlineSource.value == "SPOTIFY")
+        val effectiveFilter = if (filter in allowed) filter else {
+            _searchFilter.value = OnlineSearchFilter.ALL
+            OnlineSearchFilter.ALL
+        }
+        if (query.isBlank() && effectiveFilter != OnlineSearchFilter.DEVICE_FOLDER) {
             _searchBundle.value = OnlineSearchBundle()
             _searchError.value = null
             _isSearching.value = false
@@ -596,10 +601,10 @@ class OnlineMusicViewModel @Inject constructor(
         }
         _isSearching.value = true
         _searchError.value = null
-        val res = if (activeOnlineSource.value == "SPOTIFY" && filter != OnlineSearchFilter.DEVICE_FOLDER) {
-            spotifySource.search(query, filter)
+        val res = if (activeOnlineSource.value == "SPOTIFY" && effectiveFilter != OnlineSearchFilter.DEVICE_FOLDER) {
+            spotifySource.search(query, effectiveFilter)
         } else {
-            onlineRepo.searchOnline(query, filter)
+            onlineRepo.searchOnline(query, effectiveFilter)
         }
         res.onSuccess { bundle ->
             _searchBundle.value = bundle
@@ -705,7 +710,8 @@ class OnlineMusicViewModel @Inject constructor(
     fun openCatalogCard(card: OnlineCatalogCard) {
         val isSp = activeOnlineSource.value == "SPOTIFY" ||
             card.browseId.orEmpty().startsWith("spotify:") ||
-            card.videoId.orEmpty().startsWith("sp:")
+            card.videoId.orEmpty().startsWith("sp:") ||
+            card.videoId.orEmpty().startsWith("sp_ep:")
         when (card.itemType) {
             OnlineItemType.SONG, OnlineItemType.VIDEO -> {
                 val track = card.track ?: card.videoId?.let { vid ->
@@ -714,13 +720,39 @@ class OnlineMusicViewModel @Inject constructor(
                         title = card.title,
                         artist = card.subtitle.substringBefore(" • ").ifBlank { if (isSp) "Spotify" else "YouTube Music" },
                         durationMs = card.durationMs,
-                        artworkUrl = card.artworkUrl
+                        artworkUrl = card.artworkUrl,
+                        contentType = card.itemType
                     )
                 }
                 if (track != null) playSingleTrackWithRadio(track)
             }
+            OnlineItemType.EPISODE -> {
+                val track = card.track ?: card.videoId?.let { vid ->
+                    OnlineCatalogTrack(
+                        videoId = vid,
+                        title = card.title,
+                        artist = card.subtitle.substringBefore(" • ").ifBlank { "Podcast" },
+                        durationMs = card.durationMs,
+                        artworkUrl = card.artworkUrl,
+                        contentType = OnlineItemType.EPISODE,
+                        showBrowseId = card.browseId
+                    )
+                }
+                if (track != null) {
+                    playCatalogTracks(listOf(track), 0)
+                } else {
+                    card.browseId?.let { openPodcastDetail(it, card.artworkUrl, card.title) }
+                }
+            }
+            OnlineItemType.PODCAST -> {
+                val bid = card.browseId ?: card.playlistId
+                bid?.let { openPodcastDetail(it, card.artworkUrl, card.title) }
+            }
+            OnlineItemType.AUDIOBOOK -> {
+                card.browseId?.let { openAudiobookDetail(it, card.artworkUrl, card.title) }
+            }
             OnlineItemType.ALBUM -> card.browseId?.let { openAlbumDetail(it, card.artworkUrl) }
-            OnlineItemType.ARTIST -> {
+            OnlineItemType.ARTIST, OnlineItemType.PROFILE -> {
                 val ch = card.browseId?.takeIf { it.isNotBlank() }
                 if (ch != null) {
                     openArtistDetail(ch, card.artworkUrl, artistNameHint = card.title)
@@ -746,6 +778,62 @@ class OnlineMusicViewModel @Inject constructor(
                     bid?.let { openPlaylistDetail(it, card.artworkUrl, titleHint = card.title) }
                 }
             }
+        }
+    }
+
+    fun openPodcastDetail(browseId: String, fallbackArtworkUrl: String? = null, titleHint: String = "") {
+        detailLoadJob?.cancel()
+        detailLoadJob = viewModelScope.launch {
+            _isLoadingDetail.value = true
+            val res = if (browseId.startsWith("spotify:show:")) {
+                kotlinx.coroutines.withTimeoutOrNull(10_000L) {
+                    spotifySource.fetchShowDetail(browseId)
+                } ?: Result.failure(IllegalStateException("Podcast details timed out — please retry."))
+            } else {
+                kotlinx.coroutines.withTimeoutOrNull(10_000L) {
+                    onlineRepo.fetchPodcastDetail(browseId)
+                } ?: Result.failure(IllegalStateException("Podcast details timed out — please retry."))
+            }
+            res.onSuccess { detail ->
+                val resolvedArt = detail.artworkUrl ?: fallbackArtworkUrl
+                _detailModal.value = OnlineDetailModalState.Playlist(
+                    detail.copy(
+                        title = if (detail.title == "Podcast" && titleHint.isNotBlank()) titleHint else detail.title,
+                        artworkUrl = resolvedArt,
+                        tracks = detail.tracks.map { tr ->
+                            if (tr.artworkUrl.isNullOrBlank() && !resolvedArt.isNullOrBlank()) tr.copy(artworkUrl = resolvedArt) else tr
+                        }
+                    )
+                )
+            }.onFailure { err ->
+                _statusMessage.value = err.message ?: "Couldn't load podcast episodes"
+            }
+            _isLoadingDetail.value = false
+        }
+    }
+
+    fun openAudiobookDetail(browseId: String, fallbackArtworkUrl: String? = null, titleHint: String = "") {
+        detailLoadJob?.cancel()
+        detailLoadJob = viewModelScope.launch {
+            _isLoadingDetail.value = true
+            val res = kotlinx.coroutines.withTimeoutOrNull(10_000L) {
+                spotifySource.fetchAudiobookDetail(browseId)
+            } ?: Result.failure(IllegalStateException("Audiobook details timed out — please retry."))
+            res.onSuccess { detail ->
+                val resolvedArt = detail.artworkUrl ?: fallbackArtworkUrl
+                _detailModal.value = OnlineDetailModalState.Playlist(
+                    detail.copy(
+                        title = if (detail.title == "Audiobook" && titleHint.isNotBlank()) titleHint else detail.title,
+                        artworkUrl = resolvedArt,
+                        tracks = detail.tracks.map { tr ->
+                            if (tr.artworkUrl.isNullOrBlank() && !resolvedArt.isNullOrBlank()) tr.copy(artworkUrl = resolvedArt) else tr
+                        }
+                    )
+                )
+            }.onFailure { err ->
+                _statusMessage.value = err.message ?: "Couldn't load audiobook chapters"
+            }
+            _isLoadingDetail.value = false
         }
     }
 

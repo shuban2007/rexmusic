@@ -38,10 +38,14 @@ object YouTubeMusicOnlineParser {
 
     fun searchParamsFor(filter: OnlineSearchFilter): String? = when (filter) {
         OnlineSearchFilter.SONGS -> "EgWKAQIIAWoMEA4QChADEAQQCRAF"
+        OnlineSearchFilter.VIDEOS -> "EgWKAQIQAWoMEA4QChADEAQQCRAF"
         OnlineSearchFilter.ARTISTS -> "EgWKAQIgAWoMEA4QChADEAQQCRAF"
         OnlineSearchFilter.ALBUMS -> "EgWKAQIYAWoMEA4QChADEAQQCRAF"
         OnlineSearchFilter.PLAYLISTS -> "Eg-KAQwIABAAGAAgACgBMABqChAEEAMQCRAFEAo="
-        OnlineSearchFilter.ALL, OnlineSearchFilter.DEVICE_FOLDER -> null
+        OnlineSearchFilter.PODCASTS -> "EgWKAQJQAWoMEA4QChADEAQQCRAF"
+        OnlineSearchFilter.EPISODES -> "EgWKAQJIAWoMEA4QChADEAQQCRAF"
+        OnlineSearchFilter.PROFILES -> "EgWKAQJYAWoMEA4QChADEAQQCRAF"
+        OnlineSearchFilter.AUDIOBOOKS, OnlineSearchFilter.ALL, OnlineSearchFilter.DEVICE_FOLDER -> null
     }
 
     fun parseSearchSuggestions(root: JsonObject): List<String> {
@@ -130,18 +134,31 @@ object YouTubeMusicOnlineParser {
         return shelves to extractContinuationToken(root)
     }
 
-    fun parseSearchResults(root: JsonObject, query: String): OnlineSearchBundle {
+    fun parseSearchResults(
+        root: JsonObject,
+        query: String,
+        requestedFilter: OnlineSearchFilter = OnlineSearchFilter.ALL
+    ): OnlineSearchBundle {
         var topResult: OnlineCatalogCard? = null
         val songs = LinkedHashMap<String, OnlineCatalogTrack>()
+        val videos = LinkedHashMap<String, OnlineCatalogTrack>()
+        val podcasts = LinkedHashMap<String, OnlineCatalogCard>()
+        val episodes = LinkedHashMap<String, OnlineCatalogTrack>()
         val artists = LinkedHashMap<String, OnlineCatalogCard>()
         val albums = LinkedHashMap<String, OnlineCatalogCard>()
         val playlists = LinkedHashMap<String, OnlineCatalogCard>()
+        val profiles = LinkedHashMap<String, OnlineCatalogCard>()
 
         collectObjectsByKey(root, "musicCardShelfRenderer").firstOrNull()?.let { card ->
             topResult = parseCardShelfTopResult(card)
             topResult?.let { top ->
                 when (top.itemType) {
-                    OnlineItemType.SONG, OnlineItemType.VIDEO -> top.track?.let { songs.putIfAbsent(it.videoId, it) }
+                    OnlineItemType.SONG -> top.track?.let { songs.putIfAbsent(it.videoId, it) }
+                    OnlineItemType.VIDEO -> top.track?.let { videos.putIfAbsent(it.videoId, it) }
+                    OnlineItemType.EPISODE -> top.track?.let { episodes.putIfAbsent(it.videoId, it) }
+                    OnlineItemType.PODCAST -> (top.browseId ?: top.playlistId ?: top.title).let { podcasts.putIfAbsent(it, top) }
+                    OnlineItemType.AUDIOBOOK -> Unit
+                    OnlineItemType.PROFILE -> (top.browseId ?: top.title).let { profiles.putIfAbsent(it, top) }
                     OnlineItemType.ARTIST -> top.browseId?.let { artists.putIfAbsent(it, top) }
                     OnlineItemType.ALBUM -> (top.browseId ?: top.title).let { albums.putIfAbsent(it, top) }
                     OnlineItemType.PLAYLIST -> (top.browseId ?: top.playlistId ?: top.title).let { playlists.putIfAbsent(it, top) }
@@ -149,7 +166,19 @@ object YouTubeMusicOnlineParser {
             }
             card["contents"]?.asArrayOrNull()?.forEach { child ->
                 child.asObjectOrNull()?.get("musicResponsiveListItemRenderer")?.asObjectOrNull()?.let { row ->
-                    classifyResponsiveSearchRow(row, categoryHint = null, songs, artists, albums, playlists)
+                    classifyResponsiveSearchRow(
+                        row = row,
+                        categoryHint = null,
+                        requestedFilter = requestedFilter,
+                        songs = songs,
+                        videos = videos,
+                        podcasts = podcasts,
+                        episodes = episodes,
+                        artists = artists,
+                        albums = albums,
+                        playlists = playlists,
+                        profiles = profiles
+                    )
                 }
             }
         }
@@ -159,30 +188,54 @@ object YouTubeMusicOnlineParser {
             val rows = shelf["contents"]?.asArrayOrNull().orEmpty()
             for (el in rows) {
                 val row = el.asObjectOrNull()?.get("musicResponsiveListItemRenderer")?.asObjectOrNull() ?: continue
-                classifyResponsiveSearchRow(row, categoryHint = shelfTitle, songs, artists, albums, playlists)
+                classifyResponsiveSearchRow(
+                    row = row,
+                    categoryHint = shelfTitle,
+                    requestedFilter = requestedFilter,
+                    songs = songs,
+                    videos = videos,
+                    podcasts = podcasts,
+                    episodes = episodes,
+                    artists = artists,
+                    albums = albums,
+                    playlists = playlists,
+                    profiles = profiles
+                )
             }
         }
 
         val songsList = songs.values.toList()
+        val videosList = videos.values.toList()
+        val podcastsList = podcasts.values.toList()
+        val episodesList = episodes.values.toList()
         val artistsList = artists.values.toList()
         val albumsList = albums.values.toList()
         val playlistsList = playlists.values.toList()
+        val profilesList = profiles.values.toList()
         val rankedTop = computeBestTopResult(
             query = query,
             fallbackTop = topResult,
             songs = songsList,
             artists = artistsList,
             albums = albumsList,
-            playlists = playlistsList
+            playlists = playlistsList,
+            videos = videosList,
+            podcasts = podcastsList,
+            episodes = episodesList,
+            profiles = profilesList
         )
 
         return OnlineSearchBundle(
             query = query,
             topResult = rankedTop,
             songs = songsList,
+            videos = videosList,
+            podcasts = podcastsList,
+            episodes = episodesList,
             artists = artistsList,
             albums = albumsList,
-            playlists = playlistsList
+            playlists = playlistsList,
+            profiles = profilesList
         )
     }
 
@@ -196,10 +249,18 @@ object YouTubeMusicOnlineParser {
         songs: List<OnlineCatalogTrack>,
         artists: List<OnlineCatalogCard>,
         albums: List<OnlineCatalogCard>,
-        playlists: List<OnlineCatalogCard>
+        playlists: List<OnlineCatalogCard>,
+        videos: List<OnlineCatalogTrack> = emptyList(),
+        podcasts: List<OnlineCatalogCard> = emptyList(),
+        episodes: List<OnlineCatalogTrack> = emptyList(),
+        profiles: List<OnlineCatalogCard> = emptyList(),
+        audiobooks: List<OnlineCatalogCard> = emptyList()
     ): OnlineCatalogCard? {
         val normQ = normalizeSearchKey(query)
-        if (normQ.isBlank()) return fallbackTop ?: artists.firstOrNull() ?: songs.firstOrNull()?.toTopCard()
+        if (normQ.isBlank()) {
+            return fallbackTop ?: artists.firstOrNull() ?: podcasts.firstOrNull()
+                ?: songs.firstOrNull()?.toTopCard() ?: episodes.firstOrNull()?.toTopCard()
+        }
         val strippedQ = normQ.removePrefix("the ").trim().ifBlank { normQ }
 
         fun matchScore(rawTitle: String, typeBoost: Float, listIndex: Int): Float {
@@ -224,11 +285,26 @@ object YouTubeMusicOnlineParser {
         artists.forEachIndexed { idx, card ->
             candidates.add(card to matchScore(card.title, typeBoost = 0.24f, listIndex = idx))
         }
+        podcasts.forEachIndexed { idx, card ->
+            candidates.add(card to matchScore(card.title, typeBoost = 0.14f, listIndex = idx))
+        }
+        audiobooks.forEachIndexed { idx, card ->
+            candidates.add(card to matchScore(card.title, typeBoost = 0.10f, listIndex = idx))
+        }
         albums.forEachIndexed { idx, card ->
             candidates.add(card to matchScore(card.title, typeBoost = 0.08f, listIndex = idx))
         }
         songs.forEachIndexed { idx, tr ->
             candidates.add(tr.toTopCard() to matchScore(tr.title, typeBoost = 0.04f, listIndex = idx))
+        }
+        episodes.forEachIndexed { idx, tr ->
+            candidates.add(tr.toTopCard() to matchScore(tr.title, typeBoost = 0.03f, listIndex = idx))
+        }
+        videos.forEachIndexed { idx, tr ->
+            candidates.add(tr.toTopCard() to matchScore(tr.title, typeBoost = 0.02f, listIndex = idx))
+        }
+        profiles.forEachIndexed { idx, card ->
+            candidates.add(card to matchScore(card.title, typeBoost = 0.01f, listIndex = idx))
         }
         playlists.forEachIndexed { idx, card ->
             candidates.add(card to matchScore(card.title, typeBoost = 0.00f, listIndex = idx))
@@ -236,8 +312,13 @@ object YouTubeMusicOnlineParser {
         fallbackTop?.let { fb ->
             val boost = when (fb.itemType) {
                 OnlineItemType.ARTIST -> 0.26f
+                OnlineItemType.PODCAST -> 0.16f
+                OnlineItemType.AUDIOBOOK -> 0.11f
                 OnlineItemType.ALBUM -> 0.09f
-                OnlineItemType.SONG, OnlineItemType.VIDEO -> 0.05f
+                OnlineItemType.SONG -> 0.05f
+                OnlineItemType.EPISODE -> 0.04f
+                OnlineItemType.VIDEO -> 0.03f
+                OnlineItemType.PROFILE -> 0.02f
                 OnlineItemType.PLAYLIST -> 0.01f
             }
             candidates.add(fb to matchScore(fb.title, typeBoost = boost, listIndex = 0))
@@ -247,11 +328,12 @@ object YouTubeMusicOnlineParser {
     }
 
     private fun OnlineCatalogTrack.toTopCard(): OnlineCatalogCard = OnlineCatalogCard(
-        itemType = OnlineItemType.SONG,
+        itemType = contentType,
         title = title,
         subtitle = buildTrackSubtitle(artist, album, durationMs),
         artworkUrl = artworkUrl,
         videoId = videoId,
+        browseId = showBrowseId,
         durationMs = durationMs,
         track = this
     )
@@ -752,7 +834,16 @@ object YouTubeMusicOnlineParser {
             ?: findFirstObject(card, "watchEndpoint")?.get("videoId")?.asStringOrNull()
 
         val lowerSub = subtitle.lowercase()
+        val videoType = onTap?.get("watchEndpoint")?.asObjectOrNull()
+            ?.get("watchEndpointMusicSupportedConfigs")?.asObjectOrNull()
+            ?.get("watchEndpointMusicConfig")?.asObjectOrNull()
+            ?.get("musicVideoType")?.asStringOrNull().orEmpty()
         val itemType = when {
+            lowerSub.startsWith("podcast") || browseId?.startsWith("MPSP") == true -> OnlineItemType.PODCAST
+            lowerSub.startsWith("episode") || videoType == "MUSIC_VIDEO_TYPE_PODCAST_EPISODE" -> OnlineItemType.EPISODE
+            lowerSub.startsWith("profile") -> OnlineItemType.PROFILE
+            lowerSub.startsWith("video") || videoType == "MUSIC_VIDEO_TYPE_OMV" || videoType == "MUSIC_VIDEO_TYPE_UGC" ->
+                OnlineItemType.VIDEO
             lowerSub.startsWith("artist") || browseId?.startsWith("UC") == true -> OnlineItemType.ARTIST
             lowerSub.startsWith("album") || lowerSub.startsWith("ep") || lowerSub.startsWith("single") ||
                 browseId?.startsWith("MPRE") == true -> OnlineItemType.ALBUM
@@ -761,15 +852,25 @@ object YouTubeMusicOnlineParser {
             else -> return null
         }
 
-        val trackObj = if (itemType == OnlineItemType.SONG && !videoId.isNullOrBlank()) {
+        val trackObj = if (
+            (itemType == OnlineItemType.SONG || itemType == OnlineItemType.VIDEO || itemType == OnlineItemType.EPISODE) &&
+            !videoId.isNullOrBlank()
+        ) {
             val parsedArtist = card["subtitle"]?.asObjectOrNull()?.get("runs")?.asArrayOrNull()
                 ?.drop(2)?.firstOrNull()?.asObjectOrNull()?.get("text")?.asStringOrNull()?.trim()
-                ?: subtitle.substringAfter("•", "").substringBefore("•").trim().ifBlank { "YouTube Music" }
+                ?: subtitle.substringAfter("•", "").substringBefore("•").trim()
+                    .ifBlank { if (itemType == OnlineItemType.EPISODE) "Podcast" else "YouTube Music" }
+            val showBid = if (itemType == OnlineItemType.EPISODE) {
+                card["subtitle"]?.let { findFirstObjectInElement(it, "browseEndpoint") }
+                    ?.get("browseId")?.asStringOrNull()?.takeIf { it.startsWith("MPSP") }
+            } else null
             OnlineCatalogTrack(
                 videoId = videoId,
                 title = title,
                 artist = parsedArtist,
-                artworkUrl = artUrl
+                artworkUrl = artUrl,
+                contentType = itemType,
+                showBrowseId = showBid
             )
         } else null
 
@@ -787,10 +888,15 @@ object YouTubeMusicOnlineParser {
     private fun classifyResponsiveSearchRow(
         row: JsonObject,
         categoryHint: String?,
+        requestedFilter: OnlineSearchFilter,
         songs: LinkedHashMap<String, OnlineCatalogTrack>,
+        videos: LinkedHashMap<String, OnlineCatalogTrack>,
+        podcasts: LinkedHashMap<String, OnlineCatalogCard>,
+        episodes: LinkedHashMap<String, OnlineCatalogTrack>,
         artists: LinkedHashMap<String, OnlineCatalogCard>,
         albums: LinkedHashMap<String, OnlineCatalogCard>,
-        playlists: LinkedHashMap<String, OnlineCatalogCard>
+        playlists: LinkedHashMap<String, OnlineCatalogCard>,
+        profiles: LinkedHashMap<String, OnlineCatalogCard>
     ) {
         val navBrowse = row["navigationEndpoint"]?.asObjectOrNull()?.get("browseEndpoint")?.asObjectOrNull()
         val browseId = navBrowse?.get("browseId")?.asStringOrNull()
@@ -798,10 +904,42 @@ object YouTubeMusicOnlineParser {
             ?.get("browseEndpointContextMusicConfig")?.asObjectOrNull()
             ?.get("pageType")?.asStringOrNull().orEmpty()
         val videoId = extractVideoIdFromTrackRow(row)
+        val videoType = findFirstObjectInElement(row["overlay"] ?: row, "watchEndpoint")
+            ?.get("watchEndpointMusicSupportedConfigs")?.asObjectOrNull()
+            ?.get("watchEndpointMusicConfig")?.asObjectOrNull()
+            ?.get("musicVideoType")?.asStringOrNull().orEmpty()
 
         val lowerHint = categoryHint.orEmpty().lowercase()
         when {
-            pageType == "MUSIC_PAGE_TYPE_ARTIST" || pageType == "MUSIC_PAGE_TYPE_USER_CHANNEL" ||
+            pageType == "MUSIC_PAGE_TYPE_PODCAST_SHOW_DETAIL_PAGE" ||
+                browseId?.startsWith("MPSP") == true ||
+                "podcast" in lowerHint ||
+                requestedFilter == OnlineSearchFilter.PODCASTS -> {
+                parsePodcastRowCard(row)?.let { card ->
+                    podcasts.putIfAbsent(card.browseId ?: card.title, card)
+                }
+            }
+            pageType == "MUSIC_PAGE_TYPE_NON_MUSIC_AUDIO_TRACK_PAGE" ||
+                videoType == "MUSIC_VIDEO_TYPE_PODCAST_EPISODE" ||
+                browseId?.startsWith("MPED") == true ||
+                "episode" in lowerHint ||
+                requestedFilter == OnlineSearchFilter.EPISODES -> {
+                parseEpisodeSearchRow(row)?.let { ep ->
+                    episodes.putIfAbsent(ep.videoId, ep)
+                }
+            }
+            "profile" in lowerHint ||
+                requestedFilter == OnlineSearchFilter.PROFILES -> {
+                parseProfileRowCard(row)?.let { card ->
+                    profiles.putIfAbsent(card.browseId ?: card.title, card)
+                }
+            }
+            pageType == "MUSIC_PAGE_TYPE_USER_CHANNEL" && requestedFilter == OnlineSearchFilter.ALL -> {
+                parseProfileRowCard(row)?.let { card ->
+                    profiles.putIfAbsent(card.browseId ?: card.title, card)
+                }
+            }
+            pageType == "MUSIC_PAGE_TYPE_ARTIST" ||
                 (browseId?.startsWith("UC") == true && videoId == null) ||
                 "artist" in lowerHint -> {
                 parseArtistRowCard(row)?.let { card ->
@@ -823,12 +961,204 @@ object YouTubeMusicOnlineParser {
                     playlists.putIfAbsent(k, card)
                 }
             }
+            !videoId.isNullOrBlank() && (
+                "video" in lowerHint ||
+                    requestedFilter == OnlineSearchFilter.VIDEOS ||
+                    videoType == "MUSIC_VIDEO_TYPE_OMV" ||
+                    videoType == "MUSIC_VIDEO_TYPE_UGC"
+                ) -> {
+                parseRichTrack(row)?.let { tr ->
+                    videos.putIfAbsent(tr.videoId, tr.copy(contentType = OnlineItemType.VIDEO))
+                }
+            }
             !videoId.isNullOrBlank() -> {
                 parseRichTrack(row)?.let { tr ->
-                    songs.putIfAbsent(tr.videoId, tr)
+                    songs.putIfAbsent(tr.videoId, tr.copy(contentType = OnlineItemType.SONG))
                 }
             }
         }
+    }
+
+    private fun parsePodcastRowCard(row: JsonObject): OnlineCatalogCard? {
+        val cols = row["flexColumns"]?.asArrayOrNull().orEmpty()
+        val title = extractFlexColText(cols, 0).ifBlank { return null }
+        val subtitle = extractFlexColText(cols, 1).ifBlank { "Podcast" }
+        val rawBid = row["navigationEndpoint"]?.asObjectOrNull()?.get("browseEndpoint")?.asObjectOrNull()
+            ?.get("browseId")?.asStringOrNull()
+            ?: cols.firstOrNull()?.let { findFirstObjectInElement(it, "browseEndpoint") }?.get("browseId")?.asStringOrNull()
+            ?: return null
+        val bid = if (rawBid.startsWith("PL")) "MPSP$rawBid" else rawBid
+        val art = bestThumbnailUrl(
+            row["thumbnail"]?.asObjectOrNull()?.get("musicThumbnailRenderer")?.asObjectOrNull()
+                ?.get("thumbnail")?.asObjectOrNull()?.get("thumbnails")?.asArrayOrNull()
+        )
+        return OnlineCatalogCard(
+            itemType = OnlineItemType.PODCAST,
+            title = title,
+            subtitle = subtitle,
+            artworkUrl = art,
+            browseId = bid,
+            playlistId = bid.removePrefix("MPSP")
+        )
+    }
+
+    private fun parseProfileRowCard(row: JsonObject): OnlineCatalogCard? {
+        val cols = row["flexColumns"]?.asArrayOrNull().orEmpty()
+        val title = extractFlexColText(cols, 0).ifBlank { return null }
+        val subtitle = extractFlexColText(cols, 1).ifBlank { "Profile" }
+        val rawBid = row["navigationEndpoint"]?.asObjectOrNull()?.get("browseEndpoint")?.asObjectOrNull()
+            ?.get("browseId")?.asStringOrNull()
+            ?: cols.firstOrNull()?.let { findFirstObjectInElement(it, "browseEndpoint") }?.get("browseId")?.asStringOrNull()
+            ?: return null
+        val art = bestThumbnailUrl(
+            row["thumbnail"]?.asObjectOrNull()?.get("musicThumbnailRenderer")?.asObjectOrNull()
+                ?.get("thumbnail")?.asObjectOrNull()?.get("thumbnails")?.asArrayOrNull()
+        )
+        return OnlineCatalogCard(
+            itemType = OnlineItemType.PROFILE,
+            title = title,
+            subtitle = subtitle,
+            artworkUrl = art,
+            browseId = rawBid
+        )
+    }
+
+    private fun parseEpisodeSearchRow(row: JsonObject): OnlineCatalogTrack? {
+        val cols = row["flexColumns"]?.asArrayOrNull().orEmpty()
+        val title = extractFlexColText(cols, 0).ifBlank { return null }
+        val videoId = extractVideoIdFromTrackRow(row)
+            ?: row["playlistItemData"]?.asObjectOrNull()?.get("videoId")?.asStringOrNull()
+            ?: return null
+        val subRuns = cols.getOrNull(1)?.asObjectOrNull()
+            ?.get("musicResponsiveListItemFlexColumnRenderer")?.asObjectOrNull()
+            ?.get("text")?.asObjectOrNull()?.get("runs")?.asArrayOrNull().orEmpty()
+        var dateText = ""
+        var showName = ""
+        var showBid: String? = null
+        var durationMs = 0L
+        for (runEl in subRuns) {
+            val run = runEl.asObjectOrNull() ?: continue
+            val txt = run["text"]?.asStringOrNull()?.trim().orEmpty()
+            if (txt.isBlank() || txt in setOf("•", "·", "-", "Episode")) continue
+            val bid = run["navigationEndpoint"]?.asObjectOrNull()?.get("browseEndpoint")?.asObjectOrNull()
+                ?.get("browseId")?.asStringOrNull()
+            val maybeDur = parseHumanOrClockDurationMs(txt)
+            if (bid?.startsWith("MPSP") == true || bid?.startsWith("UC") == true) {
+                showName = txt
+                if (bid.startsWith("MPSP")) showBid = bid
+            } else if (maybeDur > 0L && durationMs == 0L && txt.contains(":")) {
+                durationMs = maybeDur
+            } else if (dateText.isBlank()) {
+                dateText = txt
+            } else if (showName.isBlank()) {
+                showName = txt
+            }
+        }
+        val fixedCols = row["fixedColumns"]?.asArrayOrNull().orEmpty()
+        if (durationMs == 0L) {
+            for (fc in fixedCols) {
+                val fcTxt = fc.asObjectOrNull()?.get("musicResponsiveListItemFixedColumnRenderer")?.asObjectOrNull()
+                    ?.get("text")?.let(::extractRunsText).orEmpty()
+                val parsed = parseHumanOrClockDurationMs(fcTxt)
+                if (parsed > 0L) { durationMs = parsed; break }
+            }
+        }
+        val art = bestThumbnailUrl(
+            row["thumbnail"]?.asObjectOrNull()?.get("musicThumbnailRenderer")?.asObjectOrNull()
+                ?.get("thumbnail")?.asObjectOrNull()?.get("thumbnails")?.asArrayOrNull()
+        )
+        return OnlineCatalogTrack(
+            videoId = videoId,
+            title = title,
+            artist = showName.ifBlank { "Podcast" },
+            album = dateText,
+            durationMs = durationMs,
+            artworkUrl = art,
+            contentType = OnlineItemType.EPISODE,
+            showBrowseId = showBid,
+            releaseDate = dateText
+        )
+    }
+
+    fun parsePodcastDetail(root: JsonObject, browseId: String): OnlinePlaylistDetail? {
+        val header = findFirstObject(root, "musicResponsiveHeaderRenderer")
+            ?: findFirstObject(root, "musicDetailHeaderRenderer")
+        val title = header?.let { extractRunsText(it["title"]).trim() }.orEmpty().ifBlank { "Podcast" }
+        val author = header?.let { extractRunsText(it["straplineTextOne"]).trim() }.orEmpty()
+        val description = header?.get("description")?.let { findFirstObjectInElement(it, "musicDescriptionShelfRenderer") }
+            ?.let { extractRunsText(it["description"]).trim() }
+            .orEmpty()
+        val artUrl = extractBestArtworkUrl(header, root["background"], root["microformat"])
+
+        val multiRowEps = collectObjectsByKey(root, "musicMultiRowListItemRenderer").mapNotNull { ep ->
+            val epTitle = extractRunsText(ep["title"]).trim().ifBlank { return@mapNotNull null }
+            val videoId = ep["onTap"]?.let { findFirstObjectInElement(it, "watchEndpoint") }
+                ?.get("videoId")?.asStringOrNull()?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            val dateText = extractRunsText(ep["subtitle"]).trim()
+            val epDesc = extractRunsText(ep["description"]).trim()
+            val durText = ep["playbackProgress"]?.let { findFirstObjectInElement(it, "musicPlaybackProgressRenderer") }
+                ?.get("durationText")?.let(::extractRunsText).orEmpty()
+            val epArt = bestThumbnailUrl(
+                ep["thumbnail"]?.asObjectOrNull()?.get("musicThumbnailRenderer")?.asObjectOrNull()
+                    ?.get("thumbnail")?.asObjectOrNull()?.get("thumbnails")?.asArrayOrNull()
+            ) ?: artUrl
+            OnlineCatalogTrack(
+                videoId = videoId,
+                title = epTitle,
+                artist = author.ifBlank { title },
+                album = dateText,
+                durationMs = parseHumanOrClockDurationMs(durText),
+                artworkUrl = epArt,
+                contentType = OnlineItemType.EPISODE,
+                showBrowseId = browseId,
+                releaseDate = dateText,
+                description = epDesc
+            )
+        }
+
+        val episodes = multiRowEps.ifEmpty {
+            collectObjectsByKey(root, "musicResponsiveListItemRenderer")
+                .mapNotNull { parseRichTrack(it, fallbackArtist = author.ifBlank { title }, fallbackArt = artUrl) }
+                .map { it.copy(contentType = OnlineItemType.EPISODE, showBrowseId = browseId) }
+        }
+        if (header == null && episodes.isEmpty()) return null
+        val subtitle = buildString {
+            if (author.isNotBlank()) append(author)
+            if (episodes.isNotEmpty()) {
+                if (isNotEmpty()) append(" • ")
+                append("${episodes.size} ${if (episodes.size == 1) "episode" else "episodes"}")
+            }
+        }.ifBlank { "YouTube Music Podcast" }
+        val rawPlId = browseId.removePrefix("MPSP").removePrefix("VL")
+        return OnlinePlaylistDetail(
+            browseId = browseId,
+            title = title,
+            subtitle = subtitle,
+            artworkUrl = artUrl ?: episodes.firstOrNull { !it.artworkUrl.isNullOrBlank() }?.artworkUrl,
+            tracks = episodes,
+            isEditable = false,
+            shareUrl = if (rawPlId.isNotBlank()) "https://music.youtube.com/playlist?list=$rawPlId" else null,
+            description = description,
+            badgeLabel = "Podcast"
+        )
+    }
+
+    internal fun parseHumanOrClockDurationMs(raw: String): Long {
+        val trimmed = raw.trim()
+        if (trimmed.isBlank()) return 0L
+        val clock = YouTubeMusicInnerTubeParser.parseDurationTextToMs(trimmed)
+        if (clock > 0L) return clock
+        var totalSec = 0L
+        Regex("""(\d+)\s*(?:hr|hrs|hour|hours)""", RegexOption.IGNORE_CASE).find(trimmed)?.groupValues?.getOrNull(1)?.toLongOrNull()?.let {
+            totalSec += it * 3600L
+        }
+        Regex("""(\d+)\s*(?:min|mins|minute|minutes)""", RegexOption.IGNORE_CASE).find(trimmed)?.groupValues?.getOrNull(1)?.toLongOrNull()?.let {
+            totalSec += it * 60L
+        }
+        Regex("""(\d+)\s*(?:sec|secs|second|seconds)""", RegexOption.IGNORE_CASE).find(trimmed)?.groupValues?.getOrNull(1)?.toLongOrNull()?.let {
+            totalSec += it
+        }
+        return totalSec * 1000L
     }
 
     private fun parseArtistRowCard(row: JsonObject): OnlineCatalogCard? {

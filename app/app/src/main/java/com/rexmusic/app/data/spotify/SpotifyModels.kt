@@ -358,6 +358,40 @@ interface SpotifyWebApiService {
         @Query("offset") offset: Int = 0
     ): Response<kotlinx.serialization.json.JsonObject>
 
+    @GET("v1/shows/{show_id}")
+    suspend fun getShowRaw(
+        @Header("Authorization") bearer: String,
+        @Path("show_id") showId: String
+    ): Response<JsonObject>
+
+    @GET("v1/shows/{show_id}/episodes")
+    suspend fun getShowEpisodesRaw(
+        @Header("Authorization") bearer: String,
+        @Path("show_id") showId: String,
+        @Query("limit") limit: Int = 20,
+        @Query("offset") offset: Int = 0
+    ): Response<JsonObject>
+
+    @GET("v1/episodes/{episode_id}")
+    suspend fun getEpisodeRaw(
+        @Header("Authorization") bearer: String,
+        @Path("episode_id") episodeId: String
+    ): Response<JsonObject>
+
+    @GET("v1/audiobooks/{audiobook_id}")
+    suspend fun getAudiobookRaw(
+        @Header("Authorization") bearer: String,
+        @Path("audiobook_id") audiobookId: String
+    ): Response<JsonObject>
+
+    @GET("v1/audiobooks/{audiobook_id}/chapters")
+    suspend fun getAudiobookChaptersRaw(
+        @Header("Authorization") bearer: String,
+        @Path("audiobook_id") audiobookId: String,
+        @Query("limit") limit: Int = 20,
+        @Query("offset") offset: Int = 0
+    ): Response<JsonObject>
+
     @PUT("v1/me/library")
     suspend fun saveLibraryUris(
         @Header("Authorization") bearer: String,

@@ -709,44 +709,70 @@ class SpotifySource @Inject constructor(
             OnlineSearchFilter.ARTISTS -> "artist"
             OnlineSearchFilter.ALBUMS -> "album"
             OnlineSearchFilter.PLAYLISTS -> "playlist"
-            else -> "track,artist,album,playlist"
+            OnlineSearchFilter.PODCASTS -> "show"
+            OnlineSearchFilter.EPISODES -> "episode"
+            OnlineSearchFilter.AUDIOBOOKS -> "audiobook"
+            OnlineSearchFilter.VIDEOS, OnlineSearchFilter.PROFILES ->
+                return@withContext Result.success(OnlineSearchBundle(query = trimmed))
+            else -> "track,artist,album,playlist,show,episode,audiobook"
         }
 
         return@withContext try {
             coroutineScope {
-                val page1Def = async {
-                    authManager.authenticatedWebApi.searchCatalog(
+                var effectiveType = typeParam
+                var page1 = authManager.authenticatedWebApi.searchCatalog(
+                    bearer = bearer,
+                    query = trimmed,
+                    type = effectiveType,
+                    limit = SPOTIFY_SEARCH_MAX_LIMIT,
+                    offset = 0
+                )
+                // Some regions / Personal tiers reject `audiobook` with HTTP 400 — step down cleanly
+                if (page1.code() == 400 && effectiveType.contains("audiobook") && effectiveType.contains(",")) {
+                    effectiveType = "track,artist,album,playlist,show,episode"
+                    page1 = authManager.authenticatedWebApi.searchCatalog(
                         bearer = bearer,
                         query = trimmed,
-                        type = typeParam,
+                        type = effectiveType,
                         limit = SPOTIFY_SEARCH_MAX_LIMIT,
                         offset = 0
                     )
                 }
-                val page2Def = async {
-                    runCatching {
-                        authManager.authenticatedWebApi.searchCatalog(
-                            bearer = bearer,
-                            query = trimmed,
-                            type = typeParam,
-                            limit = SPOTIFY_SEARCH_MAX_LIMIT,
-                            offset = SPOTIFY_SEARCH_MAX_LIMIT
-                        )
-                    }.getOrNull()
+                if (page1.code() == 400 && effectiveType.contains("show") && effectiveType.contains(",")) {
+                    effectiveType = "track,artist,album,playlist"
+                    page1 = authManager.authenticatedWebApi.searchCatalog(
+                        bearer = bearer,
+                        query = trimmed,
+                        type = effectiveType,
+                        limit = SPOTIFY_SEARCH_MAX_LIMIT,
+                        offset = 0
+                    )
                 }
-                val page1 = page1Def.await()
                 if (!page1.isSuccessful) {
                     val code = page1.code()
                     val msg = when (code) {
                         401 -> RexErrorTranslator.SPOTIFY_RELOGIN_MESSAGE
                         403 -> "Spotify denied search access. Confirm your account is allowlisted in Spotify Developer Dashboard."
                         429 -> "Spotify is briefly busy — try again in a moment."
+                        400 -> if (filter == OnlineSearchFilter.AUDIOBOOKS) {
+                            "Spotify audiobooks aren't available in your account's region."
+                        } else {
+                            "Spotify search rejected this query (HTTP 400)."
+                        }
                         else -> "Spotify search is unavailable right now (HTTP $code)."
                     }
                     return@coroutineScope Result.failure(IllegalStateException(msg))
                 }
                 val body1 = page1.body()
-                val body2 = page2Def.await()?.takeIf { it.isSuccessful }?.body()
+                val body2 = runCatching {
+                    authManager.authenticatedWebApi.searchCatalog(
+                        bearer = bearer,
+                        query = trimmed,
+                        type = effectiveType,
+                        limit = SPOTIFY_SEARCH_MAX_LIMIT,
+                        offset = SPOTIFY_SEARCH_MAX_LIMIT
+                    )
+                }.getOrNull()?.takeIf { it.isSuccessful }?.body()
 
                 val songs = (parseSpotifySearchTracks(body1?.get("tracks") as? JsonObject) +
                     parseSpotifySearchTracks(body2?.get("tracks") as? JsonObject))
@@ -760,6 +786,15 @@ class SpotifySource @Inject constructor(
                 val playlists = (parseSpotifySearchPlaylists(body1?.get("playlists") as? JsonObject) +
                     parseSpotifySearchPlaylists(body2?.get("playlists") as? JsonObject))
                     .distinctBy { it.browseId }
+                val podcasts = (SpotifyJsonParser.parseShowsPage(body1?.get("shows") as? JsonObject).items +
+                    SpotifyJsonParser.parseShowsPage(body2?.get("shows") as? JsonObject).items)
+                    .distinctBy { it.browseId }
+                val episodes = (SpotifyJsonParser.parseEpisodesPage(body1?.get("episodes") as? JsonObject).items +
+                    SpotifyJsonParser.parseEpisodesPage(body2?.get("episodes") as? JsonObject).items)
+                    .distinctBy { it.videoId }
+                val audiobooks = (SpotifyJsonParser.parseAudiobooksPage(body1?.get("audiobooks") as? JsonObject).items +
+                    SpotifyJsonParser.parseAudiobooksPage(body2?.get("audiobooks") as? JsonObject).items)
+                    .distinctBy { it.browseId }
 
                 val topResult = com.rexmusic.app.data.youtube.YouTubeMusicOnlineParser.computeBestTopResult(
                     query = trimmed,
@@ -767,7 +802,10 @@ class SpotifySource @Inject constructor(
                     songs = songs,
                     artists = artists,
                     albums = albums,
-                    playlists = playlists
+                    playlists = playlists,
+                    podcasts = podcasts,
+                    episodes = episodes,
+                    audiobooks = audiobooks
                 )
 
                 Result.success(
@@ -775,9 +813,12 @@ class SpotifySource @Inject constructor(
                         query = trimmed,
                         topResult = topResult,
                         songs = songs,
+                        podcasts = podcasts,
+                        episodes = episodes,
                         artists = artists,
                         albums = albums,
-                        playlists = playlists
+                        playlists = playlists,
+                        audiobooks = audiobooks
                     )
                 )
             }
@@ -787,6 +828,80 @@ class SpotifySource @Inject constructor(
             )
         }
     }
+
+    suspend fun fetchShowDetail(rawShowId: String): Result<com.rexmusic.app.domain.model.OnlinePlaylistDetail> =
+        withContext(Dispatchers.IO) {
+            val showId = rawShowId.removePrefix("spotify:show:").trim()
+            if (showId.isBlank()) return@withContext Result.failure(IllegalArgumentException("Podcast ID unavailable."))
+            val token = authManager.getValidAccessToken().getOrElse {
+                return@withContext Result.failure(it)
+            }
+            val bearer = "Bearer $token"
+            return@withContext runCatching {
+                coroutineScope {
+                    val showDef = async { authManager.authenticatedWebApi.getShowRaw(bearer, showId) }
+                    val epsPage1Def = async { authManager.authenticatedWebApi.getShowEpisodesRaw(bearer, showId, limit = 20, offset = 0) }
+                    val epsPage2Def = async {
+                        runCatching { authManager.authenticatedWebApi.getShowEpisodesRaw(bearer, showId, limit = 20, offset = 20) }.getOrNull()
+                    }
+                    val showResp = showDef.await()
+                    if (!showResp.isSuccessful) {
+                        val apiMsg = SpotifyJsonParser.extractSpotifyErrorMessage(showResp)
+                        throw IllegalStateException(
+                            RexErrorTranslator.translateSpotifySyncError(
+                                endpointLabel = "podcast",
+                                httpCode = showResp.code(),
+                                spotifyErrorMessage = apiMsg
+                            ).message
+                        )
+                    }
+                    val showObj = showResp.body()
+                    val eps1 = epsPage1Def.await().takeIf { it.isSuccessful }?.body()
+                    val eps2 = epsPage2Def.await()?.takeIf { it.isSuccessful }?.body()
+                    val base = SpotifyJsonParser.parseShowDetail(showObj, eps1)
+                        ?: throw IllegalStateException("Podcast details unavailable.")
+                    val extraEps = SpotifyJsonParser.parseEpisodesPage(
+                        obj = eps2,
+                        fallbackShowName = base.title,
+                        fallbackShowId = showId,
+                        fallbackArt = base.artworkUrl
+                    ).items
+                    base.copy(tracks = (base.tracks + extraEps).distinctBy { it.videoId })
+                }
+            }
+        }
+
+    suspend fun fetchAudiobookDetail(rawBookId: String): Result<com.rexmusic.app.domain.model.OnlinePlaylistDetail> =
+        withContext(Dispatchers.IO) {
+            val bookId = rawBookId.removePrefix("spotify:audiobook:").trim()
+            if (bookId.isBlank()) return@withContext Result.failure(IllegalArgumentException("Audiobook ID unavailable."))
+            val token = authManager.getValidAccessToken().getOrElse {
+                return@withContext Result.failure(it)
+            }
+            val bearer = "Bearer $token"
+            return@withContext runCatching {
+                coroutineScope {
+                    val bookDef = async { authManager.authenticatedWebApi.getAudiobookRaw(bearer, bookId) }
+                    val chapDef = async {
+                        runCatching { authManager.authenticatedWebApi.getAudiobookChaptersRaw(bearer, bookId, limit = 20, offset = 0) }.getOrNull()
+                    }
+                    val bookResp = bookDef.await()
+                    if (!bookResp.isSuccessful) {
+                        val apiMsg = SpotifyJsonParser.extractSpotifyErrorMessage(bookResp)
+                        throw IllegalStateException(
+                            RexErrorTranslator.translateSpotifySyncError(
+                                endpointLabel = "audiobook",
+                                httpCode = bookResp.code(),
+                                spotifyErrorMessage = apiMsg
+                            ).message
+                        )
+                    }
+                    val chapObj = chapDef.await()?.takeIf { it.isSuccessful }?.body()
+                    SpotifyJsonParser.parseAudiobookDetail(bookResp.body(), chapObj)
+                        ?: throw IllegalStateException("Audiobook details unavailable.")
+                }
+            }
+        }
 
     suspend fun resolveAndFetchArtistByName(rawArtistName: String): Result<OnlineArtistDetail> =
         withContext(Dispatchers.IO) {
@@ -1825,6 +1940,21 @@ class SpotifySource @Inject constructor(
             val accountId = authManager.activeAccountId().orEmpty()
             if (spId.startsWith("dz_") || spId.startsWith("it_")) {
                 return@withContext Result.success(false)
+            }
+            if (spId.startsWith("ep:")) {
+                val epId = spId.removePrefix("ep:").trim()
+                if (epId.isBlank()) return@withContext Result.success(false)
+                val token = authManager.getValidAccessToken().getOrNull() ?: return@withContext Result.success(false)
+                val bearer = "Bearer $token"
+                val uri = "spotify:episode:$epId"
+                return@withContext runCatching {
+                    val resp = if (favorite) {
+                        authManager.authenticatedWebApi.saveLibraryUris(bearer, uri)
+                    } else {
+                        authManager.authenticatedWebApi.removeLibraryUris(bearer, uri)
+                    }
+                    resp.isSuccessful
+                }.recover { false }
             }
             val syncRepo = syncRepository
             if (syncRepo != null) {

@@ -220,7 +220,7 @@ class YouTubeMusicOnlineRepository @Inject constructor(
             return@withContext Result.failure(err)
         }
 
-        val rawBundle = YouTubeMusicOnlineParser.parseSearchResults(root, trimmed)
+        val rawBundle = YouTubeMusicOnlineParser.parseSearchResults(root, trimmed, filter)
         val localLibrary = libraryRepository.allTracks.first()
         val matchedMap = candidateVideoMatchMap()
 
@@ -230,9 +230,77 @@ class YouTubeMusicOnlineRepository @Inject constructor(
                     card.copy(track = card.track?.let { enrichTrackWithLocalMatch(it, localLibrary, matchedMap) })
                 },
                 songs = rawBundle.songs.map { enrichTrackWithLocalMatch(it, localLibrary, matchedMap) },
+                videos = rawBundle.videos.map { enrichTrackWithLocalMatch(it, localLibrary, matchedMap) },
+                episodes = rawBundle.episodes.map { enrichTrackWithLocalMatch(it, localLibrary, matchedMap) },
                 localFolderTracks = localMatches
             )
         )
+    }
+
+    suspend fun searchEpisodesFastForMatching(
+        query: String,
+        maxResults: Int = 8
+    ): Result<List<OnlineCatalogTrack>> = withContext(Dispatchers.IO) {
+        val trimmed = query.trim()
+        if (trimmed.isBlank()) return@withContext Result.success(emptyList())
+        val visitorData = getOrRefreshPublicVisitorData()
+        suspend fun runQuery(filter: OnlineSearchFilter): List<OnlineCatalogTrack> {
+            val body = buildJsonObject {
+                put(
+                    "context",
+                    YouTubeMusicInnerTubeParser.buildInnerTubeContext(
+                        YouTubeMusicInnerTubeParser.DEFAULT_WEB_REMIX_VERSION,
+                        visitorData
+                    )
+                )
+                put("query", trimmed)
+                YouTubeMusicOnlineParser.searchParamsFor(filter)?.let { put("params", it) }
+            }
+            val reqBuilder = Request.Builder()
+                .url("${YouTubeMusicInnerTubeParser.YTM_ORIGIN}/youtubei/v1/search?prettyPrint=false")
+                .post(body.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
+                .header("Origin", YouTubeMusicInnerTubeParser.YTM_ORIGIN)
+                .header("Referer", "${YouTubeMusicInnerTubeParser.YTM_ORIGIN}/")
+                .header("X-Origin", YouTubeMusicInnerTubeParser.YTM_ORIGIN)
+                .header("X-Youtube-Client-Name", "67")
+                .header("X-Youtube-Client-Version", YouTubeMusicInnerTubeParser.DEFAULT_WEB_REMIX_VERSION)
+                .header("User-Agent", ANDROID_MOBILE_CHROME_UA)
+                .header("Accept", "application/json")
+            if (visitorData.isNotBlank()) reqBuilder.header("X-Goog-Visitor-Id", visitorData)
+            return fastInnerTubePlayerClient.newCall(reqBuilder.build()).execute().use { resp ->
+                if (!resp.isSuccessful) return@use emptyList()
+                val raw = resp.body.string()
+                if (raw.isBlank()) return@use emptyList()
+                val root = fastInnerTubeJsonParser.parseToJsonElement(raw).jsonObject
+                val parsed = YouTubeMusicOnlineParser.parseSearchResults(root, trimmed, filter)
+                (parsed.episodes + parsed.videos + parsed.songs).distinctBy { it.videoId }
+            }
+        }
+        runCatching {
+            val epHits = runQuery(OnlineSearchFilter.EPISODES)
+            val combined = epHits.ifEmpty { runQuery(OnlineSearchFilter.ALL) }
+            combined.take(maxResults.coerceIn(1, 20))
+        }
+    }
+
+    suspend fun fetchPodcastDetail(browseId: String): Result<OnlinePlaylistDetail> = withContext(Dispatchers.IO) {
+        val clean = browseId.trim()
+        val normalizedBrowse = when {
+            clean.startsWith("MPSP") -> clean
+            clean.startsWith("PL") -> "MPSP$clean"
+            clean.startsWith("VL") -> "MPSP${clean.removePrefix("VL")}"
+            else -> clean
+        }
+        val creds = youtubeRepo.currentCredentialsOrDefault()
+        val body = buildJsonObject {
+            put("context", YouTubeMusicInnerTubeParser.buildInnerTubeContext(creds.clientVersion, creds.visitorData))
+            put("browseId", normalizedBrowse)
+        }
+        val root = youtubeRepo.executeInnerTubePost("browse", creds, body, allowPublicFallback = true)
+            .getOrElse { return@withContext Result.failure(it) }
+        val detail = YouTubeMusicOnlineParser.parsePodcastDetail(root, normalizedBrowse)
+            ?: return@withContext Result.failure(IllegalStateException("Podcast episodes unavailable."))
+        Result.success(detail)
     }
 
     /**

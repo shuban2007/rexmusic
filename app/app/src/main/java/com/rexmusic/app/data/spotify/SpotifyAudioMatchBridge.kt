@@ -229,6 +229,10 @@ class SpotifyAudioMatchBridge @Inject constructor(
     }
 
     private suspend fun resolveUncachedInternal(track: Track, isPrefetch: Boolean): Result<String> {
+        val rawSpId = track.resolvedSpotifyTrackId
+        if (!rawSpId.isNullOrBlank() && rawSpId.startsWith("ep:")) {
+            return resolveEpisodeVideoId(track, isPrefetch)
+        }
         val primaryArtist = LibraryMetadataEngine.extractPrimaryArtist(track.artist)
         val cleanTitle = SpotifyMatchValidationEngine.stripNonVersionNoise(track.title)
         val asciiArtist = SpotifyMatchValidationEngine.foldDiacritics(primaryArtist)
@@ -378,8 +382,94 @@ class SpotifyAudioMatchBridge @Inject constructor(
     private fun diskCacheFile(): File? =
         diskCacheDir?.let { File(it, DISK_CACHE_FILE_NAME) }
 
+    private suspend fun resolveEpisodeVideoId(track: Track, isPrefetch: Boolean): Result<String> {
+        val showName = track.artist.trim().takeUnless {
+            it.isBlank() || it.equals("Spotify Podcast", ignoreCase = true) || it.equals("Unknown Artist", ignoreCase = true)
+        }.orEmpty()
+        val cleanTitle = track.title.trim()
+        val queries = buildList {
+            if (showName.isNotBlank()) add("$showName $cleanTitle")
+            add(cleanTitle)
+        }.distinct()
+
+        var bestVideoId: String? = null
+        var bestScore = 0f
+
+        for (q in queries) {
+            val hits = youtubeOnlineRepo.searchEpisodesFastForMatching(q, maxResults = 8).getOrNull().orEmpty()
+            for (cand in hits) {
+                val score = scoreSpokenWordCandidate(track, cand.title, cand.artist, cand.durationMs)
+                if (score > bestScore) {
+                    bestScore = score
+                    bestVideoId = cand.videoId
+                }
+            }
+            if (bestScore >= 0.85f) break
+        }
+
+        if (!isPrefetch && bestScore < 0.55f) {
+            val searcher = ytDlpCandidateSearcher
+            if (searcher != null) {
+                val hits = withTimeoutOrNull(8_000L) {
+                    runCatching { searcher.invoke(queries.first(), 6) }.getOrDefault(emptyList())
+                }.orEmpty()
+                for (hit in hits) {
+                    val score = scoreSpokenWordCandidate(
+                        track,
+                        hit.title,
+                        hit.artist.ifBlank { hit.uploader },
+                        hit.durationMs
+                    )
+                    if (score > bestScore) {
+                        bestScore = score
+                        bestVideoId = hit.videoId
+                    }
+                }
+            }
+        }
+
+        val finalId = bestVideoId?.takeIf { it.isNotBlank() && bestScore >= 0.48f }
+            ?: return Result.failure(
+                IllegalStateException("Couldn't find full playable audio for \"${track.title}\"")
+            )
+        return Result.success(finalId)
+    }
+
+    internal fun scoreSpokenWordCandidate(
+        target: Track,
+        candTitle: String,
+        candCreator: String,
+        candDurationMs: Long
+    ): Float {
+        val tNorm = SpotifyTrackMatcher.normalizeForMatch(target.title)
+        val cNorm = SpotifyTrackMatcher.normalizeForMatch(candTitle)
+        val titleSim = if (tNorm == cNorm) 1f else SpotifyTrackMatcher.tokenAndEditSimilarity(tNorm, cNorm)
+        val showNorm = SpotifyTrackMatcher.normalizeForMatch(target.artist)
+        val creatorNorm = SpotifyTrackMatcher.normalizeForMatch("$candCreator $candTitle")
+        val showBonus = when {
+            showNorm.isBlank() || showNorm.contains("spotify podcast") -> 0.12f
+            creatorNorm.contains(showNorm) -> 0.25f
+            else -> {
+                val showTokens = showNorm.split(' ').filter { it.length >= 3 }
+                if (showTokens.isEmpty()) 0f
+                else 0.22f * (showTokens.count { creatorNorm.contains(it) }.toFloat() / showTokens.size)
+            }
+        }
+        val durBonus = if (target.durationMs > 30_000L && candDurationMs > 30_000L) {
+            val diff = kotlin.math.abs(target.durationMs - candDurationMs)
+            val ratio = diff.toFloat() / target.durationMs.coerceAtLeast(1L)
+            when {
+                diff <= 15_000L || ratio <= 0.04f -> 0.20f
+                diff <= 90_000L || ratio <= 0.12f -> 0.10f
+                ratio > 0.45f -> -0.30f
+                else -> 0f
+            }
+        } else 0f
+        return (titleSim * 0.65f) + showBonus + durBonus
+    }
+
     private fun isCurrentCacheKeyVersion(key: String): Boolean =
-        key.startsWith("sp_v5:") || key.startsWith("isrc_v5:") || key.startsWith("txt_v5:")
+        key.startsWith("sp_v5:") || key.startsWith("sp_ep_v5:") || key.startsWith("isrc_v5:") || key.startsWith("txt_v5:")
 
     internal fun scoreCandidate(target: Track, candidate: OnlineCatalogTrack): Float {
         return SpotifyMatchValidationEngine.validate(
@@ -398,7 +488,9 @@ class SpotifyAudioMatchBridge @Inject constructor(
 
     fun buildCacheKey(track: Track): String {
         val spId = track.resolvedSpotifyTrackId
-        if (!spId.isNullOrBlank()) return "sp_v5:$spId"
+        if (!spId.isNullOrBlank()) {
+            return if (spId.startsWith("ep:")) "sp_ep_v5:${spId.removePrefix("ep:")}" else "sp_v5:$spId"
+        }
         if (!track.isrc.isNullOrBlank()) return "isrc_v5:${track.isrc.uppercase()}"
         return "txt_v5:${SpotifyTrackMatcher.normalizeForMatch(track.artist)}::${SpotifyTrackMatcher.normalizeForMatch(track.title)}"
     }

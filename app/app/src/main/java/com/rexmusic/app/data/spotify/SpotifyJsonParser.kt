@@ -1,5 +1,9 @@
 package com.rexmusic.app.data.spotify
 
+import com.rexmusic.app.domain.model.OnlineCatalogCard
+import com.rexmusic.app.domain.model.OnlineCatalogTrack
+import com.rexmusic.app.domain.model.OnlineItemType
+import com.rexmusic.app.domain.model.OnlinePlaylistDetail
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -170,7 +174,222 @@ object SpotifyJsonParser {
         )
     }
 
-    private fun parseImages(el: JsonElement?): List<SpotifyImage> {
+    fun parseShowsPage(obj: JsonObject?): ParsedPage<OnlineCatalogCard> {
+        if (obj == null) return ParsedPage(emptyList(), 0, 10, 0, null)
+        val rawItems = obj["items"] as? JsonArray
+        val parsed = rawItems?.mapNotNull { el ->
+            val show = el as? JsonObject ?: return@mapNotNull null
+            val id = show["id"]?.safeString()?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            val title = show["name"]?.safeString()?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            val publisher = show["publisher"]?.safeString().orEmpty().trim()
+            val totalEps = show["total_episodes"]?.safeInt() ?: 0
+            val artUrl = parseImages(show["images"]).firstOrNull()?.url
+            val sub = buildString {
+                if (publisher.isNotBlank()) append(publisher)
+                if (totalEps > 0) {
+                    if (isNotEmpty()) append(" • ")
+                    append("$totalEps ${if (totalEps == 1) "episode" else "episodes"}")
+                }
+            }.ifBlank { "Podcast" }
+            OnlineCatalogCard(
+                itemType = OnlineItemType.PODCAST,
+                title = title,
+                subtitle = sub,
+                artworkUrl = artUrl,
+                browseId = "spotify:show:$id"
+            )
+        }.orEmpty()
+        return ParsedPage(
+            items = parsed,
+            total = obj["total"]?.safeInt() ?: parsed.size,
+            limit = obj["limit"]?.safeInt()?.takeIf { it > 0 } ?: 10,
+            offset = obj["offset"]?.safeInt() ?: 0,
+            next = obj["next"]?.safeString()?.takeIf { it.isNotBlank() }
+        )
+    }
+
+    fun parseEpisodesPage(
+        obj: JsonObject?,
+        fallbackShowName: String = "",
+        fallbackShowId: String? = null,
+        fallbackArt: String? = null
+    ): ParsedPage<OnlineCatalogTrack> {
+        if (obj == null) return ParsedPage(emptyList(), 0, 10, 0, null)
+        val rawItems = obj["items"] as? JsonArray
+        val parsed = rawItems?.mapNotNull { el ->
+            val ep = el as? JsonObject ?: return@mapNotNull null
+            parseEpisodeObject(ep, fallbackShowName, fallbackShowId, fallbackArt)
+        }.orEmpty()
+        return ParsedPage(
+            items = parsed,
+            total = obj["total"]?.safeInt() ?: parsed.size,
+            limit = obj["limit"]?.safeInt()?.takeIf { it > 0 } ?: 10,
+            offset = obj["offset"]?.safeInt() ?: 0,
+            next = obj["next"]?.safeString()?.takeIf { it.isNotBlank() }
+        )
+    }
+
+    fun parseEpisodeObject(
+        obj: JsonObject?,
+        fallbackShowName: String = "",
+        fallbackShowId: String? = null,
+        fallbackArt: String? = null
+    ): OnlineCatalogTrack? {
+        if (obj == null) return null
+        val id = obj["id"]?.safeString()?.takeIf { it.isNotBlank() } ?: return null
+        val title = obj["name"]?.safeString()?.takeIf { it.isNotBlank() } ?: return null
+        val showObj = obj["show"] as? JsonObject
+        val showName = showObj?.get("name")?.safeString()?.takeIf { it.isNotBlank() }
+            ?: fallbackShowName.ifBlank { "Spotify Podcast" }
+        val showId = showObj?.get("id")?.safeString()?.takeIf { it.isNotBlank() }
+            ?: fallbackShowId?.removePrefix("spotify:show:")?.takeIf { it.isNotBlank() }
+        val artUrl = parseImages(obj["images"]).firstOrNull()?.url
+            ?: parseImages(showObj?.get("images")).firstOrNull()?.url
+            ?: fallbackArt
+        val durationMs = obj["duration_ms"]?.safeLong() ?: 0L
+        val releaseDate = obj["release_date"]?.safeString().orEmpty()
+        val description = obj["description"]?.safeString().orEmpty().trim()
+        val isExplicit = obj["explicit"]?.safeBoolean() ?: false
+        return OnlineCatalogTrack(
+            videoId = "sp_ep:$id",
+            title = title,
+            artist = showName,
+            album = releaseDate,
+            durationMs = durationMs,
+            artworkUrl = artUrl,
+            isExplicit = isExplicit,
+            contentType = OnlineItemType.EPISODE,
+            showBrowseId = showId?.let { "spotify:show:$it" },
+            releaseDate = releaseDate,
+            description = description
+        )
+    }
+
+    fun parseAudiobooksPage(obj: JsonObject?): ParsedPage<OnlineCatalogCard> {
+        if (obj == null) return ParsedPage(emptyList(), 0, 10, 0, null)
+        val rawItems = obj["items"] as? JsonArray
+        val parsed = rawItems?.mapNotNull { el ->
+            val book = el as? JsonObject ?: return@mapNotNull null
+            val id = book["id"]?.safeString()?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            val title = book["name"]?.safeString()?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            val authors = (book["authors"] as? JsonArray)
+                ?.mapNotNull { (it as? JsonObject)?.get("name")?.safeString()?.takeIf { s -> s.isNotBlank() } }
+                ?.joinToString(", ")
+                .orEmpty()
+            val totalChapters = book["total_chapters"]?.safeInt() ?: 0
+            val publisher = book["publisher"]?.safeString().orEmpty().trim()
+            val artUrl = parseImages(book["images"]).firstOrNull()?.url
+            val sub = buildString {
+                if (authors.isNotBlank()) append(authors)
+                else if (publisher.isNotBlank()) append(publisher)
+                if (totalChapters > 0) {
+                    if (isNotEmpty()) append(" • ")
+                    append("$totalChapters ${if (totalChapters == 1) "chapter" else "chapters"}")
+                }
+            }.ifBlank { "Audiobook" }
+            OnlineCatalogCard(
+                itemType = OnlineItemType.AUDIOBOOK,
+                title = title,
+                subtitle = sub,
+                artworkUrl = artUrl,
+                browseId = "spotify:audiobook:$id"
+            )
+        }.orEmpty()
+        return ParsedPage(
+            items = parsed,
+            total = obj["total"]?.safeInt() ?: parsed.size,
+            limit = obj["limit"]?.safeInt()?.takeIf { it > 0 } ?: 10,
+            offset = obj["offset"]?.safeInt() ?: 0,
+            next = obj["next"]?.safeString()?.takeIf { it.isNotBlank() }
+        )
+    }
+
+    fun parseShowDetail(showObj: JsonObject?, episodesObj: JsonObject?): OnlinePlaylistDetail? {
+        if (showObj == null && episodesObj == null) return null
+        val id = showObj?.get("id")?.safeString()?.takeIf { it.isNotBlank() } ?: return null
+        val title = showObj["name"]?.safeString()?.takeIf { it.isNotBlank() } ?: "Podcast"
+        val publisher = showObj["publisher"]?.safeString().orEmpty().trim()
+        val description = showObj["description"]?.safeString().orEmpty().trim()
+        val artUrl = parseImages(showObj["images"]).firstOrNull()?.url
+        val episodesNode = episodesObj ?: (showObj["episodes"] as? JsonObject)
+        val episodes = parseEpisodesPage(
+            obj = episodesNode,
+            fallbackShowName = title,
+            fallbackShowId = id,
+            fallbackArt = artUrl
+        ).items
+        val total = showObj["total_episodes"]?.safeInt()?.takeIf { it > 0 } ?: episodes.size
+        val subtitle = buildString {
+            if (publisher.isNotBlank()) append(publisher)
+            if (total > 0) {
+                if (isNotEmpty()) append(" • ")
+                append("$total ${if (total == 1) "episode" else "episodes"}")
+            }
+        }.ifBlank { "Spotify Podcast" }
+        return OnlinePlaylistDetail(
+            browseId = "spotify:show:$id",
+            title = title,
+            subtitle = subtitle,
+            artworkUrl = artUrl,
+            tracks = episodes,
+            isEditable = false,
+            shareUrl = "https://open.spotify.com/show/$id",
+            description = description,
+            badgeLabel = "Podcast"
+        )
+    }
+
+    fun parseAudiobookDetail(bookObj: JsonObject?, chaptersObj: JsonObject?): OnlinePlaylistDetail? {
+        if (bookObj == null && chaptersObj == null) return null
+        val id = bookObj?.get("id")?.safeString()?.takeIf { it.isNotBlank() } ?: return null
+        val title = bookObj["name"]?.safeString()?.takeIf { it.isNotBlank() } ?: "Audiobook"
+        val authors = (bookObj["authors"] as? JsonArray)
+            ?.mapNotNull { (it as? JsonObject)?.get("name")?.safeString()?.takeIf { s -> s.isNotBlank() } }
+            ?.joinToString(", ")
+            .orEmpty()
+        val description = bookObj["description"]?.safeString().orEmpty().trim()
+        val artUrl = parseImages(bookObj["images"]).firstOrNull()?.url
+        val chapNode = chaptersObj ?: (bookObj["chapters"] as? JsonObject)
+        val rawChaps = (chapNode?.get("items") as? JsonArray).orEmpty()
+        val chapters = rawChaps.mapNotNull { el ->
+            val ch = el as? JsonObject ?: return@mapNotNull null
+            val chId = ch["id"]?.safeString()?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            val chTitle = ch["name"]?.safeString()?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            OnlineCatalogTrack(
+                videoId = "sp_ep:$chId",
+                title = chTitle,
+                artist = authors.ifBlank { title },
+                album = title,
+                durationMs = ch["duration_ms"]?.safeLong() ?: 0L,
+                artworkUrl = parseImages(ch["images"]).firstOrNull()?.url ?: artUrl,
+                contentType = OnlineItemType.AUDIOBOOK,
+                showBrowseId = "spotify:audiobook:$id",
+                releaseDate = ch["release_date"]?.safeString().orEmpty(),
+                description = ch["description"]?.safeString().orEmpty().trim()
+            )
+        }
+        val total = bookObj["total_chapters"]?.safeInt()?.takeIf { it > 0 } ?: chapters.size
+        val subtitle = buildString {
+            if (authors.isNotBlank()) append(authors)
+            if (total > 0) {
+                if (isNotEmpty()) append(" • ")
+                append("$total ${if (total == 1) "chapter" else "chapters"}")
+            }
+        }.ifBlank { "Spotify Audiobook" }
+        return OnlinePlaylistDetail(
+            browseId = "spotify:audiobook:$id",
+            title = title,
+            subtitle = subtitle,
+            artworkUrl = artUrl,
+            tracks = chapters,
+            isEditable = false,
+            shareUrl = "https://open.spotify.com/audiobook/$id",
+            description = description,
+            badgeLabel = "Audiobook"
+        )
+    }
+
+    internal fun parseImages(el: JsonElement?): List<SpotifyImage> {
         val arr = el as? JsonArray ?: return emptyList()
         return arr.mapNotNull { item ->
             val obj = item as? JsonObject ?: return@mapNotNull null

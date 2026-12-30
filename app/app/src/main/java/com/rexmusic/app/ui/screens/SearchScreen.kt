@@ -23,9 +23,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Album
+import androidx.compose.material.icons.rounded.AutoStories
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.OndemandVideo
 import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.Podcasts
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -642,8 +645,12 @@ private fun OnlineSearchContent(
             )
         }
 
+        val isSpotifySource = activeOnlineSource == "SPOTIFY"
+        val availableFilters = androidx.compose.runtime.remember(isSpotifySource) {
+            OnlineSearchFilter.visibleForSource(isSpotifySource)
+        }
         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(OnlineSearchFilter.entries) { filter ->
+            items(availableFilters) { filter ->
                 FilterChip(
                     selected = activeFilter == filter,
                     onClick = { onlineMusicViewModel.updateSearchFilter(filter) },
@@ -652,20 +659,23 @@ private fun OnlineSearchContent(
             }
         }
 
-        // Vibe / Energy / Genre Categorization Chips (also quick-discover when search is blank!)
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(com.rexmusic.app.audio.autodj.TrackVibeTag.entries) { vibe ->
-                FilterChip(
-                    selected = selectedVibe == vibe,
-                    onClick = {
-                        selectedVibe = vibe
-                        if (query.isBlank() && vibe != com.rexmusic.app.audio.autodj.TrackVibeTag.ALL) {
-                            onlineMusicViewModel.updateSearchQuery(vibe.searchQuery)
-                            onlineMusicViewModel.submitSearchNow()
-                        }
-                    },
-                    label = { Text(vibe.label) }
-                )
+        // Vibe / Energy / Genre Categorization Chips (music-focused views only)
+        val showVibeChips = activeFilter == OnlineSearchFilter.ALL || activeFilter == OnlineSearchFilter.SONGS
+        if (showVibeChips) {
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(com.rexmusic.app.audio.autodj.TrackVibeTag.entries) { vibe ->
+                    FilterChip(
+                        selected = selectedVibe == vibe,
+                        onClick = {
+                            selectedVibe = vibe
+                            if (query.isBlank() && vibe != com.rexmusic.app.audio.autodj.TrackVibeTag.ALL) {
+                                onlineMusicViewModel.updateSearchQuery(vibe.searchQuery)
+                                onlineMusicViewModel.submitSearchNow()
+                            }
+                        },
+                        label = { Text(vibe.label) }
+                    )
+                }
             }
         }
 
@@ -746,7 +756,7 @@ private fun OnlineSearchContent(
                                         artworkUri = top.artworkUrl,
                                         title = top.title,
                                         size = 64.dp,
-                                        cornerRadius = if (top.itemType == OnlineItemType.ARTIST) 32.dp else 14.dp
+                                        cornerRadius = if (top.itemType == OnlineItemType.ARTIST || top.itemType == OnlineItemType.PROFILE) 32.dp else 14.dp
                                     )
                                     Spacer(Modifier.width(12.dp))
                                     Column(Modifier.weight(1f)) {
@@ -755,7 +765,12 @@ private fun OnlineSearchContent(
                                             OnlineItemType.ARTIST -> "Artist"
                                             OnlineItemType.ALBUM -> "Album"
                                             OnlineItemType.PLAYLIST -> "Playlist"
-                                            OnlineItemType.SONG, OnlineItemType.VIDEO -> "Song"
+                                            OnlineItemType.PODCAST -> "Podcast"
+                                            OnlineItemType.EPISODE -> "Episode"
+                                            OnlineItemType.AUDIOBOOK -> "Audiobook"
+                                            OnlineItemType.PROFILE -> "Profile"
+                                            OnlineItemType.VIDEO -> "Video"
+                                            OnlineItemType.SONG -> "Song"
                                         }
                                         val topSub = if (top.subtitle.isNotBlank() && !top.subtitle.equals(topTypeBadge, ignoreCase = true)) {
                                             "$topTypeBadge • ${top.subtitle}"
@@ -839,6 +854,91 @@ private fun OnlineSearchContent(
                         }
                     }
                 }
+
+                if ((activeFilter == OnlineSearchFilter.ALL || activeFilter == OnlineSearchFilter.PODCASTS) && bundle.podcasts.isNotEmpty()) {
+                    item(key = "os_hdr_podcasts") {
+                        SearchSectionHeader("Podcasts (${bundle.podcasts.size})", Icons.Rounded.Podcasts)
+                    }
+                    item(key = "os_row_podcasts") {
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            itemsIndexed(bundle.podcasts, key = { idx, c -> "os_pod_${idx}_${c.browseId ?: c.title}" }) { _, card ->
+                                OnlineCatalogCardTile(card = card, onClick = { onlineMusicViewModel.openCatalogCard(card) })
+                            }
+                        }
+                    }
+                }
+
+                if ((activeFilter == OnlineSearchFilter.ALL || activeFilter == OnlineSearchFilter.EPISODES) && bundle.episodes.isNotEmpty()) {
+                    item(key = "os_hdr_episodes") {
+                        SearchSectionHeader("Episodes (${bundle.episodes.size})", Icons.Rounded.Podcasts)
+                    }
+                    val episodesToShow = if (activeFilter == OnlineSearchFilter.ALL) bundle.episodes.take(6) else bundle.episodes
+                    itemsIndexed(episodesToShow, key = { idx, ep -> "os_ep_${ep.videoId}_$idx" }) { _, ep ->
+                        OnlineCatalogTrackRow(
+                            track = ep,
+                            isCurrent = playbackState.currentTrack?.matchesCatalogVideoId(ep.videoId) == true,
+                            onClick = { onlineMusicViewModel.playCatalogTracks(listOf(ep), 0) },
+                            onPlayNext = { onlineMusicViewModel.enqueueNext(ep) },
+                            onAddToQueue = { onlineMusicViewModel.addToQueue(ep) },
+                            onDownload = { onlineMusicViewModel.downloadCatalogTrack(ep) },
+                            onOpenArtist = ep.showBrowseId?.let { sid ->
+                                { onlineMusicViewModel.openPodcastDetail(sid, ep.artworkUrl, ep.artist) }
+                            },
+                            isLiked = ep.videoId in likedVideoIds,
+                            onToggleLike = { onlineMusicViewModel.toggleOnlineTrackFavorite(ep) }
+                        )
+                    }
+                }
+
+                if ((activeFilter == OnlineSearchFilter.ALL || activeFilter == OnlineSearchFilter.VIDEOS) && bundle.videos.isNotEmpty()) {
+                    item(key = "os_hdr_videos") {
+                        SearchSectionHeader("Videos (${bundle.videos.size})", Icons.Rounded.OndemandVideo)
+                    }
+                    val videosToShow = if (activeFilter == OnlineSearchFilter.ALL) bundle.videos.take(6) else bundle.videos
+                    itemsIndexed(videosToShow, key = { idx, vid -> "os_vid_${vid.videoId}_$idx" }) { _, vid ->
+                        OnlineCatalogTrackRow(
+                            track = vid,
+                            isCurrent = playbackState.currentTrack?.matchesCatalogVideoId(vid.videoId) == true,
+                            onClick = { onlineMusicViewModel.playSingleTrackWithRadio(vid) },
+                            onPlayNext = { onlineMusicViewModel.enqueueNext(vid) },
+                            onAddToQueue = { onlineMusicViewModel.addToQueue(vid) },
+                            onDownload = { onlineMusicViewModel.downloadCatalogTrack(vid) },
+                            onOpenArtist = vid.artistBrowseId?.let { art ->
+                                { onlineMusicViewModel.openArtistDetail(art, fallbackArtworkUrl = vid.artworkUrl, artistNameHint = vid.artist) }
+                            } ?: {
+                                onlineMusicViewModel.openArtistByName(vid.artist, fallbackArtworkUrl = vid.artworkUrl)
+                            },
+                            isLiked = vid.videoId in likedVideoIds,
+                            onToggleLike = { onlineMusicViewModel.toggleOnlineTrackFavorite(vid) }
+                        )
+                    }
+                }
+
+                if ((activeFilter == OnlineSearchFilter.ALL || activeFilter == OnlineSearchFilter.AUDIOBOOKS) && bundle.audiobooks.isNotEmpty()) {
+                    item(key = "os_hdr_audiobooks") {
+                        SearchSectionHeader("Audiobooks (${bundle.audiobooks.size})", Icons.Rounded.AutoStories)
+                    }
+                    item(key = "os_row_audiobooks") {
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            itemsIndexed(bundle.audiobooks, key = { idx, c -> "os_ab_${idx}_${c.browseId ?: c.title}" }) { _, card ->
+                                OnlineCatalogCardTile(card = card, onClick = { onlineMusicViewModel.openCatalogCard(card) })
+                            }
+                        }
+                    }
+                }
+
+                if ((activeFilter == OnlineSearchFilter.ALL || activeFilter == OnlineSearchFilter.PROFILES) && bundle.profiles.isNotEmpty()) {
+                    item(key = "os_hdr_profiles") {
+                        SearchSectionHeader("Profiles (${bundle.profiles.size})", Icons.Rounded.Person)
+                    }
+                    item(key = "os_row_profiles") {
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            itemsIndexed(bundle.profiles, key = { idx, c -> "os_pr_${idx}_${c.browseId ?: c.title}" }) { _, card ->
+                                OnlineCatalogCardTile(card = card, onClick = { onlineMusicViewModel.openCatalogCard(card) })
+                            }
+                        }
+                    }
+                }
             }
 
             if ((showDeviceOnly || (activeFilter == OnlineSearchFilter.ALL && query.isNotBlank())) && bundle.localFolderTracks.isNotEmpty()) {
@@ -858,17 +958,16 @@ private fun OnlineSearchContent(
                 }
             }
 
-            val hasNothing = bundle.songs.isEmpty() && bundle.artists.isEmpty() && bundle.albums.isEmpty() &&
-                bundle.playlists.isEmpty() && (!showDeviceOnly || bundle.localFolderTracks.isEmpty())
+            val hasNothing = bundle.isCatalogEmpty && (!showDeviceOnly || bundle.localFolderTracks.isEmpty())
             if (hasNothing && !isSearching && searchError == null) {
                 item(key = "os_empty") {
                     RexGlassCard(tint = env.accentColor.copy(alpha = 0.12f)) {
                         Text(
                             text = if (query.isBlank() && !showDeviceOnly) {
                                 if (activeOnlineSource == "SPOTIFY") {
-                                    "Search any song, artist, album, or playlist on Spotify — or tap \"Device Folder\" to browse your saved local tracks."
+                                    "Search songs, artists, albums, playlists, podcasts, episodes, and audiobooks on Spotify — or tap \"Device Folder\" for local tracks."
                                 } else {
-                                    "Search any song, artist, album, or playlist on YouTube Music — or tap \"Device Folder\" to browse your saved local tracks."
+                                    "Search songs, videos, podcasts, episodes, artists, albums, playlists, and profiles on YouTube Music — or tap \"Device Folder\" for local tracks."
                                 }
                             } else {
                                 "No matches found for \"${query.trim()}\"."
