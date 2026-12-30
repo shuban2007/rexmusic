@@ -103,6 +103,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kyant.shapes.Capsule
 import com.kyant.shapes.RoundedRectangle
+import com.rexmusic.app.audio.autodj.TrackVibeClassifier
+import com.rexmusic.app.audio.autodj.TrackVibeTag
 import com.rexmusic.app.domain.model.AlbumSummary
 import com.rexmusic.app.domain.model.ArtistSummary
 import com.rexmusic.app.domain.model.GenreTrackSortMode
@@ -3713,10 +3715,20 @@ private fun LibraryDetailContainer(
         }
     }.collectAsStateWithLifecycle(initialValue = emptyList())
 
-    val combinedLikedPlayables = remember(ytLikedCatalogTracks, detailTracks, detailView, onlineModeEnabled) {
+    var selectedLikedVibe by rememberSaveable { mutableStateOf(TrackVibeTag.ALL) }
+    val filteredYtLikedTracks = remember(ytLikedCatalogTracks, selectedLikedVibe) {
+        if (selectedLikedVibe == TrackVibeTag.ALL) ytLikedCatalogTracks
+        else ytLikedCatalogTracks.filter { TrackVibeClassifier.matchesTag(it, selectedLikedVibe) }
+    }
+    val filteredLocalLikedTracks = remember(detailTracks, detailView, selectedLikedVibe) {
+        if (detailView !is LibraryDetailView.LikedSongs || selectedLikedVibe == TrackVibeTag.ALL) detailTracks
+        else detailTracks.filter { TrackVibeClassifier.matchesTag(it, selectedLikedVibe) }
+    }
+
+    val combinedLikedPlayables = remember(filteredYtLikedTracks, filteredLocalLikedTracks, detailView, onlineModeEnabled) {
         if (detailView is LibraryDetailView.LikedSongs) {
-            if (onlineModeEnabled) ytLikedCatalogTracks.map { it.toPlayableStreamTrack() }
-            else detailTracks
+            if (onlineModeEnabled) filteredYtLikedTracks.map { it.toPlayableStreamTrack() }
+            else filteredLocalLikedTracks
         } else emptyList()
     }
 
@@ -4175,13 +4187,34 @@ private fun LibraryDetailContainer(
                     }
                 }
             } else {
+                if (ytLikedCatalogTracks.isNotEmpty() || (!onlineModeEnabled && detailTracks.isNotEmpty())) {
+                    item(key = "yt_liked_vibe_chips") {
+                        LazyRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.padding(vertical = 2.dp)
+                        ) {
+                            items(TrackVibeTag.entries) { vibe ->
+                                FilterChip(
+                                    selected = selectedLikedVibe == vibe,
+                                    onClick = { selectedLikedVibe = vibe },
+                                    label = { Text(vibe.label) }
+                                )
+                            }
+                        }
+                    }
+                }
                 if (ytLikedCatalogTracks.isNotEmpty()) {
                     item(key = "yt_liked_hdr") {
+                        val countLabel = if (selectedLikedVibe == TrackVibeTag.ALL) {
+                            "${ytLikedCatalogTracks.size}"
+                        } else {
+                            "${filteredYtLikedTracks.size} of ${ytLikedCatalogTracks.size}"
+                        }
                         Text(
                             if (isSpotifyActive) {
-                                "Spotify Liked Songs (${ytLikedCatalogTracks.size})"
+                                "Spotify Liked Songs ($countLabel)"
                             } else {
-                                "YouTube Music Liked Songs (${ytLikedCatalogTracks.size})"
+                                "YouTube Music Liked Songs ($countLabel)"
                             },
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.SemiBold,
@@ -4189,7 +4222,18 @@ private fun LibraryDetailContainer(
                             modifier = Modifier.padding(top = 4.dp)
                         )
                     }
-                    itemsIndexed(ytLikedCatalogTracks, key = { idx, t -> "yt_liked_${t.videoId}_$idx" }) { idx, tr ->
+                    if (filteredYtLikedTracks.isEmpty()) {
+                        item(key = "yt_liked_vibe_empty") {
+                            RexGlassCard {
+                                Text(
+                                    "No liked songs tagged ${selectedLikedVibe.label} yet. Tap \"All Vibes\" to see everything.",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = RexColors.TextSecondary
+                                )
+                            }
+                        }
+                    }
+                    itemsIndexed(filteredYtLikedTracks, key = { idx, t -> "yt_liked_${t.videoId}_$idx" }) { idx, tr ->
                         OnlineCatalogTrackRow(
                             track = tr,
                             isCurrent = playbackState.currentTrack?.matchesCatalogVideoId(tr.videoId) == true,
@@ -4197,7 +4241,7 @@ private fun LibraryDetailContainer(
                                 if (combinedLikedPlayables.isNotEmpty()) {
                                     playbackViewModel.playTracks(combinedLikedPlayables, idx)
                                 } else {
-                                    onlineMusicViewModel.playCatalogTracks(ytLikedCatalogTracks, idx)
+                                    onlineMusicViewModel.playCatalogTracks(filteredYtLikedTracks, idx)
                                 }
                             },
                             onPlayNext = { onlineMusicViewModel.enqueueNext(tr) },
@@ -4213,10 +4257,15 @@ private fun LibraryDetailContainer(
                     }
                 }
                 if (!onlineModeEnabled && detailTracks.isNotEmpty()) {
-                    if (ytLikedCatalogTracks.isNotEmpty()) {
+                    if (ytLikedCatalogTracks.isNotEmpty() || selectedLikedVibe != TrackVibeTag.ALL) {
+                        val localCountLabel = if (selectedLikedVibe == TrackVibeTag.ALL) {
+                            "${detailTracks.size}"
+                        } else {
+                            "${filteredLocalLikedTracks.size} of ${detailTracks.size}"
+                        }
                         item(key = "local_liked_hdr") {
                             Text(
-                                "Local Liked Songs (${detailTracks.size})",
+                                "Local Liked Songs ($localCountLabel)",
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.SemiBold,
                                 color = RexColors.TextPrimary,
@@ -4224,12 +4273,23 @@ private fun LibraryDetailContainer(
                             )
                         }
                     }
-                    itemsIndexed(detailTracks, key = { idx, t -> "liked_local_${t.id}_$idx" }) { idx, track ->
+                    if (filteredLocalLikedTracks.isEmpty()) {
+                        item(key = "local_liked_vibe_empty") {
+                            RexGlassCard {
+                                Text(
+                                    "No local liked songs tagged ${selectedLikedVibe.label} yet. Tap \"All Vibes\" to see everything.",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = RexColors.TextSecondary
+                                )
+                            }
+                        }
+                    }
+                    itemsIndexed(filteredLocalLikedTracks, key = { idx, t -> "liked_local_${t.id}_$idx" }) { idx, track ->
                         TrackRowItem(
                             track = track,
                             isCurrent = playbackState.currentTrack?.id == track.id,
                             isPlaying = playbackState.isPlaying,
-                            onClick = { playbackViewModel.playTracks(detailTracks, idx) },
+                            onClick = { playbackViewModel.playTracks(filteredLocalLikedTracks, idx) },
                             onToggleFavorite = { libraryViewModel.toggleFavorite(track) },
                             onPlayNext = { playbackViewModel.playNext(track) },
                             onAddToQueue = { playbackViewModel.addToQueue(track) },

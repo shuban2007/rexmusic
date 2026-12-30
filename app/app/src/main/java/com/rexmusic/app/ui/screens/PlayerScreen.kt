@@ -1444,31 +1444,18 @@ private fun PlayerControlConsole(
             )
         }
 
-        // Apple Music Bottom Utility Action Strip
+        // Apple Music Bottom Utility Action Strip (Manual "Mix Now" removed — AI Party DJ mixes automatically)
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceAround,
+            horizontalArrangement = Arrangement.SpaceEvenly,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            TextButton(onClick = onOpenLyrics, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) {
+            TextButton(onClick = onOpenLyrics, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 2.dp)) {
                 Icon(Icons.Rounded.Lyrics, null, tint = Color.White, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
                 Text("Lyrics", color = Color.White)
             }
-            if (showMixButton) {
-                val canMixNow = autoDjState.nextRecommendedTrack != null || uiState.queue.size > 1
-                TextButton(
-                    onClick = { playbackViewModel.triggerManualMixNow() },
-                    enabled = canMixNow,
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
-                ) {
-                    val mixTint = if (canMixNow) RexColors.EmeraldGlow else Color.White.copy(alpha = 0.35f)
-                    Icon(Icons.Rounded.AutoAwesome, null, tint = mixTint, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Mix Now", color = mixTint)
-                }
-            }
-            TextButton(onClick = onShowQueue, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) {
+            TextButton(onClick = onShowQueue, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 2.dp)) {
                 Icon(Icons.AutoMirrored.Rounded.QueueMusic, null, tint = Color.White, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
                 Text("Queue (${uiState.queue.size})", color = Color.White)

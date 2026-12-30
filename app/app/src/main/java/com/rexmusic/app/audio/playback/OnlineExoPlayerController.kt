@@ -7,6 +7,7 @@ import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
+import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.database.StandaloneDatabaseProvider
@@ -26,8 +27,15 @@ import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import androidx.media3.extractor.DefaultExtractorsFactory
 import java.io.File
+import com.rexmusic.app.audio.autodj.AiDjModelManager
+import com.rexmusic.app.audio.autodj.TrackVibeClassifier
+import com.rexmusic.app.audio.crossfade.CrossfadeCurve
+import com.rexmusic.app.audio.dsp.DjDeckAudioProcessor
+import com.rexmusic.app.audio.dsp.DjDeckDspProcessor
 import com.rexmusic.app.audio.dsp.RexDspAudioProcessor
 import com.rexmusic.app.audio.dsp.RexDspEngine
+import com.rexmusic.app.domain.model.AutoDjSettings
+import com.rexmusic.app.domain.model.DjTransitionStyle
 import com.rexmusic.app.audio.streaming.OnlineStreamResolver
 import com.rexmusic.app.audio.streaming.YoutubeChunkedOkHttpDataSource
 import com.rexmusic.app.domain.model.OnlineStreamQuality
@@ -59,13 +67,34 @@ import javax.inject.Singleton
  * share RexDSP 12-stage processing, Per-Device EQ profiles, 60fps Karaoke Lyrics positioning,
  * beat visualizers, and automatic stream fallback recovery.
  */
+data class OnlineDjLiveTelemetry(
+    val isCrossfading: Boolean = false,
+    val progress: Float = 0f,
+    val deckAGain: Float = 1f,
+    val deckBGain: Float = 0f,
+    val standbyReady: Boolean = false,
+    val deckALowKill: Boolean = false,
+    val deckBLowKill: Boolean = false,
+    val filterSweepAmount: Float = 0f,
+    val echoWetAmount: Float = 0f,
+    val tempoSyncRatio: Float = 1f,
+    val activeStyle: DjTransitionStyle = DjTransitionStyle.BASS_SWAP_BLEND,
+    val deckABpm: Float? = null,
+    val deckBBpm: Float? = null,
+    val deckAVibes: List<String> = emptyList(),
+    val deckBVibes: List<String> = emptyList(),
+    val stemMashupActive: Boolean = false
+)
+
 @UnstableApi
 @Singleton
 class OnlineExoPlayerController @Inject constructor(
     @ApplicationContext private val context: Context,
     private val dspEngine: RexDspEngine,
     private val streamResolver: OnlineStreamResolver,
-    private val okHttpClient: OkHttpClient
+    private val okHttpClient: OkHttpClient,
+    private val aiDjModelManager: AiDjModelManager,
+    private val stemSeparator: com.rexmusic.app.audio.autodj.OnDeviceStemSeparator
 ) {
     sealed class Event {
         data class TrackEnded(val track: Track) : Event()
@@ -112,6 +141,16 @@ class OnlineExoPlayerController @Inject constructor(
     private val _standbyReadyFlow = MutableStateFlow(false)
     val standbyReadyFlow: StateFlow<Boolean> = _standbyReadyFlow.asStateFlow()
 
+    private val _djTelemetry = MutableStateFlow(OnlineDjLiveTelemetry())
+    val djTelemetry: StateFlow<OnlineDjLiveTelemetry> = _djTelemetry.asStateFlow()
+
+    private var deckADsp = DjDeckDspProcessor()
+    private var deckBDsp = DjDeckDspProcessor()
+    private var stemPrepJob: Job? = null
+    @Volatile private var stemPreparedForVideoId: String? = null
+    @Volatile private var stemVocalLoadedOnDeckB: Boolean = false
+    private var lastTelemetryTickMs = 0L
+
     private var player: ExoPlayer? = null
     private var standbyPlayer: ExoPlayer? = null
     private var progressiveSourceFactory: ProgressiveMediaSource.Factory? = null
@@ -122,19 +161,36 @@ class OnlineExoPlayerController @Inject constructor(
     private var crossfadeJob: Job? = null
 
     @Volatile private var onlineCrossfadeEnabled: Boolean = false
-    @Volatile private var onlineCrossfadeDurationMs: Long = 5_000L
+    @Volatile private var onlineCrossfadeDurationMs: Long = 8_000L
+    @Volatile private var djSettings: AutoDjSettings = AutoDjSettings()
     @Volatile private var standbyTrack: Track? = null
     @Volatile private var standbyResolved: ResolvedAudioStream? = null
     @Volatile private var standbyQuality: OnlineStreamQuality = OnlineStreamQuality.HIGH_AAC
     @Volatile private var standbyPlayerPreparedForVideoId: String? = null
     @Volatile private var crossfadeInProgress: Boolean = false
+    @Volatile private var activeTransitionStyle: DjTransitionStyle = DjTransitionStyle.BASS_SWAP_BLEND
+    @Volatile private var lastDeckABpm: Float? = null
 
-    fun configureOnlineAutoDj(enabled: Boolean, crossfadeDurationSec: Float) {
+    fun configureOnlineAutoDj(settings: AutoDjSettings) {
+        djSettings = settings
+        val enabled = settings.automixEnabled && (settings.crossfadeEnabled || settings.autoDjEnabled)
         onlineCrossfadeEnabled = enabled
-        onlineCrossfadeDurationMs = (crossfadeDurationSec.coerceIn(1.5f, 12f) * 1000f).toLong()
+        val durSec = if (settings.autoDjEnabled) settings.crossfadeDurationSec.coerceIn(3f, 18f)
+        else settings.crossfadeDurationSec.coerceIn(1.5f, 12f)
+        onlineCrossfadeDurationMs = (durSec * 1000f).toLong()
         if (!enabled) {
             scope.launch(Dispatchers.Main.immediate) { cancelStandbyAndCrossfade() }
         }
+    }
+
+    fun configureOnlineAutoDj(enabled: Boolean, crossfadeDurationSec: Float) {
+        configureOnlineAutoDj(
+            djSettings.copy(
+                automixEnabled = enabled,
+                crossfadeEnabled = enabled,
+                crossfadeDurationSec = crossfadeDurationSec
+            )
+        )
     }
 
     /**
@@ -204,20 +260,190 @@ class OnlineExoPlayerController @Inject constructor(
         crossfadeInProgress = false
         _isCrossfading.value = false
         _crossfadeProgress.value = 0f
+        stemPrepJob?.cancel()
+        stemPrepJob = null
+        stemPreparedForVideoId = null
+        stemVocalLoadedOnDeckB = false
         _deckAGain.value = 1f
         _deckBGain.value = 0f
         _standbyReadyFlow.value = false
         standbyPlayerPreparedForVideoId = null
+        deckADsp.control.resetFlat()
+        deckBDsp.control.resetFlat()
+        deckBDsp.clearVocalStemOverlay()
         runCatching {
+            player?.setPlaybackParameters(PlaybackParameters.DEFAULT)
             standbyPlayer?.stop()
             standbyPlayer?.clearMediaItems()
             standbyPlayer?.release()
         }
         standbyPlayer = null
         player?.volume = pendingVolume
+        emitTelemetry(false, 0f, 1f, 0f, 0f, 0f, 1f, false, false, false)
+    }
+
+    private fun emitTelemetry(
+        isCrossfading: Boolean,
+        progress: Float,
+        gA: Float,
+        gB: Float,
+        filterAmt: Float,
+        echoAmt: Float,
+        tempoRatio: Float,
+        lowKillA: Boolean,
+        lowKillB: Boolean,
+        stemActive: Boolean
+    ) {
+        val cur = activeTrack
+        val nxt = standbyTrack
+        val profA = deckADsp.control.snapshotProfile()
+        val profB = deckBDsp.control.snapshotProfile()
+        val bpmA = profA.bpm ?: cur?.bpm ?: lastDeckABpm
+        val bpmB = profB.bpm ?: nxt?.bpm
+        if (profA.bpm != null) lastDeckABpm = profA.bpm
+        val vibesA = cur?.let { TrackVibeClassifier.classify(it, profA).map { t -> t.label } }.orEmpty()
+        val vibesB = nxt?.let { TrackVibeClassifier.classify(it, profB).map { t -> t.label } }.orEmpty()
+        val plannedStyle = if (isCrossfading) {
+            activeTransitionStyle
+        } else if (cur != null && nxt != null) {
+            TrackVibeClassifier.selectBestTransitionStyle(
+                requested = djSettings.transitionStyle,
+                tagsA = TrackVibeClassifier.classify(cur, profA),
+                tagsB = TrackVibeClassifier.classify(nxt, profB),
+                bpmA = bpmA,
+                bpmB = bpmB,
+                stemPackReady = aiDjModelManager.isPackInstalled,
+                stemMashupEnabled = djSettings.aiStemMashupEnabled
+            )
+        } else activeTransitionStyle
+        _djTelemetry.value = OnlineDjLiveTelemetry(
+            isCrossfading = isCrossfading,
+            progress = progress,
+            deckAGain = gA,
+            deckBGain = gB,
+            standbyReady = _standbyReadyFlow.value,
+            deckALowKill = lowKillA,
+            deckBLowKill = lowKillB,
+            filterSweepAmount = filterAmt,
+            echoWetAmount = echoAmt,
+            tempoSyncRatio = tempoRatio,
+            activeStyle = plannedStyle,
+            deckABpm = bpmA,
+            deckBBpm = bpmB,
+            deckAVibes = vibesA,
+            deckBVibes = vibesB,
+            stemMashupActive = stemActive
+        )
+    }
+
+    /**
+     * When the GitHub AI DJ stem pack is installed, opportunistically fetches & separates the last
+     * ~5.9s tail of the outgoing online track on Dispatchers.IO so its isolated vocal acapella can
+     * float over Deck B's incoming beat. Fails gracefully to EQ vocal-carve mashup if unavailable.
+     */
+    private fun maybePrepareOnlineVocalStemTail() {
+        if (!djSettings.aiStemMashupEnabled || !aiDjModelManager.isPackInstalled) return
+        val cur = activeTrack ?: return
+        val curVid = cur.resolvedYoutubeVideoId ?: return
+        val curUrl = activeUrl ?: return
+        if (stemPreparedForVideoId == curVid || stemPrepJob?.isActive == true) return
+        stemPreparedForVideoId = curVid
+        stemPrepJob = scope.launch(Dispatchers.IO) {
+            val tailBytes = runCatching {
+                val rangeReq = okhttp3.Request.Builder()
+                    .url(curUrl)
+                    .header("User-Agent", STREAM_USER_AGENT)
+                    .header("Range", "bytes=-262144")
+                    .build()
+                okHttpClient.newCall(rangeReq).execute().use { resp ->
+                    if (resp.code == 206 || resp.isSuccessful) resp.body.bytes() else null
+                }
+            }.getOrNull() ?: return@launch
+            val tmpFile = File.createTempFile("rex_tail_", ".webm", context.cacheDir)
+            try {
+                tmpFile.writeBytes(tailBytes)
+                val decoded = decodeTailStereo44k(tmpFile) ?: return@launch
+                val stems = stemSeparator.separateTransitionWindow(
+                    interleavedStereo = decoded.first,
+                    frameCount = decoded.second,
+                    sampleRate = 44100
+                ) ?: return@launch
+                if (activeTrack?.resolvedYoutubeVideoId == curVid && !crossfadeInProgress) {
+                    deckBDsp.loadVocalStemOverlay(stems.vocalStereoPcm, stems.frameCount)
+                    stemVocalLoadedOnDeckB = true
+                }
+            } finally {
+                runCatching { tmpFile.delete() }
+            }
+        }
+    }
+
+    private fun decodeTailStereo44k(file: File): Pair<FloatArray, Int>? {
+        val extractor = android.media.MediaExtractor()
+        var codec: android.media.MediaCodec? = null
+        return try {
+            extractor.setDataSource(file.absolutePath)
+            var trackIdx = -1
+            for (i in 0 until extractor.trackCount) {
+                val mime = extractor.getTrackFormat(i).getString(android.media.MediaFormat.KEY_MIME).orEmpty()
+                if (mime.startsWith("audio/")) { trackIdx = i; break }
+            }
+            if (trackIdx < 0) return null
+            val fmt = extractor.getTrackFormat(trackIdx)
+            val mime = fmt.getString(android.media.MediaFormat.KEY_MIME) ?: return null
+            extractor.selectTrack(trackIdx)
+            codec = android.media.MediaCodec.createDecoderByType(mime)
+            codec.configure(fmt, null, null, 0)
+            codec.start()
+            val maxFrames = 262_144 // ~5.9s @ 44.1 kHz
+            val outPcm = FloatArray(maxFrames * 2)
+            var framesWritten = 0
+            val info = android.media.MediaCodec.BufferInfo()
+            var sawEos = false
+            while (!sawEos && framesWritten < maxFrames) {
+                val inIdx = codec.dequeueInputBuffer(10_000L)
+                if (inIdx >= 0) {
+                    val buf = codec.getInputBuffer(inIdx) ?: continue
+                    val sz = extractor.readSampleData(buf, 0)
+                    if (sz < 0) {
+                        codec.queueInputBuffer(inIdx, 0, 0, 0, android.media.MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                    } else {
+                        codec.queueInputBuffer(inIdx, 0, sz, extractor.sampleTime, 0)
+                        extractor.advance()
+                    }
+                }
+                val outIdx = codec.dequeueOutputBuffer(info, 10_000L)
+                if (outIdx >= 0) {
+                    val outBuf = codec.getOutputBuffer(outIdx)?.order(java.nio.ByteOrder.LITTLE_ENDIAN)
+                    val ch = fmt.getInteger(android.media.MediaFormat.KEY_CHANNEL_COUNT).coerceIn(1, 2)
+                    if (outBuf != null && info.size > 0) {
+                        outBuf.position(info.offset)
+                        outBuf.limit(info.offset + info.size)
+                        val availFrames = info.size / (2 * ch)
+                        val take = minOf(availFrames, maxFrames - framesWritten)
+                        for (f in 0 until take) {
+                            val l = outBuf.short / 32768f
+                            val r = if (ch == 2) outBuf.short / 32768f else l
+                            outPcm[(framesWritten + f) * 2] = l
+                            outPcm[(framesWritten + f) * 2 + 1] = r
+                        }
+                        framesWritten += take
+                    }
+                    codec.releaseOutputBuffer(outIdx, false)
+                    if ((info.flags and android.media.MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) sawEos = true
+                }
+            }
+            if (framesWritten < 44100) null else (outPcm to framesWritten)
+        } catch (_: Throwable) {
+            null
+        } finally {
+            runCatching { codec?.stop(); codec?.release() }
+            runCatching { extractor.release() }
+        }
     }
 
     private fun createAuxExoPlayer(): ExoPlayer {
+        val auxDsp = DjDeckDspProcessor().also { deckBDsp = it }
         val renderersFactory = object : DefaultRenderersFactory(context) {
             override fun buildAudioSink(
                 context: Context,
@@ -225,7 +451,7 @@ class OnlineExoPlayerController @Inject constructor(
                 enableAudioTrackPlaybackParams: Boolean
             ): AudioSink {
                 return DefaultAudioSink.Builder(context)
-                    .setAudioProcessors(arrayOf(RexDspAudioProcessor(dspEngine)))
+                    .setAudioProcessors(arrayOf(DjDeckAudioProcessor(auxDsp, dspEngine)))
                     .build()
             }
         }
@@ -282,34 +508,175 @@ class OnlineExoPlayerController @Inject constructor(
         crossfadeInProgress = true
         _isCrossfading.value = true
         _crossfadeProgress.value = 0f
-        val xfadeMs = onlineCrossfadeDurationMs.coerceIn(1_500L, 12_000L)
+
+        val profA = deckADsp.control.snapshotProfile()
+        val profB = deckBDsp.control.snapshotProfile()
+        val tagsA = TrackVibeClassifier.classify(completed, profA)
+        val tagsB = TrackVibeClassifier.classify(next, profB)
+        val bpmA = (profA.bpm ?: completed.bpm ?: lastDeckABpm)?.takeIf { it in 65f..185f }
+        val bpmB = (profB.bpm ?: next.bpm)?.takeIf { it in 65f..185f }
+        val style = TrackVibeClassifier.selectBestTransitionStyle(
+            requested = djSettings.transitionStyle,
+            tagsA = tagsA,
+            tagsB = tagsB,
+            bpmA = bpmA,
+            bpmB = bpmB,
+            stemPackReady = aiDjModelManager.isPackInstalled,
+            stemMashupEnabled = djSettings.aiStemMashupEnabled
+        )
+        activeTransitionStyle = style
+        val realStemActive = stemVocalLoadedOnDeckB && aiDjModelManager.isPackInstalled
+
+        val targetStartTempo = if (djSettings.tempoSyncEnabled && bpmA != null && bpmB != null) {
+            var refBpm = bpmB
+            if (refBpm * 1.7f < bpmA) refBpm *= 2f
+            else if (refBpm > bpmA * 1.7f) refBpm *= 0.5f
+            (bpmA / refBpm).coerceIn(0.90f, 1.12f)
+        } else 1f
+
+        val echoBeatMs = if (bpmA != null) ((60_000f / bpmA) * 0.75f).coerceIn(220f, 650f) else 375f
+        val dA = deckADsp.control
+        val dB = deckBDsp.control
+        dA.echoBeatMs = echoBeatMs
+        dB.echoBeatMs = echoBeatMs
+
+        val xfadeMs = when (style) {
+            DjTransitionStyle.ECHO_OUT_SLAM -> onlineCrossfadeDurationMs.coerceIn(2_500L, 6_500L)
+            DjTransitionStyle.FILTER_SWEEP_DROP -> onlineCrossfadeDurationMs.coerceIn(4_000L, 10_000L)
+            DjTransitionStyle.PHRASE_SMOOTH_MIX -> maxOf(onlineCrossfadeDurationMs, 9_000L).coerceAtMost(18_000L)
+            else -> onlineCrossfadeDurationMs.coerceIn(3_000L, 16_000L)
+        }
+
         crossfadeJob = scope.launch(Dispatchers.Main.immediate) {
-            deckB.volume = 0f
+            dB.deckGain = 0f
+            dB.lowGainDb = if (djSettings.bassSwapEnabled) -36f else 0f
+            deckB.volume = pendingVolume
+            deckB.setPlaybackParameters(PlaybackParameters(targetStartTempo, 1.0f))
             deckB.playWhenReady = true
             deckB.play()
+
             val startAt = android.os.SystemClock.elapsedRealtime()
             while (isActive) {
                 val elapsed = android.os.SystemClock.elapsedRealtime() - startAt
                 val t = (elapsed.toFloat() / xfadeMs.toFloat()).coerceIn(0f, 1f)
-                val angle = (t * (Math.PI / 2.0))
-                val gA = kotlin.math.cos(angle).toFloat().coerceIn(0f, 1f)
-                val gB = kotlin.math.sin(angle).toFloat().coerceIn(0f, 1f)
-                deckA.volume = (gA * pendingVolume).coerceIn(0f, 1f)
-                deckB.volume = (gB * pendingVolume).coerceIn(0f, 1f)
+
+                var gA = CrossfadeCurve.equalPowerOut(t)
+                var gB = CrossfadeCurve.equalPowerIn(t)
+                var filterAmt = 0f
+                var echoAmt = 0f
+                var lowKillA = false
+                var lowKillB = false
+
+                val curTempo = targetStartTempo + (1f - targetStartTempo) * (t * t)
+                if (kotlin.math.abs(targetStartTempo - 1f) > 0.008f) {
+                    runCatching { deckB.setPlaybackParameters(PlaybackParameters(curTempo, 1.0f)) }
+                }
+
+                when (style) {
+                    DjTransitionStyle.BASS_SWAP_BLEND -> {
+                        if (djSettings.bassSwapEnabled) {
+                            val swapped = t >= 0.45f
+                            dA.lowGainDb = if (swapped) -36f else (-10f * t)
+                            dB.lowGainDb = if (swapped) 0f else -36f
+                            lowKillA = swapped
+                            lowKillB = !swapped
+                        }
+                        dA.midGainDb = -4f * t
+                        dB.midGainDb = -2f * (1f - t)
+                        if (djSettings.filterSweepEnabled && t > 0.55f) {
+                            val ft = ((t - 0.55f) / 0.45f).coerceIn(0f, 1f)
+                            dA.highPassCutoffHz = 35f + ft * ft * 1600f
+                            filterAmt = ft
+                        }
+                    }
+                    DjTransitionStyle.FILTER_SWEEP_DROP -> {
+                        filterAmt = t
+                        if (djSettings.filterSweepEnabled) {
+                            dA.highPassCutoffHz = 35f + t * t * 2400f
+                            val lpfOpen = 480f * Math.pow(36.0, t.toDouble()).toFloat()
+                            dB.lowPassCutoffHz = lpfOpen.coerceIn(480f, 19500f)
+                        }
+                        val dropped = t >= 0.50f
+                        if (djSettings.bassSwapEnabled) {
+                            dA.lowGainDb = if (dropped) -36f else -8f * t
+                            dB.lowGainDb = if (dropped) 0f else -36f
+                            lowKillA = dropped
+                            lowKillB = !dropped
+                        }
+                        gB = if (t < 0.48f) (t / 0.48f) * 0.72f else 0.72f + ((t - 0.48f) / 0.52f) * 0.28f
+                    }
+                    DjTransitionStyle.ECHO_OUT_SLAM -> {
+                        if (djSettings.echoOutEnabled) {
+                            echoAmt = (t * 1.4f).coerceIn(0f, 0.86f)
+                            dA.echoWetMix = echoAmt
+                            dA.highPassCutoffHz = 40f + t * 1400f
+                            filterAmt = t * 0.6f
+                        }
+                        gA = if (t < 0.40f) 1f else ((1f - t) / 0.60f).coerceIn(0f, 1f)
+                        gB = if (t < 0.35f) 0f else ((t - 0.35f) / 0.25f).coerceIn(0f, 1f)
+                        dA.lowGainDb = if (t >= 0.35f) -36f else 0f
+                        dB.lowGainDb = 0f
+                        lowKillA = t >= 0.35f
+                    }
+                    DjTransitionStyle.PHRASE_SMOOTH_MIX -> {
+                        val gentle = t * t * (3f - 2f * t)
+                        dA.midGainDb = -5f * gentle
+                        dB.midGainDb = -3f * (1f - gentle)
+                        if (djSettings.bassSwapEnabled) {
+                            dA.lowGainDb = -24f * gentle
+                            dB.lowGainDb = -24f * (1f - gentle)
+                            lowKillA = gentle > 0.65f
+                            lowKillB = gentle < 0.35f
+                        }
+                    }
+                    DjTransitionStyle.STEM_VOCAL_MASHUP -> {
+                        if (realStemActive) {
+                            deckBDsp.setVocalStemOverlayGain((1f - t) * 0.95f)
+                            gA = (1f - t * 1.5f).coerceIn(0f, 1f)
+                        } else {
+                            dA.highPassCutoffHz = 180f + t * 320f
+                            dA.midGainDb = 3f * (1f - t * 0.4f)
+                        }
+                        dB.midGainDb = -4.5f * (1f - t)
+                        filterAmt = t * 0.55f
+                        val swap = t >= 0.42f
+                        dA.lowGainDb = -36f
+                        dB.lowGainDb = if (swap) 0f else -28f
+                        lowKillA = true
+                        lowKillB = !swap
+                        if (djSettings.echoOutEnabled && t > 0.65f) {
+                            echoAmt = ((t - 0.65f) / 0.35f) * 0.65f
+                            dA.echoWetMix = echoAmt
+                        }
+                    }
+                    DjTransitionStyle.AUTO -> Unit
+                }
+
+                dA.deckGain = gA
+                dB.deckGain = gB
+                deckA.volume = pendingVolume
+                deckB.volume = pendingVolume
                 _crossfadeProgress.value = t
                 _deckAGain.value = gA
                 _deckBGain.value = gB
+                emitTelemetry(true, t, gA, gB, filterAmt, echoAmt, curTempo, lowKillA, lowKillB, realStemActive)
                 if (t >= 1f) break
-                delay(33L) // ~30fps smooth equal-power ramp with minimal CPU
+                delay(33L)
             }
 
-            // Promote Deck B -> Deck A and immediately release Deck A's decoder!
             deckA.removeListener(playerListener)
             runCatching {
                 deckA.stop()
                 deckA.clearMediaItems()
                 deckA.release()
             }
+            deckBDsp.control.resetFlat()
+            deckBDsp.clearVocalStemOverlay()
+            deckADsp = deckBDsp
+            deckBDsp = DjDeckDspProcessor()
+            stemPreparedForVideoId = null
+            stemVocalLoadedOnDeckB = false
+            deckB.setPlaybackParameters(PlaybackParameters.DEFAULT)
             deckB.volume = pendingVolume
             val focusAttrs = AudioAttributes.Builder()
                 .setUsage(C.USAGE_MEDIA)
@@ -333,6 +700,7 @@ class OnlineExoPlayerController @Inject constructor(
             _crossfadeProgress.value = 0f
             _deckAGain.value = 1f
             _deckBGain.value = 0f
+            emitTelemetry(false, 0f, 1f, 0f, 0f, 0f, 1f, false, false, false)
             _positionMs.value = deckB.currentPosition.coerceAtLeast(0L)
             val dur = deckB.duration.takeIf { it != C.TIME_UNSET && it > 0L } ?: resolved.durationMs.takeIf { it > 0L } ?: next.durationMs
             _durationMs.value = dur
@@ -412,7 +780,7 @@ class OnlineExoPlayerController @Inject constructor(
                 enableAudioTrackPlaybackParams: Boolean
             ): AudioSink {
                 return DefaultAudioSink.Builder(context)
-                    .setAudioProcessors(arrayOf(RexDspAudioProcessor(dspEngine)))
+                    .setAudioProcessors(arrayOf(DjDeckAudioProcessor(deckADsp, dspEngine)))
                     .build()
             }
         }
@@ -597,6 +965,9 @@ class OnlineExoPlayerController @Inject constructor(
         scope.launch(Dispatchers.Main.immediate) { cancelStandbyAndCrossfade() }
         standbyTrack = null
         standbyResolved = null
+        lastDeckABpm = null
+        deckADsp.resetBuffers()
+        deckBDsp.resetBuffers()
         activeTrack = track
         activeResolved = null
         activeUrl = null
@@ -633,6 +1004,9 @@ class OnlineExoPlayerController @Inject constructor(
         standbyTrack = null
         standbyResolved = null
         currentQuality = quality
+        lastDeckABpm = null
+        deckADsp.resetBuffers()
+        deckBDsp.resetBuffers()
         activeTrack = track
         activeResolved = null
         activeUrl = null
@@ -961,12 +1335,18 @@ class OnlineExoPlayerController @Inject constructor(
                         _durationMs.value = dur
                         if (onlineCrossfadeEnabled && !crossfadeInProgress && dur > 20_000L && pos > 0L && standbyTrack != null) {
                             val remainingMs = dur - pos
-                            if (remainingMs <= onlineCrossfadeDurationMs + 10_000L) {
+                            if (remainingMs <= onlineCrossfadeDurationMs + 14_000L) {
                                 maybeWarmStandbyDeck()
+                                maybePrepareOnlineVocalStemTail()
                             }
                             if (remainingMs <= onlineCrossfadeDurationMs && remainingMs > 400L) {
                                 maybeStartEqualPowerCrossfade()
                             }
+                        }
+                        val nowMs = android.os.SystemClock.elapsedRealtime()
+                        if (!crossfadeInProgress && nowMs - lastTelemetryTickMs >= 450L) {
+                            lastTelemetryTickMs = nowMs
+                            emitTelemetry(false, 0f, 1f, 0f, 0f, 0f, 1f, false, false, stemVocalLoadedOnDeckB)
                         }
                     }
                 }

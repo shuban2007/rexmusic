@@ -151,6 +151,11 @@ class UserPreferencesRepository @Inject constructor(
         val HARMONIC_MATCHING = booleanPreferencesKey("harmonic_matching_enabled")
         val BASS_SWAP = booleanPreferencesKey("bass_swap_enabled")
         val AUTO_SKIP_SILENCE = booleanPreferencesKey("auto_skip_silence_enabled")
+        val DJ_TRANSITION_STYLE = stringPreferencesKey("dj_transition_style")
+        val DJ_FILTER_SWEEP = booleanPreferencesKey("dj_filter_sweep_enabled")
+        val DJ_ECHO_OUT = booleanPreferencesKey("dj_echo_out_enabled")
+        val DJ_TEMPO_SYNC = booleanPreferencesKey("dj_tempo_sync_enabled")
+        val DJ_AI_STEM_MASHUP = booleanPreferencesKey("dj_ai_stem_mashup_enabled")
 
         val SPOTIFY_CLIENT_ID = stringPreferencesKey("spotify_client_id")
         val SPOTIFY_ACCESS_TOKEN = stringPreferencesKey("spotify_access_token")
@@ -275,7 +280,14 @@ class UserPreferencesRepository @Inject constructor(
                 energyMatchingEnabled = prefs[Keys.ENERGY_MATCHING] ?: true,
                 harmonicMatchingEnabled = prefs[Keys.HARMONIC_MATCHING] ?: true,
                 bassSwapEnabled = prefs[Keys.BASS_SWAP] ?: true,
-                autoSkipSilenceEnabled = prefs[Keys.AUTO_SKIP_SILENCE] ?: false
+                autoSkipSilenceEnabled = prefs[Keys.AUTO_SKIP_SILENCE] ?: false,
+                transitionStyle = prefs[Keys.DJ_TRANSITION_STYLE]?.let {
+                    runCatching { com.rexmusic.app.domain.model.DjTransitionStyle.valueOf(it) }.getOrNull()
+                } ?: com.rexmusic.app.domain.model.DjTransitionStyle.AUTO,
+                filterSweepEnabled = prefs[Keys.DJ_FILTER_SWEEP] ?: true,
+                echoOutEnabled = prefs[Keys.DJ_ECHO_OUT] ?: true,
+                tempoSyncEnabled = prefs[Keys.DJ_TEMPO_SYNC] ?: true,
+                aiStemMashupEnabled = prefs[Keys.DJ_AI_STEM_MASHUP] ?: true
             ),
             spotifyClientId = prefs[Keys.SPOTIFY_CLIENT_ID] ?: "",
             spotifySession = com.rexmusic.app.domain.model.SpotifyUserSession(
@@ -466,6 +478,11 @@ class UserPreferencesRepository @Inject constructor(
             it[Keys.HARMONIC_MATCHING] = settings.harmonicMatchingEnabled
             it[Keys.BASS_SWAP] = settings.bassSwapEnabled
             it[Keys.AUTO_SKIP_SILENCE] = settings.autoSkipSilenceEnabled
+            it[Keys.DJ_TRANSITION_STYLE] = settings.transitionStyle.name
+            it[Keys.DJ_FILTER_SWEEP] = settings.filterSweepEnabled
+            it[Keys.DJ_ECHO_OUT] = settings.echoOutEnabled
+            it[Keys.DJ_TEMPO_SYNC] = settings.tempoSyncEnabled
+            it[Keys.DJ_AI_STEM_MASHUP] = settings.aiStemMashupEnabled
         }
     }
 

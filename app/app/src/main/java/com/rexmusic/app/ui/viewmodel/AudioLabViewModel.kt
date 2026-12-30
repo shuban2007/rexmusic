@@ -2,6 +2,8 @@ package com.rexmusic.app.ui.viewmodel
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.rexmusic.app.audio.autodj.AiDjModelManager
+import com.rexmusic.app.audio.autodj.AiDjPackState
 import com.rexmusic.app.audio.devices.AudioDeviceManager
 import com.rexmusic.app.audio.dsp.DspPresets
 import com.rexmusic.app.audio.dsp.RexDspEngine
@@ -28,8 +30,15 @@ import javax.inject.Inject
 class AudioLabViewModel @Inject constructor(
     private val dspEngine: RexDspEngine,
     private val deviceManager: AudioDeviceManager,
-    private val prefsRepo: UserPreferencesRepository
+    private val prefsRepo: UserPreferencesRepository,
+    private val aiDjModelManager: AiDjModelManager
 ) : ViewModel() {
+
+    val aiDjPackState: StateFlow<AiDjPackState> = aiDjModelManager.state
+
+    fun downloadAiDjPack() = aiDjModelManager.startDownloadFromGitHub()
+    fun cancelAiDjPackDownload() = aiDjModelManager.cancelDownload()
+    fun deleteAiDjPack() = aiDjModelManager.deletePack()
 
     val dspSettings: StateFlow<DspSettings> = dspEngine.settings
     val dspStatus: StateFlow<DspEngineStatus> = dspEngine.status

@@ -13,17 +13,55 @@ enum class TransitionPhase {
     HARD_CUT_FALLBACK
 }
 
+enum class DjTransitionStyle(val label: String, val shortLabel: String, val subtitle: String) {
+    AUTO(
+        "Smart Auto",
+        "Auto",
+        "AI picks the best club transition from BPM, energy, vibe tags & AI stems"
+    ),
+    BASS_SWAP_BLEND(
+        "Bass Swap Blend",
+        "Bass Swap",
+        "Beatmatched blend that kills incoming bass then swaps kicks on the beat"
+    ),
+    FILTER_SWEEP_DROP(
+        "Filter Sweep Drop",
+        "Filter Drop",
+        "Sweeps high-pass tension out of Deck A into a fresh low-end drop"
+    ),
+    ECHO_OUT_SLAM(
+        "Echo Out Drop",
+        "Echo Out",
+        "Tempo-synced stereo dub echo tail for big BPM jumps or vocal hooks"
+    ),
+    PHRASE_SMOOTH_MIX(
+        "Smooth Phrase",
+        "Smooth",
+        "Long warm blend with gentle mid-dip ideal for Chill, R&B & vocals"
+    ),
+    STEM_VOCAL_MASHUP(
+        "AI Vocal Mashup",
+        "Stem Mash",
+        "Separates outgoing vocals with the GitHub AI pack to ride over next beat"
+    )
+}
+
 data class AutoDjSettings(
     val automixEnabled: Boolean = true,
     val autoDjEnabled: Boolean = false,
     val crossfadeEnabled: Boolean = true,
-    val crossfadeDurationSec: Float = 5.0f,
-    val maxCrossfadeDurationSec: Float = 15.0f,
+    val crossfadeDurationSec: Float = 8.0f,
+    val maxCrossfadeDurationSec: Float = 18.0f,
     val beatMatchingEnabled: Boolean = true,
     val energyMatchingEnabled: Boolean = true,
     val harmonicMatchingEnabled: Boolean = true,
     val bassSwapEnabled: Boolean = true,
-    val autoSkipSilenceEnabled: Boolean = false
+    val autoSkipSilenceEnabled: Boolean = false,
+    val transitionStyle: DjTransitionStyle = DjTransitionStyle.AUTO,
+    val filterSweepEnabled: Boolean = true,
+    val echoOutEnabled: Boolean = true,
+    val tempoSyncEnabled: Boolean = true,
+    val aiStemMashupEnabled: Boolean = true
 )
 
 data class DeckSnapshot(
@@ -35,7 +73,9 @@ data class DeckSnapshot(
     val bpm: Float? = null,
     val energy: Float? = null,
     val musicalKey: String? = null,
-    val isPlaying: Boolean = false
+    val isPlaying: Boolean = false,
+    val lowKilled: Boolean = false,
+    val vibeTags: List<String> = emptyList()
 )
 
 data class AutoDjLiveState(
@@ -46,7 +86,14 @@ data class AutoDjLiveState(
     val transitionProgress: Float = 0f,
     val compatibilityScore: Float? = null,
     val nextRecommendedTrack: Track? = null,
-    val reason: String = "Standby"
+    val reason: String = "Standby",
+    val activeStyle: DjTransitionStyle = DjTransitionStyle.BASS_SWAP_BLEND,
+    val filterSweepAmount: Float = 0f,
+    val echoWetAmount: Float = 0f,
+    val tempoSyncRatio: Float = 1f,
+    val aiStemPackInstalled: Boolean = false,
+    val stemMashupActive: Boolean = false,
+    val isOnlineMode: Boolean = false
 )
 
 enum class RepeatMode {

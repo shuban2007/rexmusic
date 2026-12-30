@@ -128,6 +128,14 @@ class RexPlaybackManager @Inject constructor(
     @Volatile
     private var spotifyAudioBridge: com.rexmusic.app.data.spotify.SpotifyAudioMatchBridge? = null
 
+    @Volatile
+    private var aiDjModelManagerRef: com.rexmusic.app.audio.autodj.AiDjModelManager? = null
+
+    @Inject
+    fun attachAiDjModelManager(manager: com.rexmusic.app.audio.autodj.AiDjModelManager) {
+        aiDjModelManagerRef = manager
+    }
+
     @Inject
     fun attachSpotifySource(source: com.rexmusic.app.data.spotify.SpotifySource) {
         spotifySource = source
@@ -643,49 +651,60 @@ class RexPlaybackManager @Inject constructor(
             }
         }
 
-        // Unified Dual-Deck Auto DJ live console state (Offline PCM DualDeck OR Online Queue Decks A ↔ B)
+        // Unified Dual-Deck Auto DJ live console state (Offline PCM DualDeck OR Online AI Party DJ Decks A ↔ B)
         scope.launch {
-            val onlineMixFlow = combine(
-                onlineExoPlayer.isCrossfading,
-                onlineExoPlayer.crossfadeProgress,
-                onlineExoPlayer.deckAGain,
-                onlineExoPlayer.deckBGain,
-                onlineExoPlayer.standbyReadyFlow
-            ) { xfading, prog, gA, gB, ready ->
-                OnlineDeckMixSnapshot(xfading, prog, gA, gB, ready)
-            }
             combine(
                 _activeEngineOnline,
                 engine.autoDjState,
                 _uiState,
                 _unifiedPositionMs,
-                onlineMixFlow
-            ) { isOnline, localState, ui, posMs, mix ->
+                onlineExoPlayer.djTelemetry
+            ) { isOnline, localState, ui, posMs, tel ->
                 if (!isOnline) {
-                    localState
+                    val cur = ui.currentTrack
+                    val nxt = localState.nextRecommendedTrack
+                    val vibesA = cur?.let { com.rexmusic.app.audio.autodj.TrackVibeClassifier.classify(it).map { t -> t.label } }.orEmpty()
+                    val vibesB = nxt?.let { com.rexmusic.app.audio.autodj.TrackVibeClassifier.classify(it).map { t -> t.label } }.orEmpty()
+                    val packReady = aiDjModelManagerRef?.isPackInstalled == true
+                    localState.copy(
+                        primaryDeck = localState.primaryDeck.copy(vibeTags = vibesA),
+                        secondaryDeck = localState.secondaryDeck.copy(vibeTags = vibesB),
+                        activeStyle = currentAutoDjSettings.transitionStyle.takeUnless {
+                            it == com.rexmusic.app.domain.model.DjTransitionStyle.AUTO
+                        } ?: com.rexmusic.app.domain.model.DjTransitionStyle.BASS_SWAP_BLEND,
+                        aiStemPackInstalled = packReady,
+                        isOnlineMode = false
+                    )
                 } else {
                     val currentTrack = ui.currentTrack
                     val nextIdx = computeNextIndex()
                     val nextTrack = nextIdx?.let { ui.queue.getOrNull(it) }
                     val durMs = ui.durationMs.takeIf { it > 0L } ?: (currentTrack?.durationMs ?: 0L)
+                    val packReady = aiDjModelManagerRef?.isPackInstalled == true
                     val phase = when {
-                        mix.isCrossfading -> com.rexmusic.app.domain.model.TransitionPhase.CROSSFADING
-                        nextTrack != null && (mix.standbyReady || (currentAutoDjSettings.automixEnabled && (currentAutoDjSettings.autoDjEnabled || currentAutoDjSettings.crossfadeEnabled))) ->
+                        tel.isCrossfading -> com.rexmusic.app.domain.model.TransitionPhase.CROSSFADING
+                        nextTrack != null && (tel.standbyReady || (currentAutoDjSettings.automixEnabled && (currentAutoDjSettings.autoDjEnabled || currentAutoDjSettings.crossfadeEnabled))) ->
                             com.rexmusic.app.domain.model.TransitionPhase.PRELOADING
                         else -> com.rexmusic.app.domain.model.TransitionPhase.IDLE
                     }
                     val reasonText = when {
-                        mix.isCrossfading && nextTrack != null ->
-                            "Mixing Deck A → Deck B (${(mix.progress * 100).toInt()}%) • ${nextTrack.title}"
-                        nextTrack != null && mix.standbyReady ->
-                            "Deck B preloaded • ${nextTrack.title} ready for equal-power crossfade"
+                        tel.isCrossfading && nextTrack != null ->
+                            "${tel.activeStyle.shortLabel} (${(tel.progress * 100).toInt()}%) • → ${nextTrack.title}" +
+                                if (tel.stemMashupActive) " • AI Vocal Stem Active" else ""
+                        nextTrack != null && tel.standbyReady ->
+                            "Deck B preloaded • Next: ${tel.activeStyle.label} into ${nextTrack.title}"
                         nextTrack != null && currentAutoDjSettings.automixEnabled && currentAutoDjSettings.autoDjEnabled ->
-                            "Auto DJ armed • Next from queue: ${nextTrack.title}"
+                            "AI Party DJ armed (${tel.activeStyle.shortLabel}) • Next: ${nextTrack.title}"
                         nextTrack != null ->
                             "Next in queue: ${nextTrack.title}"
                         else ->
                             "Standby — add another song to the queue to mix"
                     }
+                    val compat = if (currentTrack != null && nextTrack != null) {
+                        val ta = com.rexmusic.app.audio.autodj.TrackVibeClassifier.classify(currentTrack)
+                        val tb = com.rexmusic.app.audio.autodj.TrackVibeClassifier.classify(nextTrack)
+                        com.rexmusic.app.audio.autodj.TrackVibeClassifier.tagOverlapScore(ta, tb) * 0.45f + 0.45f
+                    } else null
                     com.rexmusic.app.domain.model.AutoDjLiveState(
                         phase = phase,
                         activeDeck = com.rexmusic.app.domain.model.DeckId.A,
@@ -694,21 +713,40 @@ class RexPlaybackManager @Inject constructor(
                             track = currentTrack,
                             positionMs = posMs,
                             durationMs = durMs,
-                            gain = if (mix.isCrossfading) mix.deckAGain else 1f,
-                            isPlaying = ui.isPlaying
+                            gain = if (tel.isCrossfading) tel.deckAGain else 1f,
+                            bpm = tel.deckABpm ?: currentTrack?.bpm,
+                            musicalKey = currentTrack?.musicalKey,
+                            isPlaying = ui.isPlaying,
+                            lowKilled = tel.deckALowKill,
+                            vibeTags = tel.deckAVibes.ifEmpty {
+                                currentTrack?.let { com.rexmusic.app.audio.autodj.TrackVibeClassifier.classify(it).map { t -> t.label } }.orEmpty()
+                            }
                         ),
                         secondaryDeck = com.rexmusic.app.domain.model.DeckSnapshot(
                             deckId = com.rexmusic.app.domain.model.DeckId.B,
                             track = nextTrack,
                             positionMs = 0L,
                             durationMs = nextTrack?.durationMs ?: 0L,
-                            gain = if (mix.isCrossfading) mix.deckBGain else 0f,
-                            isPlaying = mix.isCrossfading
+                            gain = if (tel.isCrossfading) tel.deckBGain else 0f,
+                            bpm = tel.deckBBpm ?: nextTrack?.bpm,
+                            musicalKey = nextTrack?.musicalKey,
+                            isPlaying = tel.isCrossfading,
+                            lowKilled = tel.deckBLowKill,
+                            vibeTags = tel.deckBVibes.ifEmpty {
+                                nextTrack?.let { com.rexmusic.app.audio.autodj.TrackVibeClassifier.classify(it).map { t -> t.label } }.orEmpty()
+                            }
                         ),
-                        transitionProgress = mix.progress,
-                        compatibilityScore = null,
+                        transitionProgress = tel.progress,
+                        compatibilityScore = compat?.coerceIn(0f, 1f),
                         nextRecommendedTrack = nextTrack,
-                        reason = reasonText
+                        reason = reasonText,
+                        activeStyle = tel.activeStyle,
+                        filterSweepAmount = tel.filterSweepAmount,
+                        echoWetAmount = tel.echoWetAmount,
+                        tempoSyncRatio = tel.tempoSyncRatio,
+                        aiStemPackInstalled = packReady,
+                        stemMashupActive = tel.stemMashupActive,
+                        isOnlineMode = true
                     )
                 }
             }.collect { live ->
@@ -741,10 +779,7 @@ class RexPlaybackManager @Inject constructor(
                 currentAutoDjSettings = prefs.autoDjSettings
                 val nowOnlineMix = prefs.autoDjSettings.automixEnabled &&
                     (prefs.autoDjSettings.crossfadeEnabled || prefs.autoDjSettings.autoDjEnabled)
-                onlineExoPlayer.configureOnlineAutoDj(
-                    enabled = nowOnlineMix,
-                    crossfadeDurationSec = prefs.autoDjSettings.crossfadeDurationSec
-                )
+                onlineExoPlayer.configureOnlineAutoDj(prefs.autoDjSettings)
                 if (!wasOnlineMix && nowOnlineMix && _activeEngineOnline.value) {
                     prepareNextForPreload()
                 }

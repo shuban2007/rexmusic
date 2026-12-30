@@ -191,6 +191,25 @@ fun OnlineCatalogTrackRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
+            val vibeLabels = androidx.compose.runtime.remember(track.videoId, track.title, track.artist) {
+                com.rexmusic.app.audio.autodj.TrackVibeClassifier.classify(track).take(2).map { it.label }
+            }
+            if (vibeLabels.isNotEmpty()) {
+                Spacer(Modifier.height(3.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    vibeLabels.forEach { tag ->
+                        Text(
+                            text = tag,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = env.accentColor.copy(alpha = 0.88f),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(env.accentColor.copy(alpha = 0.12f))
+                                .padding(horizontal = 5.dp, vertical = 1.dp)
+                        )
+                    }
+                }
+            }
         }
         if (onToggleLike != null) {
             IconButton(
