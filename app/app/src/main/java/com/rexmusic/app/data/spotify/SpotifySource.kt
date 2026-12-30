@@ -339,17 +339,19 @@ class SpotifySource @Inject constructor(
 
             val likedTracks = spotifyDao.getCandidatesForPlaylistSnapshot(
                 SpotifyImportRepository.LIKED_SONGS_PLAYLIST_ID
-            ).map { c ->
-                OnlineCatalogTrack(
-                    videoId = "sp:${c.spotifyTrackId}",
-                    title = c.title,
-                    artist = c.artist,
-                    album = c.album,
-                    durationMs = c.durationMs,
-                    artworkUrl = c.artworkUrl,
-                    matchedLocalTrackId = c.matchedLocalTrackId
-                )
-            }
+            )
+                .distinctBy { it.spotifyTrackId }
+                .map { c ->
+                    OnlineCatalogTrack(
+                        videoId = "sp:${c.spotifyTrackId}",
+                        title = c.title,
+                        artist = c.artist,
+                        album = c.album,
+                        durationMs = c.durationMs,
+                        artworkUrl = c.artworkUrl,
+                        matchedLocalTrackId = c.matchedLocalTrackId
+                    )
+                }
 
             var recentTracks: List<OnlineCatalogTrack> = emptyList()
             var topShortTracks: List<OnlineCatalogTrack> = emptyList()
@@ -1819,10 +1821,28 @@ class SpotifySource @Inject constructor(
         withContext(Dispatchers.IO) {
             val spId = track.resolvedSpotifyTrackId ?: return@withContext Result.success(false)
             val accountId = authManager.activeAccountId().orEmpty()
-            // Optimistically keep Room Liked Songs snapshot synced immediately so Player & Library match
+            if (spId.startsWith("dz_") || spId.startsWith("it_")) {
+                return@withContext Result.success(false)
+            }
+            val syncRepo = syncRepository
+            if (syncRepo != null) {
+                // Single authoritative writer: enqueueTrackLike atomically deduplicates & inserts at position 0
+                syncRepo.enqueueTrackLike(
+                    trackId = spId,
+                    liked = favorite,
+                    title = track.title,
+                    artist = track.artist,
+                    album = track.album,
+                    durationMs = track.durationMs,
+                    artworkUrl = track.artworkUri,
+                    localTrackId = track.id.takeIf { it > 0L }
+                )
+                return@withContext Result.success(true)
+            }
+            // Fallback direct DB write when syncRepository is unavailable (e.g. unit tests)
             runCatching {
                 if (favorite) {
-                    spotifyDao.upsertCandidate(
+                    spotifyDao.upsertLikedCandidateAtTop(
                         SpotifyTrackCandidateEntity(
                             spotifyTrackId = spId,
                             playlistSpotifyId = SpotifyImportRepository.LIKED_SONGS_PLAYLIST_ID,
@@ -1853,23 +1873,6 @@ class SpotifySource @Inject constructor(
                         spId
                     )
                 }
-            }
-            if (spId.startsWith("dz_") || spId.startsWith("it_")) {
-                return@withContext Result.success(false)
-            }
-            val syncRepo = syncRepository
-            if (syncRepo != null) {
-                syncRepo.enqueueTrackLike(
-                    trackId = spId,
-                    liked = favorite,
-                    title = track.title,
-                    artist = track.artist,
-                    album = track.album,
-                    durationMs = track.durationMs,
-                    artworkUrl = track.artworkUri,
-                    localTrackId = track.id.takeIf { it > 0L }
-                )
-                return@withContext Result.success(true)
             }
             val token = authManager.getValidAccessToken().getOrNull() ?: return@withContext Result.success(false)
             val bearer = "Bearer $token"

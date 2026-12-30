@@ -1005,6 +1005,27 @@ class RexPlaybackManager @Inject constructor(
         }
     }
 
+    fun updateArtworkBySpotifyId(spotifyTrackId: String, artworkUrl: String) {
+        val cleanId = spotifyTrackId.removePrefix("sp:").removePrefix("spotify:track:").trim()
+        if (cleanId.isBlank() || artworkUrl.isBlank()) return
+        var changed = false
+        _queue.update { curQueue ->
+            curQueue.map { item ->
+                if (item.resolvedSpotifyTrackId == cleanId && item.artworkUri != artworkUrl) {
+                    changed = true
+                    item.copy(artworkUri = artworkUrl)
+                } else item
+            }
+        }
+        if (changed) {
+            val cur = _queue.value.getOrNull(_currentIndex.value)
+            if (cur?.resolvedSpotifyTrackId == cleanId) {
+                loadArtworkForTrackAsync(cur)
+            }
+            bumpTimelineSync()
+        }
+    }
+
     fun updateFavoriteStateByOnlineId(onlineId: String, isFavorite: Boolean) {
         val cleanSp = if (onlineId.startsWith("sp:")) onlineId.removePrefix("sp:") else null
         var changed = false

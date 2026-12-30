@@ -1,20 +1,19 @@
 {
-  "versionCode": 52,
-  "versionName": "1.0.35",
+  "versionCode": 53,
+  "versionName": "1.0.36",
   "publishedAt": "2026-12-30",
   "downloadPageUrl": "https://rexmusic.antideploy.app/download",
-  "apkUrl": "https://github.com/shuban2007/rexmusic/releases/download/v1.0.35/RexMusic-1.0.35.apk",
-  "githubReleaseUrl": "https://github.com/shuban2007/rexmusic/releases/tag/v1.0.35",
-  "fileName": "RexMusic-1.0.35.apk",
-  "fileSizeLabel": "86.4 MB",
+  "apkUrl": "https://github.com/shuban2007/rexmusic/releases/download/v1.0.36/RexMusic-1.0.36.apk",
+  "githubReleaseUrl": "https://github.com/shuban2007/rexmusic/releases/tag/v1.0.36",
+  "fileName": "RexMusic-1.0.36.apk",
+  "fileSizeLabel": "86.7 MB",
   "minAndroid": "Android 8.0 – 15",
   "targetSdk": 35,
-  "sha256": "ee9a46da538a1ea394974fdee420dcdc0c9934fc88cfcf8c27d735fe8f7c805c",
+  "sha256": "7a450251524c60b6e6f9167417dd5a38107552a7ac855caf6b45b7e06b353d33",
   "releaseNotes": [
-    "Fixed opening Spotify Daily Curated Playlists and Your Top Mixes: public & editorial playlists now route directly through the fast embed loader (separate timeouts, no 429/403 Web API blocking) so tracks load reliably instead of timing out",
-    "Instant editorial playlist opening via bounded in-memory track caching populated during Home feed hydration",
-    "Eliminated expensive local-library fuzzy matching during online Spotify playlist opens for faster response on large libraries",
-    "Accurate error reporting: personalized-mix errors now display only for unplayable 37i9dQZF1E* mixes instead of masking other timeouts or API responses",
-    "Includes all v1.0.34 updates: individually clickable artist names, best-match Search Top Result, expanded full Artist Pages, strict Online vs. Local isolation, queue fixes, and lazy dual-deck online Auto DJ crossfading"
+    "Spotify Liked Songs Sync Validation Engine: eliminated duplicate inserts when liking from Home/Mini-Player/Player, placed newly liked tracks strictly at index 0 (newest first), and reconciled Liked Songs 1:1 with your real Spotify account on open, after every like/unlike, and every 10s while viewing Liked Songs",
+    "Real album covers inside curated & public Spotify playlists (like Today's Top Hits) and active queue via fast cached Spotify oEmbed lookups instead of reusing the playlist cover",
+    "Smooth zero-jitter Up Next Queue drag-and-drop: local synchronous snapshot, absolute finger-coordinate tracking with swap hysteresis, viewport clamping (no header clipping), proportional edge auto-scroll above top/below bottom, and single atomic commit on release",
+    "Includes all v1.0.35 and v1.0.34 updates: fast curated playlist opening, clickable individual artist names, best-match Search Top Result, expanded full Artist Pages, strict Online vs. Local isolation, and lazy dual-deck online Auto DJ crossfading"
   ]
 }

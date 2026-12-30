@@ -35,6 +35,9 @@ import com.rexmusic.app.service.DownloadWorker
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -293,6 +296,15 @@ class OnlineMusicViewModel @Inject constructor(
             }
         }
         viewModelScope.launch {
+            spotifySyncRepo.likeMutatedEvents.collect {
+                likedFollowUpSyncJob?.cancel()
+                likedFollowUpSyncJob = viewModelScope.launch {
+                    kotlinx.coroutines.delay(1_800L)
+                    validateSpotifyLikedSongs(forceFull = false)
+                }
+            }
+        }
+        viewModelScope.launch {
             spotifySession.collect { sess ->
                 if (sess.isConnected && !sess.needsReauth) {
                     com.rexmusic.app.service.SpotifyInboundSyncWorker.schedulePeriodic(appContext)
@@ -424,6 +436,93 @@ class OnlineMusicViewModel @Inject constructor(
         }
     }
 
+    private var playlistArtworkJob: kotlinx.coroutines.Job? = null
+    private var likedFollowUpSyncJob: kotlinx.coroutines.Job? = null
+
+    fun validateSpotifyLikedSongs(forceFull: Boolean = false) {
+        if (!onlineModeEnabled.value || activeOnlineSource.value != "SPOTIFY") return
+        val sess = spotifySession.value
+        if (!sess.isConnected || sess.needsReauth) return
+        viewModelScope.launch {
+            spotifySyncRepo.validateAndSyncLikedSongs(forceFull = forceFull)
+        }
+    }
+
+    private fun hydrateSpotifyPlaylistArtwork(
+        browseId: String,
+        spPlaylistId: String,
+        playlistCoverUrl: String?,
+        tracks: List<com.rexmusic.app.domain.model.SpotifyTrackCandidate>,
+        collectionName: String,
+        playlistEditable: Boolean,
+        canonicalShareUrl: String
+    ) {
+        val missingIndices = tracks.indices.filter { idx ->
+            val art = tracks[idx].artworkUrl
+            art.isNullOrBlank() || (!playlistCoverUrl.isNullOrBlank() && art == playlistCoverUrl)
+        }
+        if (missingIndices.isEmpty()) return
+        playlistArtworkJob?.cancel()
+        playlistArtworkJob = viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            val working = tracks.toMutableList()
+            val semaphore = kotlinx.coroutines.sync.Semaphore(8)
+            var updatedSinceEmit = 0
+            kotlinx.coroutines.coroutineScope {
+                missingIndices.take(60).chunked(12).forEach { batch ->
+                    val jobs = batch.map { idx ->
+                        async {
+                            semaphore.withPermit {
+                                val t = working[idx]
+                                val found = spotifyImportRepo.fetchTrackArtworkViaOembed(t.spotifyTrackId)
+                                if (!found.isNullOrBlank()) idx to found else null
+                            }
+                        }
+                    }
+                    jobs.awaitAll().filterNotNull().forEach { (idx, url) ->
+                        working[idx] = working[idx].copy(artworkUrl = url)
+                        playbackManager.updateArtworkBySpotifyId(working[idx].spotifyTrackId, url)
+                        updatedSinceEmit++
+                    }
+                    if (updatedSinceEmit > 0) {
+                        updatedSinceEmit = 0
+                        val snapshot = working.toList()
+                        spotifySource.cachePlaylist(
+                            spPlaylistId,
+                            com.rexmusic.app.data.spotify.ResolvedSpotifyCollection(
+                                collectionId = spPlaylistId,
+                                collectionName = collectionName,
+                                tracks = snapshot,
+                                artworkUrl = playlistCoverUrl,
+                                isPlaylist = true
+                            )
+                        )
+                        val cur = _detailModal.value
+                        if (cur is OnlineDetailModalState.Playlist && cur.detail.browseId == browseId) {
+                            _detailModal.value = OnlineDetailModalState.Playlist(
+                                cur.detail.copy(
+                                    tracks = snapshot.map { c ->
+                                        val cleanArt = c.artworkUrl?.takeUnless { !playlistCoverUrl.isNullOrBlank() && it == playlistCoverUrl }
+                                        OnlineCatalogTrack(
+                                            videoId = "sp:${c.spotifyTrackId}",
+                                            title = c.title,
+                                            artist = c.artist,
+                                            album = c.album,
+                                            durationMs = c.durationMs,
+                                            artworkUrl = cleanArt ?: spotifyImportRepo.getCachedTrackArtwork(c.spotifyTrackId),
+                                            isrc = c.isrc
+                                        )
+                                    },
+                                    isEditable = playlistEditable,
+                                    shareUrl = canonicalShareUrl
+                                )
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     fun ensureSpotifyLibraryLoaded() {
         if (!onlineModeEnabled.value || activeOnlineSource.value != "SPOTIFY") return
         viewModelScope.launch {
@@ -483,8 +582,30 @@ class OnlineMusicViewModel @Inject constructor(
     fun playCatalogTracks(tracks: List<OnlineCatalogTrack>, startIndex: Int = 0) {
         if (tracks.isEmpty()) return
         // Strict Online/Local isolation: online playlists, mixes, search & artist rows always play online.
-        val playable = tracks.map { it.toPlayableStreamTrack() }
+        val playable = tracks.map { t ->
+            val cachedArt = if (t.videoId.startsWith("sp:") && t.artworkUrl.isNullOrBlank()) {
+                spotifyImportRepo.getCachedTrackArtwork(t.videoId)
+            } else t.artworkUrl
+            t.copy(artworkUrl = cachedArt).toPlayableStreamTrack()
+        }
         playbackManager.playTracks(playable, startIndex)
+        val missingSp = tracks.filter { it.videoId.startsWith("sp:") && it.artworkUrl.isNullOrBlank() }.take(30)
+        if (missingSp.isNotEmpty()) {
+            viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                val sem = kotlinx.coroutines.sync.Semaphore(6)
+                missingSp.forEach { t ->
+                    launch {
+                        sem.withPermit {
+                            val spId = t.videoId.removePrefix("sp:")
+                            val art = spotifyImportRepo.fetchTrackArtworkViaOembed(spId)
+                            if (!art.isNullOrBlank()) {
+                                playbackManager.updateArtworkBySpotifyId(spId, art)
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     fun playNextUnifiedTrack(track: OnlineCatalogTrack) {
@@ -1041,15 +1162,18 @@ class OnlineMusicViewModel @Inject constructor(
 
                 fun toOnlineTracks(
                     list: List<com.rexmusic.app.domain.model.SpotifyTrackCandidate>,
-                    resolvedArt: String?
+                    playlistCover: String?
                 ): List<OnlineCatalogTrack> = list.map { c ->
+                    val realTrackArt = c.artworkUrl
+                        ?.takeUnless { !playlistCover.isNullOrBlank() && it == playlistCover }
+                        ?: spotifyImportRepo.getCachedTrackArtwork(c.spotifyTrackId)
                     OnlineCatalogTrack(
                         videoId = "sp:${c.spotifyTrackId}",
                         title = c.title,
                         artist = c.artist,
                         album = c.album,
                         durationMs = c.durationMs,
-                        artworkUrl = c.artworkUrl ?: resolvedArt,
+                        artworkUrl = realTrackArt,
                         isrc = c.isrc
                     )
                 }
@@ -1057,16 +1181,26 @@ class OnlineMusicViewModel @Inject constructor(
                 // Instant open from in-memory editorial/recent cache OR synced Room DB cache
                 if (memCached != null && memCached.tracks.isNotEmpty()) {
                     val resolvedArt = memCached.artworkUrl ?: fallbackArtworkUrl ?: cachedPl?.artworkUrl
+                    val plTitle = memCached.collectionName.ifBlank { titleHint.ifBlank { "Spotify Playlist" } }
                     _detailModal.value = OnlineDetailModalState.Playlist(
                         OnlinePlaylistDetail(
                             browseId = browseId,
-                            title = memCached.collectionName.ifBlank { titleHint.ifBlank { "Spotify Playlist" } },
+                            title = plTitle,
                             subtitle = "${memCached.tracks.size} tracks • Spotify",
                             artworkUrl = resolvedArt,
                             tracks = toOnlineTracks(memCached.tracks, resolvedArt),
                             isEditable = playlistEditable,
                             shareUrl = canonicalShareUrl
                         )
+                    )
+                    hydrateSpotifyPlaylistArtwork(
+                        browseId = browseId,
+                        spPlaylistId = spPlaylistId,
+                        playlistCoverUrl = resolvedArt,
+                        tracks = memCached.tracks,
+                        collectionName = plTitle,
+                        playlistEditable = playlistEditable,
+                        canonicalShareUrl = canonicalShareUrl
                     )
                     _isLoadingDetail.value = false
                     return@launch
@@ -1145,16 +1279,26 @@ class OnlineMusicViewModel @Inject constructor(
                 if (live != null && live.tracks.isNotEmpty()) {
                     spotifySource.cachePlaylist(spPlaylistId, live)
                     val resolvedArt = live.artworkUrl ?: fallbackArtworkUrl ?: cachedPl?.artworkUrl
+                    val plTitle = live.collectionName.ifBlank { titleHint.ifBlank { "Spotify Playlist" } }
                     _detailModal.value = OnlineDetailModalState.Playlist(
                         OnlinePlaylistDetail(
                             browseId = browseId,
-                            title = live.collectionName.ifBlank { titleHint.ifBlank { "Spotify Playlist" } },
+                            title = plTitle,
                             subtitle = "${live.tracks.size} tracks • Spotify",
                             artworkUrl = resolvedArt,
                             tracks = toOnlineTracks(live.tracks, resolvedArt),
                             isEditable = playlistEditable,
                             shareUrl = canonicalShareUrl
                         )
+                    )
+                    hydrateSpotifyPlaylistArtwork(
+                        browseId = browseId,
+                        spPlaylistId = spPlaylistId,
+                        playlistCoverUrl = resolvedArt,
+                        tracks = live.tracks,
+                        collectionName = plTitle,
+                        playlistEditable = playlistEditable,
+                        canonicalShareUrl = canonicalShareUrl
                     )
                 } else if (_detailModal.value == null) {
                     _statusMessage.value = if (
@@ -1378,6 +1522,11 @@ class OnlineMusicViewModel @Inject constructor(
                     nextLiked -> "Liked \"${track.title}\" locally"
                     ok -> "Removed \"${track.title}\" from Spotify Liked Songs"
                     else -> "Removed \"${track.title}\" locally"
+                }
+                likedFollowUpSyncJob?.cancel()
+                likedFollowUpSyncJob = viewModelScope.launch {
+                    kotlinx.coroutines.delay(1_800L)
+                    spotifySyncRepo.validateAndSyncLikedSongs(forceFull = false)
                 }
                 return@launch
             }

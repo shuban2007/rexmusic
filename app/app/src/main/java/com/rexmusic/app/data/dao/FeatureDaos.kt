@@ -171,6 +171,43 @@ interface SpotifyImportDao {
     @Query("DELETE FROM spotify_track_candidates WHERE playlistSpotifyId = :playlistId AND spotifyTrackId = :spotifyTrackId")
     suspend fun deleteCandidateFromPlaylist(playlistId: String, spotifyTrackId: String)
 
+    @Query("SELECT MIN(positionInPlaylist) FROM spotify_track_candidates WHERE playlistSpotifyId = :playlistId AND (:accountId = '' OR accountId = :accountId)")
+    suspend fun getMinCandidatePosition(playlistId: String, accountId: String): Int?
+
+    @Query("DELETE FROM spotify_track_candidates WHERE playlistSpotifyId = :playlistId AND (:accountId = '' OR accountId = :accountId)")
+    suspend fun clearCandidatesForPlaylistAndAccount(playlistId: String, accountId: String)
+
+    @Transaction
+    suspend fun upsertLikedCandidateAtTop(candidate: SpotifyTrackCandidateEntity) {
+        deleteCandidateFromPlaylist(candidate.playlistSpotifyId, candidate.spotifyTrackId)
+        val topPos = (getMinCandidatePosition(candidate.playlistSpotifyId, candidate.accountId) ?: 1) - 1
+        upsertCandidate(candidate.copy(id = 0L, positionInPlaylist = topPos))
+    }
+
+    @Transaction
+    suspend fun replaceLikedSongsForAccount(
+        accountId: String,
+        candidates: List<SpotifyTrackCandidateEntity>,
+        syncedAtMs: Long
+    ) {
+        clearCandidatesForPlaylist("__liked_songs__")
+        val deduped = candidates
+            .distinctBy { it.spotifyTrackId }
+            .mapIndexed { idx, c ->
+                c.copy(
+                    id = 0L,
+                    playlistSpotifyId = "__liked_songs__",
+                    positionInPlaylist = idx,
+                    sourceType = "SPOTIFY",
+                    accountId = accountId
+                )
+            }
+        if (deduped.isNotEmpty()) {
+            upsertCandidates(deduped)
+        }
+        updatePlaylistSnapshot("__liked_songs__", "", deduped.size, syncedAtMs)
+    }
+
     @Query("SELECT spotifyTrackId FROM spotify_track_candidates WHERE playlistSpotifyId = '__liked_songs__' AND (:accountId = '' OR accountId = :accountId)")
     suspend fun getLikedSpotifyTrackIdsSnapshot(accountId: String): List<String>
 

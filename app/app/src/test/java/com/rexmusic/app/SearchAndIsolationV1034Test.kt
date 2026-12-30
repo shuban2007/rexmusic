@@ -223,4 +223,172 @@ class SearchAndIsolationV1034Test {
             server.shutdown()
         }
     }
+
+    @Test
+    fun likedSongsDaoDeduplicatesMovesNewestToTopAndReconcilesCount() = runTest {
+        val db = androidx.room.Room.inMemoryDatabaseBuilder(
+            context,
+            com.rexmusic.app.data.database.RexMusicDatabase::class.java
+        ).allowMainThreadQueries().build()
+        try {
+            val dao = db.spotifyImportDao()
+            dao.upsertPlaylist(
+                com.rexmusic.app.data.entity.SpotifyPlaylistEntity(
+                    spotifyId = com.rexmusic.app.data.spotify.SpotifyImportRepository.LIKED_SONGS_PLAYLIST_ID,
+                    name = "Liked Songs (Spotify)",
+                    description = "",
+                    ownerName = "You",
+                    isPrivate = true,
+                    totalTracks = 0,
+                    importedTracks = 0,
+                    selectedForImport = false,
+                    lastSyncedAtMs = 0L,
+                    sourceType = "SPOTIFY",
+                    accountId = "acct_1"
+                )
+            )
+            dao.upsertLikedCandidateAtTop(
+                com.rexmusic.app.data.entity.SpotifyTrackCandidateEntity(
+                    spotifyTrackId = "moth",
+                    playlistSpotifyId = com.rexmusic.app.data.spotify.SpotifyImportRepository.LIKED_SONGS_PLAYLIST_ID,
+                    positionInPlaylist = 0,
+                    title = "Moth To A Flame",
+                    artist = "Swedish House Mafia",
+                    album = "Paradise Again",
+                    durationMs = 234_000L,
+                    matchStatus = "READY_TO_DOWNLOAD",
+                    sourceType = "SPOTIFY",
+                    accountId = "acct_1"
+                )
+            )
+            // Like Dracula twice (e.g. Home + Mini-Player) -> must appear ONCE at index 0
+            repeat(2) {
+                dao.upsertLikedCandidateAtTop(
+                    com.rexmusic.app.data.entity.SpotifyTrackCandidateEntity(
+                        spotifyTrackId = "dracula",
+                        playlistSpotifyId = com.rexmusic.app.data.spotify.SpotifyImportRepository.LIKED_SONGS_PLAYLIST_ID,
+                        positionInPlaylist = 0,
+                        title = "Dracula (with JENNIE)",
+                        artist = "Tame Impala, JENNIE",
+                        album = "Dracula",
+                        durationMs = 209_000L,
+                        matchStatus = "READY_TO_DOWNLOAD",
+                        sourceType = "SPOTIFY",
+                        accountId = "acct_1"
+                    )
+                )
+            }
+            val afterLikes = dao.getCandidatesForPlaylistSnapshot(
+                com.rexmusic.app.data.spotify.SpotifyImportRepository.LIKED_SONGS_PLAYLIST_ID
+            )
+            assertEquals(listOf("dracula", "moth"), afterLikes.map { it.spotifyTrackId })
+            assertTrue(afterLikes[0].positionInPlaylist < afterLikes[1].positionInPlaylist)
+
+            // Full reconcile replaces stale/duplicate rows cleanly
+            dao.replaceLikedSongsForAccount(
+                accountId = "acct_1",
+                candidates = listOf(
+                    com.rexmusic.app.data.entity.SpotifyTrackCandidateEntity(
+                        spotifyTrackId = "dracula",
+                        playlistSpotifyId = com.rexmusic.app.data.spotify.SpotifyImportRepository.LIKED_SONGS_PLAYLIST_ID,
+                        positionInPlaylist = 0,
+                        title = "Dracula (with JENNIE)",
+                        artist = "Tame Impala, JENNIE",
+                        album = "Dracula",
+                        durationMs = 209_000L,
+                        matchStatus = "READY_TO_DOWNLOAD",
+                        sourceType = "SPOTIFY",
+                        accountId = "acct_1"
+                    ),
+                    com.rexmusic.app.data.entity.SpotifyTrackCandidateEntity(
+                        spotifyTrackId = "dracula",
+                        playlistSpotifyId = com.rexmusic.app.data.spotify.SpotifyImportRepository.LIKED_SONGS_PLAYLIST_ID,
+                        positionInPlaylist = 1,
+                        title = "Dracula (with JENNIE)",
+                        artist = "Tame Impala, JENNIE",
+                        album = "Dracula",
+                        durationMs = 209_000L,
+                        matchStatus = "READY_TO_DOWNLOAD",
+                        sourceType = "SPOTIFY",
+                        accountId = "acct_1"
+                    ),
+                    com.rexmusic.app.data.entity.SpotifyTrackCandidateEntity(
+                        spotifyTrackId = "msg",
+                        playlistSpotifyId = com.rexmusic.app.data.spotify.SpotifyImportRepository.LIKED_SONGS_PLAYLIST_ID,
+                        positionInPlaylist = 2,
+                        title = "MSG (feat. SZA)",
+                        artist = "Don Toliver, SZA",
+                        album = "OCTANE",
+                        durationMs = 210_000L,
+                        matchStatus = "READY_TO_DOWNLOAD",
+                        sourceType = "SPOTIFY",
+                        accountId = "acct_1"
+                    )
+                ),
+                syncedAtMs = 12345L
+            )
+            val afterReconcile = dao.getCandidatesForPlaylistSnapshot(
+                com.rexmusic.app.data.spotify.SpotifyImportRepository.LIKED_SONGS_PLAYLIST_ID
+            )
+            assertEquals(listOf("dracula", "msg"), afterReconcile.map { it.spotifyTrackId })
+            assertEquals(2, dao.getPlaylist(com.rexmusic.app.data.spotify.SpotifyImportRepository.LIKED_SONGS_PLAYLIST_ID)?.totalTracks)
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test
+    fun spotifyPlaylistEmbedLeavesTrackArtNullAndOembedFetchesRealTrackCover() = runTest {
+        val server = okhttp3.mockwebserver.MockWebServer()
+        server.dispatcher = object : okhttp3.mockwebserver.Dispatcher() {
+            override fun dispatch(request: okhttp3.mockwebserver.RecordedRequest): okhttp3.mockwebserver.MockResponse {
+                val p = request.path.orEmpty()
+                return when {
+                    p.startsWith("/embed/playlist/") -> okhttp3.mockwebserver.MockResponse()
+                        .setResponseCode(200)
+                        .setBody(
+                            """<html><script id="__NEXT_DATA__" type="application/json">{"props":{"pageProps":{"state":{"data":{"entity":{"name":"Today's Top Hits","coverArt":{"sources":[{"url":"https://i.scdn.co/image/playlist_cover"}]},"trackList":[{"uri":"spotify:track:trk99","title":"BbY WOW","subtitle":"KAROL G","duration":225000}]}}}}}}</script></html>"""
+                        )
+                    p.startsWith("/oembed") -> okhttp3.mockwebserver.MockResponse()
+                        .setResponseCode(200)
+                        .setBody("""{"title":"BbY WOW","thumbnail_url":"https://image-cdn-ak.spotifycdn.com/image/real_track_cover"}""")
+                    else -> okhttp3.mockwebserver.MockResponse().setResponseCode(404)
+                }
+            }
+        }
+        server.start()
+        try {
+            val interceptClient = okhttp3.OkHttpClient.Builder()
+                .addInterceptor { chain ->
+                    chain.proceed(
+                        chain.request().newBuilder()
+                            .url(chain.request().url.newBuilder().scheme("http").host(server.hostName).port(server.port).build())
+                            .build()
+                    )
+                }.build()
+            val repo = com.rexmusic.app.data.spotify.SpotifyImportRepository(
+                authManager = mockk(relaxed = true),
+                spotifyDao = mockk(relaxed = true),
+                playlistDao = mockk(relaxed = true),
+                libraryRepository = mockk(relaxed = true),
+                prefsRepo = mockk(relaxed = true),
+                okHttpClient = interceptClient,
+                json = kotlinx.serialization.json.Json { ignoreUnknownKeys = true; isLenient = true }
+            )
+            val col = repo.resolveShareLinkPublicEmbed(
+                com.rexmusic.app.data.spotify.ParsedSpotifyLink(
+                    type = com.rexmusic.app.data.spotify.SpotifyLinkType.PLAYLIST,
+                    id = "37i9dQZF1DXcBWIGoYBM5M",
+                    canonicalUrl = "https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M"
+                ),
+                includeLocalMatching = false
+            ).getOrThrow()
+            assertEquals("https://i.scdn.co/image/playlist_cover", col.artworkUrl)
+            assertEquals(null, col.tracks.first().artworkUrl)
+            val thumb = repo.fetchTrackArtworkViaOembed("trk99")
+            assertEquals("https://image-cdn-ak.spotifycdn.com/image/real_track_cover", thumb)
+        } finally {
+            server.shutdown()
+        }
+    }
 }

@@ -423,6 +423,8 @@ fun LibraryScreen(
             if (isSpotifySignedIn) {
                 syncedSpotifyCandidates
                     .filter { it.playlistSpotifyId == com.rexmusic.app.data.spotify.SpotifyImportRepository.LIKED_SONGS_PLAYLIST_ID }
+                    .sortedBy { it.positionInPlaylist }
+                    .distinctBy { it.spotifyTrackId }
                     .mapIndexed { idx, c ->
                         YouTubeTrackCandidate(
                             playlistId = "spotify_liked_songs",
@@ -440,9 +442,24 @@ fun LibraryScreen(
                 emptyList()
             }
         } else if (isYtSignedIn) {
-            ytCandidates.filter { it.playlistId == "ytm_liked_songs" }
+            ytCandidates
+                .filter { it.playlistId == "ytm_liked_songs" }
+                .sortedBy { it.positionInPlaylist }
+                .distinctBy { it.videoId }
         } else {
             emptyList()
+        }
+    }
+
+    // Continuous two-way Liked Songs Validation Engine while viewing Liked Songs on Spotify
+    val isViewingSpotifyLiked = detailView is LibraryDetailView.LikedSongs &&
+        onlineModeEnabled && activeOnlineSource == "SPOTIFY" && isSpotifySignedIn
+    LaunchedEffect(isViewingSpotifyLiked) {
+        if (!isViewingSpotifyLiked) return@LaunchedEffect
+        onlineMusicViewModel.validateSpotifyLikedSongs(forceFull = true)
+        while (true) {
+            kotlinx.coroutines.delay(10_000L)
+            onlineMusicViewModel.validateSpotifyLikedSongs(forceFull = false)
         }
     }
 

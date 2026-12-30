@@ -108,6 +108,41 @@ class SpotifyImportRepository @Inject constructor(
     private val _syncEpoch = MutableStateFlow(0L)
     val syncEpoch: StateFlow<Long> = _syncEpoch.asStateFlow()
 
+    private val trackArtworkCache = java.util.concurrent.ConcurrentHashMap<String, String>()
+    private val oEmbedClient: OkHttpClient by lazy {
+        okHttpClient.newBuilder()
+            .connectTimeout(4, java.util.concurrent.TimeUnit.SECONDS)
+            .readTimeout(4, java.util.concurrent.TimeUnit.SECONDS)
+            .callTimeout(5, java.util.concurrent.TimeUnit.SECONDS)
+            .build()
+    }
+
+    suspend fun fetchTrackArtworkViaOembed(spotifyTrackId: String): String? = withContext(Dispatchers.IO) {
+        val cleanId = spotifyTrackId.removePrefix("sp:").removePrefix("spotify:track:").trim()
+        if (cleanId.isBlank() || cleanId.startsWith("dz_") || cleanId.startsWith("it_")) return@withContext null
+        trackArtworkCache[cleanId]?.let { return@withContext it }
+        runCatching {
+            val encoded = java.net.URLEncoder.encode("https://open.spotify.com/track/$cleanId", "UTF-8")
+            val req = Request.Builder()
+                .url("https://open.spotify.com/oembed?url=$encoded")
+                .header("User-Agent", "Mozilla/5.0")
+                .build()
+            oEmbedClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@use null
+                val body = resp.body.string()
+                val obj = json.parseToJsonElement(body) as? JsonObject ?: return@use null
+                val thumb = obj["thumbnail_url"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+                if (thumb != null) trackArtworkCache[cleanId] = thumb
+                thumb
+            }
+        }.getOrNull()
+    }
+
+    fun getCachedTrackArtwork(spotifyTrackId: String): String? {
+        val cleanId = spotifyTrackId.removePrefix("sp:").removePrefix("spotify:track:").trim()
+        return trackArtworkCache[cleanId]
+    }
+
     val playlists: Flow<List<SpotifyPlaylist>> = spotifyDao.observePlaylists()
         .map { list -> list.map { it.toDomain() } }
 
@@ -482,7 +517,9 @@ class SpotifyImportRepository @Inject constructor(
                             releaseYear = itunesExtra?.releaseYear ?: 0,
                             genre = itunesExtra?.genre.orEmpty(),
                             durationMs = duration,
-                            artworkUrl = extractEmbedImageUrl(obj) ?: collectionCover ?: itunesExtra?.artworkUrl
+                            artworkUrl = extractEmbedImageUrl(obj)
+                                ?: trackArtworkCache[trackId]
+                                ?: if (parsed.type == SpotifyLinkType.PLAYLIST) null else (collectionCover ?: itunesExtra?.artworkUrl)
                         )
                         if (includeLocalMatching) {
                             val eval = SpotifyTrackMatcher.evaluateAgainstLocalLibrary(cand, localTracks)
@@ -860,6 +897,7 @@ class SpotifyImportRepository @Inject constructor(
     ): PlaylistFetchResult {
         if (playlistSpotifyId == LIKED_SONGS_PLAYLIST_ID) {
             val list = mutableListOf<SpotifyTrackCandidate>()
+            val seenIds = HashSet<String>()
             var offset = 0
             var position = 0
             while (true) {
@@ -873,6 +911,8 @@ class SpotifyImportRepository @Inject constructor(
                 for (entry in body.items) {
                     val t = entry.resolvedTrack() ?: continue
                     if (t.isLocal || t.name.isBlank()) continue
+                    val tid = t.id?.takeIf { it.isNotBlank() } ?: continue
+                    if (!seenIds.add(tid)) continue
                     list.add(dtoToCandidate(t, playlistSpotifyId, position++))
                 }
                 if (body.next == null || body.items.isEmpty()) break

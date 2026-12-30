@@ -1,22 +1,21 @@
 import { initAcousticStage } from '/js/acoustic-scene.js?v=1.0.22';
 
 const DEFAULT_RELEASE = {
-  versionCode: 52,
-  versionName: '1.0.35',
+  versionCode: 53,
+  versionName: '1.0.36',
   publishedAt: '2026-12-29',
   downloadPageUrl: 'https://rexmusic.antideploy.app/download',
-  apkUrl: 'https://github.com/shuban2007/rexmusic/releases/download/v1.0.35/RexMusic-1.0.35.apk',
-  githubReleaseUrl: 'https://github.com/shuban2007/rexmusic/releases/tag/v1.0.35',
-  fileName: 'RexMusic-1.0.35.apk',
+  apkUrl: 'https://github.com/shuban2007/rexmusic/releases/download/v1.0.36/RexMusic-1.0.36.apk',
+  githubReleaseUrl: 'https://github.com/shuban2007/rexmusic/releases/tag/v1.0.36',
+  fileName: 'RexMusic-1.0.36.apk',
   fileSizeLabel: '86.1 MB',
   minAndroid: 'Android 8.0 – 15',
-  sha256: 'ee9a46da538a1ea394974fdee420dcdc0c9934fc88cfcf8c27d735fe8f7c805c',
+  sha256: '7a450251524c60b6e6f9167417dd5a38107552a7ac855caf6b45b7e06b353d33',
   releaseNotes: [
-      "Note: Current Beta matches Stable v1.0.35 until a newer beta build is uploaded.",
-      "Fixed opening Spotify Daily Curated Playlists and Your Top Mixes: public & editorial playlists now route directly through the fast embed loader (separate timeouts, no 429/403 Web API blocking) so tracks load reliably instead of timing out",
-      "Instant editorial playlist opening via bounded in-memory track caching populated during Home feed hydration",
-      "Eliminated expensive local-library fuzzy matching during online Spotify playlist opens for faster response on large libraries",
-      "Accurate error reporting: personalized-mix errors now display only for unplayable 37i9dQZF1E* mixes instead of masking other timeouts or API responses"
+      "Note: Current Beta matches Stable v1.0.36 until a newer beta build is uploaded.",
+      "Spotify Liked Songs Sync Validation Engine: eliminated duplicate inserts when liking from Home/Mini-Player/Player, placed newly liked tracks strictly at index 0 (newest first), and reconciled Liked Songs 1:1 with your real Spotify account on open, after every like/unlike, and every 10s while viewing Liked Songs",
+      "Real album covers inside curated & public Spotify playlists (like Today's Top Hits) and active queue via fast cached Spotify oEmbed lookups instead of reusing the playlist cover",
+      "Smooth zero-jitter Up Next Queue drag-and-drop: local synchronous snapshot, absolute finger-coordinate tracking with swap hysteresis, viewport clamping (no header clipping), proportional edge auto-scroll above top/below bottom, and single atomic commit on release"
     ],
   },
   {
@@ -426,16 +425,16 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   // Hydrate optional Beta Testing Channel card strictly from /version-beta.json cleanly without touching Stable card metadata
   const DEFAULT_BETA_RELEASE = {
-    versionCode: 52,
-    versionName: '1.0.35',
+    versionCode: 53,
+    versionName: '1.0.36',
     publishedAt: '2026-12-29',
-    apkUrl: 'https://github.com/shuban2007/rexmusic/releases/download/v1.0.35/RexMusic-1.0.35.apk',
-    githubReleaseUrl: 'https://github.com/shuban2007/rexmusic/releases/tag/v1.0.35',
+    apkUrl: 'https://github.com/shuban2007/rexmusic/releases/download/v1.0.36/RexMusic-1.0.36.apk',
+    githubReleaseUrl: 'https://github.com/shuban2007/rexmusic/releases/tag/v1.0.36',
     fileSizeLabel: '86.1 MB',
-    channelLabel: 'Matches Stable v1.0.35',
-    sha256: 'ee9a46da538a1ea394974fdee420dcdc0c9934fc88cfcf8c27d735fe8f7c805c',
+    channelLabel: 'Matches Stable v1.0.36',
+    sha256: '7a450251524c60b6e6f9167417dd5a38107552a7ac855caf6b45b7e06b353d33',
     releaseNotes: [
-      'Note: Current Beta matches Stable v1.0.35 until a newer beta build is uploaded.',
+      'Note: Current Beta matches Stable v1.0.36 until a newer beta build is uploaded.',
       'Online Mode with dual streaming sources (YouTube Music and Spotify) directly inside Settings → Go Online.',
       'Dedicated top-level Spotify Account pearl card in Settings with automated OAuth 2.0 PKCE login, tier detection, sync, and optional Client ID setup.',
       'Expanded Downloads → Link supporting Spotify, YouTube Music, and YouTube songs, albums, and playlists.',

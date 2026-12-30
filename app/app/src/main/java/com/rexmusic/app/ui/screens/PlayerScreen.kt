@@ -107,6 +107,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -725,70 +726,102 @@ fun PlayerScreen(
                     val haptics = LocalHapticFeedback.current
                     val density = LocalDensity.current
                     val handleHitWidthPx = remember(density) { with(density) { 48.dp.toPx() } }
-                    val itemGapPx = remember(density) { with(density) { 8.dp.toPx() } }
-                    val latestQueueSize by rememberUpdatedState(uiState.queue.size)
-                    var draggingIdx by remember { mutableStateOf<Int?>(null) }
-                    var dragOffsetY by remember { mutableFloatStateOf(0f) }
-                    var viewportHeightPx by remember { mutableFloatStateOf(0f) }
-                    var pointerYInViewport by remember { mutableFloatStateOf(0f) }
 
-                    val queueItemKeys = remember(uiState.queue) {
+                    // Local synchronous snapshot during drag eliminates async StateFlow key/index races & jitter
+                    var localQueue by remember { mutableStateOf(uiState.queue) }
+                    var localQueueKeys by remember {
                         val seenCounts = HashMap<Long, Int>()
-                        uiState.queue.map { t ->
+                        mutableStateOf(uiState.queue.map { t ->
                             val occ = (seenCounts[t.id] ?: 0) + 1
                             seenCounts[t.id] = occ
                             "${t.id}_occ_$occ"
-                        }
+                        })
                     }
+                    var draggingKey by remember { mutableStateOf<String?>(null) }
+                    var dragOriginIdx by remember { mutableIntStateOf(-1) }
+                    var dragCurrentIdx by remember { mutableIntStateOf(-1) }
+                    var grabOffsetInItemPx by remember { mutableFloatStateOf(0f) }
+                    var draggedItemHeightPx by remember { mutableFloatStateOf(136f) }
+                    var viewportHeightPx by remember { mutableFloatStateOf(0f) }
+                    var fingerYInViewportPx by remember { mutableFloatStateOf(0f) }
+                    val currentPlayingTrackId = uiState.queue.getOrNull(uiState.currentIndex)?.id
 
-                    fun performDragDelta(deltaY: Float, isAutoScroll: Boolean = false) {
-                        var curIdx = draggingIdx ?: return
-                        dragOffsetY += deltaY
-                        while (true) {
-                            val itemHeight = queueListState.layoutInfo.visibleItemsInfo
-                                .firstOrNull { it.index == curIdx }
-                                ?.size
-                                ?.toFloat()
-                                ?.coerceAtLeast(48f) ?: 136f
-                            val stepHeight = itemHeight + itemGapPx
-                            val threshold = stepHeight * 0.50f
-                            if (dragOffsetY > threshold && curIdx < latestQueueSize - 1) {
-                                playbackViewModel.moveQueueItem(curIdx, curIdx + 1)
-                                curIdx += 1
-                                draggingIdx = curIdx
-                                dragOffsetY -= stepHeight
-                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            } else if (dragOffsetY < -threshold && curIdx > 0) {
-                                playbackViewModel.moveQueueItem(curIdx, curIdx - 1)
-                                curIdx -= 1
-                                draggingIdx = curIdx
-                                dragOffsetY += stepHeight
-                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            } else {
-                                val minClamp = if (curIdx == 0) 0f else -stepHeight
-                                val maxClamp = if (curIdx >= latestQueueSize - 1) 0f else stepHeight
-                                dragOffsetY = dragOffsetY.coerceIn(minClamp, maxClamp)
-                                break
+                    LaunchedEffect(uiState.queue, draggingKey) {
+                        if (draggingKey == null) {
+                            localQueue = uiState.queue
+                            val seenCounts = HashMap<Long, Int>()
+                            localQueueKeys = uiState.queue.map { t ->
+                                val occ = (seenCounts[t.id] ?: 0) + 1
+                                seenCounts[t.id] = occ
+                                "${t.id}_occ_$occ"
                             }
                         }
-                        if (isAutoScroll && curIdx == 0) dragOffsetY = 0f
-                        if (isAutoScroll && curIdx >= latestQueueSize - 1) dragOffsetY = 0f
                     }
 
-                    LaunchedEffect(draggingIdx) {
-                        while (draggingIdx != null) {
-                            val cur = draggingIdx ?: break
+                    fun evaluateSwapIfNeeded() {
+                        val key = draggingKey ?: return
+                        val curIdx = dragCurrentIdx
+                        if (curIdx !in localQueue.indices || viewportHeightPx <= 0f) return
+                        val layoutInfo = queueListState.layoutInfo
+                        val vpStart = layoutInfo.viewportStartOffset.toFloat()
+                        val maxTop = (viewportHeightPx - draggedItemHeightPx).coerceAtLeast(0f)
+                        val desiredTop = (fingerYInViewportPx - grabOffsetInItemPx).coerceIn(0f, maxTop)
+                        val desiredCenter = desiredTop + draggedItemHeightPx * 0.5f
+
+                        // Small hysteresis deadzone prevents back-and-forth oscillation right on row boundaries
+                        val hysteresis = (draggedItemHeightPx * 0.14f).coerceAtLeast(10f)
+
+                        val prevInfo = if (curIdx > 0) {
+                            layoutInfo.visibleItemsInfo.firstOrNull { it.index == curIdx - 1 }
+                        } else null
+                        val nextInfo = if (curIdx < localQueue.lastIndex) {
+                            layoutInfo.visibleItemsInfo.firstOrNull { it.index == curIdx + 1 }
+                        } else null
+
+                        val swapTarget = when {
+                            prevInfo != null && desiredCenter < ((prevInfo.offset - vpStart) + prevInfo.size * 0.5f - hysteresis) -> curIdx - 1
+                            nextInfo != null && desiredCenter > ((nextInfo.offset - vpStart) + nextInfo.size * 0.5f + hysteresis) -> curIdx + 1
+                            else -> null
+                        } ?: return
+
+                        val qMut = localQueue.toMutableList()
+                        val kMut = localQueueKeys.toMutableList()
+                        if (swapTarget !in qMut.indices || curIdx !in qMut.indices) return
+                        val movingTrack = qMut.removeAt(curIdx)
+                        val movingKey = kMut.removeAt(curIdx)
+                        qMut.add(swapTarget, movingTrack)
+                        kMut.add(swapTarget, movingKey)
+                        val firstVisIdx = queueListState.firstVisibleItemIndex
+                        val firstVisOff = queueListState.firstVisibleItemScrollOffset
+                        localQueue = qMut
+                        localQueueKeys = kMut
+                        dragCurrentIdx = swapTarget
+                        // Pin anchor when swapping at top of visible viewport so LazyColumn never jumps
+                        if (curIdx <= firstVisIdx || swapTarget <= firstVisIdx) {
+                            queueListState.requestScrollToItem(firstVisIdx, firstVisOff)
+                        }
+                        if (key == movingKey) {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        }
+                    }
+
+                    // Smooth proportional auto-scroll even when finger moves ABOVE the top or BELOW the bottom of the queue box
+                    LaunchedEffect(draggingKey) {
+                        while (draggingKey != null) {
                             val h = viewportHeightPx
-                            val y = pointerYInViewport
-                            val edgeZone = (h * 0.16f).coerceIn(64f, 140f)
+                            val y = fingerYInViewportPx
+                            val cur = dragCurrentIdx
+                            val edgeZone = (h * 0.18f).coerceIn(72f, 150f)
                             if (h > 0f && y < edgeZone && cur > 0 &&
                                 (queueListState.firstVisibleItemIndex > 0 || queueListState.firstVisibleItemScrollOffset > 0)
                             ) {
-                                val scrolled = queueListState.scrollBy(-12f)
-                                if (scrolled != 0f) performDragDelta(scrolled, isAutoScroll = true)
-                            } else if (h > 0f && y > h - edgeZone && cur < latestQueueSize - 1) {
-                                val scrolled = queueListState.scrollBy(12f)
-                                if (scrolled != 0f) performDragDelta(scrolled, isAutoScroll = true)
+                                val factor = ((edgeZone - y) / edgeZone).coerceIn(0.15f, 1.8f)
+                                val scrolled = queueListState.scrollBy(-(10f * factor))
+                                if (scrolled != 0f) evaluateSwapIfNeeded()
+                            } else if (h > 0f && y > h - edgeZone && cur in 0 until localQueue.lastIndex) {
+                                val factor = ((y - (h - edgeZone)) / edgeZone).coerceIn(0.15f, 1.8f)
+                                val scrolled = queueListState.scrollBy(10f * factor)
+                                if (scrolled != 0f) evaluateSwapIfNeeded()
                             }
                             delay(16L)
                         }
@@ -796,8 +829,9 @@ fun PlayerScreen(
 
                     LaunchedEffect(showQueueSheet) {
                         if (!showQueueSheet) {
-                            draggingIdx = null
-                            dragOffsetY = 0f
+                            draggingKey = null
+                            dragOriginIdx = -1
+                            dragCurrentIdx = -1
                         }
                     }
 
@@ -847,7 +881,7 @@ fun PlayerScreen(
                             ) {
                                 Column {
                                     Text(
-                                        "Up Next Queue (${uiState.queue.size})",
+                                        "Up Next Queue (${localQueue.size})",
                                         style = MaterialTheme.typography.headlineSmall,
                                         color = qPrimary
                                     )
@@ -908,11 +942,13 @@ fun PlayerScreen(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .heightIn(min = 180.dp, max = 400.dp)
+                                    .clipToBounds()
                                     .onSizeChanged { viewportHeightPx = it.height.toFloat() }
                                     .pointerInput(Unit) {
                                         awaitEachGesture {
                                             val down = awaitFirstDown(requireUnconsumed = false)
-                                            val hitY = down.position.y + queueListState.layoutInfo.viewportStartOffset
+                                            val vpStart = queueListState.layoutInfo.viewportStartOffset.toFloat()
+                                            val hitY = down.position.y + vpStart
                                             val hitItem = queueListState.layoutInfo.visibleItemsInfo.firstOrNull {
                                                 hitY >= it.offset && hitY <= it.offset + it.size
                                             } ?: return@awaitEachGesture
@@ -926,9 +962,15 @@ fun PlayerScreen(
                                                 awaitLongPressOrCancellation(down.id) ?: return@awaitEachGesture
                                             }
 
-                                            draggingIdx = hitItem.index
-                                            dragOffsetY = 0f
-                                            pointerYInViewport = down.position.y
+                                            if (hitItem.index !in localQueueKeys.indices) return@awaitEachGesture
+                                            val startedKey = localQueueKeys[hitItem.index]
+                                            draggedItemHeightPx = hitItem.size.toFloat().coerceAtLeast(48f)
+                                            grabOffsetInItemPx = (down.position.y - (hitItem.offset - vpStart))
+                                                .coerceIn(0f, draggedItemHeightPx)
+                                            fingerYInViewportPx = startChange.position.y
+                                            dragOriginIdx = hitItem.index
+                                            dragCurrentIdx = hitItem.index
+                                            draggingKey = startedKey
                                             haptics.performHapticFeedback(HapticFeedbackType.LongPress)
 
                                             try {
@@ -943,47 +985,73 @@ fun PlayerScreen(
                                                         break
                                                     }
                                                     activePointer = dragChange.id
-                                                    val dy = dragChange.positionChange().y
-                                                    if (dy != 0f) {
-                                                        dragChange.consume()
-                                                        pointerYInViewport = dragChange.position.y
-                                                        performDragDelta(dy)
-                                                    }
+                                                    // Keep raw Y (even < 0 or > height) so auto-scroll knows finger intent
+                                                    fingerYInViewportPx = dragChange.position.y
+                                                    dragChange.consume()
+                                                    evaluateSwapIfNeeded()
                                                 }
                                             } finally {
-                                                draggingIdx = null
-                                                dragOffsetY = 0f
+                                                val from = dragOriginIdx
+                                                val to = dragCurrentIdx
+                                                draggingKey = null
+                                                dragOriginIdx = -1
+                                                dragCurrentIdx = -1
+                                                if (from >= 0 && to >= 0 && from != to) {
+                                                    playbackViewModel.moveQueueItem(from, to)
+                                                }
                                             }
                                         }
                                     }
                             ) {
                                 LazyColumn(
                                     state = queueListState,
-                                    userScrollEnabled = draggingIdx == null,
+                                    userScrollEnabled = draggingKey == null,
                                     modifier = Modifier.fillMaxWidth(),
                                     verticalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    itemsIndexed(uiState.queue, key = { idx, _ -> queueItemKeys[idx] }) { idx, qTrack ->
-                                        val isCurrent = idx == uiState.currentIndex
-                                        val isDragging = draggingIdx == idx
+                                    itemsIndexed(
+                                        items = localQueue,
+                                        key = { idx, t -> localQueueKeys.getOrElse(idx) { "${t.id}_fb_$idx" } }
+                                    ) { idx, qTrack ->
+                                        val rowKey = localQueueKeys.getOrElse(idx) { "${qTrack.id}_fb_$idx" }
+                                        val isCurrent = currentPlayingTrackId != null && qTrack.id == currentPlayingTrackId
+                                        val isDragging = draggingKey == rowKey
                                         val pillTint = when {
-                                            isDragging -> parentEnv.accentColor.copy(alpha = if (parentEnv.isVinylStudio) 0.22f else 0.34f)
+                                            isDragging -> parentEnv.accentColor.copy(alpha = if (parentEnv.isVinylStudio) 0.24f else 0.36f)
                                             isCurrent -> parentEnv.accentColor.copy(alpha = if (parentEnv.isVinylStudio) 0.14f else 0.24f)
                                             else -> qNeutralBg
                                         }
                                         val pillScale by animateFloatAsState(
-                                            targetValue = if (isDragging) 1.032f else 1f,
-                                            animationSpec = spring(stiffness = 480f, dampingRatio = 0.78f),
+                                            targetValue = if (isDragging) 1.028f else 1f,
+                                            animationSpec = spring(stiffness = 520f, dampingRatio = 0.82f),
                                             label = "queuePillDragScale"
                                         )
 
                                         Row(
                                             modifier = Modifier
-                                                .then(if (draggingIdx != null) Modifier else Modifier.animateItem())
+                                                .then(
+                                                    if (isDragging) Modifier
+                                                    else Modifier.animateItem(
+                                                        placementSpec = spring(stiffness = 520f, dampingRatio = 0.88f)
+                                                    )
+                                                )
                                                 .fillMaxWidth()
-                                                .zIndex(if (isDragging) 2f else 0f)
+                                                .zIndex(if (isDragging) 3f else 0f)
                                                 .graphicsLayer {
-                                                    translationY = if (isDragging) dragOffsetY else 0f
+                                                    if (isDragging) {
+                                                        val layoutInfo = queueListState.layoutInfo
+                                                        val vpStart = layoutInfo.viewportStartOffset.toFloat()
+                                                        val curInfo = layoutInfo.visibleItemsInfo.firstOrNull { it.key == rowKey }
+                                                        if (curInfo != null && viewportHeightPx > 0f) {
+                                                            val maxTop = (viewportHeightPx - curInfo.size.toFloat()).coerceAtLeast(0f)
+                                                            val desiredTop = (fingerYInViewportPx - grabOffsetInItemPx).coerceIn(0f, maxTop)
+                                                            translationY = desiredTop - (curInfo.offset - vpStart)
+                                                        } else {
+                                                            translationY = 0f
+                                                        }
+                                                    } else {
+                                                        translationY = 0f
+                                                    }
                                                     scaleX = pillScale
                                                     scaleY = pillScale
                                                 }
@@ -997,7 +1065,7 @@ fun PlayerScreen(
                                                     ),
                                                     RoundedCornerShape(18.dp)
                                                 )
-                                                .clickable(enabled = draggingIdx == null) {
+                                                .clickable(enabled = draggingKey == null) {
                                                     playbackViewModel.skipToIndex(idx)
                                                 }
                                                 .padding(start = 8.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),

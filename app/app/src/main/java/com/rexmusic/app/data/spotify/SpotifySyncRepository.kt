@@ -70,6 +70,13 @@ data class InboundSyncSummary(
     val followedArtistsSynced: Int = 0
 )
 
+data class LikedValidationResult(
+    val remoteTotal: Int,
+    val localCanonicalCount: Int,
+    val reconciled: Boolean,
+    val duplicatesRemoved: Int
+)
+
 /**
  * Offline-first, bidirectional Two-Way Spotify Sync Engine:
  * - Immediate optimistic Room writes (`TrackLikeEntity`, `FollowedArtistEntity`, `SpotifyPlaylistEntity`).
@@ -91,8 +98,12 @@ class SpotifySyncRepository @Inject constructor(
     private val json: Json
 ) {
     private val syncMutex = Mutex()
+    private val likedValidationMutex = Mutex()
     private val _syncErrorEvents = MutableSharedFlow<String>(extraBufferCapacity = 16)
     val syncErrorEvents: SharedFlow<String> = _syncErrorEvents.asSharedFlow()
+
+    private val _likeMutatedEvents = MutableSharedFlow<Unit>(extraBufferCapacity = 8)
+    val likeMutatedEvents: SharedFlow<Unit> = _likeMutatedEvents.asSharedFlow()
 
     internal var workScheduler: ((delayMs: Long?) -> Unit)? = null
 
@@ -135,7 +146,7 @@ class SpotifySyncRepository @Inject constructor(
                     artworkUrl = artworkUrl
                 )
             )
-            spotifyDao.upsertCandidate(
+            spotifyDao.upsertLikedCandidateAtTop(
                 SpotifyTrackCandidateEntity(
                     spotifyTrackId = cleanId,
                     playlistSpotifyId = SpotifyImportRepository.LIKED_SONGS_PLAYLIST_ID,
@@ -188,6 +199,7 @@ class SpotifySyncRepository @Inject constructor(
             )
         )
         scheduleOutboundWorker()
+        _likeMutatedEvents.tryEmit(Unit)
     }
 
     suspend fun enqueueArtistFollow(
@@ -812,7 +824,7 @@ class SpotifySyncRepository @Inject constructor(
                             artworkUrl = payload.artworkUrl
                         )
                     )
-                    spotifyDao.upsertCandidate(
+                    spotifyDao.upsertLikedCandidateAtTop(
                         SpotifyTrackCandidateEntity(
                             spotifyTrackId = cleanId,
                             playlistSpotifyId = SpotifyImportRepository.LIKED_SONGS_PLAYLIST_ID,
@@ -1027,6 +1039,204 @@ class SpotifySyncRepository @Inject constructor(
         return out
     }
 
+    /**
+     * Canonical two-way Liked Songs Validation Engine:
+     * 1. Flushes pending outbound LIKE mutations first so user taps always push before reconciling.
+     * 2. Performs a lightweight 1-call page-0 probe (total + top 50 IDs/order + local duplicate scan).
+     * 3. Whenever count, ordering, duplicates, or cross-account rows drift (or forceFull=true), pages
+     *    Spotify's full `/v1/me/tracks` list and atomically replaces BOTH `track_likes` and
+     *    `spotify_track_candidates` (`__liked_songs__`) in exact `added_at` descending order, while
+     *    preserving any still-pending local adds/removes.
+     */
+    suspend fun validateAndSyncLikedSongs(forceFull: Boolean = false): Result<LikedValidationResult> =
+        withContext(Dispatchers.IO) {
+            if (!likedValidationMutex.tryLock()) {
+                return@withContext Result.success(
+                    LikedValidationResult(remoteTotal = -1, localCanonicalCount = -1, reconciled = false, duplicatesRemoved = 0)
+                )
+            }
+            try {
+                val accountId = authManager.activeAccountId().orEmpty()
+                drainPendingMutations(accountId)
+                val token = authManager.getValidAccessToken().getOrElse {
+                    return@withContext Result.failure(it)
+                }
+                val bearer = "Bearer $token"
+                val api = authManager.authenticatedWebApi
+
+                val localRaw = spotifyDao.getCandidatesForPlaylistSnapshot(
+                    SpotifyImportRepository.LIKED_SONGS_PLAYLIST_ID
+                )
+                val dedupedLocal = localRaw.distinctBy { it.spotifyTrackId }
+                val duplicatesCount = (localRaw.size - dedupedLocal.size).coerceAtLeast(0)
+                val hasCrossAccountRows = accountId.isNotBlank() && localRaw.any {
+                    it.accountId.isNotBlank() && it.accountId != accountId
+                }
+
+                val headResp = api.getSavedTracks(bearer, limit = 50, offset = 0)
+                if (!headResp.isSuccessful) {
+                    return@withContext Result.failure(
+                        IllegalStateException("Spotify liked sync check failed (HTTP ${headResp.code()})")
+                    )
+                }
+                val headBody = headResp.body()
+                    ?: return@withContext Result.failure(IllegalStateException("Empty liked tracks response"))
+
+                val remoteTotal = headBody.total
+                val remoteHeadIds = headBody.items.mapNotNull { entry ->
+                    entry.resolvedTrack()?.takeIf { !it.isLocal }?.id?.takeIf { it.isNotBlank() }
+                }
+                val localHeadIds = dedupedLocal.take(remoteHeadIds.size).map { it.spotifyTrackId }
+
+                val pendingLikes = syncDao.getTrackLikesSnapshot(accountId)
+                val hasPendingLocalLikes = pendingLikes.any { it.syncState != SpotifySyncState.SYNCED.name }
+                val needsReconcile = forceFull ||
+                    duplicatesCount > 0 ||
+                    hasCrossAccountRows ||
+                    remoteTotal != dedupedLocal.size ||
+                    remoteHeadIds != localHeadIds
+
+                if (!needsReconcile && !hasPendingLocalLikes) {
+                    return@withContext Result.success(
+                        LikedValidationResult(
+                            remoteTotal = remoteTotal,
+                            localCanonicalCount = dedupedLocal.size,
+                            reconciled = false,
+                            duplicatesRemoved = 0
+                        )
+                    )
+                }
+
+                val pendingAdds = pendingLikes
+                    .filter { it.syncState == SpotifySyncState.PENDING_ADD.name }
+                    .sortedByDescending { it.addedAt }
+                val pendingRemoveIds = pendingLikes
+                    .filter { it.syncState == SpotifySyncState.PENDING_REMOVE.name }
+                    .map { it.trackId }
+                    .toSet()
+                val pendingAddIds = pendingAdds.map { it.trackId }.toSet()
+
+                val remoteRows = mutableListOf<Triple<Long, TrackLikeEntity, SpotifyTrackCandidateEntity>>()
+                val seenRemoteIds = HashSet<String>()
+                var pageBody = headBody
+                var offset = 0
+                while (true) {
+                    for (entry in pageBody.items) {
+                        val t = entry.resolvedTrack() ?: continue
+                        if (t.isLocal || t.name.isBlank()) continue
+                        val tid = t.id?.takeIf { it.isNotBlank() } ?: continue
+                        if (!seenRemoteIds.add(tid)) continue
+                        val addedMs = parseIsoTimestampMs(entry.addedAt) ?: 0L
+                        val joinedArtists = t.artists.joinToString(", ") { it.name }.ifBlank { "Unknown Artist" }
+                        val art = t.album?.images?.firstOrNull()?.url
+                        remoteRows.add(
+                            Triple(
+                                addedMs,
+                                TrackLikeEntity(
+                                    accountId = accountId,
+                                    trackId = tid,
+                                    addedAt = addedMs,
+                                    syncState = SpotifySyncState.SYNCED.name,
+                                    title = t.name,
+                                    artist = joinedArtists,
+                                    album = t.album?.name.orEmpty(),
+                                    durationMs = t.durationMs,
+                                    artworkUrl = art
+                                ),
+                                SpotifyTrackCandidateEntity(
+                                    spotifyTrackId = tid,
+                                    playlistSpotifyId = SpotifyImportRepository.LIKED_SONGS_PLAYLIST_ID,
+                                    positionInPlaylist = 0,
+                                    title = t.name,
+                                    artist = joinedArtists,
+                                    album = t.album?.name.orEmpty(),
+                                    albumArtist = LibraryMetadataEngine.extractPrimaryArtist(joinedArtists),
+                                    trackNumber = t.trackNumber.coerceAtLeast(0),
+                                    discNumber = t.discNumber.coerceAtLeast(1),
+                                    releaseYear = t.album?.releaseDate?.take(4)?.toIntOrNull() ?: 0,
+                                    durationMs = t.durationMs,
+                                    artworkUrl = art,
+                                    isrc = t.externalIds?.isrc,
+                                    matchStatus = "READY_TO_DOWNLOAD",
+                                    sourceType = "SPOTIFY",
+                                    accountId = accountId
+                                )
+                            )
+                        )
+                    }
+                    if (pageBody.next == null || pageBody.items.isEmpty()) break
+                    offset += pageBody.limit
+                    val nextResp = api.getSavedTracks(bearer, limit = 50, offset = offset)
+                    if (!nextResp.isSuccessful) {
+                        // Do NOT truncate local cache on a partial/429 mid-page failure
+                        return@withContext Result.failure(
+                            IllegalStateException("Liked sync paused (HTTP ${nextResp.code()})")
+                        )
+                    }
+                    pageBody = nextResp.body() ?: break
+                }
+
+                // Preserve Spotify's newest-first ordering (break ties by original order)
+                val orderedRemote = remoteRows.sortedByDescending { it.first }
+                val syncedLikeEntities = orderedRemote
+                    .map { it.second }
+                    .filter { it.trackId !in pendingRemoveIds && it.trackId !in pendingAddIds }
+                if (syncedLikeEntities.isNotEmpty()) {
+                    syncDao.upsertTrackLikes(syncedLikeEntities)
+                }
+                val existingSyncedLikes = syncDao.getTrackLikesSnapshot(accountId)
+                    .filter { it.syncState == SpotifySyncState.SYNCED.name }
+                for (existing in existingSyncedLikes) {
+                    if (existing.trackId !in seenRemoteIds && existing.trackId !in pendingAddIds && existing.trackId !in pendingRemoveIds) {
+                        syncDao.deleteTrackLike(accountId, existing.trackId)
+                    }
+                }
+
+                val canonicalCandidates = buildList {
+                    for (pa in pendingAdds) {
+                        add(
+                            SpotifyTrackCandidateEntity(
+                                spotifyTrackId = pa.trackId,
+                                playlistSpotifyId = SpotifyImportRepository.LIKED_SONGS_PLAYLIST_ID,
+                                positionInPlaylist = 0,
+                                title = pa.title,
+                                artist = pa.artist,
+                                album = pa.album,
+                                durationMs = pa.durationMs,
+                                artworkUrl = pa.artworkUrl,
+                                matchStatus = "READY_TO_DOWNLOAD",
+                                sourceType = "SPOTIFY",
+                                accountId = accountId
+                            )
+                        )
+                    }
+                    for ((_, _, cand) in orderedRemote) {
+                        if (cand.spotifyTrackId in pendingRemoveIds || cand.spotifyTrackId in pendingAddIds) continue
+                        add(cand)
+                    }
+                }
+
+                spotifyDao.replaceLikedSongsForAccount(
+                    accountId = accountId,
+                    candidates = canonicalCandidates,
+                    syncedAtMs = System.currentTimeMillis()
+                )
+                val finalSize = canonicalCandidates.distinctBy { it.spotifyTrackId }.size
+                Result.success(
+                    LikedValidationResult(
+                        remoteTotal = remoteTotal,
+                        localCanonicalCount = finalSize,
+                        reconciled = true,
+                        duplicatesRemoved = duplicatesCount
+                    )
+                )
+            } catch (t: Throwable) {
+                Result.failure(t)
+            } finally {
+                likedValidationMutex.unlock()
+            }
+        }
+
     private suspend fun syncLikedSongsDelta(
         bearer: String,
         accountId: String,
@@ -1043,6 +1253,7 @@ class SpotifySyncRepository @Inject constructor(
 
         val seenRemoteIds = HashSet<String>()
         val upserts = mutableListOf<TrackLikeEntity>()
+        val remoteCandidates = mutableListOf<SpotifyTrackCandidateEntity>()
         var offset = 0
         var stopEarly = false
 
@@ -1057,7 +1268,32 @@ class SpotifySyncRepository @Inject constructor(
                 if (t.isLocal) continue
                 val tid = t.id?.takeIf { it.isNotBlank() } ?: continue
                 val addedMs = parseIsoTimestampMs(entry.addedAt) ?: 0L
+                val joinedArtists = t.artists.joinToString(", ") { it.name }.ifBlank { "Unknown Artist" }
+                val art = t.album?.images?.firstOrNull()?.url
                 seenRemoteIds.add(tid)
+
+                if (tid !in pendingIds && fullReconcile) {
+                    remoteCandidates.add(
+                        SpotifyTrackCandidateEntity(
+                            spotifyTrackId = tid,
+                            playlistSpotifyId = SpotifyImportRepository.LIKED_SONGS_PLAYLIST_ID,
+                            positionInPlaylist = remoteCandidates.size,
+                            title = t.name,
+                            artist = joinedArtists,
+                            album = t.album?.name.orEmpty(),
+                            albumArtist = LibraryMetadataEngine.extractPrimaryArtist(joinedArtists),
+                            trackNumber = t.trackNumber.coerceAtLeast(0),
+                            discNumber = t.discNumber.coerceAtLeast(1),
+                            releaseYear = t.album?.releaseDate?.take(4)?.toIntOrNull() ?: 0,
+                            durationMs = t.durationMs,
+                            artworkUrl = art,
+                            isrc = t.externalIds?.isrc,
+                            matchStatus = "READY_TO_DOWNLOAD",
+                            sourceType = "SPOTIFY",
+                            accountId = accountId
+                        )
+                    )
+                }
 
                 if (!fullReconcile && existingSyncedPairs[tid] == addedMs && addedMs > 0L) {
                     stopEarly = true
@@ -1071,10 +1307,10 @@ class SpotifySyncRepository @Inject constructor(
                         addedAt = addedMs,
                         syncState = SpotifySyncState.SYNCED.name,
                         title = t.name,
-                        artist = t.artists.joinToString(", ") { it.name },
+                        artist = joinedArtists,
                         album = t.album?.name.orEmpty(),
                         durationMs = t.durationMs,
-                        artworkUrl = t.album?.images?.firstOrNull()?.url
+                        artworkUrl = art
                     )
                 )
             }
@@ -1089,7 +1325,6 @@ class SpotifySyncRepository @Inject constructor(
             if (seenRemoteIds.isEmpty()) {
                 syncDao.deleteAllSyncedLikes(accountId)
             } else {
-                // Safe chunking for SQLite bind parameter limits
                 val existingSyncedIds = existingSyncedPairs.keys
                 for (id in existingSyncedIds) {
                     if (id !in seenRemoteIds && id !in pendingIds) {
@@ -1097,6 +1332,29 @@ class SpotifySyncRepository @Inject constructor(
                     }
                 }
             }
+            val pendingAdds = syncDao.getTrackLikesSnapshot(accountId)
+                .filter { it.syncState == SpotifySyncState.PENDING_ADD.name }
+                .sortedByDescending { it.addedAt }
+                .map { pa ->
+                    SpotifyTrackCandidateEntity(
+                        spotifyTrackId = pa.trackId,
+                        playlistSpotifyId = SpotifyImportRepository.LIKED_SONGS_PLAYLIST_ID,
+                        positionInPlaylist = 0,
+                        title = pa.title,
+                        artist = pa.artist,
+                        album = pa.album,
+                        durationMs = pa.durationMs,
+                        artworkUrl = pa.artworkUrl,
+                        matchStatus = "READY_TO_DOWNLOAD",
+                        sourceType = "SPOTIFY",
+                        accountId = accountId
+                    )
+                }
+            spotifyDao.replaceLikedSongsForAccount(
+                accountId = accountId,
+                candidates = pendingAdds + remoteCandidates,
+                syncedAtMs = System.currentTimeMillis()
+            )
         }
         return upserts.size
     }
