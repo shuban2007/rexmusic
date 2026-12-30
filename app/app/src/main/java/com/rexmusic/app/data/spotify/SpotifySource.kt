@@ -120,6 +120,7 @@ class SpotifySource @Inject constructor(
     private val itunesAlbumDetailCache = ConcurrentHashMap<String, OnlineAlbumDetail>()
     private val editorialCoverCache = ConcurrentHashMap<String, Pair<String?, Int>>()
     private val editorialPlaylistCache = ConcurrentHashMap<String, Pair<Long, ResolvedSpotifyCollection>>()
+    private val artistDetailCache = ConcurrentHashMap<String, Pair<Long, OnlineArtistDetail>>()
 
     fun getCachedPlaylist(playlistId: String): ResolvedSpotifyCollection? {
         val entry = editorialPlaylistCache[playlistId] ?: return null
@@ -204,6 +205,7 @@ class SpotifySource @Inject constructor(
             val history = (root["historyTracks"] as? JsonArray)?.mapNotNull { decodeCatalogTrack(it as? JsonObject) }.orEmpty()
             val albums = (root["savedAlbums"] as? JsonArray)?.mapNotNull { decodeCatalogCard(it as? JsonObject) }.orEmpty()
             val artists = (root["followedArtists"] as? JsonArray)?.mapNotNull { decodeCatalogCard(it as? JsonObject) }.orEmpty()
+            val collectionsLoadedAt = root["collectionsLoadedAtMs"]?.jsonPrimitive?.longOrNull ?: loadedAtMs
             val recencyObj = root["recencyIndex"] as? JsonObject
             val hydratedRecency = if (recencyObj != null) {
                 SpotifyRecencyIndex(
@@ -218,6 +220,10 @@ class SpotifySource @Inject constructor(
             if (shelves.isEmpty() && history.isEmpty() && albums.isEmpty() && artists.isEmpty()) return@withContext
             if (_savedAlbums.value.isEmpty() && albums.isNotEmpty()) _savedAlbums.value = albums
             if (_followedArtists.value.isEmpty() && artists.isNotEmpty()) _followedArtists.value = artists
+            if (albums.isNotEmpty() || artists.isNotEmpty()) {
+                collectionsLoadedOnce = true
+                lastCollectionsLoadedAtMs = collectionsLoadedAt
+            }
             if (hydratedRecency != SpotifyRecencyIndex()) {
                 _recencyIndex.value = mergeRecency(_recencyIndex.value, hydratedRecency)
             }
@@ -250,6 +256,7 @@ class SpotifySource @Inject constructor(
         itunesAlbumDetailCache.clear()
         editorialCoverCache.clear()
         editorialPlaylistCache.clear()
+        artistDetailCache.clear()
         lastHomeLoadedAtMs = 0L
         collectionsLoadedOnce = false
         lastCollectionsLoadedAtMs = 0L
@@ -309,7 +316,7 @@ class SpotifySource @Inject constructor(
     suspend fun ensureLibraryCollectionsLoaded(forceRefresh: Boolean = false) = withContext(Dispatchers.IO) {
         val now = System.currentTimeMillis()
         val collectionsFresh = collectionsLoadedOnce &&
-            (now - lastCollectionsLoadedAtMs) in 0L until 120_000L &&
+            (now - lastCollectionsLoadedAtMs) in 0L until COLLECTIONS_CACHE_TTL_MS &&
             (_followedArtists.value.isNotEmpty() || _savedAlbums.value.isNotEmpty())
         if (!forceRefresh && collectionsFresh) {
             return@withContext
@@ -339,15 +346,21 @@ class SpotifySource @Inject constructor(
             val token = authManager.getValidAccessToken().getOrNull()
             val bearer = token?.let { "Bearer $it" }
 
-            // Avoid duplicate back-to-back Home fetches (e.g. login + syncEpoch + tab resume)
+            // Avoid duplicate or unnecessary Home fetches when disk/memory cache is fresh (< 30 min)
             if (!forceRefresh &&
                 _cachedHomeFeed.value.shelves.isNotEmpty() &&
-                (System.currentTimeMillis() - lastHomeLoadedAtMs) in 0L until 20_000L
+                (System.currentTimeMillis() - lastHomeLoadedAtMs) in 0L until HOME_STALE_WINDOW_MS
             ) {
                 return@withContext Result.success(_cachedHomeFeed.value)
             }
-            if (SpotifyRateLimitInterceptor.activeCooldownSeconds() > 0 && _cachedHomeFeed.value.shelves.isNotEmpty()) {
-                return@withContext Result.success(_cachedHomeFeed.value)
+            val activeCdSec = SpotifyRateLimitInterceptor.activeCooldownSeconds()
+            if (activeCdSec > 0) {
+                if (_cachedHomeFeed.value.shelves.isNotEmpty()) {
+                    return@withContext Result.success(_cachedHomeFeed.value)
+                }
+                return@withContext Result.failure(
+                    IllegalStateException(RexErrorTranslator.spotifyCooldownNotice(activeCdSec).message)
+                )
             }
 
             val cachedPlaylists = (if (accountId.isNotBlank()) {
@@ -652,7 +665,8 @@ class SpotifySource @Inject constructor(
                             async { hydrateEditorialCuratedCards() }
                         } else null
                         val inCooldown = sawRateLimit.get() || SpotifyRateLimitInterceptor.activeCooldownSeconds() > 0
-                        val mixSearches = if (!inCooldown) seedArtists.map { artist ->
+                        val fetchExtras = !inCooldown && (forceRefresh || playlistCards.isEmpty())
+                        val mixSearches = if (fetchExtras) seedArtists.map { artist ->
                             async {
                                 runCatching {
                                     val resp = authManager.authenticatedWebApi.searchCatalog(
@@ -671,7 +685,7 @@ class SpotifySource @Inject constructor(
                                 }.getOrDefault(emptyList())
                             }
                         } else emptyList()
-                        val artistDropsDef = if (!inCooldown) seedArtists.mapNotNull { card ->
+                        val artistDropsDef = if (fetchExtras) seedArtists.mapNotNull { card ->
                             val rawId = card.browseId?.removePrefix("spotify:artist:")?.takeIf { it.isNotBlank() }
                                 ?: return@mapNotNull null
                             async {
@@ -948,6 +962,19 @@ class SpotifySource @Inject constructor(
         withContext(Dispatchers.IO) {
             val artistId = rawSpotifyArtistId.removePrefix("spotify:artist:").trim()
             if (artistId.isBlank()) return@withContext Result.failure(IllegalArgumentException("Artist unavailable"))
+            val cachedArtist = artistDetailCache[artistId]
+            if (cachedArtist != null && (System.currentTimeMillis() - cachedArtist.first) in 0L until ARTIST_DETAIL_CACHE_TTL_MS) {
+                val canonical = "spotify:artist:$artistId"
+                val liveSubscribed = artistId !in locallyUnfollowedArtistIds &&
+                    (cachedArtist.second.isSubscribed || _followedArtists.value.any { it.browseId == canonical })
+                return@withContext Result.success(
+                    if (liveSubscribed != cachedArtist.second.isSubscribed) {
+                        cachedArtist.second.copy(isSubscribed = liveSubscribed)
+                    } else {
+                        cachedArtist.second
+                    }
+                )
+            }
             val token = authManager.getValidAccessToken().getOrElse {
                 return@withContext Result.failure(it)
             }
@@ -1332,7 +1359,7 @@ class SpotifySource @Inject constructor(
 
                         val isFollowed = artistId !in locallyUnfollowedArtistIds &&
                             _followedArtists.value.any { it.browseId == "spotify:artist:$artistId" }
-                        OnlineArtistDetail(
+                        val detailResult = OnlineArtistDetail(
                             channelId = "spotify:artist:$artistId",
                             name = name,
                             description = descriptionText,
@@ -1347,6 +1374,12 @@ class SpotifySource @Inject constructor(
                             playlistsByArtist = playlistsByArtist,
                             relatedArtists = relatedArtists
                         )
+                        if (artistDetailCache.size >= 24 && !artistDetailCache.containsKey(artistId)) {
+                            val oldestKey = artistDetailCache.entries.minByOrNull { it.value.first }?.key
+                            if (oldestKey != null) artistDetailCache.remove(oldestKey)
+                        }
+                        artistDetailCache[artistId] = System.currentTimeMillis() to detailResult
+                        detailResult
                     }
                 }
             } ?: Result.failure(IllegalStateException("Spotify is taking too long — please retry."))
@@ -2071,6 +2104,7 @@ class SpotifySource @Inject constructor(
                 locallyUnfollowedArtistIds.add(artistId)
                 _followedArtists.value = _followedArtists.value.filterNot { it.browseId == canonical }
             }
+            artistDetailCache.remove(artistId)
             val acctId = authManager.activeAccountId().orEmpty()
             if (acctId.isNotBlank()) {
                 persistDiskCache(acctId, _cachedHomeFeed.value, _savedAlbums.value, _followedArtists.value)
@@ -2267,6 +2301,7 @@ class SpotifySource @Inject constructor(
             val payload = buildJsonObject {
                 put("accountId", accountId)
                 put("loadedAtMs", feed.loadedAtMs)
+                put("collectionsLoadedAtMs", lastCollectionsLoadedAtMs)
                 put("shelves", buildJsonArray {
                     feed.shelves.forEach { shelf ->
                         add(buildJsonObject {
@@ -2668,8 +2703,10 @@ class SpotifySource @Inject constructor(
 
     companion object {
         const val SPOTIFY_SEARCH_MAX_LIMIT = 10
-        const val HOME_STALE_WINDOW_MS = 60_000L
-        private const val PLAYLIST_CACHE_TTL_MS = 10L * 60L * 1000L
+        const val HOME_STALE_WINDOW_MS = 30L * 60L * 1000L
+        private const val COLLECTIONS_CACHE_TTL_MS = 30L * 60L * 1000L
+        private const val ARTIST_DETAIL_CACHE_TTL_MS = 15L * 60L * 1000L
+        private const val PLAYLIST_CACHE_TTL_MS = 30L * 60L * 1000L
         private const val DISK_CACHE_PREFIX = "spotify_home_cache_"
 
         /**

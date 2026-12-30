@@ -99,7 +99,8 @@ fun HomeScreen(
     onOpenPlaylists: () -> Unit,
     onOpenSettings: () -> Unit = {},
     onOpenDeviceFolderPlaylist: () -> Unit = {},
-    onNavigateLibraryPending: () -> Unit = {}
+    onNavigateLibraryPending: () -> Unit = {},
+    onSwitchToYouTubeMusic: () -> Unit = {}
 ) {
     val env = LocalRexGlassEnv.current
     val allTracks by libraryViewModel.sortedTracks.collectAsStateWithLifecycle()
@@ -123,6 +124,26 @@ fun HomeScreen(
     val likedVideoIds by onlineMusicViewModel.likedVideoIds.collectAsStateWithLifecycle()
     val spotifyImportProgress by onlineMusicViewModel.spotifyImportProgress.collectAsStateWithLifecycle()
     val ytImportProgress by onlineMusicViewModel.ytImportProgress.collectAsStateWithLifecycle()
+    val spotifyCooldownUntilMs by onlineMusicViewModel.spotifyCooldownUntilMs.collectAsStateWithLifecycle()
+    var spotifyCooldownSec by androidx.compose.runtime.remember(spotifyCooldownUntilMs) {
+        mutableIntStateOf(
+            if (spotifyCooldownUntilMs > 0L) {
+                com.rexmusic.app.data.spotify.SpotifyRateLimitInterceptor.activeCooldownSeconds()
+            } else 0
+        )
+    }
+    LaunchedEffect(spotifyCooldownUntilMs) {
+        if (spotifyCooldownUntilMs <= 0L) {
+            spotifyCooldownSec = 0
+            return@LaunchedEffect
+        }
+        while (true) {
+            val rem = com.rexmusic.app.data.spotify.SpotifyRateLimitInterceptor.activeCooldownSeconds()
+            spotifyCooldownSec = rem
+            if (rem <= 0) break
+            kotlinx.coroutines.delay(if (rem > 120) 15_000L else 1_000L)
+        }
+    }
 
     val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE &&
         LocalConfiguration.current.screenWidthDp >= 540
@@ -467,7 +488,34 @@ fun HomeScreen(
                 }
             }
 
-            if (!onlineHomeError.isNullOrBlank()) {
+            if (activeOnlineSource == "SPOTIFY" && spotifyCooldownSec > 0) {
+                item(key = "spotify_cooldown_banner") {
+                    val waitLabel = com.rexmusic.app.data.spotify.SpotifyRateLimitInterceptor.formatDuration(spotifyCooldownSec)
+                    RexGlassCard(tint = RexColors.WarmAmber.copy(alpha = 0.16f)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(
+                                "Spotify API Limit • Wait $waitLabel",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = RexColors.TextPrimary
+                            )
+                            Text(
+                                "Spotify paused requests for your app — this limit comes from Spotify, not RexMusic. Cached playlists & mixes stay available. Try YouTube Music while Spotify cools down.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = RexColors.TextSecondary
+                            )
+                            Button(
+                                onClick = onSwitchToYouTubeMusic,
+                                colors = ButtonDefaults.buttonColors(containerColor = RexColors.EmeraldGlow)
+                            ) {
+                                Text("Switch to YouTube Music", color = Color.Black, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (!onlineHomeError.isNullOrBlank() && !(activeOnlineSource == "SPOTIFY" && spotifyCooldownSec > 0)) {
                 item(key = "online_home_error") {
                     RexGlassCard(tint = RexColors.CrimsonRose.copy(alpha = 0.16f)) {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {

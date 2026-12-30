@@ -416,4 +416,66 @@ class BugfixV1048RegressionTest {
             kotlinx.coroutines.Dispatchers.resetMain()
         }
     }
+
+    @Test
+    fun spotifyRateLimitHonorsLongRetryAfterPersistsCooldownAndFormatsHumanDuration() {
+        assertEquals("45s", com.rexmusic.app.data.spotify.SpotifyRateLimitInterceptor.formatDuration(45))
+        assertEquals("~30 min", com.rexmusic.app.data.spotify.SpotifyRateLimitInterceptor.formatDuration(1800))
+        assertEquals("~1 hr 15 min", com.rexmusic.app.data.spotify.SpotifyRateLimitInterceptor.formatDuration(4500))
+        assertEquals("~2 hr", com.rexmusic.app.data.spotify.SpotifyRateLimitInterceptor.formatDuration(7200))
+
+        val notice = com.rexmusic.app.core.error.RexErrorTranslator.spotifyCooldownNotice(1800)
+        assertTrue(notice.message.contains("~30 min"))
+        assertTrue(notice.message.contains("from Spotify, not RexMusic"))
+        assertTrue(notice.message.contains("YouTube Music"))
+
+        var nowMs = 100_000L
+        var persistedUntil = 0L
+        val interceptor = com.rexmusic.app.data.spotify.SpotifyRateLimitInterceptor(
+            minIntervalMs = 300L,
+            clockMs = { nowMs },
+            sleeper = { nowMs += it },
+            publishGlobalState = false
+        ).also {
+            it.matchAnyHostForTest = true
+            it.onCooldownUpdated = { until -> persistedUntil = until }
+        }
+        val server = MockWebServer()
+        server.enqueue(MockResponse().setResponseCode(429).addHeader("Retry-After", "1800"))
+        server.start()
+        try {
+            val client = OkHttpClient.Builder().addInterceptor(interceptor).build()
+            client.newCall(okhttp3.Request.Builder().url(server.url("/v1/me")).build()).execute().use {
+                assertEquals(429, it.code)
+            }
+            // Must NOT clamp 1800s down to 90s!
+            assertEquals(1800, interceptor.remainingCooldownSec())
+            assertEquals(nowMs + 1_800_000L, persistedUntil)
+
+            // Simulate cold restart hydrating persisted cooldown
+            val restarted = com.rexmusic.app.data.spotify.SpotifyRateLimitInterceptor(
+                minIntervalMs = 300L,
+                clockMs = { nowMs + 60_000L },
+                sleeper = {},
+                publishGlobalState = false
+            ).also { it.matchAnyHostForTest = true }
+            restarted.hydrateCooldown(persistedUntil)
+            assertEquals(1740, restarted.remainingCooldownSec())
+            val restartedClient = OkHttpClient.Builder().addInterceptor(restarted).build()
+            restartedClient.newCall(okhttp3.Request.Builder().url(server.url("/v1/me")).build()).execute().use {
+                assertEquals(429, it.code)
+                assertEquals("1", it.header(com.rexmusic.app.data.spotify.SpotifyRateLimitInterceptor.HEADER_LOCAL_COOLDOWN))
+            }
+            assertEquals(1, server.requestCount)
+        } finally {
+            server.shutdown()
+        }
+    }
+
+    @Test
+    fun defaultThemeIsVinylStudioOnSystemAuto() {
+        val snap = com.rexmusic.app.core.preferences.UserPreferencesSnapshot()
+        assertEquals(com.rexmusic.app.domain.model.RexAppThemeStyle.VINYL_STUDIO, snap.appThemeStyle)
+        assertEquals(com.rexmusic.app.domain.model.RexThemeColorMode.SYSTEM, snap.themeColorMode)
+    }
 }

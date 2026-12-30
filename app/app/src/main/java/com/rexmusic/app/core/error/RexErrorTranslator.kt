@@ -147,19 +147,9 @@ object RexErrorTranslator {
                     actionLabel = "Fix & Retry"
                 )
             }
-            httpCode == 429 -> {
-                val waitSec = com.rexmusic.app.data.spotify.SpotifyRateLimitInterceptor.activeCooldownSeconds()
-                RexUserNotice(
-                    category = RexNoticeCategory.UNRECOVERABLE_FAILURE,
-                    title = "Spotify busy",
-                    message = if (waitSec > 0) {
-                        "Spotify is temporarily rate-limiting requests. Please wait about ${waitSec}s before retrying."
-                    } else {
-                        "Spotify is temporarily rate-limiting requests. Wait a few seconds and tap Retry."
-                    },
-                    actionLabel = "Retry"
-                )
-            }
+            httpCode == 429 -> spotifyCooldownNotice(
+                com.rexmusic.app.data.spotify.SpotifyRateLimitInterceptor.activeCooldownSeconds()
+            )
             httpCode != null && httpCode in 500..599 -> RexUserNotice(
                 category = RexNoticeCategory.UNRECOVERABLE_FAILURE,
                 title = "Spotify unavailable",
@@ -320,6 +310,20 @@ object RexErrorTranslator {
         val msg = throwable.message.orEmpty().lowercase()
         return "timed out" in msg || "unable to resolve host" in msg || "connection reset" in msg ||
             "network is unreachable" in msg || "software caused connection abort" in msg
+    }
+
+    fun spotifyCooldownNotice(waitSec: Int): RexUserNotice {
+        val waitText = if (waitSec > 0) {
+            " Wait ${com.rexmusic.app.data.spotify.SpotifyRateLimitInterceptor.formatDuration(waitSec)} before retrying."
+        } else {
+            " Wait a moment before retrying."
+        }
+        return RexUserNotice(
+            category = RexNoticeCategory.UNRECOVERABLE_FAILURE,
+            title = "Spotify API limit reached",
+            message = "Spotify paused API requests for your app — this limit comes from Spotify, not RexMusic.$waitText You can switch to YouTube Music meanwhile.",
+            actionLabel = "Switch to YouTube Music"
+        )
     }
 
     fun isInvalidGrantBody(bodyText: String?): Boolean {

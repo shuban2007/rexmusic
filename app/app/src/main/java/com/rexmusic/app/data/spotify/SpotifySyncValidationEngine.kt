@@ -152,6 +152,19 @@ class SpotifySyncValidationEngine @Inject constructor(
         bypassCooldown: Boolean = false
     ): SpotifyDiagnosticReport =
         withContext(Dispatchers.IO) {
+            val activeCdSec = SpotifyRateLimitInterceptor.activeCooldownSeconds()
+            if (forceRemoteProbe && activeCdSec > 0) {
+                val notice = RexErrorTranslator.spotifyCooldownNotice(activeCdSec)
+                val cdReport = _report.value.copy(
+                    overallState = SpotifyHealthState.RATE_LIMITED,
+                    summary = notice.message,
+                    recommendedAction = "Switch to YouTube Music or wait ${SpotifyRateLimitInterceptor.formatDuration(activeCdSec)}",
+                    lastCheckedAtMs = clockMs(),
+                    lastHttpCode = 429
+                )
+                _report.value = cdReport
+                return@withContext cdReport
+            }
             val nowCheck = clockMs()
             val cached = _report.value
             if (forceRemoteProbe && !bypassCooldown &&
@@ -495,7 +508,7 @@ class SpotifySyncValidationEngine @Inject constructor(
         }
 
     companion object {
-        const val DEFAULT_PROBE_COOLDOWN_MS = 30_000L
+        const val DEFAULT_PROBE_COOLDOWN_MS = 120_000L
         private val CLIENT_ID_HEX_REGEX = Regex("^[a-fA-F0-9]{32}$")
     }
 }

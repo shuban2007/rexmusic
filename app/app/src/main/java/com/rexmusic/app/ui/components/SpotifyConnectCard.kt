@@ -133,7 +133,8 @@ fun SpotifyConnectCard(
     onSync: () -> Unit,
     onDisconnect: () -> Unit,
     onVerifyConnection: (() -> Unit)? = null,
-    onRematch: (() -> Unit)? = null
+    onRematch: (() -> Unit)? = null,
+    onSwitchToYouTubeMusic: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val env = LocalRexGlassEnv.current
@@ -762,6 +763,15 @@ fun SpotifyConnectCard(
                                     style = MaterialTheme.typography.labelSmall,
                                     color = issueTint
                                 )
+                            }
+                            if (diagnosticReport.overallState == SpotifyHealthState.RATE_LIMITED && onSwitchToYouTubeMusic != null) {
+                                Button(
+                                    onClick = onSwitchToYouTubeMusic,
+                                    colors = ButtonDefaults.buttonColors(containerColor = RexColors.EmeraldGlow),
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                                ) {
+                                    Text("Switch to YouTube Music", color = Color.Black, fontWeight = FontWeight.SemiBold)
+                                }
                             }
                         }
                     }

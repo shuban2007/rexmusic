@@ -1,5 +1,8 @@
 package com.rexmusic.app.data.spotify
 
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Protocol
@@ -8,10 +11,12 @@ import okhttp3.ResponseBody.Companion.toResponseBody
 import kotlin.math.ceil
 
 /**
- * Process-wide request pacer & HTTP 429 circuit-breaker for `api.spotify.com`:
- * - Spaces requests smoothly (default 260 ms ≈ 3.8 req/s) to stay inside Spotify Dev Mode's rolling 30s quota.
- * - On any HTTP 429, records `Retry-After` cooldown and short-circuits further requests locally
- *   with a synthetic 429 (`X-Rex-Cooldown: 1`) so parallel coroutines never extend the lockout window.
+ * Process-wide request pacer & persistent HTTP 429 circuit-breaker for `api.spotify.com`:
+ * - Spaces requests smoothly (default 300 ms ≈ 3.3 req/s) to stay inside Spotify Dev Mode's quota.
+ * - Honors Spotify's REAL `Retry-After` header (up to 24h safety cap — never lies with a 90s clamp)
+ *   and persists it across app restarts via [onCooldownUpdated] / [hydrateCooldown].
+ * - Short-circuits further requests locally with a synthetic 429 (`X-Rex-Cooldown: 1`) while cooling down
+ *   so parallel coroutines and app restarts never reset or extend Spotify's lockout window.
  */
 class SpotifyRateLimitInterceptor(
     private val minIntervalMs: Long = DEFAULT_MIN_INTERVAL_MS,
@@ -23,18 +28,46 @@ class SpotifyRateLimitInterceptor(
     private val lock = Any()
     private var nextAllowedAtMs = 0L
     @Volatile private var cooldownUntilMs = 0L
+    @Volatile var onCooldownUpdated: ((Long) -> Unit)? = null
+    internal var matchAnyHostForTest: Boolean = false
 
     fun remainingCooldownSec(): Int {
-        val remMs = cooldownUntilMs - clockMs()
-        return if (remMs > 0L) ceil(remMs / 1000.0).toInt().coerceAtLeast(1) else 0
+        val now = clockMs()
+        val effectiveUntil = if (publishGlobalState) maxOf(cooldownUntilMs, globalCooldownUntilMs) else cooldownUntilMs
+        val remMs = effectiveUntil - now
+        if (remMs <= 0L) {
+            if (cooldownUntilMs > 0L) {
+                cooldownUntilMs = 0L
+                if (publishGlobalState) {
+                    globalCooldownUntilMs = 0L
+                    _globalCooldownUntilMsFlow.value = 0L
+                }
+                onCooldownUpdated?.invoke(0L)
+            }
+            return 0
+        }
+        return ceil(remMs / 1000.0).toInt().coerceAtLeast(1)
+    }
+
+    fun hydrateCooldown(persistedUntilMs: Long) {
+        val now = clockMs()
+        if (persistedUntilMs <= now) return
+        val next = maxOf(cooldownUntilMs, persistedUntilMs)
+        cooldownUntilMs = next
+        if (publishGlobalState) {
+            globalCooldownUntilMs = maxOf(globalCooldownUntilMs, next)
+            _globalCooldownUntilMsFlow.value = globalCooldownUntilMs
+        }
     }
 
     fun clearCooldown() {
         cooldownUntilMs = 0L
-        if (publishGlobalState) globalCooldownUntilMs = 0L
+        if (publishGlobalState) {
+            globalCooldownUntilMs = 0L
+            _globalCooldownUntilMsFlow.value = 0L
+        }
+        onCooldownUpdated?.invoke(0L)
     }
-
-    internal var matchAnyHostForTest: Boolean = false
 
     override fun intercept(chain: Interceptor.Chain): Response {
         val request = chain.request()
@@ -45,7 +78,8 @@ class SpotifyRateLimitInterceptor(
         if (isSpotifyApi) {
             val remSec = remainingCooldownSec()
             if (remSec > 0) {
-                val msg = """{"error":{"status":429,"message":"Rate limit cooldown active. Wait ${remSec}s."}}"""
+                val waitLabel = formatDuration(remSec)
+                val msg = """{"error":{"status":429,"message":"Spotify rate limit active. Wait $waitLabel."}}"""
                 return Response.Builder()
                     .request(request)
                     .protocol(Protocol.HTTP_1_1)
@@ -86,29 +120,59 @@ class SpotifyRateLimitInterceptor(
             cooldownUntilMs = maxOf(cooldownUntilMs, until)
             if (publishGlobalState) {
                 globalCooldownUntilMs = maxOf(globalCooldownUntilMs, until)
+                _globalCooldownUntilMsFlow.value = globalCooldownUntilMs
             }
+            onCooldownUpdated?.invoke(cooldownUntilMs)
         }
         return response
     }
 
     companion object {
-        const val DEFAULT_MIN_INTERVAL_MS = 260L
-        const val DEFAULT_COOLDOWN_SEC = 15L
+        const val DEFAULT_MIN_INTERVAL_MS = 300L
+        const val DEFAULT_COOLDOWN_SEC = 30L
         const val MIN_COOLDOWN_SEC = 3L
-        const val MAX_COOLDOWN_SEC = 90L
+        const val MAX_COOLDOWN_SEC = 86_400L
         const val HEADER_LOCAL_COOLDOWN = "X-Rex-Cooldown"
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
 
         @Volatile
         private var globalCooldownUntilMs: Long = 0L
+        private val _globalCooldownUntilMsFlow = MutableStateFlow(0L)
+        val globalCooldownUntilMsFlow: StateFlow<Long> = _globalCooldownUntilMsFlow.asStateFlow()
 
         fun activeCooldownSeconds(nowMs: Long = System.currentTimeMillis()): Int {
             val remMs = globalCooldownUntilMs - nowMs
             return if (remMs > 0L) ceil(remMs / 1000.0).toInt().coerceAtLeast(1) else 0
         }
 
+        fun hydrateGlobalCooldown(persistedUntilMs: Long, nowMs: Long = System.currentTimeMillis()) {
+            if (persistedUntilMs <= nowMs) return
+            val next = maxOf(globalCooldownUntilMs, persistedUntilMs)
+            globalCooldownUntilMs = next
+            _globalCooldownUntilMsFlow.value = next
+        }
+
         fun resetGlobalCooldown() {
             globalCooldownUntilMs = 0L
+            _globalCooldownUntilMsFlow.value = 0L
+        }
+
+        fun formatDuration(seconds: Int): String {
+            val safe = seconds.coerceAtLeast(1)
+            return when {
+                safe < 60 -> "${safe}s"
+                safe < 3600 -> {
+                    val mins = ceil(safe / 60.0).toInt()
+                    "~$mins min"
+                }
+                else -> {
+                    val hrs = safe / 3600
+                    val remMins = ceil((safe % 3600) / 60.0).toInt()
+                    if (remMins >= 60) "~${hrs + 1} hr"
+                    else if (remMins > 0) "~${hrs} hr ${remMins} min"
+                    else "~${hrs} hr"
+                }
+            }
         }
     }
 }

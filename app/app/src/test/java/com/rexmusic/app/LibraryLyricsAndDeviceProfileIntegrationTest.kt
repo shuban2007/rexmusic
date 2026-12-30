@@ -368,7 +368,7 @@ class LibraryLyricsAndDeviceProfileIntegrationTest {
     @Test
     fun themeStyleAndLightDarkModesPersistIndependentlyAndUpdateRexColors() = runTest {
         val initial = prefsRepo.preferences.first()
-        assertEquals(RexAppThemeStyle.LIQUID_GLASS, initial.appThemeStyle)
+        assertEquals(RexAppThemeStyle.VINYL_STUDIO, initial.appThemeStyle)
         assertEquals(RexThemeColorMode.SYSTEM, initial.themeColorMode)
 
         prefsRepo.setAppThemeStyle(RexAppThemeStyle.VINYL_STUDIO)

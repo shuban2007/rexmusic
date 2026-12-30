@@ -155,6 +155,16 @@ class OnlineMusicViewModel @Inject constructor(
     val spotifyDiagnosticReport: StateFlow<com.rexmusic.app.data.spotify.SpotifyDiagnosticReport> =
         spotifyValidationEngine.report
 
+    val spotifyCooldownUntilMs: StateFlow<Long> =
+        com.rexmusic.app.data.spotify.SpotifyRateLimitInterceptor.globalCooldownUntilMsFlow
+
+    fun switchToYouTubeMusic() {
+        viewModelScope.launch {
+            prefsRepo.setActiveOnlineSource("YOUTUBE_MUSIC")
+            prefsRepo.setOnlineModeEnabled(true)
+        }
+    }
+
     val ytImportProgress: StateFlow<com.rexmusic.app.domain.model.YouTubeImportProgress> =
         youtubeRepo.importProgress
 
@@ -292,6 +302,14 @@ class OnlineMusicViewModel @Inject constructor(
     init {
         viewModelScope.launch {
             runCatching {
+                val persistedCd = prefsRepo.getSpotifyRateLimitedUntilMs()
+                if (persistedCd > 0L) {
+                    com.rexmusic.app.data.spotify.SpotifyRateLimitInterceptor.hydrateGlobalCooldown(persistedCd)
+                }
+            }
+        }
+        viewModelScope.launch {
+            runCatching {
                 spotifySource.attachDiskCacheDir(appContext.filesDir)
                 spotifySource.hydrateDiskCacheIfAvailable()
             }.onFailure { err ->
@@ -405,6 +423,12 @@ class OnlineMusicViewModel @Inject constructor(
     }
 
     private suspend fun loadSpotifyHomeInternal(forceRefresh: Boolean) {
+        val activeCdSec = com.rexmusic.app.data.spotify.SpotifyRateLimitInterceptor.activeCooldownSeconds()
+        if (activeCdSec > 0 && _spotifyHomeFeed.value.shelves.isEmpty()) {
+            _spotifyHomeError.value = com.rexmusic.app.core.error.RexErrorTranslator.spotifyCooldownNotice(activeCdSec).message
+            _isLoadingSpotifyHome.value = false
+            return
+        }
         _isLoadingSpotifyHome.value = true
         _spotifyHomeError.value = null
         spotifySource.loadHomeFeed(forceRefresh = forceRefresh).onSuccess { feed ->
@@ -417,6 +441,13 @@ class OnlineMusicViewModel @Inject constructor(
 
     fun syncSpotifyLibrary() {
         if (spotifyImportRepo.importProgress.value.isImporting) return
+        val activeCdSec = com.rexmusic.app.data.spotify.SpotifyRateLimitInterceptor.activeCooldownSeconds()
+        if (activeCdSec > 0) {
+            val msg = com.rexmusic.app.core.error.RexErrorTranslator.spotifyCooldownNotice(activeCdSec).message
+            _spotifyHomeError.value = msg
+            _statusMessage.value = msg
+            return
+        }
         viewModelScope.launch {
             _spotifyHomeError.value = null
             val report = spotifyValidationEngine.validateAndRectify(forceRemoteProbe = true)

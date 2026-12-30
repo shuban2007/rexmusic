@@ -1048,14 +1048,29 @@ class SpotifySyncRepository @Inject constructor(
      *    `spotify_track_candidates` (`__liked_songs__`) in exact `added_at` descending order, while
      *    preserving any still-pending local adds/removes.
      */
+    @Volatile
+    private var lastLikedValidatedAtMs = 0L
+
     suspend fun validateAndSyncLikedSongs(forceFull: Boolean = false): Result<LikedValidationResult> =
         withContext(Dispatchers.IO) {
+            val now = System.currentTimeMillis()
+            if (SpotifyRateLimitInterceptor.activeCooldownSeconds(now) > 0) {
+                return@withContext Result.success(
+                    LikedValidationResult(remoteTotal = -1, localCanonicalCount = -1, reconciled = false, duplicatesRemoved = 0)
+                )
+            }
+            if (!forceFull && lastLikedValidatedAtMs > 0L && (now - lastLikedValidatedAtMs) in 0L until 300_000L) {
+                return@withContext Result.success(
+                    LikedValidationResult(remoteTotal = -1, localCanonicalCount = -1, reconciled = false, duplicatesRemoved = 0)
+                )
+            }
             if (!likedValidationMutex.tryLock()) {
                 return@withContext Result.success(
                     LikedValidationResult(remoteTotal = -1, localCanonicalCount = -1, reconciled = false, duplicatesRemoved = 0)
                 )
             }
             try {
+                lastLikedValidatedAtMs = now
                 val accountId = authManager.activeAccountId().orEmpty()
                 drainPendingMutations(accountId)
                 val token = authManager.getValidAccessToken().getOrElse {

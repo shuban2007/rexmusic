@@ -18,8 +18,11 @@ import com.rexmusic.app.data.dao.SpotifyAccountDao
 import com.rexmusic.app.data.entity.SpotifyAccountProfileEntity
 import com.rexmusic.app.domain.model.SpotifyAccountTier
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -68,7 +71,35 @@ class SpotifyPkceAuthManager @Inject constructor(
             .create(SpotifyAccountsApiService::class.java)
     }
 
-    val rateLimitInterceptor = SpotifyRateLimitInterceptor(publishGlobalState = true)
+    private val persistScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    @Volatile
+    private var cooldownHydratedOnce = false
+
+    val rateLimitInterceptor = SpotifyRateLimitInterceptor(publishGlobalState = true).also { interceptor ->
+        interceptor.onCooldownUpdated = { untilMs ->
+            persistScope.launch {
+                prefsRepo.setSpotifyRateLimitedUntilMs(untilMs)
+            }
+        }
+    }
+
+    suspend fun hydrateRateLimitCooldownIfNeeded() {
+        if (cooldownHydratedOnce) return
+        cooldownHydratedOnce = true
+        val persisted = runCatching { prefsRepo.getSpotifyRateLimitedUntilMs() }.getOrDefault(0L)
+        if (persisted > 0L) {
+            rateLimitInterceptor.hydrateCooldown(persisted)
+        }
+    }
+
+    fun resetRateLimitCooldown() {
+        cooldownHydratedOnce = true
+        rateLimitInterceptor.clearCooldown()
+        persistScope.launch {
+            prefsRepo.setSpotifyRateLimitedUntilMs(0L)
+        }
+    }
 
     val authenticatedOkHttpClient: OkHttpClient by lazy {
         okHttpClient.newBuilder()
@@ -370,6 +401,7 @@ class SpotifyPkceAuthManager @Inject constructor(
 
     suspend fun getValidAccessToken(): Result<String> = withContext(Dispatchers.IO) {
         migrateLegacyPlaintextTokensIfNeeded()
+        hydrateRateLimitCooldownIfNeeded()
         if (!lifecycleManager.evaluateSessionHealth()) {
             return@withContext Result.failure(
                 IllegalStateException(RexErrorTranslator.SPOTIFY_RELOGIN_MESSAGE)
@@ -579,6 +611,7 @@ class SpotifyPkceAuthManager @Inject constructor(
 
     suspend fun checkSessionOnForeground() = withContext(Dispatchers.IO) {
         migrateLegacyPlaintextTokensIfNeeded()
+        hydrateRateLimitCooldownIfNeeded()
         val healthy = lifecycleManager.evaluateSessionHealth()
         if (healthy) {
             val creds = tokenStore.readSpotifyCredentials()

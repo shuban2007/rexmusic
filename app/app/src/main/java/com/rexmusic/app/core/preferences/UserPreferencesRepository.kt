@@ -36,6 +36,7 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import java.io.IOException
 import kotlinx.serialization.decodeFromString
@@ -66,7 +67,7 @@ data class UserPreferencesSnapshot(
     val scanMode: LibraryScanMode = LibraryScanMode.SELECTED_FOLDERS_ONLY,
     val lastSelectedFolderUri: String? = null,
     val sortOrder: TrackSortOrder = TrackSortOrder.TITLE_ASC,
-    val appThemeStyle: RexAppThemeStyle = RexAppThemeStyle.LIQUID_GLASS,
+    val appThemeStyle: RexAppThemeStyle = RexAppThemeStyle.VINYL_STUDIO,
     val themeColorMode: RexThemeColorMode = RexThemeColorMode.SYSTEM,
     val liquidGlassQuality: LiquidGlassQuality = defaultGlassQualityForDevice(),
     val albumVisualizerStyle: AlbumVisualizerStyle = AlbumVisualizerStyle.RADIAL_BARS,
@@ -84,6 +85,7 @@ data class UserPreferencesSnapshot(
     val persistedQueueIds: List<Long> = emptyList(),
     val autoDjSettings: AutoDjSettings = AutoDjSettings(),
     val spotifyClientId: String = "",
+    val spotifyRateLimitedUntilMs: Long = 0L,
     val spotifySession: SpotifyUserSession = SpotifyUserSession(),
     val youtubeMusicSession: YouTubeMusicAccountSession = YouTubeMusicAccountSession(),
     val pendingYouTubeAuth: PendingYouTubeAuthState = PendingYouTubeAuthState(),
@@ -182,6 +184,7 @@ class UserPreferencesRepository @Inject constructor(
         val SPOTIFY_GRANTED_SCOPES = stringPreferencesKey("spotify_granted_scopes")
         val SPOTIFY_REQUIRES_SCOPE_UPGRADE = booleanPreferencesKey("spotify_requires_scope_upgrade")
         val SPOTIFY_LAST_FULL_LIKES_RECONCILE_MS = longPreferencesKey("spotify_last_full_likes_reconcile_ms")
+        val SPOTIFY_RATE_LIMITED_UNTIL_MS = longPreferencesKey("spotify_rate_limited_until_ms")
         val ACTIVE_ONLINE_SOURCE = stringPreferencesKey("active_online_source")
         val FIRST_LAUNCH_SOURCE_PICKER_DONE = booleanPreferencesKey("first_launch_source_picker_done")
         val SPOTIFY_LYRICS_DEFAULTS_APPLIED = booleanPreferencesKey("spotify_lyrics_defaults_applied")
@@ -279,7 +282,7 @@ class UserPreferencesRepository @Inject constructor(
             } ?: TrackSortOrder.TITLE_ASC,
             appThemeStyle = prefs.safeString(Keys.APP_THEME_STYLE)?.let {
                 runCatching { RexAppThemeStyle.valueOf(it) }.getOrNull()
-            } ?: RexAppThemeStyle.LIQUID_GLASS,
+            } ?: RexAppThemeStyle.VINYL_STUDIO,
             themeColorMode = prefs.safeString(Keys.THEME_COLOR_MODE)?.let {
                 runCatching { RexThemeColorMode.valueOf(it) }.getOrNull()
             } ?: RexThemeColorMode.SYSTEM,
@@ -324,6 +327,7 @@ class UserPreferencesRepository @Inject constructor(
                 aiStemMashupEnabled = prefs.safeBoolean(Keys.DJ_AI_STEM_MASHUP) ?: true
             ),
             spotifyClientId = prefs.safeString(Keys.SPOTIFY_CLIENT_ID) ?: "",
+            spotifyRateLimitedUntilMs = prefs.safeLong(Keys.SPOTIFY_RATE_LIMITED_UNTIL_MS) ?: 0L,
             spotifySession = com.rexmusic.app.domain.model.SpotifyUserSession(
                 isConnected = (prefs.safeBoolean(Keys.SPOTIFY_IS_CONNECTED) ?: !prefs.safeString(Keys.SPOTIFY_ACCESS_TOKEN).isNullOrBlank()) &&
                     !(prefs.safeBoolean(Keys.SPOTIFY_NEEDS_REAUTH) ?: false),
@@ -574,14 +578,22 @@ class UserPreferencesRepository @Inject constructor(
     }
 
     suspend fun getSpotifyLastFullLikesReconcileMs(): Long =
-        context.rexDataStore.data.map { it[Keys.SPOTIFY_LAST_FULL_LIKES_RECONCILE_MS] ?: 0L }.let { flow ->
-            var value = 0L
-            flow.collect { value = it; return@collect }
-            value
-        }
+        safePrefsData.first().safeLong(Keys.SPOTIFY_LAST_FULL_LIKES_RECONCILE_MS) ?: 0L
 
     suspend fun setSpotifyLastFullLikesReconcileMs(timestampMs: Long) {
         context.rexDataStore.edit { it[Keys.SPOTIFY_LAST_FULL_LIKES_RECONCILE_MS] = timestampMs }
+    }
+
+    suspend fun getSpotifyRateLimitedUntilMs(): Long =
+        safePrefsData.first().safeLong(Keys.SPOTIFY_RATE_LIMITED_UNTIL_MS) ?: 0L
+
+    suspend fun setSpotifyRateLimitedUntilMs(untilMs: Long) {
+        runCatching {
+            context.rexDataStore.edit {
+                if (untilMs <= 0L) it.remove(Keys.SPOTIFY_RATE_LIMITED_UNTIL_MS)
+                else it[Keys.SPOTIFY_RATE_LIMITED_UNTIL_MS] = untilMs
+            }
+        }
     }
 
     suspend fun consumeLegacyPlaintextSpotifyTokens(): SpotifyTokens? {
@@ -620,6 +632,7 @@ class UserPreferencesRepository @Inject constructor(
             it.remove(Keys.SPOTIFY_GRANTED_SCOPES)
             it.remove(Keys.SPOTIFY_REQUIRES_SCOPE_UPGRADE)
             it.remove(Keys.SPOTIFY_LAST_FULL_LIKES_RECONCILE_MS)
+            it.remove(Keys.SPOTIFY_RATE_LIMITED_UNTIL_MS)
         }
     }
 

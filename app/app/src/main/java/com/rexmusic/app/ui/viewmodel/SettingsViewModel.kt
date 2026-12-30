@@ -59,6 +59,8 @@ class SettingsViewModel @Inject constructor(
 
     val spotifyReloginNotice = spotifyLifecycle.reloginNotice
     val spotifyDiagnosticReport: StateFlow<SpotifyDiagnosticReport> = spotifyValidationEngine.report
+    val spotifyCooldownUntilMs: StateFlow<Long> =
+        com.rexmusic.app.data.spotify.SpotifyRateLimitInterceptor.globalCooldownUntilMsFlow
     val spotifyPlaylists: StateFlow<List<SpotifyPlaylist>> = spotifyRepo.playlists
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
     val spotifyImportProgress: StateFlow<SpotifyImportProgress> = spotifyRepo.importProgress
@@ -121,7 +123,11 @@ class SettingsViewModel @Inject constructor(
     fun saveSpotifyClientId(clientId: String) {
         val trimmed = clientId.trim()
         viewModelScope.launch {
+            val changed = trimmed != preferences.value.spotifyClientId.trim()
             prefsRepo.setSpotifyClientId(trimmed)
+            if (changed) {
+                spotifyAuth.resetRateLimitCooldown()
+            }
             _spotifyBanner.value = if (trimmed.isBlank()) {
                 "Spotify Client ID cleared"
             } else {
@@ -202,7 +208,9 @@ class SettingsViewModel @Inject constructor(
                     if (cur.contains("Disconnected", ignoreCase = true)) {
                         _spotifyBanner.value = null
                     }
-                    if (sess.spotifyUserId.isBlank() || sess.displayName == "Spotify Listener") {
+                    if (sess.spotifyUserId.isBlank() &&
+                        com.rexmusic.app.data.spotify.SpotifyRateLimitInterceptor.activeCooldownSeconds() == 0
+                    ) {
                         spotifyValidationEngine.validateAndRectify(forceRemoteProbe = true, bypassCooldown = false)
                     }
                 }

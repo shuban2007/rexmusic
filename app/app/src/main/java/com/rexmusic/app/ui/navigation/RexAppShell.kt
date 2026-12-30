@@ -600,6 +600,9 @@ fun RexAppShell(
                                             popUpTo(RexRoutes.HOME) { saveState = false }
                                             launchSingleTop = true
                                         }
+                                    },
+                                    onSwitchToYouTubeMusic = {
+                                        onlineMusicViewModel.switchToYouTubeMusic()
                                     }
                                 )
                             }

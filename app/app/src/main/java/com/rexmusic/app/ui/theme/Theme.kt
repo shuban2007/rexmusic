@@ -183,7 +183,7 @@ data class RexGlassEnvironment(
     val amoledPureBlack: Boolean,
     val accentColor: Color,
     val liveShadersEnabled: Boolean = true,
-    val themeStyle: RexAppThemeStyle = RexAppThemeStyle.LIQUID_GLASS,
+    val themeStyle: RexAppThemeStyle = RexAppThemeStyle.VINYL_STUDIO,
     val themeColorMode: RexThemeColorMode = RexThemeColorMode.SYSTEM,
     val isLightTheme: Boolean = false
 ) {
@@ -228,7 +228,7 @@ fun RexMusicTheme(
     amoledPureBlack: Boolean = true,
     accentColor: Color = RexColors.ElectricBlue,
     liveShadersEnabled: Boolean = true,
-    themeStyle: RexAppThemeStyle = RexAppThemeStyle.LIQUID_GLASS,
+    themeStyle: RexAppThemeStyle = RexAppThemeStyle.VINYL_STUDIO,
     themeColorMode: RexThemeColorMode = RexThemeColorMode.SYSTEM,
     content: @Composable (ambientBackdrop: LayerBackdrop, overlayBackdrop: LayerBackdrop, overlayHaze: HazeState) -> Unit
 ) {

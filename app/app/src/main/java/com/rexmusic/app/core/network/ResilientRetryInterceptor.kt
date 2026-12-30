@@ -32,8 +32,9 @@ class ResilientRetryInterceptor(
 
         while (canRetryMethod && attempt < maxRetries && isRetryableStatus(response.code)) {
             if (response.code == 429) {
-                // Never retry synthetic cooldown responses or long/unspecified 429 lockouts
-                if (response.header("X-Rex-Cooldown") == "1" || retried429Once) {
+                // Never auto-retry Spotify 429s or synthetic cooldown responses — honor Retry-After immediately
+                val isSpotifyHost = request.url.host.contains("spotify.com", ignoreCase = true)
+                if (isSpotifyHost || response.header("X-Rex-Cooldown") == "1" || retried429Once) {
                     return response
                 }
                 val retryAfterSec = response.header("Retry-After")?.trim()?.toLongOrNull()

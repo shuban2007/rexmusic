@@ -170,7 +170,9 @@ class SpotifySyncValidationEngineTest {
         assertTrue(m400.message.contains("HTTP 400"))
 
         val m429 = RexErrorTranslator.translateSpotifySyncError("your playlists", httpCode = 429)
-        assertTrue(m429.message.contains("rate-limiting"))
+        assertTrue(m429.message.contains("paused API requests"))
+        assertTrue(m429.message.contains("from Spotify, not RexMusic"))
+        assertTrue(m429.message.contains("YouTube Music"))
 
         val mSer = RexErrorTranslator.translateSpotifySyncError("your playlists", throwable = SerializationException("bad"))
         assertFalse(mSer.message.contains("signing in", ignoreCase = true))

@@ -639,7 +639,6 @@ fun SettingsScreen(
                                     when (selectedCategory) {
                                         SettingsPearlCategory.ONLINE_MODE -> {
                                             var showQualityPickerDialog by remember { mutableStateOf(false) }
-                                            val spotifyRelogin by viewModel.spotifyReloginNotice.collectAsStateWithLifecycle()
                                             ToggleRow(
                                                 title = "Go Online (Streaming Mode)",
                                                 subtitle = "Stream via YouTube Music or Spotify with local folders & downloaded playlists kept offline",
@@ -664,58 +663,11 @@ fun SettingsScreen(
                                                     }
                                                 }
                                             }
-                                            if (spotifyRelogin != null || prefs.spotifySession.needsReauth) {
-                                                SettingsLinkRow(
-                                                    title = com.rexmusic.app.core.error.RexErrorTranslator.SPOTIFY_RELOGIN_TITLE,
-                                                    subtitle = com.rexmusic.app.core.error.RexErrorTranslator.SPOTIFY_RELOGIN_MESSAGE,
-                                                    icon = Icons.Rounded.Refresh,
-                                                    onClick = onOpenSpotify
-                                                )
-                                            }
                                             SettingsLinkRow(
-                                                title = if (prefs.spotifySession.isConnected) {
-                                                    "Spotify: ${prefs.spotifySession.displayName} (${prefs.spotifySession.productTier.displayLabel})"
-                                                } else {
-                                                    "Connect Spotify Account"
-                                                },
-                                                subtitle = if (prefs.spotifySession.isConnected) {
-                                                    com.rexmusic.app.core.error.RexErrorTranslator.SPOTIFY_SETUP_INFO_MESSAGE
-                                                } else {
-                                                    "Requires your free Spotify Client ID • 3-step guide inside"
-                                                },
-                                                icon = Icons.Rounded.AccountCircle,
-                                                onClick = { activePearlName = SettingsPearlCategory.SPOTIFY_LOGIN.name }
-                                            )
-                                            if (prefs.activeOnlineSource == "SPOTIFY") {
-                                                ToggleRow(
-                                                    title = "Track Spotify Listening Activity",
-                                                    subtitle = "Keeps your Spotify Recently Played mixes fresh locally (Spotify API does not allow external apps to submit server scrobbles)",
-                                                    checked = prefs.spotifyShareListeningActivity,
-                                                    onCheckedChange = viewModel::setSpotifyShareListeningActivity
-                                                )
-                                            } else {
-                                                ToggleRow(
-                                                    title = "Share Listening Activity with Google",
-                                                    subtitle = "Reports online plays to YouTube Music for better Home & Radio recommendations",
-                                                    checked = prefs.shareListeningActivity,
-                                                    onCheckedChange = viewModel::setShareListeningActivity
-                                                )
-                                                SettingsLinkRow(
-                                                    title = "Quality",
-                                                    subtitle = "${prefs.onlineStreamQuality.label} • Auto-fallback to Medium / Low",
-                                                    icon = Icons.Rounded.GraphicEq,
-                                                    onClick = { showQualityPickerDialog = true }
-                                                )
-                                            }
-                                            SettingsLinkRow(
-                                                title = if (ytSession.isConnected) "Google Account: ${ytSession.displayName}" else "Sign In to Google / YouTube",
-                                                subtitle = if (ytSession.isConnected) {
-                                                    "Manage signed-in session, switch account or sign out"
-                                                } else {
-                                                    "Connect Google to sync Liked Songs & playlists"
-                                                },
-                                                icon = Icons.Rounded.AccountCircle,
-                                                onClick = { activePearlName = SettingsPearlCategory.YOUTUBE_LOGIN.name }
+                                                title = "Quality",
+                                                subtitle = "${prefs.onlineStreamQuality.label} • Auto-fallback to Medium / Low",
+                                                icon = Icons.Rounded.GraphicEq,
+                                                onClick = { showQualityPickerDialog = true }
                                             )
                                             if (showQualityPickerDialog) {
                                                 var draftQuality by remember(prefs.onlineStreamQuality) {
@@ -1145,7 +1097,10 @@ fun SettingsScreen(
                                                 onSaveClientId = viewModel::saveSpotifyClientId,
                                                 onSync = viewModel::syncSpotifyLibrary,
                                                 onDisconnect = viewModel::disconnectSpotify,
-                                                onVerifyConnection = viewModel::runSpotifyConnectionCheck
+                                                onVerifyConnection = viewModel::runSpotifyConnectionCheck,
+                                                onSwitchToYouTubeMusic = {
+                                                    viewModel.setActiveOnlineSource("YOUTUBE_MUSIC")
+                                                }
                                             )
 
                                             ToggleRow(
@@ -1310,6 +1265,13 @@ fun SettingsScreen(
                                                     color = if (!ytImportProgress.lastError.isNullOrBlank()) RexColors.CrimsonRose else RexColors.EmeraldGlow
                                                 )
                                             }
+
+                                            ToggleRow(
+                                                title = "Share Listening Activity with Google",
+                                                subtitle = "Reports online plays to YouTube Music for better Home & Radio recommendations",
+                                                checked = prefs.shareListeningActivity,
+                                                onCheckedChange = viewModel::setShareListeningActivity
+                                            )
 
                                             SettingsLinkRow(
                                                 title = "Download Synced YT Music Library",

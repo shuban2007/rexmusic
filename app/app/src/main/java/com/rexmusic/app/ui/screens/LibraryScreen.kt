@@ -458,12 +458,8 @@ fun LibraryScreen(
         onlineModeEnabled && activeOnlineSource == "SPOTIFY" && isSpotifySignedIn
     LaunchedEffect(isViewingSpotifyLiked) {
         if (!isViewingSpotifyLiked) return@LaunchedEffect
-        // Incremental head check (1 call when unchanged) instead of forcing 15+ full pages on open
+        // Single incremental check (gated by 5-min cache & rate-limit cooldown; no continuous polling loop)
         onlineMusicViewModel.validateSpotifyLikedSongs(forceFull = false)
-        while (true) {
-            kotlinx.coroutines.delay(60_000L)
-            onlineMusicViewModel.validateSpotifyLikedSongs(forceFull = false)
-        }
     }
 
     LaunchedEffect(onlineModeEnabled, activeOnlineSource, isSpotifySignedIn) {

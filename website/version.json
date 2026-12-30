@@ -1,19 +1,20 @@
 {
-  "versionCode": 67,
-  "versionName": "1.0.50",
+  "versionCode": 68,
+  "versionName": "1.0.51",
   "publishedAt": "2026-12-30",
   "downloadPageUrl": "https://rexmusic.antideploy.app/download",
-  "apkUrl": "https://github.com/shuban2007/rexmusic/releases/download/v1.0.50/RexMusic-1.0.50.apk",
-  "githubReleaseUrl": "https://github.com/shuban2007/rexmusic/releases/tag/v1.0.50",
-  "fileName": "RexMusic-1.0.50.apk",
+  "apkUrl": "https://github.com/shuban2007/rexmusic/releases/download/v1.0.51/RexMusic-1.0.51.apk",
+  "githubReleaseUrl": "https://github.com/shuban2007/rexmusic/releases/tag/v1.0.51",
+  "fileName": "RexMusic-1.0.51.apk",
   "fileSizeLabel": "93.6 MB",
   "minAndroid": "Android 8.0 – 15",
   "targetSdk": 35,
-  "sha256": "195c1f92e61c6a71f34a3aa15fc8b8f901446fb843bac74e93e68b28979bb232",
+  "sha256": "0d17e1ebc3cbb707f2e97a22426eb0812ecdfe22adbd54fe8535392134e86866",
   "releaseNotes": [
-    "Fixed the exact post-update startup NullPointerException in SettingsViewModel (moving _spotifyBanner above the init {} collector so already-connected Spotify accounts no longer crash on Dispatchers.Main.immediate during launch)",
-    "Includes all v1.0.49 Spotify HTTP 429 cooldown circuit-breaker & burst reduction fixes (260 ms pacing, single retry cap, 60 s Liked Songs poll, 30 s probe cooldown, 2x parallel playlist sync, 2 min collections cache)",
-    "Includes all v1.0.48 DataStore corruption self-healing, crossfade spike fix, Spotify login/sync fixes, and YouTube Music notification control swap (Like + Shuffle/Repeat cycle)"
+    "Honest Spotify rate-limit cooldown: removed the 90 s cap, persisted Retry-After across app restarts, and surfaced real wait times (seconds, minutes, or hours) with a clear Spotify-side note and one-tap Switch to YouTube Music button",
+    "Smart Spotify caching & minimal API usage: 30 min Home/collections/playlist disk cache, 15 min Artist Detail cache, 5 min Liked Songs guard, removed continuous polling, 2 min probe cooldown, 300 ms request spacing, and zero auto-retries on Spotify HTTP 429",
+    "Cleaned up Settings → Online Mode to keep only Go Online, YouTube Music / Spotify source selector, and streaming Quality; moved Share Listening Activity with Google into Google & YouTube Account and removed redundant session link",
+    "Set Vinyl Turntable as the default app theme on Auto (System Light/Dark) appearance for fresh installs while preserving existing users' saved theme choices"
   ],
   "archived": [
     {
@@ -29,23 +30,24 @@
     }
   ],
   "beta": {
-    "versionCode": 67,
-    "versionName": "1.0.50",
+    "versionCode": 68,
+    "versionName": "1.0.51",
     "publishedAt": "2026-12-30",
     "downloadPageUrl": "https://rexmusic.antideploy.app/download#beta-release",
-    "apkUrl": "https://github.com/shuban2007/rexmusic/releases/download/v1.0.50/RexMusic-1.0.50.apk",
-    "githubReleaseUrl": "https://github.com/shuban2007/rexmusic/releases/tag/v1.0.50",
-    "fileName": "RexMusic-1.0.50.apk",
+    "apkUrl": "https://github.com/shuban2007/rexmusic/releases/download/v1.0.51/RexMusic-1.0.51.apk",
+    "githubReleaseUrl": "https://github.com/shuban2007/rexmusic/releases/tag/v1.0.51",
+    "fileName": "RexMusic-1.0.51.apk",
     "fileSizeLabel": "93.6 MB",
-    "channelLabel": "Matches Stable v1.0.50",
+    "channelLabel": "Matches Stable v1.0.51",
     "minAndroid": "Android 8.0 – 15",
     "targetSdk": 35,
-    "sha256": "195c1f92e61c6a71f34a3aa15fc8b8f901446fb843bac74e93e68b28979bb232",
+    "sha256": "0d17e1ebc3cbb707f2e97a22426eb0812ecdfe22adbd54fe8535392134e86866",
     "releaseNotes": [
-      "Note: Current Beta matches Stable v1.0.50 until a newer beta build is uploaded.",
-      "Fixed the exact post-update startup NullPointerException in SettingsViewModel (moving _spotifyBanner above the init {} collector so already-connected Spotify accounts no longer crash on Dispatchers.Main.immediate during launch)",
-      "Includes all v1.0.49 Spotify HTTP 429 cooldown circuit-breaker & burst reduction fixes (260 ms pacing, single retry cap, 60 s Liked Songs poll, 30 s probe cooldown, 2x parallel playlist sync, 2 min collections cache)",
-      "Includes all v1.0.48 DataStore corruption self-healing, crossfade spike fix, Spotify login/sync fixes, and YouTube Music notification control swap (Like + Shuffle/Repeat cycle)"
+      "Note: Current Beta matches Stable v1.0.51 until a newer beta build is uploaded.",
+      "Honest Spotify rate-limit cooldown: removed the 90 s cap, persisted Retry-After across app restarts, and surfaced real wait times (seconds, minutes, or hours) with a clear Spotify-side note and one-tap Switch to YouTube Music button",
+      "Smart Spotify caching & minimal API usage: 30 min Home/collections/playlist disk cache, 15 min Artist Detail cache, 5 min Liked Songs guard, removed continuous polling, 2 min probe cooldown, 300 ms request spacing, and zero auto-retries on Spotify HTTP 429",
+      "Cleaned up Settings → Online Mode to keep only Go Online, YouTube Music / Spotify source selector, and streaming Quality; moved Share Listening Activity with Google into Google & YouTube Account and removed redundant session link",
+      "Set Vinyl Turntable as the default app theme on Auto (System Light/Dark) appearance for fresh installs while preserving existing users' saved theme choices"
     ]
   }
 }
