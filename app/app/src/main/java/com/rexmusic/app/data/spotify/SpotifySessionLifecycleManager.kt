@@ -29,6 +29,14 @@ class SpotifySessionLifecycleManager @Inject constructor(
     private val _reloginNotice = MutableStateFlow<RexUserNotice?>(null)
     val reloginNotice: StateFlow<RexUserNotice?> = _reloginNotice.asStateFlow()
 
+    @Volatile
+    private var syncDao: SpotifySyncDao? = null
+
+    @Inject
+    fun attachSyncDao(dao: SpotifySyncDao) {
+        this.syncDao = dao
+    }
+
     internal var clockMs: () -> Long = { System.currentTimeMillis() }
 
     /**
@@ -84,7 +92,11 @@ class SpotifySessionLifecycleManager @Inject constructor(
         if (accountId.isNotBlank()) {
             spotifyImportDao.clearAccountSnapshot(accountId)
             spotifyAccountDao.deleteProfile(accountId)
+            runCatching { syncDao?.clearSyncTablesForAccount(accountId) }
         }
+        // Clear any orphaned blank-account rows from an interrupted profile lookup
+        spotifyImportDao.clearAccountSnapshot("")
+        runCatching { syncDao?.clearSyncTablesForAccount("") }
         prefsRepo.clearSpotifySession()
         _reloginNotice.value = null
     }

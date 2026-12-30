@@ -150,6 +150,47 @@ interface SpotifyImportDao {
         if (candidates.isNotEmpty()) upsertCandidates(candidates)
     }
 
+    @Transaction
+    suspend fun upsertPlaylistsAndPruneStaleForAccount(
+        accountId: String,
+        playlists: List<SpotifyPlaylistEntity>
+    ) {
+        val keepIds = playlists.map { it.spotifyId }.toSet()
+        if (accountId.isNotBlank()) {
+            val existingForAccount = getPlaylistsSnapshotForAccount(accountId)
+            for (pl in existingForAccount) {
+                if (pl.spotifyId !in keepIds) {
+                    clearCandidatesForPlaylistAndAccount(pl.spotifyId, accountId)
+                    deletePlaylistById(pl.spotifyId)
+                }
+            }
+            // Also prune any orphaned blank-account rows from an interrupted legacy sync
+            clearCandidatesForAccount("")
+            clearPlaylistsForAccount("")
+        }
+        if (playlists.isNotEmpty()) {
+            upsertPlaylists(playlists)
+        }
+    }
+
+    @Transaction
+    suspend fun replaceCandidatesForPlaylistSnapshot(
+        playlistId: String,
+        accountId: String,
+        playlistEntity: SpotifyPlaylistEntity,
+        candidates: List<SpotifyTrackCandidateEntity>
+    ) {
+        if (accountId.isNotBlank()) {
+            clearCandidatesForPlaylistAndAccount(playlistId, accountId)
+        } else {
+            clearCandidatesForPlaylist(playlistId)
+        }
+        upsertPlaylist(playlistEntity)
+        if (candidates.isNotEmpty()) {
+            upsertCandidates(candidates)
+        }
+    }
+
     @Query("SELECT * FROM spotify_track_candidates WHERE playlistSpotifyId = :playlistId ORDER BY positionInPlaylist ASC")
     fun observeCandidatesForPlaylist(playlistId: String): Flow<List<SpotifyTrackCandidateEntity>>
 

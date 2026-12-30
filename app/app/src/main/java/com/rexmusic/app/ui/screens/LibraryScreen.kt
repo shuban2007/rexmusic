@@ -1237,6 +1237,34 @@ fun LibraryScreen(
                             }
                         }
                     }
+                } else if (isSpotifyActive && isSpotifySignedIn && !spotifyImportProgress.lastError.isNullOrBlank()) {
+                    Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
+                        RexGlassCard(tint = RexColors.WarmAmber.copy(alpha = 0.14f), contentPadding = PaddingValues(12.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(
+                                        text = if (syncedSpotifyPlaylists.isEmpty()) "Spotify sync needs a retry" else "Some Spotify playlists didn’t finish syncing",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = RexColors.WarmAmber
+                                    )
+                                    Text(
+                                        text = spotifyImportProgress.lastError.orEmpty(),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = RexColors.TextSecondary,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                TextButton(onClick = { onlineMusicViewModel.syncSpotifyLibrary() }) {
+                                    Text("Retry", color = RexColors.EmeraldGlow, fontWeight = FontWeight.SemiBold)
+                                }
+                            }
+                        }
+                    }
                 }
 
                 // Content Body (Responsive dynamic column count across Portrait & Landscape)
@@ -1271,7 +1299,7 @@ fun LibraryScreen(
                                             }
                                         }
                                     }
-                                    if (tracks.isEmpty() && folders.isEmpty() && playlists.isEmpty() && visibleYtPlaylists.isEmpty()) {
+                                    if (!activeLibSync && tracks.isEmpty() && folders.isEmpty() && playlists.isEmpty() && visibleYtPlaylists.isEmpty()) {
                                         item(span = { GridItemSpan(gridColumns) }) { EmptyLibraryCard(onOpenFolders) }
                                     }
                                     items(unifiedEntries, key = { it.stableKey }) { entry ->

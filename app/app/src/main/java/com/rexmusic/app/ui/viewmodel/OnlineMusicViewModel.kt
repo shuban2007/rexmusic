@@ -525,6 +525,14 @@ class OnlineMusicViewModel @Inject constructor(
 
     fun ensureSpotifyLibraryLoaded() {
         if (!onlineModeEnabled.value || activeOnlineSource.value != "SPOTIFY") return
+        val sess = spotifySession.value
+        if (sess.isConnected && !sess.needsReauth &&
+            syncedSpotifyPlaylists.value.isEmpty() &&
+            !spotifyImportProgress.value.isImporting &&
+            sess.lastSyncedAtMs == 0L
+        ) {
+            syncSpotifyLibrary()
+        }
         viewModelScope.launch {
             spotifySource.ensureLibraryCollectionsLoaded(forceRefresh = false)
         }

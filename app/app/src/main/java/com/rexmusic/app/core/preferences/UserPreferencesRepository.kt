@@ -583,6 +583,7 @@ class UserPreferencesRepository @Inject constructor(
             it.remove(Keys.SPOTIFY_PRODUCT_TIER)
             it.remove(Keys.SPOTIFY_AVATAR_URL)
             it.remove(Keys.SPOTIFY_NEEDS_REAUTH)
+            it.remove(Keys.SPOTIFY_LAST_SYNC)
             it.remove(Keys.SPOTIFY_GRANTED_SCOPES)
             it.remove(Keys.SPOTIFY_REQUIRES_SCOPE_UPGRADE)
             it.remove(Keys.SPOTIFY_LAST_FULL_LIKES_RECONCILE_MS)

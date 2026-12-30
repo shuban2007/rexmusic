@@ -68,9 +68,9 @@ class SpotifyPkceAuthManager @Inject constructor(
 
     val authenticatedOkHttpClient: OkHttpClient by lazy {
         okHttpClient.newBuilder()
-            .connectTimeout(6, java.util.concurrent.TimeUnit.SECONDS)
-            .readTimeout(8, java.util.concurrent.TimeUnit.SECONDS)
-            .callTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
+            .connectTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
+            .readTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
+            .callTimeout(25, java.util.concurrent.TimeUnit.SECONDS)
             .addInterceptor(SpotifyRateLimitInterceptor())
             .addInterceptor(ResilientRetryInterceptor())
             .authenticator(
@@ -230,10 +230,15 @@ class SpotifyPkceAuthManager @Inject constructor(
 
             val now = System.currentTimeMillis()
             val expiresAt = now + (body.expiresInSec * 1000L) - PROACTIVE_REFRESH_BUFFER_MS
-            val profileResp = runCatching {
-                authenticatedWebApi.getCurrentUser("Bearer ${body.accessToken}")
+            var profile = runCatching {
+                authenticatedWebApi.getCurrentUser("Bearer ${body.accessToken}").takeIf { it.isSuccessful }?.body()
             }.getOrNull()
-            val profile = profileResp?.body()
+            if (profile == null) {
+                kotlinx.coroutines.delay(450L)
+                profile = runCatching {
+                    authenticatedWebApi.getCurrentUser("Bearer ${body.accessToken}").takeIf { it.isSuccessful }?.body()
+                }.getOrNull()
+            }
             val displayName = profile?.displayName?.takeIf { it.isNotBlank() } ?: profile?.id ?: "Spotify Listener"
             val userId = profile?.id.orEmpty()
             val email = profile?.email.orEmpty()
@@ -402,6 +407,58 @@ class SpotifyPkceAuthManager @Inject constructor(
     suspend fun activeAccountId(): String? {
         migrateLegacyPlaintextTokensIfNeeded()
         return tokenStore.readSpotifyCredentials().accountId.takeIf { it.isNotBlank() }
+    }
+
+    /**
+     * Backfills Spotify profile metadata (especially `accountId`) when `/v1/me` transiently failed
+     * during OAuth redirect handling.
+     */
+    suspend fun refreshUserProfileIfMissing(): String = withContext(Dispatchers.IO) {
+        val creds = tokenStore.readSpotifyCredentials()
+        if (creds.accountId.isNotBlank()) return@withContext creds.accountId
+        val token = getValidAccessToken().getOrNull() ?: return@withContext ""
+        val profile = runCatching {
+            authenticatedWebApi.getCurrentUser("Bearer $token").takeIf { it.isSuccessful }?.body()
+        }.getOrNull() ?: return@withContext ""
+        val userId = profile.id.trim()
+        if (userId.isBlank()) return@withContext ""
+        val displayName = profile.displayName?.takeIf { it.isNotBlank() } ?: userId
+        val email = profile.email.orEmpty()
+        val tier = SpotifyAccountTier.fromProduct(profile.product)
+        val avatarUrl = profile.images.firstOrNull()?.url.orEmpty()
+        val updated = creds.copy(
+            accountId = userId,
+            displayName = displayName,
+            email = email,
+            productTier = tier.rawValue,
+            avatarUrl = avatarUrl
+        )
+        tokenStore.writeSpotifyCredentials(updated)
+        accountDao.upsertProfile(
+            SpotifyAccountProfileEntity(
+                accountId = userId,
+                displayName = displayName,
+                email = email,
+                productTier = tier.rawValue,
+                avatarUrl = avatarUrl.takeIf { it.isNotBlank() },
+                tokenIssuedAtMs = updated.tokenIssuedAtMs,
+                lastSyncedAtMs = 0L
+            )
+        )
+        prefsRepo.updateSpotifyUiSnapshot(
+            isConnected = true,
+            displayName = displayName,
+            userId = userId,
+            email = email,
+            productTier = tier,
+            avatarUrl = avatarUrl.takeIf { it.isNotBlank() },
+            tokenIssuedAtMs = updated.tokenIssuedAtMs,
+            expiresAtMs = updated.expiresAtMs,
+            needsReauth = false,
+            grantedScopes = updated.grantedScopes,
+            requiresScopeUpgrade = !hasAllTwoWaySyncScopes(updated.grantedScopes)
+        )
+        userId
     }
 
     suspend fun activeAccountTier(): SpotifyAccountTier {

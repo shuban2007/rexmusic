@@ -242,6 +242,7 @@ class SpotifyAndDownloadsViewModel @Inject constructor(
     fun disconnectSpotify() {
         viewModelScope.launch {
             spotifySource.clearCachedSession()
+            spotifyRepo.resetProgressState()
             spotifyAuth.disconnect()
             _statusBanner.value = "Disconnected Spotify account"
         }

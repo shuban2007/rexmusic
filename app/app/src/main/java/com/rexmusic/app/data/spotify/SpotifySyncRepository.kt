@@ -1165,7 +1165,9 @@ class SpotifySyncRepository @Inject constructor(
                         )
                     }
                     if (pageBody.next == null || pageBody.items.isEmpty()) break
-                    offset += pageBody.limit
+                    val step = pageBody.limit.takeIf { it > 0 } ?: pageBody.items.size
+                    if (step <= 0) break
+                    offset += step
                     val nextResp = api.getSavedTracks(bearer, limit = 50, offset = offset)
                     if (!nextResp.isSuccessful) {
                         // Do NOT truncate local cache on a partial/429 mid-page failure
@@ -1315,7 +1317,9 @@ class SpotifySyncRepository @Inject constructor(
                 )
             }
             if (body.next == null) break
-            offset += body.limit
+            val step = body.limit.takeIf { it > 0 } ?: body.items.size
+            if (step <= 0) break
+            offset += step
         }
 
         if (upserts.isNotEmpty()) {

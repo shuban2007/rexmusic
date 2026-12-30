@@ -307,15 +307,16 @@ class SpotifySource @Inject constructor(
         }
         val token = authManager.getValidAccessToken().getOrNull() ?: return@withContext
         val bearer = "Bearer $token"
+        val rateLimited = AtomicBoolean(false)
         coroutineScope {
-            val albumsDef = async { fetchAllSavedAlbumsPaginated(bearer) }
-            val artistsDef = async { fetchAllFollowedArtistsPaginated(bearer) }
+            val albumsDef = async { fetchAllSavedAlbumsPaginated(bearer, rateLimitFlag = rateLimited) }
+            val artistsDef = async { fetchAllFollowedArtistsPaginated(bearer, rateLimitFlag = rateLimited) }
             val albums = albumsDef.await()
             val artists = artistsDef.await()
                 .filterNot { isLocallyUnfollowed(it.browseId) }
             if (albums.isNotEmpty() || _savedAlbums.value.isEmpty()) _savedAlbums.value = albums
             if (artists.isNotEmpty() || _followedArtists.value.isEmpty()) _followedArtists.value = artists
-            collectionsLoadedOnce = true
+            collectionsLoadedOnce = !rateLimited.get() && (albums.isNotEmpty() || artists.isNotEmpty())
         }
     }
 
@@ -600,7 +601,7 @@ class SpotifySource @Inject constructor(
 
                 _savedAlbums.value = savedAlbumsCards
                 _followedArtists.value = followedArtistCards
-                collectionsLoadedOnce = true
+                collectionsLoadedOnce = !sawRateLimit.get() && (savedAlbumsCards.isNotEmpty() || followedArtistCards.isNotEmpty())
 
                 val gotFreshPersonalData = recentTracks.isNotEmpty() ||
                     topShortTracks.isNotEmpty() ||

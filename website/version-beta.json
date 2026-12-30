@@ -1,21 +1,21 @@
 {
-  "versionCode": 61,
-  "versionName": "1.0.44",
+  "versionCode": 62,
+  "versionName": "1.0.45",
   "publishedAt": "2026-12-30",
   "downloadPageUrl": "https://rexmusic.antideploy.app/download#beta-release",
-  "apkUrl": "https://github.com/shuban2007/rexmusic/releases/download/v1.0.44/RexMusic-1.0.44.apk",
-  "githubReleaseUrl": "https://github.com/shuban2007/rexmusic/releases/tag/v1.0.44",
-  "fileName": "RexMusic-1.0.44.apk",
+  "apkUrl": "https://github.com/shuban2007/rexmusic/releases/download/v1.0.45/RexMusic-1.0.45.apk",
+  "githubReleaseUrl": "https://github.com/shuban2007/rexmusic/releases/tag/v1.0.45",
+  "fileName": "RexMusic-1.0.45.apk",
   "fileSizeLabel": "93.5 MB",
-  "channelLabel": "Matches Stable v1.0.44",
+  "channelLabel": "Matches Stable v1.0.45",
   "minAndroid": "Android 8.0 – 15",
   "targetSdk": 35,
-  "sha256": "a84f51c51ad6b3637c7a29b70043341bfe4729a96faa1e0530887234ac90bee3",
+  "sha256": "072bf7419f592a3e087ece034db6ecef533a13c9492f0c8a822720b9a5e1f0cd",
   "releaseNotes": [
-    "Note: Current Beta matches Stable v1.0.44 until a newer beta build is uploaded.",
-    "Redesigned the Spotify Account connection card across Settings and Downloads with a clean, uncluttered layout and a built-in 3-step Quick Setup guide (Open Dashboard, copy Redirect URI, paste Client ID) plus a direct link to the full website guide",
-    "Removed misleading 'Optional Setup' Client ID labels — Client ID is now clearly shown as required with one-tap Paste/Clear, live 32-character validation, auto-save before OAuth, and smart disabled/ready Connect Spotify button state",
-    "De-cluttered the connected Spotify card with collapsible Connection Details & Client ID, high-contrast button colors across Dark/Light/AMOLED themes, and accurate User Management error guidance",
-    "Fixed an async race condition where saving a newly pasted Client ID and launching Spotify sign-in could overlap, and updated rexmusic.antideploy.app/spotify-guide to match the new flow"
+    "Note: Current Beta matches Stable v1.0.45 until a newer beta build is uploaded.",
+    "Fixed Spotify library sync leaving Library empty after disconnecting and reconnecting with a Client ID — playlist headers now persist immediately in one stable batch, and each playlist saves its tracks incrementally so partial errors never wipe the library",
+    "Added single-flight sync locking, gentler concurrency (3 playlists), longer OkHttp timeouts (10s/15s/25s), capped HTTP 429 backoff (no 2-minute hangs), pagination guards, and automatic /v1/me profile backfill if accountId is blank after OAuth",
+    "Clean disconnect & recovery: manual disconnect now clears stale sync tables, orphaned blank-account rows, and SPOTIFY_LAST_SYNC; Library now hides the empty-library card while syncing, auto-recovers an unsynced session, and shows clear Retry errors instead of silent blanks",
+    "Fixed SpotifySource locking collectionsLoadedOnce=true after a transient reconnect 429 so Saved Albums and Followed Artists retry cleanly"
   ]
 }

@@ -143,6 +143,7 @@ class SettingsViewModel @Inject constructor(
     fun disconnectSpotify() {
         viewModelScope.launch {
             spotifySource.clearCachedSession()
+            spotifyRepo.resetProgressState()
             spotifyAuth.disconnect()
             if (preferences.value.activeOnlineSource == "SPOTIFY") {
                 prefsRepo.setActiveOnlineSource("YOUTUBE_MUSIC")

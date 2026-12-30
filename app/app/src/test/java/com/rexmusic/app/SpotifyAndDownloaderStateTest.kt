@@ -1147,4 +1147,111 @@ class SpotifyAndDownloaderStateTest {
         assertEquals(2, report.queuedCount + report.pausedCount)
         assertEquals(2, db.downloadJobDao().getAllJobsSnapshot().size)
     }
+
+    @Test
+    fun syncPersistsPlaylistHeadersAndHealthyPlaylistsOnPartialFailureAndDisconnectClearsLastSync() = runTest {
+        val server = okhttp3.mockwebserver.MockWebServer()
+        server.dispatcher = object : okhttp3.mockwebserver.Dispatcher() {
+            override fun dispatch(request: okhttp3.mockwebserver.RecordedRequest): okhttp3.mockwebserver.MockResponse {
+                val path = request.requestUrl?.encodedPath.orEmpty()
+                return when {
+                    path == "/v1/me" -> okhttp3.mockwebserver.MockResponse()
+                        .setResponseCode(200)
+                        .setBody("""{"id":"sp_user_sync","display_name":"Alex","product":"open"}""")
+                    path == "/v1/me/tracks" -> okhttp3.mockwebserver.MockResponse()
+                        .setResponseCode(200)
+                        .setBody("""{"items":[],"total":0,"limit":50,"offset":0,"next":null}""")
+                    path == "/v1/me/playlists" -> okhttp3.mockwebserver.MockResponse()
+                        .setResponseCode(200)
+                        .setBody(
+                            """{
+                                "items":[
+                                    {"id":"pl_ok","name":"Healthy Mix","collaborative":false,"public":false,"snapshot_id":"snap_1","owner":{"id":"sp_user_sync","display_name":"Alex"},"items":{"total":1}},
+                                    {"id":"pl_err","name":"Broken Mix","collaborative":false,"public":false,"snapshot_id":"snap_2","owner":{"id":"sp_user_sync","display_name":"Alex"},"items":{"total":5}}
+                                ],
+                                "total":2,"limit":50,"offset":0,"next":null
+                            }"""
+                        )
+                    path == "/v1/playlists/pl_ok/items" -> okhttp3.mockwebserver.MockResponse()
+                        .setResponseCode(200)
+                        .setBody(
+                            """{
+                                "items":[{"item":{"id":"trk_1","name":"Starboy","duration_ms":230000,"artists":[{"name":"The Weeknd"}],"album":{"name":"Starboy","images":[]}}}],
+                                "total":1,"limit":50,"offset":0,"next":null
+                            }"""
+                        )
+                    path == "/v1/playlists/pl_err/items" || path == "/v1/playlists/pl_err/tracks" ->
+                        okhttp3.mockwebserver.MockResponse().setResponseCode(500).setBody("""{"error":{"status":500,"message":"boom"}}""")
+                    else -> okhttp3.mockwebserver.MockResponse().setResponseCode(404)
+                }
+            }
+        }
+        server.start()
+        try {
+            val okHttp = OkHttpClient()
+            val cipher = object : com.rexmusic.app.core.security.TokenCipher {
+                override fun encrypt(plaintext: String): String = "enc:$plaintext"
+                override fun decrypt(ciphertext: String): String? =
+                    if (ciphertext.startsWith("enc:")) ciphertext.removePrefix("enc:") else null
+            }
+            val tokenStore = com.rexmusic.app.core.security.SecureTokenStore(context, cipher)
+            val lifecycle = com.rexmusic.app.data.spotify.SpotifySessionLifecycleManager(
+                tokenStore, prefsRepo, db.spotifyImportDao(), db.spotifyAccountDao()
+            ).also { it.attachSyncDao(db.spotifySyncDao()) }
+            val authMgr = SpotifyPkceAuthManager(context, prefsRepo, tokenStore, lifecycle, db.spotifyAccountDao(), okHttp, json)
+            authMgr.apiBaseUrlOverride = server.url("/").toString()
+
+            // Simulate OAuth callback where /v1/me transiently failed (blank accountId)
+            val futureMs = System.currentTimeMillis() + 3_600_000L
+            tokenStore.writeSpotifyCredentials(
+                com.rexmusic.app.core.security.StoredSpotifyCredentials(
+                    accessToken = "tok_test_123",
+                    refreshToken = "ref_test_123",
+                    tokenIssuedAtMs = System.currentTimeMillis(),
+                    expiresAtMs = futureMs,
+                    accountId = "",
+                    displayName = "Spotify Listener"
+                )
+            )
+
+            val metadataExtractor = AudioMetadataExtractor(context)
+            val safScanner = SafMusicScanner(context, db.trackDao(), db.musicFolderDao(), metadataExtractor)
+            val mediaStoreScanner = MediaStoreScanner(context, db.trackDao())
+            val deezerService = DeezerArtistArtworkService(context, db.artistArtworkDao(), okHttp, json)
+            val libRepo = LibraryRepository(
+                context, db.trackDao(), db.musicFolderDao(), db.playlistDao(),
+                db.artistArtworkDao(), deezerService, safScanner, mediaStoreScanner, metadataExtractor, prefsRepo
+            )
+            val spotifyRepo = SpotifyImportRepository(
+                authMgr, db.spotifyImportDao(), db.playlistDao(), libRepo, prefsRepo, okHttp, json
+            )
+
+            val res = spotifyRepo.syncLibraryMetadata(includeLikedSongs = true)
+            assertTrue("Sync should succeed partially even if one playlist hits 500", res.isSuccess)
+            assertEquals(1, res.getOrNull())
+            assertEquals("sp_user_sync", authMgr.activeAccountId())
+
+            val playlists = spotifyRepo.playlists.first()
+            assertTrue(playlists.any { it.spotifyId == "pl_ok" })
+            assertTrue(playlists.any { it.spotifyId == "pl_err" })
+            val okPlEntity = db.spotifyImportDao().getPlaylist("pl_ok")!!
+            assertEquals("sp_user_sync", okPlEntity.accountId)
+            assertEquals("snap_1", okPlEntity.snapshotId)
+            assertTrue(okPlEntity.isOwnedByUser)
+            assertTrue(okPlEntity.isEditable)
+
+            val okTracks = db.spotifyImportDao().getCandidatesForPlaylistSnapshot("pl_ok")
+            assertEquals(1, okTracks.size)
+            assertEquals("Starboy", okTracks[0].title)
+            assertFalse(spotifyRepo.importProgress.value.isImporting)
+            assertTrue(prefsRepo.preferences.first().spotifySession.lastSyncedAtMs > 0L)
+
+            // Disconnect wipes lastSyncedAtMs & orphaned data cleanly
+            authMgr.disconnect()
+            assertEquals(0L, prefsRepo.preferences.first().spotifySession.lastSyncedAtMs)
+            assertTrue(spotifyRepo.playlists.first().isEmpty())
+        } finally {
+            server.shutdown()
+        }
+    }
 }
