@@ -406,7 +406,8 @@ class LibraryLyricsAndDeviceProfileIntegrationTest {
             listOf(
                 com.rexmusic.app.domain.model.AlbumVisualizerStyle.OFF,
                 com.rexmusic.app.domain.model.AlbumVisualizerStyle.RADIAL_BARS,
-                com.rexmusic.app.domain.model.AlbumVisualizerStyle.LAYERED_WAVES
+                com.rexmusic.app.domain.model.AlbumVisualizerStyle.LAYERED_WAVES,
+                com.rexmusic.app.domain.model.AlbumVisualizerStyle.WAVE_STROKE
             ),
             com.rexmusic.app.domain.model.AlbumVisualizerStyle.selectableEntries
         )
@@ -436,6 +437,30 @@ class LibraryLyricsAndDeviceProfileIntegrationTest {
         assertEquals(RexColors.PureBlack, RexColors.Obsidian)
         RexColors.applyPalette(RexAppThemeStyle.LIQUID_GLASS, isLightTheme = false, amoledPureBlack = true)
         assertEquals(RexColors.PureBlack, RexColors.Obsidian)
+    }
+
+    @Test
+    fun smoothVisualizerStateInterpolatesAndDecaysGracefullyWithoutNaN() {
+        val state = com.rexmusic.app.ui.components.SmoothVisualizerState(72)
+        val loud = com.rexmusic.app.domain.model.VisualizerFrame(
+            bassEnergy = 0.9f,
+            midEnergy = 0.6f,
+            highEnergy = 0.5f,
+            overallEnergy = 0.75f,
+            bands = List(32) { i -> ((i + 1) / 32f).coerceIn(0f, 1f) }
+        )
+        repeat(15) {
+            state.step(loud, intensity = 1.0f, dtSec = 0.016f, style = com.rexmusic.app.domain.model.AlbumVisualizerStyle.RADIAL_BARS)
+        }
+        assertTrue(state.bass > 0.5f && state.breatheScale > 1.03f)
+        assertTrue(state.smoothedSamples.all { it.isFinite() && it in 0f..1.2f })
+
+        val peakBass = state.bass
+        repeat(45) {
+            state.step(null, intensity = 0f, dtSec = 0.016f, style = com.rexmusic.app.domain.model.AlbumVisualizerStyle.RADIAL_BARS)
+        }
+        assertTrue("Expected smooth decay toward rest, peak=$peakBass now=${state.bass}", state.bass < peakBass * 0.1f)
+        assertTrue(state.smoothedSamples.all { it.isFinite() && it >= 0f })
     }
 
     @Test

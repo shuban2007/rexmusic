@@ -148,8 +148,9 @@ enum class LiquidGlassQuality(val label: String, val description: String) {
 
 enum class AlbumVisualizerStyle(val label: String, val description: String) {
     OFF("Static Cover", "Clean album artwork without beat waves"),
-    RADIAL_BARS("Radial Pulse Bars", "Symmetric bass-reactive equalizer bars wrapping circular art"),
-    LAYERED_WAVES("Layered Wave Halo", "Smooth layered fluid wave rings pulsing around circular art"),
+    RADIAL_BARS("Radial Pulse Bars", "Silky 60–120fps mirrored equalizer rays around circular art"),
+    LAYERED_WAVES("Layered Wave Halo", "3 fluid Catmull-Rom filled wave halos orbiting circular art"),
+    WAVE_STROKE("Neon Wave Stroke", "Multi-ribbon Catmull-Rom neon waveform rings dancing to bass"),
     // Legacy aliases retained so existing DataStore values deserialize safely without crashing
     PULSE_AURA("Radial Pulse Bars", "Migrated to Radial Pulse Bars"),
     ORBITAL_SPECTRUM("Radial Pulse Bars", "Migrated to Radial Pulse Bars"),
@@ -162,7 +163,7 @@ enum class AlbumVisualizerStyle(val label: String, val description: String) {
     }
 
     companion object {
-        val selectableEntries: List<AlbumVisualizerStyle> = listOf(OFF, RADIAL_BARS, LAYERED_WAVES)
+        val selectableEntries: List<AlbumVisualizerStyle> = listOf(OFF, RADIAL_BARS, LAYERED_WAVES, WAVE_STROKE)
     }
 }
 

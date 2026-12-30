@@ -46,9 +46,11 @@ class RexDspEngine @Inject constructor(
     val visualizerFrame: StateFlow<VisualizerFrame> = _visualizerFrame.asStateFlow()
 
     private val visLock = Any()
-    private val visBands = FloatArray(16)
+    private val visBands = FloatArray(32)
+    private var visLpSub = 0f
     private var visLpBass = 0f
     private var visLpMid = 0f
+    private var visPhaseClockSec = 0f
     private var envBass = 0f
     private var envMid = 0f
     private var envHigh = 0f
@@ -477,8 +479,10 @@ class RexDspEngine @Inject constructor(
     fun resetVisualizer() {
         synchronized(visLock) {
             visBands.fill(0f)
+            visLpSub = 0f
             visLpBass = 0f
             visLpMid = 0f
+            visPhaseClockSec = 0f
             envBass = 0f
             envMid = 0f
             envHigh = 0f
@@ -495,58 +499,66 @@ class RexDspEngine @Inject constructor(
     fun feedVisualizerSamples(buffer: FloatArray, frameCount: Int) {
         if (frameCount <= 0 || buffer.size < frameCount * 2) return
         val emitFrame: VisualizerFrame? = synchronized(visLock) {
+            var subSq = 0f
             var bassSq = 0f
             var midSq = 0f
             var highSq = 0f
             var totalSq = 0f
-            var visPhase = 0f
             val nSamples = frameCount * 2
             var sIdx = 0
             while (sIdx < nSamples) {
                 val mono = (buffer[sIdx] + buffer[sIdx + 1]) * 0.5f
-                visLpBass += 0.021f * (mono - visLpBass)
-                visLpMid += 0.24f * (mono - visLpMid)
+                visLpSub += 0.0085f * (mono - visLpSub)
+                visLpBass += 0.025f * (mono - visLpBass)
+                visLpMid += 0.22f * (mono - visLpMid)
+                val bassBand = visLpBass - visLpSub * 0.45f
                 val mid = visLpMid - visLpBass
                 val high = mono - visLpMid
-                bassSq += visLpBass * visLpBass
+                subSq += visLpSub * visLpSub
+                bassSq += bassBand * bassBand
                 midSq += mid * mid
                 highSq += high * high
                 totalSq += mono * mono
-                if ((sIdx and 31) == 0) {
-                    visPhase += abs(mono)
-                }
                 sIdx += 2
             }
             val invFrames = 1f / frameCount.toFloat()
-            val rawBass = sqrt((bassSq * invFrames) * 6.8f).coerceIn(0f, 1f)
-            val rawMid = sqrt((midSq * invFrames) * 8.2f).coerceIn(0f, 1f)
-            val rawHigh = sqrt((highSq * invFrames) * 11.2f).coerceIn(0f, 1f)
-            val rawTotal = sqrt((totalSq * invFrames) * 4.8f).coerceIn(0f, 1f)
-            envBass = if (rawBass > envBass) envBass + 0.60f * (rawBass - envBass) else envBass + 0.18f * (rawBass - envBass)
-            envMid = if (rawMid > envMid) envMid + 0.52f * (rawMid - envMid) else envMid + 0.20f * (rawMid - envMid)
-            envHigh = if (rawHigh > envHigh) envHigh + 0.50f * (rawHigh - envHigh) else envHigh + 0.22f * (rawHigh - envHigh)
-            envOverall = if (rawTotal > envOverall) envOverall + 0.48f * (rawTotal - envOverall) else envOverall + 0.16f * (rawTotal - envOverall)
+            val rawSub = sqrt((subSq * invFrames) * 7.8f).coerceIn(0f, 1f)
+            val rawBass = sqrt((bassSq * invFrames) * 7.2f).coerceIn(0f, 1f)
+            val rawMid = sqrt((midSq * invFrames) * 8.4f).coerceIn(0f, 1f)
+            val rawHigh = sqrt((highSq * invFrames) * 11.4f).coerceIn(0f, 1f)
+            val rawTotal = sqrt((totalSq * invFrames) * 5.0f).coerceIn(0f, 1f)
 
-            val modPhase = (System.nanoTime() / 1_000_000_000.0 * PI * 3.0).toFloat() + visPhase
-            for (b in 0 until 16) {
-                val frac = b / 15f
+            envBass = if (rawBass > envBass) envBass + 0.50f * (rawBass - envBass) else envBass + 0.14f * (rawBass - envBass)
+            envMid = if (rawMid > envMid) envMid + 0.46f * (rawMid - envMid) else envMid + 0.15f * (rawMid - envMid)
+            envHigh = if (rawHigh > envHigh) envHigh + 0.44f * (rawHigh - envHigh) else envHigh + 0.16f * (rawHigh - envHigh)
+            envOverall = if (rawTotal > envOverall) envOverall + 0.42f * (rawTotal - envOverall) else envOverall + 0.13f * (rawTotal - envOverall)
+
+            val dtSec = frameCount.toFloat() / currentSampleRateHz.coerceAtLeast(16000).toFloat()
+            visPhaseClockSec = (visPhaseClockSec + dtSec) % 60f
+            val modPhase = visPhaseClockSec * (PI.toFloat() * 2.2f)
+            val subNorm = rawSub.coerceIn(0f, 1f)
+
+            for (b in 0 until 32) {
+                val frac = b / 31f
                 val target = when {
-                    frac < 0.30f -> envBass * (0.95f - frac * 0.4f) + 0.12f * envMid * sin(modPhase + b * 0.7f).coerceAtLeast(0f)
-                    frac < 0.70f -> envMid * (0.85f + 0.15f * sin(modPhase * 1.4f + b * 0.9f)) + 0.25f * envBass
-                    else -> envHigh * (0.90f + 0.18f * sin(modPhase * 2.1f + b * 1.2f)) + 0.15f * envMid
+                    frac < 0.22f -> subNorm * 0.65f + envBass * (0.50f - frac * 0.35f) + 0.08f * sin(modPhase + b * 0.45f).coerceAtLeast(0f) * envMid
+                    frac < 0.48f -> envBass * (0.72f - (frac - 0.22f) * 0.8f) + envMid * (0.42f + 0.14f * sin(modPhase * 1.15f + b * 0.52f))
+                    frac < 0.76f -> envMid * (0.82f + 0.14f * sin(modPhase * 1.35f + b * 0.58f)) + envHigh * 0.22f
+                    else -> envHigh * (0.88f + 0.14f * sin(modPhase * 1.75f + b * 0.68f)) + envMid * 0.18f
                 }.coerceIn(0f, 1f)
-                visBands[b] += 0.42f * (target - visBands[b])
+                val alpha = if (target > visBands[b]) 0.46f else 0.12f
+                visBands[b] += alpha * (target - visBands[b])
             }
 
             val nowNs = System.nanoTime()
-            if (nowNs - lastVisEmitNs >= 16_000_000L) {
+            if (nowNs - lastVisEmitNs >= 15_500_000L) {
                 lastVisEmitNs = nowNs
                 VisualizerFrame(
                     bassEnergy = envBass,
                     midEnergy = envMid,
                     highEnergy = envHigh,
                     overallEnergy = envOverall,
-                    bands = List(16) { idx -> visBands[idx] }
+                    bands = List(32) { idx -> visBands[idx] }
                 )
             } else null
         }
