@@ -117,6 +117,15 @@ class SpotifySource @Inject constructor(
     private val deezerAlbumDetailCache = ConcurrentHashMap<String, OnlineAlbumDetail>()
     private val itunesCatalogCache = ConcurrentHashMap<String, DeezerArtistCatalogFallback>()
     private val itunesAlbumDetailCache = ConcurrentHashMap<String, OnlineAlbumDetail>()
+    private val editorialCoverCache = ConcurrentHashMap<String, Pair<String?, Int>>()
+
+    @Volatile
+    private var syncRepository: SpotifySyncRepository? = null
+
+    @Inject
+    fun attachSyncRepository(repo: SpotifySyncRepository) {
+        this.syncRepository = repo
+    }
 
     internal var publicMetadataFetcher: (suspend (String) -> Pair<String, String>?)? = null
     internal var deezerCatalogFallbackFetcher: (suspend (String) -> DeezerArtistCatalogFallback?)? = null
@@ -324,14 +333,17 @@ class SpotifySource @Inject constructor(
             var topMediumTracks: List<OnlineCatalogTrack> = emptyList()
             var topLongTracks: List<OnlineCatalogTrack> = emptyList()
             var topShortArtists: List<OnlineCatalogCard> = emptyList()
+            var topLongArtists: List<OnlineCatalogCard> = emptyList()
             var savedAlbumsCards: List<OnlineCatalogCard> = _savedAlbums.value
             var followedArtistCards: List<OnlineCatalogCard> = _followedArtists.value
             var newReleaseCards: List<OnlineCatalogCard> = emptyList()
             var topMixPlaylistCards: List<OnlineCatalogCard> = emptyList()
+            var curatedEditorialCards: List<OnlineCatalogCard> = emptyList()
             val sawRateLimit = AtomicBoolean(false)
 
             val playlistCards = finalPlaylists
                 .filterNot { it.spotifyId == SpotifyImportRepository.LIKED_SONGS_PLAYLIST_ID }
+                .filterNot { isUnplayablePersonalizedMixId(it.spotifyId) }
                 .map { pl ->
                     OnlineCatalogCard(
                         itemType = OnlineItemType.PLAYLIST,
@@ -343,13 +355,39 @@ class SpotifySource @Inject constructor(
                     )
                 }
 
+            fun buildSeedEditorialCards(): List<OnlineCatalogCard> =
+                CURATED_EDITORIAL_PLAYLISTS.map { (id, title, mood) ->
+                    val cachedMeta = editorialCoverCache[id]
+                    val subtitle = cachedMeta?.second?.takeIf { it > 0 }?.let { "$it songs • $mood" } ?: mood
+                    OnlineCatalogCard(
+                        itemType = OnlineItemType.PLAYLIST,
+                        title = title,
+                        subtitle = subtitle,
+                        artworkUrl = cachedMeta?.first,
+                        browseId = "spotify:playlist:$id",
+                        playlistId = id
+                    )
+                }
+
             fun assembleFeed(
                 mixCards: List<OnlineCatalogCard>,
-                dropsCards: List<OnlineCatalogCard>
+                dropsCards: List<OnlineCatalogCard>,
+                editorialCards: List<OnlineCatalogCard>
             ): OnlineHomeFeed {
-                val seedStationCards = (topShortArtists + followedArtistCards)
+                val recentArtistCards = (recentTracks + likedTracks).mapNotNull { tr ->
+                    val artName = LibraryMetadataEngine.extractPrimaryArtist(tr.artist, "").ifBlank { return@mapNotNull null }
+                    val rawId = tr.artistBrowseId?.removePrefix("spotify:artist:")?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                    OnlineCatalogCard(
+                        itemType = OnlineItemType.ARTIST,
+                        title = artName,
+                        subtitle = "Artist",
+                        artworkUrl = tr.artworkUrl,
+                        browseId = "spotify:artist:$rawId"
+                    )
+                }
+                val seedStationCards = (topShortArtists + topLongArtists + followedArtistCards + recentArtistCards)
                     .distinctBy { it.browseId ?: it.title.lowercase() }
-                    .take(10)
+                    .take(18)
                     .mapNotNull { art ->
                         val rawId = art.browseId?.removePrefix("spotify:artist:")?.takeIf { it.isNotBlank() }
                             ?: return@mapNotNull null
@@ -364,9 +402,16 @@ class SpotifySource @Inject constructor(
 
                 val combinedStations = seedStationCards
                     .distinctBy { it.browseId ?: it.title.lowercase() }
-                    .take(16)
+                    .take(18)
 
-                val combinedMixes = mixCards.ifEmpty { playlistCards.take(8) }
+                // Strictly keep ONLY playable playlists in "Your Top Mixes" (never 37i9dQZF1E* personalized mixes!)
+                val playableMixPool = (mixCards + playlistCards)
+                    .filterNot { card ->
+                        isUnplayablePersonalizedMixId(card.playlistId ?: card.browseId)
+                    }
+                    .distinctBy { it.browseId ?: it.title.lowercase() }
+                val finalEditorial = editorialCards.ifEmpty { buildSeedEditorialCards() }
+                val combinedMixes = playableMixPool.ifEmpty { finalEditorial.take(8) }
 
                 val jumpBackInAlbums = (recentTracks.mapNotNull { tr ->
                     val albId = tr.albumBrowseId ?: return@mapNotNull null
@@ -377,13 +422,16 @@ class SpotifySource @Inject constructor(
                         artworkUrl = tr.artworkUrl,
                         browseId = albId
                     )
-                } + savedAlbumsCards.take(8))
+                } + savedAlbumsCards.take(10))
                     .distinctBy { it.browseId }
-                    .take(12)
+                    .take(14)
 
                 val shelves = buildList {
                     if (combinedMixes.isNotEmpty()) {
-                        add(OnlineHomeShelf(id = "sp_top_mixes", title = "Your Top Mixes", items = combinedMixes))
+                        add(OnlineHomeShelf(id = "sp_top_mixes", title = "Your Top Mixes", items = combinedMixes.take(12)))
+                    }
+                    if (finalEditorial.isNotEmpty()) {
+                        add(OnlineHomeShelf(id = "sp_daily_curated", title = "Daily Curated Playlists", items = finalEditorial))
                     }
                     if (combinedStations.isNotEmpty()) {
                         add(OnlineHomeShelf(id = "sp_recommended_stations", title = "Recommended Stations", items = combinedStations))
@@ -414,6 +462,9 @@ class SpotifySource @Inject constructor(
                     }
                     if (topShortArtists.isNotEmpty()) {
                         add(OnlineHomeShelf(id = "sp_top_artists", title = "Your Top Artists", items = topShortArtists))
+                    }
+                    if (topLongArtists.isNotEmpty()) {
+                        add(OnlineHomeShelf(id = "sp_all_time_artists", title = "All-Time Top Artists", items = topLongArtists))
                     }
                     if (followedArtistCards.isNotEmpty()) {
                         add(OnlineHomeShelf(id = "sp_followed_artists", title = "Followed Artists", items = followedArtistCards))
@@ -478,8 +529,22 @@ class SpotifySource @Inject constructor(
                             if (resp.isSuccessful) parseArtistCards(resp.body()?.get("items") as? JsonArray) else emptyList()
                         }.getOrDefault(emptyList())
                     }
-                    val savedAlbumsDef = async { fetchAllSavedAlbumsPaginated(bearer, maxPages = 1, rateLimitFlag = sawRateLimit) }
-                    val followedDef = async { fetchAllFollowedArtistsPaginated(bearer, maxPages = 1, rateLimitFlag = sawRateLimit) }
+                    val savedAlbumsDef = async { fetchAllSavedAlbumsPaginated(bearer, maxPages = 2, rateLimitFlag = sawRateLimit) }
+                    val followedDef = async { fetchAllFollowedArtistsPaginated(bearer, maxPages = 2, rateLimitFlag = sawRateLimit) }
+                    val topMediumDef = async {
+                        runCatching {
+                            val resp = authManager.authenticatedWebApi.getTopTracks(bearer, "medium_term", 20)
+                            if (resp.code() == 429) sawRateLimit.set(true)
+                            if (resp.isSuccessful) parseTrackListItems(resp.body()) else emptyList()
+                        }.getOrDefault(emptyList())
+                    }
+                    val topLongArtistsDef = async {
+                        runCatching {
+                            val resp = authManager.authenticatedWebApi.getTopArtists(bearer, "long_term", 20)
+                            if (resp.code() == 429) sawRateLimit.set(true)
+                            if (resp.isSuccessful) parseArtistCards(resp.body()?.get("items") as? JsonArray) else emptyList()
+                        }.getOrDefault(emptyList())
+                    }
 
                     val recentBatch = recentDef.await()
                     recentTracks = recentBatch.tracks
@@ -497,6 +562,9 @@ class SpotifySource @Inject constructor(
                     topShortTracks = topShortDef.await()
                     topLongTracks = topLongDef.await()
                     topShortArtists = topShortArtistsDef.await()
+                    topMediumTracks = topMediumDef.await()
+                        .ifEmpty { (topShortTracks + recentTracks).distinctBy { it.videoId }.take(20) }
+                    topLongArtists = topLongArtistsDef.await()
                     savedAlbumsCards = savedAlbumsDef.await().ifEmpty { _savedAlbums.value }
                     followedArtistCards = followedDef.await()
                         .filterNot { isLocallyUnfollowed(it.browseId) }
@@ -505,8 +573,6 @@ class SpotifySource @Inject constructor(
                         }
                 }
 
-                // Derive Heavy Rotation locally without firing a redundant medium_term request
-                topMediumTracks = (topShortTracks + recentTracks).distinctBy { it.videoId }.take(20)
                 _savedAlbums.value = savedAlbumsCards
                 _followedArtists.value = followedArtistCards
                 collectionsLoadedOnce = true
@@ -517,73 +583,75 @@ class SpotifySource @Inject constructor(
                     topShortArtists.isNotEmpty()
 
                 if (!gotFreshPersonalData && _cachedHomeFeed.value.shelves.isNotEmpty() && sawRateLimit.get()) {
-                    // Keep previously hydrated disk/memory Home feed intact when transiently rate-limited
                     return@withContext Result.success(_cachedHomeFeed.value)
                 }
 
-                // Publish Stage 1 immediately so Home UI paints fast while Stage 2 enriches silently
-                val stage1Feed = assembleFeed(emptyList(), emptyList())
+                val stage1Feed = assembleFeed(emptyList(), emptyList(), emptyList())
                 lastHomeLoadedAtMs = stage1Feed.loadedAtMs
                 _cachedHomeFeed.value = stage1Feed
                 persistDiskCache(accountId, stage1Feed, savedAlbumsCards, followedArtistCards)
 
-                // Stage 2: optional lightweight enrichment (max 4 calls, bounded to 4s; skipped on 429)
                 val seedArtists = (topShortArtists + followedArtistCards)
                     .distinctBy { it.browseId ?: it.title.lowercase() }
                     .take(2)
-                if (!sawRateLimit.get() && seedArtists.isNotEmpty()) {
-                    withTimeoutOrNull(4_000L) {
-                        coroutineScope {
-                            val mixSearches = seedArtists.map { artist ->
-                                async {
-                                    runCatching {
-                                        val resp = authManager.authenticatedWebApi.searchCatalog(
-                                            bearer = bearer,
-                                            query = "${artist.title} mix",
-                                            type = "playlist",
-                                            limit = SPOTIFY_SEARCH_MAX_LIMIT,
-                                            offset = 0
-                                        )
-                                        if (resp.code() == 429) sawRateLimit.set(true)
-                                        if (resp.isSuccessful) {
-                                            parseSpotifySearchPlaylists(resp.body()?.get("playlists") as? JsonObject).take(5)
-                                        } else emptyList()
-                                    }.getOrDefault(emptyList())
-                                }
+                withTimeoutOrNull(4_500L) {
+                    coroutineScope {
+                        val editorialDef = if (authManager.apiBaseUrlOverride == null) {
+                            async { hydrateEditorialCuratedCards() }
+                        } else null
+                        val mixSearches = if (!sawRateLimit.get()) seedArtists.map { artist ->
+                            async {
+                                runCatching {
+                                    val resp = authManager.authenticatedWebApi.searchCatalog(
+                                        bearer = bearer,
+                                        query = "${artist.title} playlist",
+                                        type = "playlist",
+                                        limit = SPOTIFY_SEARCH_MAX_LIMIT,
+                                        offset = 0
+                                    )
+                                    if (resp.code() == 429) sawRateLimit.set(true)
+                                    if (resp.isSuccessful) {
+                                        parseSpotifySearchPlaylists(resp.body()?.get("playlists") as? JsonObject)
+                                            .filterNot { isUnplayablePersonalizedMixId(it.playlistId ?: it.browseId) }
+                                            .take(5)
+                                    } else emptyList()
+                                }.getOrDefault(emptyList())
                             }
-                            val artistDropsDef = seedArtists.mapNotNull { card ->
-                                val rawId = card.browseId?.removePrefix("spotify:artist:")?.takeIf { it.isNotBlank() }
-                                    ?: return@mapNotNull null
-                                async {
-                                    runCatching {
-                                        val resp = authManager.authenticatedWebApi.getArtistAlbums(
-                                            bearer = bearer,
-                                            artistId = rawId,
-                                            includeGroups = "album,single",
-                                            limit = 4
-                                        )
-                                        if (resp.code() == 429) sawRateLimit.set(true)
-                                        if (resp.isSuccessful) {
-                                            parseAlbumCardsWithDates(resp.body()?.get("items") as? JsonArray)
-                                        } else emptyList()
-                                    }.getOrDefault(emptyList())
-                                }
+                        } else emptyList()
+                        val artistDropsDef = if (!sawRateLimit.get()) seedArtists.mapNotNull { card ->
+                            val rawId = card.browseId?.removePrefix("spotify:artist:")?.takeIf { it.isNotBlank() }
+                                ?: return@mapNotNull null
+                            async {
+                                runCatching {
+                                    val resp = authManager.authenticatedWebApi.getArtistAlbums(
+                                        bearer = bearer,
+                                        artistId = rawId,
+                                        includeGroups = "album,single",
+                                        limit = 4
+                                    )
+                                    if (resp.code() == 429) sawRateLimit.set(true)
+                                    if (resp.isSuccessful) {
+                                        parseAlbumCardsWithDates(resp.body()?.get("items") as? JsonArray)
+                                    } else emptyList()
+                                }.getOrDefault(emptyList())
                             }
+                        } else emptyList()
 
-                            topMixPlaylistCards = mixSearches.awaitAll().flatten()
-                                .distinctBy { it.browseId ?: it.title.lowercase() }
-                                .take(10)
-                            newReleaseCards = artistDropsDef.awaitAll().flatten()
-                                .distinctBy { it.first.browseId ?: it.first.title.lowercase() }
-                                .sortedByDescending { it.second }
-                                .map { it.first }
-                                .take(12)
-                        }
+                        topMixPlaylistCards = mixSearches.awaitAll().flatten()
+                            .filterNot { isUnplayablePersonalizedMixId(it.playlistId ?: it.browseId) }
+                            .distinctBy { it.browseId ?: it.title.lowercase() }
+                            .take(10)
+                        newReleaseCards = artistDropsDef.awaitAll().flatten()
+                            .distinctBy { it.first.browseId ?: it.first.title.lowercase() }
+                            .sortedByDescending { it.second }
+                            .map { it.first }
+                            .take(12)
+                        curatedEditorialCards = editorialDef?.await().orEmpty()
                     }
                 }
             }
 
-            val finalFeed = assembleFeed(topMixPlaylistCards, newReleaseCards)
+            val finalFeed = assembleFeed(topMixPlaylistCards, newReleaseCards, curatedEditorialCards)
             lastHomeLoadedAtMs = finalFeed.loadedAtMs
             _cachedHomeFeed.value = finalFeed
             if (finalFeed.shelves.isNotEmpty() || finalFeed.historyTracks.isNotEmpty()) {
@@ -1693,6 +1761,20 @@ class SpotifySource @Inject constructor(
             if (spId.startsWith("dz_") || spId.startsWith("it_")) {
                 return@withContext Result.success(false)
             }
+            val syncRepo = syncRepository
+            if (syncRepo != null) {
+                syncRepo.enqueueTrackLike(
+                    trackId = spId,
+                    liked = favorite,
+                    title = track.title,
+                    artist = track.artist,
+                    album = track.album,
+                    durationMs = track.durationMs,
+                    artworkUrl = track.artworkUri,
+                    localTrackId = track.id.takeIf { it > 0L }
+                )
+                return@withContext Result.success(true)
+            }
             val token = authManager.getValidAccessToken().getOrNull() ?: return@withContext Result.success(false)
             val bearer = "Bearer $token"
             val uri = "spotify:track:$spId"
@@ -1737,6 +1819,16 @@ class SpotifySource @Inject constructor(
                 persistDiskCache(acctId, _cachedHomeFeed.value, _savedAlbums.value, _followedArtists.value)
             }
 
+            val syncRepo = syncRepository
+            if (syncRepo != null) {
+                syncRepo.enqueueArtistFollow(
+                    rawArtistId = artistId,
+                    follow = follow,
+                    name = cardHint?.title.orEmpty(),
+                    artworkUrl = cardHint?.artworkUrl
+                )
+                return@withContext Result.success(true)
+            }
             val token = authManager.getValidAccessToken().getOrNull() ?: return@withContext Result.success(false)
             val bearer = "Bearer $token"
             val ok = runCatching {
@@ -1786,6 +1878,11 @@ class SpotifySource @Inject constructor(
                 albumId.startsWith("spotify:it_album:") || albumId.startsWith("it_")
             ) {
                 return@withContext Result.success(false)
+            }
+            val syncRepo = syncRepository
+            if (syncRepo != null) {
+                syncRepo.enqueueAlbumSave(rawAlbumId = albumId, save = save)
+                return@withContext Result.success(true)
             }
             val token = authManager.getValidAccessToken().getOrNull() ?: return@withContext Result.success(false)
             val bearer = "Bearer $token"
@@ -2250,6 +2347,56 @@ class SpotifySource @Inject constructor(
         }
     }
 
+    private suspend fun hydrateEditorialCuratedCards(): List<OnlineCatalogCard> = coroutineScope {
+        CURATED_EDITORIAL_PLAYLISTS.map { (id, fallbackTitle, mood) ->
+            async {
+                val cached = editorialCoverCache[id]
+                if (cached != null) {
+                    val subtitle = if (cached.second > 0) "${cached.second} songs • $mood" else mood
+                    return@async OnlineCatalogCard(
+                        itemType = OnlineItemType.PLAYLIST,
+                        title = fallbackTitle,
+                        subtitle = subtitle,
+                        artworkUrl = cached.first,
+                        browseId = "spotify:playlist:$id",
+                        playlistId = id
+                    )
+                }
+                val resolved = withTimeoutOrNull(2_800L) {
+                    spotifyImportRepo.resolveShareLinkPublicEmbed(
+                        ParsedSpotifyLink(
+                            type = SpotifyLinkType.PLAYLIST,
+                            id = id,
+                            canonicalUrl = "https://open.spotify.com/playlist/$id"
+                        )
+                    ).getOrNull()
+                }
+                if (resolved != null && resolved.tracks.isNotEmpty()) {
+                    val art = resolved.artworkUrl
+                    val cnt = resolved.tracks.size
+                    editorialCoverCache[id] = art to cnt
+                    OnlineCatalogCard(
+                        itemType = OnlineItemType.PLAYLIST,
+                        title = resolved.collectionName.ifBlank { fallbackTitle },
+                        subtitle = "$cnt songs • $mood",
+                        artworkUrl = art,
+                        browseId = "spotify:playlist:$id",
+                        playlistId = id
+                    )
+                } else {
+                    OnlineCatalogCard(
+                        itemType = OnlineItemType.PLAYLIST,
+                        title = fallbackTitle,
+                        subtitle = mood,
+                        artworkUrl = null,
+                        browseId = "spotify:playlist:$id",
+                        playlistId = id
+                    )
+                }
+            }
+        }.awaitAll()
+    }
+
     private fun isLocallyUnfollowed(browseId: String?): Boolean {
         val raw = browseId?.removePrefix("spotify:artist:")?.trim()
         return !raw.isNullOrEmpty() && raw in locallyUnfollowedArtistIds
@@ -2265,5 +2412,36 @@ class SpotifySource @Inject constructor(
         const val SPOTIFY_SEARCH_MAX_LIMIT = 10
         const val HOME_STALE_WINDOW_MS = 60_000L
         private const val DISK_CACHE_PREFIX = "spotify_home_cache_"
+
+        /**
+         * Official Spotify editorial playlists live-verified to expose full tracklists (50-100 tracks)
+         * via `open.spotify.com/embed/playlist/{id}` even in Personal/Dev Mode.
+         */
+        val CURATED_EDITORIAL_PLAYLISTS: List<Triple<String, String, String>> = listOf(
+            Triple("37i9dQZF1DXcBWIGoYBM5M", "Today’s Top Hits", "Global Curated"),
+            Triple("37i9dQZF1DX0XUfTFmNBRM", "Hot Hits Hindi", "Daily Picks"),
+            Triple("37i9dQZF1DX0XUsuxWHRQd", "RapCaviar", "Hip-Hop Curated"),
+            Triple("37i9dQZF1DX4WYpdgoIcn6", "Chill Hits", "Mood Curated"),
+            Triple("37i9dQZF1DWUa8ZRTfalHk", "Pop Rising", "Fresh Drops"),
+            Triple("37i9dQZF1DX4SBhb3fqCJd", "RNB X", "R&B Curated"),
+            Triple("37i9dQZF1DXaXB8fQg7xif", "Dance Party", "Energy Mix"),
+            Triple("37i9dQZF1DX76Wlfdnj7AP", "Beast Mode", "Workout Mix"),
+            Triple("37i9dQZF1DWWQRwui0ExPn", "lofi beats", "Focus & Study"),
+            Triple("37i9dQZF1DWXRqgorJj26U", "Rock Classics", "Timeless Rock"),
+            Triple("37i9dQZF1DXbITWG1ZJKYt", "Jazz Classics", "Smooth Jazz"),
+            Triple("37i9dQZF1DX10zKzsJ2jva", "Viva Latino", "Latin Hits"),
+            Triple("37i9dQZF1DX0vHZ8elq0UK", "Energy Booster: Pop", "Upbeat Pop"),
+            Triple("37i9dQZF1DX4sWSpwq3LiO", "Peaceful Piano", "Calm Curated")
+        )
+
+        /**
+         * Spotify personalized algorithmic mixes (`37i9dQZF1E...`) return 0 tracks on both
+         * the Web API and Spotify's public embed endpoint — always exclude them from Home shelves.
+         */
+        fun isUnplayablePersonalizedMixId(rawId: String?): Boolean {
+            if (rawId.isNullOrBlank()) return false
+            val id = rawId.removePrefix("spotify:playlist:").trim()
+            return id.startsWith("37i9dQZF1E", ignoreCase = true)
+        }
     }
 }

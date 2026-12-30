@@ -1012,6 +1012,9 @@ fun RexAppShell(
                 },
                 likedVideoIds = likedVideoIds,
                 onToggleLikeTrack = { onlineMusicViewModel.toggleOnlineTrackFavorite(it) },
+                onSharePlaylist = { title, browseId, shareUrl ->
+                    onlineMusicViewModel.sharePlaylistLink(title, browseId, shareUrl)
+                },
                 onPrefetchSpotifyTracks = { visible, scope ->
                     onlineMusicViewModel.prefetchVisibleSpotifyTracks(visible, scope)
                 }

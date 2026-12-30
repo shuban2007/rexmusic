@@ -36,7 +36,8 @@ data class StoredSpotifyCredentials(
     val email: String = "",
     val productTier: String = "unknown",
     val avatarUrl: String = "",
-    val reauthRequired: Boolean = false
+    val reauthRequired: Boolean = false,
+    val grantedScopes: String = ""
 ) {
     val hasActiveTokens: Boolean
         get() = accessToken.isNotBlank() || refreshToken.isNotBlank()
@@ -146,6 +147,7 @@ class SecureTokenStore(
         val PRODUCT_TIER = stringPreferencesKey("sp_product_tier")
         val AVATAR_URL = stringPreferencesKey("sp_avatar_url")
         val REAUTH_REQUIRED = stringPreferencesKey("sp_reauth_required")
+        val GRANTED_SCOPES = stringPreferencesKey("sp_granted_scopes")
     }
 
     suspend fun readSpotifyCredentials(): StoredSpotifyCredentials = mutex.withLock {
@@ -177,7 +179,8 @@ class SecureTokenStore(
             email = email,
             productTier = prefs[Keys.PRODUCT_TIER].orEmpty().ifBlank { "unknown" },
             avatarUrl = prefs[Keys.AVATAR_URL].orEmpty(),
-            reauthRequired = prefs[Keys.REAUTH_REQUIRED] == "true"
+            reauthRequired = prefs[Keys.REAUTH_REQUIRED] == "true",
+            grantedScopes = prefs[Keys.GRANTED_SCOPES].orEmpty()
         )
     }
 
@@ -197,6 +200,7 @@ class SecureTokenStore(
             prefs[Keys.PRODUCT_TIER] = creds.productTier.ifBlank { "unknown" }
             prefs[Keys.AVATAR_URL] = creds.avatarUrl
             prefs[Keys.REAUTH_REQUIRED] = creds.reauthRequired.toString()
+            prefs[Keys.GRANTED_SCOPES] = creds.grantedScopes
         }
     }
 

@@ -165,6 +165,9 @@ class UserPreferencesRepository @Inject constructor(
         val SPOTIFY_AVATAR_URL = stringPreferencesKey("spotify_avatar_url")
         val SPOTIFY_NEEDS_REAUTH = booleanPreferencesKey("spotify_needs_reauth")
         val SPOTIFY_LAST_SYNC = longPreferencesKey("spotify_last_sync")
+        val SPOTIFY_GRANTED_SCOPES = stringPreferencesKey("spotify_granted_scopes")
+        val SPOTIFY_REQUIRES_SCOPE_UPGRADE = booleanPreferencesKey("spotify_requires_scope_upgrade")
+        val SPOTIFY_LAST_FULL_LIKES_RECONCILE_MS = longPreferencesKey("spotify_last_full_likes_reconcile_ms")
         val ACTIVE_ONLINE_SOURCE = stringPreferencesKey("active_online_source")
         val FIRST_LAUNCH_SOURCE_PICKER_DONE = booleanPreferencesKey("first_launch_source_picker_done")
         val SPOTIFY_LYRICS_DEFAULTS_APPLIED = booleanPreferencesKey("spotify_lyrics_defaults_applied")
@@ -286,7 +289,9 @@ class UserPreferencesRepository @Inject constructor(
                 tokenIssuedAtMs = prefs[Keys.SPOTIFY_TOKEN_ISSUED_AT] ?: 0L,
                 expiresAtMs = prefs[Keys.SPOTIFY_EXPIRES_AT] ?: 0L,
                 lastSyncedAtMs = prefs[Keys.SPOTIFY_LAST_SYNC] ?: 0L,
-                needsReauth = prefs[Keys.SPOTIFY_NEEDS_REAUTH] ?: false
+                needsReauth = prefs[Keys.SPOTIFY_NEEDS_REAUTH] ?: false,
+                grantedScopes = prefs[Keys.SPOTIFY_GRANTED_SCOPES] ?: "",
+                requiresScopeUpgrade = prefs[Keys.SPOTIFY_REQUIRES_SCOPE_UPGRADE] ?: false
             ),
             youtubeMusicSession = YouTubeMusicAccountSession(
                 isConnected = !prefs[Keys.YTM_COOKIE_HEADER].isNullOrBlank() &&
@@ -496,7 +501,9 @@ class UserPreferencesRepository @Inject constructor(
         avatarUrl: String? = null,
         tokenIssuedAtMs: Long = 0L,
         expiresAtMs: Long = 0L,
-        needsReauth: Boolean = false
+        needsReauth: Boolean = false,
+        grantedScopes: String = "",
+        requiresScopeUpgrade: Boolean = false
     ) {
         context.rexDataStore.edit {
             it.remove(Keys.SPOTIFY_ACCESS_TOKEN)
@@ -510,7 +517,20 @@ class UserPreferencesRepository @Inject constructor(
             it[Keys.SPOTIFY_TOKEN_ISSUED_AT] = tokenIssuedAtMs
             it[Keys.SPOTIFY_EXPIRES_AT] = expiresAtMs
             it[Keys.SPOTIFY_NEEDS_REAUTH] = needsReauth
+            if (grantedScopes.isNotBlank()) it[Keys.SPOTIFY_GRANTED_SCOPES] = grantedScopes
+            it[Keys.SPOTIFY_REQUIRES_SCOPE_UPGRADE] = requiresScopeUpgrade
         }
+    }
+
+    suspend fun getSpotifyLastFullLikesReconcileMs(): Long =
+        context.rexDataStore.data.map { it[Keys.SPOTIFY_LAST_FULL_LIKES_RECONCILE_MS] ?: 0L }.let { flow ->
+            var value = 0L
+            flow.collect { value = it; return@collect }
+            value
+        }
+
+    suspend fun setSpotifyLastFullLikesReconcileMs(timestampMs: Long) {
+        context.rexDataStore.edit { it[Keys.SPOTIFY_LAST_FULL_LIKES_RECONCILE_MS] = timestampMs }
     }
 
     suspend fun consumeLegacyPlaintextSpotifyTokens(): SpotifyTokens? {
@@ -545,6 +565,9 @@ class UserPreferencesRepository @Inject constructor(
             it.remove(Keys.SPOTIFY_PRODUCT_TIER)
             it.remove(Keys.SPOTIFY_AVATAR_URL)
             it.remove(Keys.SPOTIFY_NEEDS_REAUTH)
+            it.remove(Keys.SPOTIFY_GRANTED_SCOPES)
+            it.remove(Keys.SPOTIFY_REQUIRES_SCOPE_UPGRADE)
+            it.remove(Keys.SPOTIFY_LAST_FULL_LIKES_RECONCILE_MS)
         }
     }
 

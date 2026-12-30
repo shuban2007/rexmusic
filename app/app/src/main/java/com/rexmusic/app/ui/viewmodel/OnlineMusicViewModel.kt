@@ -58,6 +58,7 @@ class OnlineMusicViewModel @Inject constructor(
     private val onlineRepo: YouTubeMusicOnlineRepository,
     private val youtubeRepo: com.rexmusic.app.data.youtube.YouTubeMusicRepository,
     private val spotifySource: com.rexmusic.app.data.spotify.SpotifySource,
+    private val spotifySyncRepo: com.rexmusic.app.data.spotify.SpotifySyncRepository,
     private val spotifyAudioBridge: com.rexmusic.app.data.spotify.SpotifyAudioMatchBridge,
     private val spotifyImportRepo: com.rexmusic.app.data.spotify.SpotifyImportRepository,
     private val spotifyDao: com.rexmusic.app.data.dao.SpotifyImportDao,
@@ -285,6 +286,20 @@ class OnlineMusicViewModel @Inject constructor(
         viewModelScope.launch {
             spotifySource.attachDiskCacheDir(appContext.filesDir)
             spotifySource.hydrateDiskCacheIfAvailable()
+        }
+        viewModelScope.launch {
+            spotifySyncRepo.syncErrorEvents.collect { msg ->
+                if (msg.isNotBlank()) _statusMessage.value = msg
+            }
+        }
+        viewModelScope.launch {
+            spotifySession.collect { sess ->
+                if (sess.isConnected && !sess.needsReauth) {
+                    com.rexmusic.app.service.SpotifyInboundSyncWorker.schedulePeriodic(appContext)
+                } else {
+                    com.rexmusic.app.service.SpotifyInboundSyncWorker.cancelPeriodic(appContext)
+                }
+            }
         }
         viewModelScope.launch {
             spotifySource.cachedHomeFeed.collect { feed ->
@@ -1032,6 +1047,8 @@ class OnlineMusicViewModel @Inject constructor(
                 val localMap = deviceFolderTracks.value.associateBy { it.id }
                 val cached = spotifyDao.getCandidatesForPlaylistSnapshot(spPlaylistId)
                 val cachedPl = spotifyDao.getPlaylist(spPlaylistId)
+                val canonicalShareUrl = "https://open.spotify.com/playlist/$spPlaylistId"
+                val playlistEditable = cachedPl?.isEditable ?: false
                 if (cached.isNotEmpty()) {
                     _detailModal.value = OnlineDetailModalState.Playlist(
                         OnlinePlaylistDetail(
@@ -1053,21 +1070,26 @@ class OnlineMusicViewModel @Inject constructor(
                                     isLocalDownloaded = local?.isDownloadedFile == true,
                                     localFolderName = local?.folderName
                                 )
-                            }
+                            },
+                            isEditable = playlistEditable,
+                            shareUrl = canonicalShareUrl
                         )
                     )
                     // Instant open for synced playlists without blocking on slow network
                     _isLoadingDetail.value = false
                 }
                 val live = kotlinx.coroutines.withTimeoutOrNull(9_000L) {
-                    spotifyImportRepo.resolveShareLinkWithUserToken(browseId).getOrNull()
+                    spotifyImportRepo.resolveShareLinkWithUserToken(browseId)
+                        .getOrNull()
+                        ?.takeIf { it.tracks.isNotEmpty() }
+                        ?: spotifyImportRepo.resolveShareLinkAnyMethod(canonicalShareUrl).getOrNull()
                 }
                 if (live != null && live.tracks.isNotEmpty()) {
                     val resolvedArt = live.artworkUrl ?: fallbackArtworkUrl ?: cachedPl?.artworkUrl
                     _detailModal.value = OnlineDetailModalState.Playlist(
                         OnlinePlaylistDetail(
                             browseId = browseId,
-                            title = live.collectionName,
+                            title = live.collectionName.ifBlank { titleHint.ifBlank { "Spotify Playlist" } },
                             subtitle = "${live.tracks.size} tracks • Spotify",
                             artworkUrl = resolvedArt,
                             tracks = live.tracks.map { c ->
@@ -1084,11 +1106,13 @@ class OnlineMusicViewModel @Inject constructor(
                                     isLocalDownloaded = local?.isDownloadedFile == true,
                                     localFolderName = local?.folderName
                                 )
-                            }
+                            },
+                            isEditable = playlistEditable,
+                            shareUrl = canonicalShareUrl
                         )
                     )
                 } else if (_detailModal.value == null) {
-                    _statusMessage.value = "Spotify doesn't share tracks for this curated mix in Personal API mode. Try one of your own playlists or Artist Radio!"
+                    _statusMessage.value = "Spotify doesn't expose tracks for personalized mixes. Try Daily Curated Playlists, your own playlists, or Artist Radio!"
                 }
                 _isLoadingDetail.value = false
             }
@@ -1560,6 +1584,40 @@ class OnlineMusicViewModel @Inject constructor(
                 prefsRepo.removeSavedOnlineCollection(key)
             }
             _statusMessage.value = if (nextPinned) "Pinned \"${detail.title}\" to Library" else "Unpinned \"${detail.title}\""
+        }
+    }
+
+    fun sharePlaylistLink(
+        title: String,
+        browseId: String?,
+        explicitShareUrl: String? = null
+    ) {
+        val url = explicitShareUrl?.takeIf { it.isNotBlank() } ?: when {
+            browseId.isNullOrBlank() -> null
+            browseId.startsWith("spotify:playlist:") ->
+                "https://open.spotify.com/playlist/${browseId.removePrefix("spotify:playlist:")}"
+            browseId.startsWith("VL") ->
+                "https://music.youtube.com/playlist?list=${browseId.removePrefix("VL")}"
+            browseId.startsWith("PL") || browseId.startsWith("OLAK") ->
+                "https://music.youtube.com/playlist?list=$browseId"
+            else -> null
+        }
+        val text = if (!url.isNullOrBlank()) {
+            "Check out \"$title\" on RexMusic: $url"
+        } else {
+            "Check out \"$title\" on RexMusic"
+        }
+        runCatching {
+            val sendIntent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(android.content.Intent.EXTRA_TEXT, text)
+            }
+            val chooser = android.content.Intent.createChooser(sendIntent, "Share Playlist").apply {
+                addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            appContext.startActivity(chooser)
+        }.onFailure {
+            _statusMessage.value = "Couldn't open share sheet right now."
         }
     }
 

@@ -67,6 +67,7 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.material3.AlertDialog
@@ -3997,6 +3998,26 @@ private fun LibraryDetailContainer(
                                             tint = if (allDownloaded) RexColors.EmeraldGlow else RexColors.IceCyan
                                         )
                                     }
+                                    IconButton(
+                                        onClick = {
+                                            onlineMusicViewModel.sharePlaylistLink(
+                                                title = detailView.ytPlaylist.title,
+                                                browseId = detailView.ytPlaylist.browseId
+                                            )
+                                        }
+                                    ) {
+                                        Icon(Icons.Rounded.Share, contentDescription = "Share Playlist", tint = RexColors.TextPrimary)
+                                    }
+                                } else if (detailView is LibraryDetailView.PlaylistDetail) {
+                                    val pl = activePlaylist ?: detailView.playlist
+                                    IconButton(
+                                        onClick = {
+                                            val bid = pl.spotifyPlaylistId?.takeIf { it.isNotBlank() }?.let { "spotify:playlist:$it" }
+                                            onlineMusicViewModel.sharePlaylistLink(title = pl.name, browseId = bid)
+                                        }
+                                    ) {
+                                        Icon(Icons.Rounded.Share, contentDescription = "Share Playlist", tint = RexColors.TextPrimary)
+                                    }
                                 }
                             }
                         }
@@ -4072,6 +4093,29 @@ private fun LibraryDetailContainer(
                                             "Download Playlist (${ytPlaylistCatalogTracks.size})"
                                         }
                                     )
+                                }
+                            }
+                            if (detailView is LibraryDetailView.YouTubePlaylistDetail || detailView is LibraryDetailView.PlaylistDetail) {
+                                OutlinedButton(
+                                    onClick = {
+                                        when (detailView) {
+                                            is LibraryDetailView.YouTubePlaylistDetail -> onlineMusicViewModel.sharePlaylistLink(
+                                                title = detailView.ytPlaylist.title,
+                                                browseId = detailView.ytPlaylist.browseId
+                                            )
+                                            is LibraryDetailView.PlaylistDetail -> {
+                                                val pl = activePlaylist ?: detailView.playlist
+                                                val bid = pl.spotifyPlaylistId?.takeIf { it.isNotBlank() }?.let { "spotify:playlist:$it" }
+                                                onlineMusicViewModel.sharePlaylistLink(title = pl.name, browseId = bid)
+                                            }
+                                            else -> Unit
+                                        }
+                                    },
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Share Playlist")
                                 }
                             }
                         }

@@ -36,6 +36,7 @@ import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PushPin
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -355,6 +356,7 @@ fun OnlineDetailModalDialog(
     onToggleCollectionPin: (() -> Unit)? = null,
     likedVideoIds: Set<String> = emptySet(),
     onToggleLikeTrack: ((OnlineCatalogTrack) -> Unit)? = null,
+    onSharePlaylist: ((title: String, browseId: String, shareUrl: String?) -> Unit)? = null,
     onPrefetchSpotifyTracks: ((List<OnlineCatalogTrack>, String) -> Unit)? = null
 ) {
     if (detailState == null && !isLoading) return
@@ -483,6 +485,14 @@ fun OnlineDetailModalDialog(
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
+                                        if (detailState is OnlineDetailModalState.Playlist && !detailState.detail.isEditable) {
+                                            Text(
+                                                text = "Read-only playlist",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = RexColors.TextSecondary.copy(alpha = 0.78f),
+                                                maxLines = 1
+                                            )
+                                        }
                                     }
                                 }
                                 if (onToggleCollectionFavorite != null) {
@@ -501,6 +511,23 @@ fun OnlineDetailModalDialog(
                                             imageVector = if (allDownloadedTop) Icons.Rounded.DownloadDone else Icons.Rounded.Download,
                                             contentDescription = if (allDownloadedTop) "All Downloaded" else "Download for Offline",
                                             tint = if (allDownloadedTop) RexColors.EmeraldGlow else RexColors.IceCyan
+                                        )
+                                    }
+                                }
+                                if (detailState is OnlineDetailModalState.Playlist && onSharePlaylist != null) {
+                                    IconButton(
+                                        onClick = {
+                                            onSharePlaylist(
+                                                detailState.detail.title,
+                                                detailState.detail.browseId,
+                                                detailState.detail.shareUrl
+                                            )
+                                        }
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Share,
+                                            contentDescription = "Share Playlist",
+                                            tint = RexColors.TextPrimary
                                         )
                                     }
                                 }

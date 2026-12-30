@@ -228,7 +228,9 @@ data class OnlinePlaylistDetail(
     val title: String,
     val subtitle: String = "",
     val artworkUrl: String? = null,
-    val tracks: List<OnlineCatalogTrack> = emptyList()
+    val tracks: List<OnlineCatalogTrack> = emptyList(),
+    val isEditable: Boolean = false,
+    val shareUrl: String? = null
 )
 
 data class ResolvedAudioStream(

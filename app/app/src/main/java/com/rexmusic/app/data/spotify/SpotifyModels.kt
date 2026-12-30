@@ -2,11 +2,15 @@ package com.rexmusic.app.data.spotify
 
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonObject
+import okhttp3.RequestBody
 import retrofit2.Response
+import retrofit2.http.Body
 import retrofit2.http.DELETE
 import retrofit2.http.Field
 import retrofit2.http.FormUrlEncoded
 import retrofit2.http.GET
+import retrofit2.http.HTTP
 import retrofit2.http.Header
 import retrofit2.http.POST
 import retrofit2.http.PUT
@@ -89,6 +93,10 @@ data class SpotifyPlaylistDetailsDto(
     val id: String = "",
     val name: String = "",
     val description: String? = null,
+    val collaborative: Boolean = false,
+    @SerialName("public") val isPublic: Boolean? = null,
+    @SerialName("snapshot_id") val snapshotId: String? = null,
+    val owner: SpotifyPlaylistOwner? = null,
     val images: List<SpotifyImage> = emptyList(),
     val tracks: SpotifyPlaylistTracksMeta? = null,
     val items: SpotifyPlaylistTracksMeta? = null
@@ -130,6 +138,7 @@ data class SpotifyPlaylistDto(
     val description: String? = null,
     val collaborative: Boolean = false,
     @SerialName("public") val isPublic: Boolean? = null,
+    @SerialName("snapshot_id") val snapshotId: String? = null,
     val owner: SpotifyPlaylistOwner? = null,
     val images: List<SpotifyImage> = emptyList(),
     val tracks: SpotifyPlaylistTracksMeta? = null,
@@ -137,6 +146,82 @@ data class SpotifyPlaylistDto(
 ) {
     fun resolvedTotalTracks(): Int = items?.total ?: tracks?.total ?: 0
 }
+
+@Serializable
+data class SpotifyIdsRequest(
+    val ids: List<String>
+)
+
+@Serializable
+data class SpotifyPlaylistCreateRequest(
+    val name: String,
+    val description: String = "",
+    @SerialName("public") val isPublic: Boolean = false,
+    val collaborative: Boolean = false
+)
+
+@Serializable
+data class SpotifyPlaylistUpdateRequest(
+    val name: String? = null,
+    val description: String? = null,
+    @SerialName("public") val isPublic: Boolean? = null,
+    val collaborative: Boolean? = null
+)
+
+@Serializable
+data class SpotifyPlaylistAddTracksRequest(
+    val uris: List<String>,
+    val position: Int? = null
+)
+
+@Serializable
+data class SpotifyTrackUriObject(
+    val uri: String
+)
+
+@Serializable
+data class SpotifyPlaylistRemoveTracksRequest(
+    val tracks: List<SpotifyTrackUriObject>,
+    @SerialName("snapshot_id") val snapshotId: String? = null
+)
+
+@Serializable
+data class SpotifyPlaylistReorderRequest(
+    @SerialName("range_start") val rangeStart: Int,
+    @SerialName("insert_before") val insertBefore: Int,
+    @SerialName("range_length") val rangeLength: Int = 1,
+    @SerialName("snapshot_id") val snapshotId: String? = null
+)
+
+@Serializable
+data class SpotifySnapshotResponse(
+    @SerialName("snapshot_id") val snapshotId: String? = null
+)
+
+@Serializable
+data class SpotifyDeviceDto(
+    val id: String? = null,
+    @SerialName("is_active") val isActive: Boolean = false,
+    @SerialName("is_restricted") val isRestricted: Boolean = false,
+    val name: String = "",
+    val type: String = "",
+    @SerialName("volume_percent") val volumePercent: Int? = null
+)
+
+@Serializable
+data class SpotifyDevicesResponseDto(
+    val devices: List<SpotifyDeviceDto> = emptyList()
+)
+
+@Serializable
+data class SpotifyPlayerStateDto(
+    val device: SpotifyDeviceDto? = null,
+    @SerialName("repeat_state") val repeatState: String? = null,
+    @SerialName("shuffle_state") val shuffleState: Boolean = false,
+    @SerialName("progress_ms") val progressMs: Long? = null,
+    @SerialName("is_playing") val isPlaying: Boolean = false,
+    val item: SpotifyTrackDto? = null
+)
 
 @Serializable
 data class SpotifyPagingResponse<T>(
@@ -274,6 +359,18 @@ interface SpotifyWebApiService {
         @Query("ids") idsCsv: String
     ): Response<List<Boolean>>
 
+    @PUT("v1/me/tracks")
+    suspend fun saveTracksBody(
+        @Header("Authorization") bearer: String,
+        @Body body: SpotifyIdsRequest
+    ): Response<Unit>
+
+    @HTTP(method = "DELETE", path = "v1/me/tracks", hasBody = true)
+    suspend fun removeSavedTracksBody(
+        @Header("Authorization") bearer: String,
+        @Body body: SpotifyIdsRequest
+    ): Response<Unit>
+
     @PUT("v1/me/albums")
     suspend fun saveAlbums(
         @Header("Authorization") bearer: String,
@@ -285,6 +382,13 @@ interface SpotifyWebApiService {
         @Header("Authorization") bearer: String,
         @Query("ids") idsCsv: String
     ): Response<Unit>
+
+    @GET("v1/me/following/contains")
+    suspend fun checkFollowedArtists(
+        @Header("Authorization") bearer: String,
+        @Query("type") type: String = "artist",
+        @Query("ids") idsCsv: String
+    ): Response<List<Boolean>>
 
     @PUT("v1/me/following")
     suspend fun followArtists(
@@ -298,6 +402,153 @@ interface SpotifyWebApiService {
         @Header("Authorization") bearer: String,
         @Query("type") type: String = "artist",
         @Query("ids") idsCsv: String
+    ): Response<Unit>
+
+    // --- Playlist Full CRUD, Reorder, Cover Art & Follow ---
+    @POST("v1/users/{user_id}/playlists")
+    suspend fun createPlaylist(
+        @Header("Authorization") bearer: String,
+        @Path("user_id") userId: String,
+        @Body body: SpotifyPlaylistCreateRequest
+    ): Response<SpotifyPlaylistDto>
+
+    @PUT("v1/playlists/{playlist_id}")
+    suspend fun updatePlaylistDetails(
+        @Header("Authorization") bearer: String,
+        @Path("playlist_id") playlistId: String,
+        @Body body: SpotifyPlaylistUpdateRequest
+    ): Response<Unit>
+
+    @POST("v1/playlists/{playlist_id}/items")
+    suspend fun addPlaylistItems(
+        @Header("Authorization") bearer: String,
+        @Path("playlist_id") playlistId: String,
+        @Body body: SpotifyPlaylistAddTracksRequest
+    ): Response<SpotifySnapshotResponse>
+
+    @POST("v1/playlists/{playlist_id}/tracks")
+    suspend fun addPlaylistTracks(
+        @Header("Authorization") bearer: String,
+        @Path("playlist_id") playlistId: String,
+        @Body body: SpotifyPlaylistAddTracksRequest
+    ): Response<SpotifySnapshotResponse>
+
+    @HTTP(method = "DELETE", path = "v1/playlists/{playlist_id}/items", hasBody = true)
+    suspend fun removePlaylistItems(
+        @Header("Authorization") bearer: String,
+        @Path("playlist_id") playlistId: String,
+        @Body body: SpotifyPlaylistRemoveTracksRequest
+    ): Response<SpotifySnapshotResponse>
+
+    @HTTP(method = "DELETE", path = "v1/playlists/{playlist_id}/tracks", hasBody = true)
+    suspend fun removePlaylistTracks(
+        @Header("Authorization") bearer: String,
+        @Path("playlist_id") playlistId: String,
+        @Body body: SpotifyPlaylistRemoveTracksRequest
+    ): Response<SpotifySnapshotResponse>
+
+    @PUT("v1/playlists/{playlist_id}/items")
+    suspend fun reorderPlaylistItems(
+        @Header("Authorization") bearer: String,
+        @Path("playlist_id") playlistId: String,
+        @Body body: SpotifyPlaylistReorderRequest
+    ): Response<SpotifySnapshotResponse>
+
+    @PUT("v1/playlists/{playlist_id}/tracks")
+    suspend fun reorderPlaylistTracks(
+        @Header("Authorization") bearer: String,
+        @Path("playlist_id") playlistId: String,
+        @Body body: SpotifyPlaylistReorderRequest
+    ): Response<SpotifySnapshotResponse>
+
+    @PUT("v1/playlists/{playlist_id}/images")
+    suspend fun uploadPlaylistCoverImage(
+        @Header("Authorization") bearer: String,
+        @Path("playlist_id") playlistId: String,
+        @Body base64JpegBody: RequestBody
+    ): Response<Unit>
+
+    @PUT("v1/playlists/{playlist_id}/followers")
+    suspend fun followPlaylist(
+        @Header("Authorization") bearer: String,
+        @Path("playlist_id") playlistId: String
+    ): Response<Unit>
+
+    @DELETE("v1/playlists/{playlist_id}/followers")
+    suspend fun unfollowPlaylist(
+        @Header("Authorization") bearer: String,
+        @Path("playlist_id") playlistId: String
+    ): Response<Unit>
+
+    // --- Spotify Connect Playback & Queue Sync ---
+    @GET("v1/me/player")
+    suspend fun getPlayerState(
+        @Header("Authorization") bearer: String
+    ): Response<SpotifyPlayerStateDto>
+
+    @GET("v1/me/player/devices")
+    suspend fun getPlayerDevices(
+        @Header("Authorization") bearer: String
+    ): Response<SpotifyDevicesResponseDto>
+
+    @PUT("v1/me/player/play")
+    suspend fun connectPlay(
+        @Header("Authorization") bearer: String,
+        @Query("device_id") deviceId: String? = null,
+        @Body body: JsonObject? = null
+    ): Response<Unit>
+
+    @PUT("v1/me/player/pause")
+    suspend fun connectPause(
+        @Header("Authorization") bearer: String,
+        @Query("device_id") deviceId: String? = null
+    ): Response<Unit>
+
+    @POST("v1/me/player/next")
+    suspend fun connectNext(
+        @Header("Authorization") bearer: String,
+        @Query("device_id") deviceId: String? = null
+    ): Response<Unit>
+
+    @POST("v1/me/player/previous")
+    suspend fun connectPrevious(
+        @Header("Authorization") bearer: String,
+        @Query("device_id") deviceId: String? = null
+    ): Response<Unit>
+
+    @PUT("v1/me/player/seek")
+    suspend fun connectSeek(
+        @Header("Authorization") bearer: String,
+        @Query("position_ms") positionMs: Long,
+        @Query("device_id") deviceId: String? = null
+    ): Response<Unit>
+
+    @PUT("v1/me/player/shuffle")
+    suspend fun connectShuffle(
+        @Header("Authorization") bearer: String,
+        @Query("state") state: Boolean,
+        @Query("device_id") deviceId: String? = null
+    ): Response<Unit>
+
+    @PUT("v1/me/player/repeat")
+    suspend fun connectRepeat(
+        @Header("Authorization") bearer: String,
+        @Query("state") state: String,
+        @Query("device_id") deviceId: String? = null
+    ): Response<Unit>
+
+    @PUT("v1/me/player/volume")
+    suspend fun connectVolume(
+        @Header("Authorization") bearer: String,
+        @Query("volume_percent") volumePercent: Int,
+        @Query("device_id") deviceId: String? = null
+    ): Response<Unit>
+
+    @POST("v1/me/player/queue")
+    suspend fun connectAddToQueue(
+        @Header("Authorization") bearer: String,
+        @Query("uri") trackUri: String,
+        @Query("device_id") deviceId: String? = null
     ): Response<Unit>
 
     @GET("v1/me/albums")

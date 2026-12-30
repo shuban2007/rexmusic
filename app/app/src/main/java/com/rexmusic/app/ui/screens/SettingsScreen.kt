@@ -1174,6 +1174,33 @@ fun SettingsScreen(
                                                             style = MaterialTheme.typography.labelSmall,
                                                             color = RexColors.IceCyan
                                                         )
+                                                        if (spSession.requiresScopeUpgrade) {
+                                                            RexGlassCard(
+                                                                tint = RexColors.WarmAmber.copy(alpha = 0.16f),
+                                                                contentPadding = PaddingValues(12.dp)
+                                                            ) {
+                                                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                                    Text(
+                                                                        text = "Upgrade Spotify permissions for full two-way sync",
+                                                                        style = MaterialTheme.typography.labelLarge,
+                                                                        fontWeight = FontWeight.SemiBold,
+                                                                        color = RexColors.WarmAmber
+                                                                    )
+                                                                    Text(
+                                                                        text = "Read-only library access keeps working. Tap below once to enable playlist editing & live sync.",
+                                                                        style = MaterialTheme.typography.bodySmall,
+                                                                        color = RexColors.TextSecondary
+                                                                    )
+                                                                    RexLiquidButton(
+                                                                        onClick = { viewModel.connectSpotify(context) },
+                                                                        tint = RexColors.WarmAmber,
+                                                                        modifier = Modifier.fillMaxWidth()
+                                                                    ) {
+                                                                        Text("Upgrade Permissions", color = Color.Black, fontWeight = FontWeight.SemiBold)
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
                                                         Text(
                                                             text = "Upgraded from v1.0.24 or earlier? Tap Disconnect & reconnect once to enable Top Mixes, Wrapped Highlights, Followed Artists & two-way Likes.",
                                                             style = MaterialTheme.typography.labelSmall,

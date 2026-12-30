@@ -34,7 +34,9 @@ data class SpotifyUserSession(
     val tokenIssuedAtMs: Long = 0L,
     val expiresAtMs: Long = 0L,
     val lastSyncedAtMs: Long = 0L,
-    val needsReauth: Boolean = false
+    val needsReauth: Boolean = false,
+    val grantedScopes: String = "",
+    val requiresScopeUpgrade: Boolean = false
 )
 
 data class SpotifyPlaylist(
@@ -42,8 +44,13 @@ data class SpotifyPlaylist(
     val name: String,
     val description: String = "",
     val ownerName: String = "",
+    val ownerId: String = "",
     val isCollaborative: Boolean = false,
     val isPrivate: Boolean = false,
+    val isOwnedByUser: Boolean = false,
+    val isEditable: Boolean = false,
+    val snapshotId: String = "",
+    val isLocallyPinned: Boolean = false,
     val artworkUrl: String? = null,
     val totalTracks: Int = 0,
     val importedTracks: Int = 0,

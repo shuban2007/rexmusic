@@ -71,6 +71,7 @@ class SpotifyPkceAuthManager @Inject constructor(
             .connectTimeout(6, java.util.concurrent.TimeUnit.SECONDS)
             .readTimeout(8, java.util.concurrent.TimeUnit.SECONDS)
             .callTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
+            .addInterceptor(SpotifyRateLimitInterceptor())
             .addInterceptor(ResilientRetryInterceptor())
             .authenticator(
                 SpotifyAuthAuthenticator(
@@ -239,6 +240,8 @@ class SpotifyPkceAuthManager @Inject constructor(
             val tier = SpotifyAccountTier.fromProduct(profile?.product)
             val avatarUrl = profile?.images?.firstOrNull()?.url.orEmpty()
 
+            val grantedScopes = body.scope.trim().ifBlank { SPOTIFY_SCOPES }
+            val needsScopeUpgrade = !hasAllTwoWaySyncScopes(grantedScopes)
             tokenStore.writeSpotifyCredentials(
                 StoredSpotifyCredentials(
                     accessToken = body.accessToken,
@@ -250,7 +253,8 @@ class SpotifyPkceAuthManager @Inject constructor(
                     email = email,
                     productTier = tier.rawValue,
                     avatarUrl = avatarUrl,
-                    reauthRequired = false
+                    reauthRequired = false,
+                    grantedScopes = grantedScopes
                 )
             )
             if (userId.isNotBlank()) {
@@ -275,7 +279,9 @@ class SpotifyPkceAuthManager @Inject constructor(
                 avatarUrl = avatarUrl.takeIf { it.isNotBlank() },
                 tokenIssuedAtMs = now,
                 expiresAtMs = expiresAt,
-                needsReauth = false
+                needsReauth = false,
+                grantedScopes = grantedScopes,
+                requiresScopeUpgrade = needsScopeUpgrade
             )
             lifecycleManager.onFreshLoginCompleted()
             Result.success(displayName)
@@ -358,11 +364,14 @@ class SpotifyPkceAuthManager @Inject constructor(
                 }
 
                 val newExpiresAt = System.currentTimeMillis() + (body.expiresInSec * 1000L) - PROACTIVE_REFRESH_BUFFER_MS
+                val nextScopes = body.scope.trim().ifBlank { creds.grantedScopes }
+                val needsScopeUpgrade = !hasAllTwoWaySyncScopes(nextScopes)
                 val nextCreds = creds.copy(
                     accessToken = body.accessToken,
                     refreshToken = body.refreshToken?.takeIf { it.isNotBlank() } ?: creds.refreshToken,
                     expiresAtMs = newExpiresAt,
-                    reauthRequired = false
+                    reauthRequired = false,
+                    grantedScopes = nextScopes
                 )
                 tokenStore.writeSpotifyCredentials(nextCreds)
                 prefsRepo.updateSpotifyUiSnapshot(
@@ -374,7 +383,9 @@ class SpotifyPkceAuthManager @Inject constructor(
                     avatarUrl = nextCreds.avatarUrl.takeIf { it.isNotBlank() },
                     tokenIssuedAtMs = nextCreds.tokenIssuedAtMs,
                     expiresAtMs = newExpiresAt,
-                    needsReauth = false
+                    needsReauth = false,
+                    grantedScopes = nextScopes,
+                    requiresScopeUpgrade = needsScopeUpgrade
                 )
                 Result.success(body.accessToken)
             } catch (_: Throwable) {
@@ -405,7 +416,32 @@ class SpotifyPkceAuthManager @Inject constructor(
 
     suspend fun checkSessionOnForeground() = withContext(Dispatchers.IO) {
         migrateLegacyPlaintextTokensIfNeeded()
-        lifecycleManager.evaluateSessionHealth()
+        val healthy = lifecycleManager.evaluateSessionHealth()
+        if (healthy) {
+            val creds = tokenStore.readSpotifyCredentials()
+            if (creds.hasActiveTokens) {
+                val upgradeNeeded = !hasAllTwoWaySyncScopes(creds.grantedScopes)
+                prefsRepo.updateSpotifyUiSnapshot(
+                    isConnected = true,
+                    displayName = creds.displayName,
+                    userId = creds.accountId,
+                    email = creds.email,
+                    productTier = SpotifyAccountTier.fromProduct(creds.productTier),
+                    avatarUrl = creds.avatarUrl.takeIf { it.isNotBlank() },
+                    tokenIssuedAtMs = creds.tokenIssuedAtMs,
+                    expiresAtMs = creds.expiresAtMs,
+                    needsReauth = false,
+                    grantedScopes = creds.grantedScopes,
+                    requiresScopeUpgrade = upgradeNeeded
+                )
+            }
+        }
+    }
+
+    suspend fun requiresScopeUpgrade(): Boolean {
+        migrateLegacyPlaintextTokensIfNeeded()
+        val creds = tokenStore.readSpotifyCredentials()
+        return creds.hasActiveTokens && !hasAllTwoWaySyncScopes(creds.grantedScopes)
     }
 
     suspend fun disconnect() {
@@ -414,9 +450,30 @@ class SpotifyPkceAuthManager @Inject constructor(
     }
 
     companion object {
+        val REQUIRED_TWO_WAY_SCOPES: Set<String> = setOf(
+            "user-library-read",
+            "user-library-modify",
+            "playlist-read-private",
+            "playlist-read-collaborative",
+            "playlist-modify-public",
+            "playlist-modify-private",
+            "user-follow-read",
+            "user-follow-modify",
+            "user-read-playback-state",
+            "user-modify-playback-state",
+            "user-read-currently-playing",
+            "user-read-recently-played"
+        )
+
         const val SPOTIFY_SCOPES =
-            "user-read-private user-read-email user-library-read user-library-modify playlist-read-private playlist-read-collaborative user-follow-read user-follow-modify user-top-read user-read-recently-played streaming user-modify-playback-state user-read-playback-state"
+            "user-read-private user-read-email user-library-read user-library-modify playlist-read-private playlist-read-collaborative playlist-modify-public playlist-modify-private user-follow-read user-follow-modify user-top-read user-read-recently-played streaming user-modify-playback-state user-read-playback-state user-read-currently-playing"
         private const val PROACTIVE_REFRESH_BUFFER_MS = 120_000L
+
+        fun hasAllTwoWaySyncScopes(grantedScopes: String): Boolean {
+            if (grantedScopes.isBlank()) return false
+            val granted = grantedScopes.split(Regex("\\s+")).filter { it.isNotBlank() }.toSet()
+            return REQUIRED_TWO_WAY_SCOPES.all { it in granted }
+        }
 
         fun generateCodeVerifier(): String {
             val bytes = ByteArray(64)

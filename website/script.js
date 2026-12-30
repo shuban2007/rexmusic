@@ -1,22 +1,22 @@
 import { initAcousticStage } from '/js/acoustic-scene.js?v=1.0.22';
 
 const DEFAULT_RELEASE = {
-  versionCode: 49,
-  versionName: '1.0.32',
+  versionCode: 50,
+  versionName: '1.0.33',
   publishedAt: '2026-12-29',
   downloadPageUrl: 'https://rexmusic.antideploy.app/download',
-  apkUrl: 'https://github.com/shuban2007/rexmusic/releases/download/v1.0.32/RexMusic-1.0.32.apk',
-  githubReleaseUrl: 'https://github.com/shuban2007/rexmusic/releases/tag/v1.0.32',
-  fileName: 'RexMusic-1.0.32.apk',
+  apkUrl: 'https://github.com/shuban2007/rexmusic/releases/download/v1.0.33/RexMusic-1.0.33.apk',
+  githubReleaseUrl: 'https://github.com/shuban2007/rexmusic/releases/tag/v1.0.33',
+  fileName: 'RexMusic-1.0.33.apk',
   fileSizeLabel: '86.1 MB',
   minAndroid: 'Android 8.0 – 15',
-  sha256: '1c46475c1ba1762ceee9773be38139a39e9b19e8537fe42778df5b29270fc4ae',
+  sha256: '4e1fd80b009f835384ce618098907ed27b8ea4fc47b23f7ca62bab7f1765846d',
   releaseNotes: [
-      "Note: Current Beta matches Stable v1.0.32 until a newer beta build is uploaded.",
-      "Flipped Spotify-session audio playback back to ultra-fast direct InnerTube HTTP (anonymous IPv4-first keep-alive pool for both search and racing stream extraction, eliminating dual yt-dlp subprocess delays on every tap) while keeping yt-dlp strictly as fallback",
-      "Preserved strict SpotifyMatchValidationEngine accuracy checks on every InnerTube and fallback candidate (hard-rejects sped-up, slowed, reverb, live, remix, cover, karaoke, instrumental, type beat, prod-by, music video, wrong artist, and >14s duration mismatch)",
-      "Added bounded on-screen videoId pre-caching across Home, Search, Library, Artist & Album/Playlist modals (HTTP-only, never yt-dlp, max 8 visible tracks, 400ms scroll debounce, max 2 concurrent lookups, single-flight tap coalescing, plus next-2 queue lookahead)",
-      "Persisted verified Spotify-to-YouTube videoId matches in an atomic LRU disk cache (spotify_video_id_cache_v5.json, sp_v5: keys, capped at 600 entries) and cleared cleanly on account logout/switch"
+      "Note: Current Beta matches Stable v1.0.33 until a newer beta build is uploaded.",
+      "Fixed Home \"Your Top Mixes\": filtered out unplayable Spotify-personalized 37i9dQZF1E* mixes (0 tracks on Web API and embed) and added verified Daily Curated Playlists (14 editorial Spotify playlists returning 50-100 real playable tracks via embed fallback) plus expanded Recommended Stations (up to 18), Heavy Rotation (medium_term), All-Time Top Artists (long_term), and Saved Albums/Followed Artists",
+      "Added Share Playlist action across online playlist modals and Library playlists (shares canonical Spotify/YouTube Music URLs ready for friends or in-app downloading) plus a clear Read-only badge for non-editable/editorial playlists",
+      "Implemented offline-first Two-Way Spotify Sync Engine: Room schema v6->v7 (snapshotId, isOwnedByUser, isEditable, isLocallyPinned, TrackLikeEntity, FollowedArtistEntity, PendingMutationEntity), FIFO WorkManager mutation queue with 401 refresh, 429 Retry-After rescheduling, 400/403/404 rollback + error notices, inbound snapshot_id diffing, delta Liked Songs with 24h full reconciliation, followed-artist sync, and 6-hour periodic background sync",
+      "Added full OAuth PKCE two-way sync scopes (including playlist-modify-public, playlist-modify-private, user-read-currently-playing), persisted grantedScopes, and a non-intrusive Upgrade Permissions prompt inside Settings -> Spotify Account when existing sessions lack write scopes"
     ],
   },
   {
@@ -426,16 +426,16 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   // Hydrate optional Beta Testing Channel card strictly from /version-beta.json cleanly without touching Stable card metadata
   const DEFAULT_BETA_RELEASE = {
-    versionCode: 49,
-    versionName: '1.0.32',
+    versionCode: 50,
+    versionName: '1.0.33',
     publishedAt: '2026-12-29',
-    apkUrl: 'https://github.com/shuban2007/rexmusic/releases/download/v1.0.32/RexMusic-1.0.32.apk',
-    githubReleaseUrl: 'https://github.com/shuban2007/rexmusic/releases/tag/v1.0.32',
+    apkUrl: 'https://github.com/shuban2007/rexmusic/releases/download/v1.0.33/RexMusic-1.0.33.apk',
+    githubReleaseUrl: 'https://github.com/shuban2007/rexmusic/releases/tag/v1.0.33',
     fileSizeLabel: '86.1 MB',
-    channelLabel: 'Matches Stable v1.0.32',
-    sha256: '1c46475c1ba1762ceee9773be38139a39e9b19e8537fe42778df5b29270fc4ae',
+    channelLabel: 'Matches Stable v1.0.33',
+    sha256: '4e1fd80b009f835384ce618098907ed27b8ea4fc47b23f7ca62bab7f1765846d',
     releaseNotes: [
-      'Note: Current Beta matches Stable v1.0.32 until a newer beta build is uploaded.',
+      'Note: Current Beta matches Stable v1.0.33 until a newer beta build is uploaded.',
       'Online Mode with dual streaming sources (YouTube Music and Spotify) directly inside Settings → Go Online.',
       'Dedicated top-level Spotify Account pearl card in Settings with automated OAuth 2.0 PKCE login, tier detection, sync, and optional Client ID setup.',
       'Expanded Downloads → Link supporting Spotify, YouTube Music, and YouTube songs, albums, and playlists.',

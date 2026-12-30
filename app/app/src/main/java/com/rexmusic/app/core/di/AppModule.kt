@@ -14,6 +14,7 @@ import com.rexmusic.app.data.dao.SpotifyAccountDao
 import com.rexmusic.app.data.dao.SpotifyImportDao
 import com.rexmusic.app.data.dao.TrackDao
 import com.rexmusic.app.data.dao.YouTubeImportDao
+import com.rexmusic.app.data.spotify.SpotifySyncDao
 import com.rexmusic.app.data.database.RexMusicDatabase
 import com.rexmusic.app.data.downloader.OnDeviceAudioAcquirer
 import com.rexmusic.app.data.downloader.YoutubeDlAudioAcquirer
@@ -71,7 +72,7 @@ object AppModule {
             RexMusicDatabase::class.java,
             "rexmusic.db"
         )
-            .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
+            .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
             .fallbackToDestructiveMigration(dropAllTables = false)
             .build()
     }
@@ -208,6 +209,73 @@ object AppModule {
         }
     }
 
+    val MIGRATION_6_7 = object : Migration(6, 7) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL("ALTER TABLE playlists ADD COLUMN snapshotId TEXT NOT NULL DEFAULT ''")
+            db.execSQL("ALTER TABLE playlists ADD COLUMN isOwnedByUser INTEGER NOT NULL DEFAULT 1")
+            db.execSQL("ALTER TABLE playlists ADD COLUMN isEditable INTEGER NOT NULL DEFAULT 1")
+
+            db.execSQL("ALTER TABLE spotify_playlists ADD COLUMN ownerId TEXT NOT NULL DEFAULT ''")
+            db.execSQL("ALTER TABLE spotify_playlists ADD COLUMN isOwnedByUser INTEGER NOT NULL DEFAULT 0")
+            db.execSQL("ALTER TABLE spotify_playlists ADD COLUMN isEditable INTEGER NOT NULL DEFAULT 0")
+            db.execSQL("ALTER TABLE spotify_playlists ADD COLUMN snapshotId TEXT NOT NULL DEFAULT ''")
+            db.execSQL("ALTER TABLE spotify_playlists ADD COLUMN isLocallyPinned INTEGER NOT NULL DEFAULT 0")
+
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `spotify_track_likes` (
+                    `accountId` TEXT NOT NULL DEFAULT '',
+                    `trackId` TEXT NOT NULL,
+                    `addedAt` INTEGER NOT NULL DEFAULT 0,
+                    `syncState` TEXT NOT NULL DEFAULT 'SYNCED',
+                    `title` TEXT NOT NULL DEFAULT '',
+                    `artist` TEXT NOT NULL DEFAULT '',
+                    `album` TEXT NOT NULL DEFAULT '',
+                    `durationMs` INTEGER NOT NULL DEFAULT 0,
+                    `artworkUrl` TEXT,
+                    PRIMARY KEY(`accountId`, `trackId`)
+                )
+                """.trimIndent()
+            )
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_spotify_track_likes_accountId_addedAt` ON `spotify_track_likes` (`accountId`, `addedAt`)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_spotify_track_likes_syncState` ON `spotify_track_likes` (`syncState`)")
+
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `spotify_followed_artists` (
+                    `accountId` TEXT NOT NULL DEFAULT '',
+                    `artistId` TEXT NOT NULL,
+                    `name` TEXT NOT NULL DEFAULT '',
+                    `artworkUrl` TEXT,
+                    `syncState` TEXT NOT NULL DEFAULT 'SYNCED',
+                    `updatedAtMs` INTEGER NOT NULL DEFAULT 0,
+                    PRIMARY KEY(`accountId`, `artistId`)
+                )
+                """.trimIndent()
+            )
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_spotify_followed_artists_syncState` ON `spotify_followed_artists` (`syncState`)")
+
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `spotify_pending_mutations` (
+                    `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                    `accountId` TEXT NOT NULL DEFAULT '',
+                    `entityType` TEXT NOT NULL,
+                    `targetId` TEXT NOT NULL,
+                    `payloadJson` TEXT NOT NULL,
+                    `createdAt` INTEGER NOT NULL DEFAULT 0,
+                    `retryCount` INTEGER NOT NULL DEFAULT 0,
+                    `status` TEXT NOT NULL DEFAULT 'PENDING',
+                    `errorMessage` TEXT
+                )
+                """.trimIndent()
+            )
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_spotify_pending_mutations_targetId_createdAt` ON `spotify_pending_mutations` (`targetId`, `createdAt`)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_spotify_pending_mutations_status_createdAt` ON `spotify_pending_mutations` (`status`, `createdAt`)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_spotify_pending_mutations_accountId_status` ON `spotify_pending_mutations` (`accountId`, `status`)")
+        }
+    }
+
     @Provides fun provideTrackDao(db: RexMusicDatabase): TrackDao = db.trackDao()
     @Provides fun provideMusicFolderDao(db: RexMusicDatabase): MusicFolderDao = db.musicFolderDao()
     @Provides fun providePlaylistDao(db: RexMusicDatabase): PlaylistDao = db.playlistDao()
@@ -216,6 +284,7 @@ object AppModule {
     @Provides fun provideDeviceProfileDao(db: RexMusicDatabase): DeviceProfileDao = db.deviceProfileDao()
     @Provides fun provideSpotifyImportDao(db: RexMusicDatabase): SpotifyImportDao = db.spotifyImportDao()
     @Provides fun provideSpotifyAccountDao(db: RexMusicDatabase): SpotifyAccountDao = db.spotifyAccountDao()
+    @Provides fun provideSpotifySyncDao(db: RexMusicDatabase): SpotifySyncDao = db.spotifySyncDao()
     @Provides fun provideDownloadJobDao(db: RexMusicDatabase): DownloadJobDao = db.downloadJobDao()
     @Provides fun provideYouTubeImportDao(db: RexMusicDatabase): YouTubeImportDao = db.youtubeImportDao()
 }

@@ -69,8 +69,37 @@ interface SpotifyImportDao {
     @Query("SELECT * FROM spotify_playlists WHERE spotifyId = :spotifyId LIMIT 1")
     suspend fun getPlaylist(spotifyId: String): SpotifyPlaylistEntity?
 
+    @Query("SELECT * FROM spotify_playlists WHERE sourceType = 'SPOTIFY' AND accountId = :accountId")
+    suspend fun getPlaylistsSnapshotForAccount(accountId: String): List<SpotifyPlaylistEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertPlaylist(playlist: SpotifyPlaylistEntity)
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertPlaylists(playlists: List<SpotifyPlaylistEntity>)
+
+    @Query("UPDATE spotify_playlists SET snapshotId = :snapshotId, totalTracks = :totalTracks, lastSyncedAtMs = :syncedAtMs WHERE spotifyId = :spotifyId")
+    suspend fun updatePlaylistSnapshot(
+        spotifyId: String,
+        snapshotId: String,
+        totalTracks: Int,
+        syncedAtMs: Long
+    )
+
+    @Query("UPDATE spotify_playlists SET isLocallyPinned = :pinned WHERE spotifyId = :spotifyId")
+    suspend fun setPlaylistLocallyPinned(spotifyId: String, pinned: Boolean)
+
+    @Query("DELETE FROM spotify_playlists WHERE spotifyId = :spotifyId")
+    suspend fun deletePlaylistById(spotifyId: String)
+
+    @Transaction
+    suspend fun replaceCandidatesForPlaylist(
+        playlistId: String,
+        candidates: List<SpotifyTrackCandidateEntity>
+    ) {
+        clearCandidatesForPlaylist(playlistId)
+        if (candidates.isNotEmpty()) upsertCandidates(candidates)
+    }
 
     @Query("UPDATE spotify_playlists SET selectedForImport = :selected WHERE spotifyId = :spotifyId")
     suspend fun setPlaylistSelected(spotifyId: String, selected: Boolean)

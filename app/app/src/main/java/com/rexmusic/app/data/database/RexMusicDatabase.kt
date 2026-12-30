@@ -26,6 +26,10 @@ import com.rexmusic.app.data.entity.SpotifyTrackCandidateEntity
 import com.rexmusic.app.data.entity.TrackEntity
 import com.rexmusic.app.data.entity.YouTubePlaylistEntity
 import com.rexmusic.app.data.entity.YouTubeTrackCandidateEntity
+import com.rexmusic.app.data.spotify.FollowedArtistEntity
+import com.rexmusic.app.data.spotify.PendingMutationEntity
+import com.rexmusic.app.data.spotify.SpotifySyncDao
+import com.rexmusic.app.data.spotify.TrackLikeEntity
 
 @Database(
     entities = [
@@ -42,9 +46,12 @@ import com.rexmusic.app.data.entity.YouTubeTrackCandidateEntity
         DownloadJobEntity::class,
         ArtistArtworkEntity::class,
         YouTubePlaylistEntity::class,
-        YouTubeTrackCandidateEntity::class
+        YouTubeTrackCandidateEntity::class,
+        TrackLikeEntity::class,
+        FollowedArtistEntity::class,
+        PendingMutationEntity::class
     ],
-    version = 6,
+    version = 7,
     exportSchema = false
 )
 abstract class RexMusicDatabase : RoomDatabase() {
@@ -55,6 +62,7 @@ abstract class RexMusicDatabase : RoomDatabase() {
     abstract fun deviceProfileDao(): DeviceProfileDao
     abstract fun spotifyImportDao(): SpotifyImportDao
     abstract fun spotifyAccountDao(): SpotifyAccountDao
+    abstract fun spotifySyncDao(): SpotifySyncDao
     abstract fun downloadJobDao(): DownloadJobDao
     abstract fun artistArtworkDao(): ArtistArtworkDao
     abstract fun youtubeImportDao(): YouTubeImportDao
