@@ -58,6 +58,7 @@ class SpotifyAndDownloadsViewModel @Inject constructor(
     private val spotifyRepo: SpotifyImportRepository,
     private val spotifyLifecycle: SpotifySessionLifecycleManager,
     private val spotifySource: com.rexmusic.app.data.spotify.SpotifySource,
+    private val spotifyValidationEngine: com.rexmusic.app.data.spotify.SpotifySyncValidationEngine,
     private val youtubeRepo: YouTubeMusicRepository,
     private val downloadRepo: DownloadRepository,
     private val libraryRepo: LibraryRepository,
@@ -74,6 +75,8 @@ class SpotifyAndDownloadsViewModel @Inject constructor(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), SpotifyUserSession())
 
     val spotifyReloginNotice: StateFlow<RexUserNotice?> = spotifyLifecycle.reloginNotice
+    val spotifyDiagnosticReport: StateFlow<com.rexmusic.app.data.spotify.SpotifyDiagnosticReport> =
+        spotifyValidationEngine.report
     val hasBuiltInSpotifyClientId: Boolean = spotifyAuth.hasBuiltInClientId()
 
     private val _linkPreview = MutableStateFlow<ResolvedUnifiedLink?>(null)
@@ -210,13 +213,14 @@ class SpotifyAndDownloadsViewModel @Inject constructor(
 
     fun connectSpotify(activityContext: Context, clientIdOverride: String? = null) {
         viewModelScope.launch {
+            _statusBanner.value = null
             if (clientIdOverride != null) {
                 val trimmed = clientIdOverride.trim()
                 if (trimmed != spotifyClientId.value.trim()) {
                     prefsRepo.setSpotifyClientId(trimmed)
                 }
             }
-            val res = spotifyAuth.launchAuthorizationFlow(activityContext)
+            val res = spotifyAuth.launchAuthorizationFlow(activityContext, forceShowDialog = true)
             res.onFailure { err ->
                 _statusBanner.value = err.message ?: "Unable to launch Spotify OAuth"
             }
@@ -225,11 +229,19 @@ class SpotifyAndDownloadsViewModel @Inject constructor(
 
     fun handleSpotifyCallback(uri: Uri) {
         viewModelScope.launch {
+            _statusBanner.value = null
             val res = spotifyAuth.handleRedirectCallback(uri)
             res.onSuccess { name ->
                 prefsRepo.setActiveOnlineSource("SPOTIFY")
                 prefsRepo.setOnlineModeEnabled(true)
-                _statusBanner.value = "Connected Spotify: $name — syncing your library..."
+                val report = spotifyValidationEngine.validateAndRectify(forceRemoteProbe = true)
+                if (report.overallState == com.rexmusic.app.data.spotify.SpotifyHealthState.SETUP_BLOCKED ||
+                    report.overallState == com.rexmusic.app.data.spotify.SpotifyHealthState.NEEDS_REAUTH
+                ) {
+                    _statusBanner.value = report.summary
+                    return@onSuccess
+                }
+                _statusBanner.value = "Connected Spotify: ${report.profileDisplayName.ifBlank { name }} — syncing your library..."
                 syncSpotifyLibrary()
             }.onFailure { err ->
                 if (!err.message.isNullOrBlank()) {
@@ -243,6 +255,7 @@ class SpotifyAndDownloadsViewModel @Inject constructor(
         viewModelScope.launch {
             spotifySource.clearCachedSession()
             spotifyRepo.resetProgressState()
+            spotifyValidationEngine.resetOnDisconnect()
             spotifyAuth.disconnect()
             _statusBanner.value = "Disconnected Spotify account"
         }
@@ -251,10 +264,25 @@ class SpotifyAndDownloadsViewModel @Inject constructor(
     fun syncSpotifyLibrary() {
         if (importProgress.value.isImporting) return
         viewModelScope.launch {
+            val report = spotifyValidationEngine.validateAndRectify(forceRemoteProbe = true)
+            if (report.overallState == com.rexmusic.app.data.spotify.SpotifyHealthState.SETUP_BLOCKED ||
+                report.overallState == com.rexmusic.app.data.spotify.SpotifyHealthState.NEEDS_REAUTH ||
+                report.overallState == com.rexmusic.app.data.spotify.SpotifyHealthState.NETWORK_OFFLINE
+            ) {
+                _statusBanner.value = report.summary
+                return@launch
+            }
             val res = spotifyRepo.syncLibraryMetadata(includeLikedSongs = true)
             res.onFailure { err ->
                 _statusBanner.value = err.message
             }
+        }
+    }
+
+    fun runSpotifyConnectionCheck() {
+        viewModelScope.launch {
+            val report = spotifyValidationEngine.validateAndRectify(forceRemoteProbe = true)
+            if (report.summary.isNotBlank()) _statusBanner.value = report.summary
         }
     }
 

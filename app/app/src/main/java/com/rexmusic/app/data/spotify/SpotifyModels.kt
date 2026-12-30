@@ -258,6 +258,11 @@ interface SpotifyWebApiService {
         @Header("Authorization") bearer: String
     ): Response<SpotifyUserProfile>
 
+    @GET("v1/me")
+    suspend fun getCurrentUserRaw(
+        @Header("Authorization") bearer: String
+    ): Response<JsonObject>
+
     @GET("v1/me/tracks")
     suspend fun getSavedTracks(
         @Header("Authorization") bearer: String,
@@ -265,12 +270,26 @@ interface SpotifyWebApiService {
         @Query("offset") offset: Int = 0
     ): Response<SpotifyPagingResponse<SpotifySavedTrackItem>>
 
+    @GET("v1/me/tracks")
+    suspend fun getSavedTracksRaw(
+        @Header("Authorization") bearer: String,
+        @Query("limit") limit: Int = 50,
+        @Query("offset") offset: Int = 0
+    ): Response<JsonObject>
+
     @GET("v1/me/playlists")
     suspend fun getUserPlaylists(
         @Header("Authorization") bearer: String,
         @Query("limit") limit: Int = 50,
         @Query("offset") offset: Int = 0
     ): Response<SpotifyPagingResponse<SpotifyPlaylistDto>>
+
+    @GET("v1/me/playlists")
+    suspend fun getUserPlaylistsRaw(
+        @Header("Authorization") bearer: String,
+        @Query("limit") limit: Int = 50,
+        @Query("offset") offset: Int = 0
+    ): Response<JsonObject>
 
     @GET("v1/playlists/{playlist_id}")
     suspend fun getPlaylistDetails(
@@ -286,6 +305,14 @@ interface SpotifyWebApiService {
         @Query("offset") offset: Int = 0
     ): Response<SpotifyPagingResponse<SpotifyPlaylistTrackItem>>
 
+    @GET("v1/playlists/{playlist_id}/items")
+    suspend fun getPlaylistItemsRaw(
+        @Header("Authorization") bearer: String,
+        @Path("playlist_id") playlistId: String,
+        @Query("limit") limit: Int = 50,
+        @Query("offset") offset: Int = 0
+    ): Response<JsonObject>
+
     @GET("v1/playlists/{playlist_id}/tracks")
     suspend fun getPlaylistTracks(
         @Header("Authorization") bearer: String,
@@ -293,6 +320,14 @@ interface SpotifyWebApiService {
         @Query("limit") limit: Int = 50,
         @Query("offset") offset: Int = 0
     ): Response<SpotifyPagingResponse<SpotifyPlaylistTrackItem>>
+
+    @GET("v1/playlists/{playlist_id}/tracks")
+    suspend fun getPlaylistTracksRaw(
+        @Header("Authorization") bearer: String,
+        @Path("playlist_id") playlistId: String,
+        @Query("limit") limit: Int = 50,
+        @Query("offset") offset: Int = 0
+    ): Response<JsonObject>
 
     @GET("v1/albums/{album_id}")
     suspend fun getAlbum(

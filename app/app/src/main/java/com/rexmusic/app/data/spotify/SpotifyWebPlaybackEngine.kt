@@ -30,12 +30,21 @@ class SpotifyWebPlaybackEngine @Inject constructor() {
     private val _readiness = MutableStateFlow(WebPlaybackReadiness())
     val readiness: StateFlow<WebPlaybackReadiness> = _readiness.asStateFlow()
 
-    fun checkWidevineCompatibility(isPremiumAccount: Boolean): WebPlaybackReadiness {
+    fun checkWidevineCompatibility(
+        isPremiumAccount: Boolean,
+        isTierUnknown: Boolean = false
+    ): WebPlaybackReadiness {
         val supported = runCatching {
             MediaDrm.isCryptoSchemeSupported(WIDEVINE_UUID)
         }.getOrDefault(false)
 
         val state = when {
+            isTierUnknown -> WebPlaybackReadiness(
+                widevineSupported = supported,
+                isReady = false,
+                usingFallbackBridge = true,
+                summary = "Account tier pending verification — tap Run Connection Check"
+            )
             !isPremiumAccount -> WebPlaybackReadiness(
                 widevineSupported = supported,
                 isReady = false,

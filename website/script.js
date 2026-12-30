@@ -1,21 +1,21 @@
 import { initAcousticStage } from '/js/acoustic-scene.js?v=1.0.22';
 
 const DEFAULT_RELEASE = {
-  versionCode: 62,
-  versionName: '1.0.45',
+  versionCode: 63,
+  versionName: '1.0.46',
   publishedAt: '2026-12-30',
   downloadPageUrl: 'https://rexmusic.antideploy.app/download',
-  apkUrl: 'https://github.com/shuban2007/rexmusic/releases/download/v1.0.45/RexMusic-1.0.45.apk',
-  githubReleaseUrl: 'https://github.com/shuban2007/rexmusic/releases/tag/v1.0.45',
-  fileName: 'RexMusic-1.0.45.apk',
-  fileSizeLabel: '93.5 MB',
+  apkUrl: 'https://github.com/shuban2007/rexmusic/releases/download/v1.0.46/RexMusic-1.0.46.apk',
+  githubReleaseUrl: 'https://github.com/shuban2007/rexmusic/releases/tag/v1.0.46',
+  fileName: 'RexMusic-1.0.46.apk',
+  fileSizeLabel: '93.6 MB',
   minAndroid: 'Android 8.0 – 15',
-  sha256: '072bf7419f592a3e087ece034db6ecef533a13c9492f0c8a822720b9a5e1f0cd',
+  sha256: '2a867935da19a983d29272c446472464f5af1ce58f83c70342c43cf2ff9d8d62',
   releaseNotes: [
-    'Fixed Spotify library sync leaving Library empty after disconnecting and reconnecting with a Client ID — playlist headers now persist immediately in one stable batch, and each playlist saves its tracks incrementally so partial errors never wipe the library',
-    'Added single-flight sync locking, gentler concurrency (3 playlists), longer OkHttp timeouts (10s/15s/25s), capped HTTP 429 backoff, pagination guards, and automatic /v1/me profile backfill if accountId is blank after OAuth',
-    'Clean disconnect & recovery: manual disconnect now clears stale sync tables, orphaned blank-account rows, and SPOTIFY_LAST_SYNC; Library hides the empty-library card while syncing, auto-recovers an unsynced session, and shows clear Retry errors',
-    'Fixed SpotifySource locking collectionsLoadedOnce=true after a transient reconnect 429 so Saved Albums and Followed Artists retry cleanly',
+    "Added SpotifySyncValidationEngine — live multi-stage backend validation & auto-rectification checking Client ID, encrypted tokens, /v1/me profile & accountId backfill, scopes, /v1/me/tracks, and /v1/me/playlists with exact HTTP/error diagnostics and one-tap Run Connection Check",
+    "Added schema-tolerant SpotifyJsonParser using raw JsonObject responses across /v1/me, /v1/me/tracks, /v1/me/playlists, and playlist tracks (plus coerceInputValues & explicitNulls=false) to survive null array items, null images, and Feb 2026+ schema changes without crashing sync",
+    "Fixed misleading 'Couldn’t finish signing in to Spotify' errors on HTTP 400/403/404/429/5xx sync failures, fixed stale 'Disconnected Spotify account' banner staying visible while Connected, and persisted PKCE verifier/state in SecureTokenStore across Android process kills",
+    "Added User Management & Premium owner error clarity for HTTP 403, fixed false 'Spotify Free detected' when tier is unknown, cleared consumed OAuth redirect URI in MainActivity, and stopped Your Top Mixes from duplicating Daily Curated Playlists"
   ],
 };
 
@@ -442,20 +442,20 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   // Hydrate optional Beta Testing Channel card strictly from /version-beta.json cleanly without touching Stable card metadata
   const DEFAULT_BETA_RELEASE = {
-    versionCode: 62,
-    versionName: '1.0.45',
+    versionCode: 63,
+    versionName: '1.0.46',
     publishedAt: '2026-12-30',
-    apkUrl: 'https://github.com/shuban2007/rexmusic/releases/download/v1.0.45/RexMusic-1.0.45.apk',
-    githubReleaseUrl: 'https://github.com/shuban2007/rexmusic/releases/tag/v1.0.45',
-    fileSizeLabel: '93.5 MB',
-    channelLabel: 'Matches Stable v1.0.45',
-    sha256: '072bf7419f592a3e087ece034db6ecef533a13c9492f0c8a822720b9a5e1f0cd',
+    apkUrl: 'https://github.com/shuban2007/rexmusic/releases/download/v1.0.46/RexMusic-1.0.46.apk',
+    githubReleaseUrl: 'https://github.com/shuban2007/rexmusic/releases/tag/v1.0.46',
+    fileSizeLabel: '93.6 MB',
+    channelLabel: 'Matches Stable v1.0.46',
+    sha256: '2a867935da19a983d29272c446472464f5af1ce58f83c70342c43cf2ff9d8d62',
     releaseNotes: [
-      'Note: Current Beta matches Stable v1.0.45 until a newer beta build is uploaded.',
-      'Fixed Spotify library sync after disconnect/reconnect with immediate playlist-header persistence, single-flight locking, and clear Retry states.',
-      'Redesigned Spotify Account card with a 3-step Quick Setup guide, required Client ID validation, and one-tap Paste.',
-      'Silky 32-band circular Liquid Glass visualizers (Radial Pulse Bars, Layered Wave Halo, Neon Wave Stroke) adapted from ComposeCircleAudioVisualizer.',
-      'Three themes (Liquid Glass Quality/Performance, Vinyl Turntable, Material 3) with AMOLED Mode and optional on-device AI Party DJ stem pack.',
+      "Note: Current Beta matches Stable v1.0.46 until a newer beta build is uploaded.",
+      "Added SpotifySyncValidationEngine — live multi-stage backend validation & auto-rectification checking Client ID, encrypted tokens, /v1/me profile & accountId backfill, scopes, /v1/me/tracks, and /v1/me/playlists with exact HTTP/error diagnostics and one-tap Run Connection Check",
+      "Added schema-tolerant SpotifyJsonParser using raw JsonObject responses across /v1/me, /v1/me/tracks, /v1/me/playlists, and playlist tracks (plus coerceInputValues & explicitNulls=false) to survive null array items, null images, and Feb 2026+ schema changes without crashing sync",
+      "Fixed misleading 'Couldn’t finish signing in to Spotify' errors on HTTP 400/403/404/429/5xx sync failures, fixed stale 'Disconnected Spotify account' banner staying visible while Connected, and persisted PKCE verifier/state in SecureTokenStore across Android process kills",
+      "Added User Management & Premium owner error clarity for HTTP 403, fixed false 'Spotify Free detected' when tier is unknown, cleared consumed OAuth redirect URI in MainActivity, and stopped Your Top Mixes from duplicating Daily Curated Playlists"
     ],
   };
 

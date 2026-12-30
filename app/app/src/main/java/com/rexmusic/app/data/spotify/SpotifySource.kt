@@ -437,7 +437,8 @@ class SpotifySource @Inject constructor(
                     }
                     .distinctBy { it.browseId ?: it.title.lowercase() }
                 val finalEditorial = editorialCards.ifEmpty { buildSeedEditorialCards() }
-                val combinedMixes = playableMixPool.ifEmpty { finalEditorial.take(8) }
+                // Avoid duplicating Daily Curated Playlists into Your Top Mixes when no personal playlists exist yet
+                val combinedMixes = playableMixPool
 
                 val jumpBackInAlbums = (recentTracks.mapNotNull { tr ->
                     val albId = tr.albumBrowseId ?: return@mapNotNull null

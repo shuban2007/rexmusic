@@ -100,6 +100,14 @@ class SpotifyPkceAuthManager @Inject constructor(
     private var pendingState: String? = null
 
     @Volatile
+    var lastProfileErrorDetail: String? = null
+        private set
+
+    @Volatile
+    var lastProfileHttpCode: Int? = null
+        private set
+
+    @Volatile
     private var legacyMigrationChecked = false
 
     fun hasBuiltInClientId(): Boolean = BuildConfig.SPOTIFY_CLIENT_ID.trim().isNotBlank()
@@ -140,7 +148,10 @@ class SpotifyPkceAuthManager @Inject constructor(
         }
     }
 
-    suspend fun launchAuthorizationFlow(activityContext: Context): Result<Unit> {
+    suspend fun launchAuthorizationFlow(
+        activityContext: Context,
+        forceShowDialog: Boolean = true
+    ): Result<Unit> {
         val clientId = resolveClientId()
         if (clientId.isBlank()) {
             val notice = RexErrorTranslator.translateSpotifyAuthError(missingClientConfig = true)
@@ -152,6 +163,8 @@ class SpotifyPkceAuthManager @Inject constructor(
         val state = generateStateToken()
         pendingCodeVerifier = verifier
         pendingState = state
+        // Persist PKCE state so Android process-kill during browser login / 2FA never loses it
+        runCatching { tokenStore.writePendingPkce(verifier, state, System.currentTimeMillis()) }
 
         val authUri = Uri.Builder()
             .scheme("https")
@@ -164,6 +177,9 @@ class SpotifyPkceAuthManager @Inject constructor(
             .appendQueryParameter("code_challenge", challenge)
             .appendQueryParameter("state", state)
             .appendQueryParameter("scope", SPOTIFY_SCOPES)
+            .apply {
+                if (forceShowDialog) appendQueryParameter("show_dialog", "true")
+            }
             .build()
 
         return try {
@@ -198,10 +214,21 @@ class SpotifyPkceAuthManager @Inject constructor(
 
         val code = callbackUri.getQueryParameter("code")
         val state = callbackUri.getQueryParameter("state")
-        val verifier = pendingCodeVerifier
-        val expectedState = pendingState
+        var verifier = pendingCodeVerifier
+        var expectedState = pendingState
+        if (verifier.isNullOrBlank()) {
+            val persisted = runCatching { tokenStore.readPendingPkce() }.getOrNull()
+            val freshEnough = persisted != null && (System.currentTimeMillis() - persisted.createdAtMs) < PENDING_PKCE_TTL_MS
+            if (freshEnough && persisted != null) {
+                verifier = persisted.codeVerifier
+                expectedState = persisted.state
+            }
+        }
 
         if (code.isNullOrBlank() || verifier.isNullOrBlank() || (expectedState != null && state != expectedState)) {
+            pendingCodeVerifier = null
+            pendingState = null
+            runCatching { tokenStore.clearPendingPkce() }
             val notice = RexErrorTranslator.translateSpotifyAuthError()
             return@withContext Result.failure(IllegalStateException(notice.message))
         }
@@ -216,28 +243,31 @@ class SpotifyPkceAuthManager @Inject constructor(
             )
             pendingCodeVerifier = null
             pendingState = null
+            runCatching { tokenStore.clearPendingPkce() }
 
             val body = tokenResp.body()
             if (!tokenResp.isSuccessful || body == null) {
                 val errBody = runCatching { tokenResp.errorBody()?.string() }.getOrNull()
+                val errDesc = errBody?.let { SpotifyJsonParser.extractSpotifyErrorMessageFromText(it) }
                 val oauthErr = if (RexErrorTranslator.isInvalidGrantBody(errBody)) "invalid_grant" else null
                 val notice = RexErrorTranslator.translateSpotifyAuthError(
                     httpCode = tokenResp.code(),
                     oauthError = oauthErr
                 )
-                return@withContext Result.failure(IllegalStateException(notice.message))
+                val finalMsg = if (tokenResp.code() == 400 && !errDesc.isNullOrBlank()) {
+                    "Spotify sign-in failed (HTTP 400): $errDesc"
+                } else {
+                    notice.message
+                }
+                return@withContext Result.failure(IllegalStateException(finalMsg))
             }
 
             val now = System.currentTimeMillis()
             val expiresAt = now + (body.expiresInSec * 1000L) - PROACTIVE_REFRESH_BUFFER_MS
-            var profile = runCatching {
-                authenticatedWebApi.getCurrentUser("Bearer ${body.accessToken}").takeIf { it.isSuccessful }?.body()
-            }.getOrNull()
-            if (profile == null) {
+            var profile = fetchCurrentUserProfileResilient("Bearer ${body.accessToken}")
+            if (profile == null && lastProfileHttpCode != 403 && lastProfileHttpCode != 401) {
                 kotlinx.coroutines.delay(450L)
-                profile = runCatching {
-                    authenticatedWebApi.getCurrentUser("Bearer ${body.accessToken}").takeIf { it.isSuccessful }?.body()
-                }.getOrNull()
+                profile = fetchCurrentUserProfileResilient("Bearer ${body.accessToken}")
             }
             val displayName = profile?.displayName?.takeIf { it.isNotBlank() } ?: profile?.id ?: "Spotify Listener"
             val userId = profile?.id.orEmpty()
@@ -409,19 +439,57 @@ class SpotifyPkceAuthManager @Inject constructor(
         return tokenStore.readSpotifyCredentials().accountId.takeIf { it.isNotBlank() }
     }
 
+    private suspend fun fetchCurrentUserProfileResilient(bearer: String): SpotifyUserProfile? {
+        return try {
+            val resp = authenticatedWebApi.getCurrentUserRaw(bearer)
+            if (resp.isSuccessful) {
+                val parsed = SpotifyJsonParser.parseUserProfile(resp.body())
+                if (parsed != null) {
+                    lastProfileHttpCode = 200
+                    lastProfileErrorDetail = null
+                    parsed
+                } else {
+                    lastProfileHttpCode = resp.code()
+                    lastProfileErrorDetail = RexErrorTranslator.translateSpotifySyncError(
+                        endpointLabel = "your profile",
+                        httpCode = resp.code(),
+                        spotifyErrorMessage = "Profile response missing user id"
+                    ).message
+                    null
+                }
+            } else {
+                val errMsg = SpotifyJsonParser.extractSpotifyErrorMessage(resp)
+                lastProfileHttpCode = resp.code()
+                lastProfileErrorDetail = RexErrorTranslator.translateSpotifySyncError(
+                    endpointLabel = "your profile",
+                    httpCode = resp.code(),
+                    spotifyErrorMessage = errMsg
+                ).message
+                null
+            }
+        } catch (t: Throwable) {
+            lastProfileHttpCode = null
+            lastProfileErrorDetail = RexErrorTranslator.translateSpotifySyncError(
+                endpointLabel = "your profile",
+                throwable = t
+            ).message
+            null
+        }
+    }
+
     /**
      * Backfills Spotify profile metadata (especially `accountId`) when `/v1/me` transiently failed
      * during OAuth redirect handling.
      */
     suspend fun refreshUserProfileIfMissing(): String = withContext(Dispatchers.IO) {
         val creds = tokenStore.readSpotifyCredentials()
-        if (creds.accountId.isNotBlank()) return@withContext creds.accountId
+        if (creds.accountId.isNotBlank() && creds.displayName != "Spotify Listener") {
+            return@withContext creds.accountId
+        }
         val token = getValidAccessToken().getOrNull() ?: return@withContext ""
-        val profile = runCatching {
-            authenticatedWebApi.getCurrentUser("Bearer $token").takeIf { it.isSuccessful }?.body()
-        }.getOrNull() ?: return@withContext ""
+        val profile = fetchCurrentUserProfileResilient("Bearer $token") ?: return@withContext creds.accountId
         val userId = profile.id.trim()
-        if (userId.isBlank()) return@withContext ""
+        if (userId.isBlank()) return@withContext creds.accountId
         val displayName = profile.displayName?.takeIf { it.isNotBlank() } ?: userId
         val email = profile.email.orEmpty()
         val tier = SpotifyAccountTier.fromProduct(profile.product)
@@ -442,7 +510,7 @@ class SpotifyPkceAuthManager @Inject constructor(
                 productTier = tier.rawValue,
                 avatarUrl = avatarUrl.takeIf { it.isNotBlank() },
                 tokenIssuedAtMs = updated.tokenIssuedAtMs,
-                lastSyncedAtMs = 0L
+                lastSyncedAtMs = accountDao.getProfile(userId)?.lastSyncedAtMs ?: 0L
             )
         )
         prefsRepo.updateSpotifyUiSnapshot(
@@ -525,6 +593,7 @@ class SpotifyPkceAuthManager @Inject constructor(
         const val SPOTIFY_SCOPES =
             "user-read-private user-read-email user-library-read user-library-modify playlist-read-private playlist-read-collaborative playlist-modify-public playlist-modify-private user-follow-read user-follow-modify user-top-read user-read-recently-played streaming user-modify-playback-state user-read-playback-state user-read-currently-playing"
         private const val PROACTIVE_REFRESH_BUFFER_MS = 120_000L
+        private const val PENDING_PKCE_TTL_MS = 15L * 60L * 1000L
 
         fun hasAllTwoWaySyncScopes(grantedScopes: String): Boolean {
             if (grantedScopes.isBlank()) return false

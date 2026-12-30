@@ -1121,10 +1121,12 @@ fun SettingsScreen(
 
                                         SettingsPearlCategory.SPOTIFY_LOGIN -> {
                                             val spSession = prefs.spotifySession
+                                            val spotifyDiag by viewModel.spotifyDiagnosticReport.collectAsStateWithLifecycle()
                                             val webReadiness by viewModel.spotifyWebPlaybackReadiness.collectAsStateWithLifecycle()
                                             LaunchedEffect(spSession.isConnected, spSession.productTier) {
                                                 viewModel.refreshSpotifyPlaybackReadiness(
-                                                    spSession.productTier == com.rexmusic.app.domain.model.SpotifyAccountTier.PREMIUM
+                                                    isPremium = spSession.productTier == com.rexmusic.app.domain.model.SpotifyAccountTier.PREMIUM,
+                                                    isTierUnknown = spSession.productTier == com.rexmusic.app.domain.model.SpotifyAccountTier.UNKNOWN
                                                 )
                                             }
 
@@ -1136,12 +1138,14 @@ fun SettingsScreen(
                                                 isSyncing = spotifyProgress.isImporting,
                                                 syncStatusText = spotifyProgress.statusText,
                                                 playlistCount = spotifyPlaylists.size,
+                                                diagnosticReport = spotifyDiag,
                                                 webPlaybackSummary = webReadiness.summary,
                                                 statusMessage = spotifyBanner,
                                                 onConnect = { id -> viewModel.connectSpotify(context, id) },
                                                 onSaveClientId = viewModel::saveSpotifyClientId,
                                                 onSync = viewModel::syncSpotifyLibrary,
-                                                onDisconnect = viewModel::disconnectSpotify
+                                                onDisconnect = viewModel::disconnectSpotify,
+                                                onVerifyConnection = viewModel::runSpotifyConnectionCheck
                                             )
 
                                             ToggleRow(

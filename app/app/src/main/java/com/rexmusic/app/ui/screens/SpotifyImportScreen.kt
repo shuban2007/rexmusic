@@ -60,6 +60,7 @@ fun SpotifyImportScreen(
     val storedClientId by viewModel.spotifyClientId.collectAsStateWithLifecycle()
     val session by viewModel.spotifySession.collectAsStateWithLifecycle()
     val reloginNotice by viewModel.spotifyReloginNotice.collectAsStateWithLifecycle()
+    val diagnosticReport by viewModel.spotifyDiagnosticReport.collectAsStateWithLifecycle()
     val playlists by viewModel.spotifyPlaylists.collectAsStateWithLifecycle()
     val candidates by viewModel.spotifyCandidates.collectAsStateWithLifecycle()
     val importProgress by viewModel.importProgress.collectAsStateWithLifecycle()
@@ -118,10 +119,12 @@ fun SpotifyImportScreen(
                 isSyncing = importProgress.isImporting,
                 syncStatusText = importProgress.statusText,
                 playlistCount = playlists.size,
+                diagnosticReport = diagnosticReport,
                 onConnect = { id -> viewModel.connectSpotify(context, id) },
                 onSaveClientId = viewModel::saveSpotifyClientId,
                 onSync = viewModel::syncSpotifyLibrary,
                 onDisconnect = viewModel::disconnectSpotify,
+                onVerifyConnection = viewModel::runSpotifyConnectionCheck,
                 onRematch = viewModel::rematchSpotifyWithLocal
             )
         }

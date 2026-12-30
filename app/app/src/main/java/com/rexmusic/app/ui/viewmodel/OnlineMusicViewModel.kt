@@ -64,6 +64,7 @@ class OnlineMusicViewModel @Inject constructor(
     private val spotifySyncRepo: com.rexmusic.app.data.spotify.SpotifySyncRepository,
     private val spotifyAudioBridge: com.rexmusic.app.data.spotify.SpotifyAudioMatchBridge,
     private val spotifyImportRepo: com.rexmusic.app.data.spotify.SpotifyImportRepository,
+    private val spotifyValidationEngine: com.rexmusic.app.data.spotify.SpotifySyncValidationEngine,
     private val spotifyDao: com.rexmusic.app.data.dao.SpotifyImportDao,
     private val streamResolver: com.rexmusic.app.audio.streaming.OnlineStreamResolver,
     private val youtubeDao: YouTubeImportDao,
@@ -150,6 +151,9 @@ class OnlineMusicViewModel @Inject constructor(
 
     val spotifyImportProgress: StateFlow<com.rexmusic.app.data.spotify.SpotifyImportProgress> =
         spotifyImportRepo.importProgress
+
+    val spotifyDiagnosticReport: StateFlow<com.rexmusic.app.data.spotify.SpotifyDiagnosticReport> =
+        spotifyValidationEngine.report
 
     val ytImportProgress: StateFlow<com.rexmusic.app.domain.model.YouTubeImportProgress> =
         youtubeRepo.importProgress
@@ -407,6 +411,15 @@ class OnlineMusicViewModel @Inject constructor(
         if (spotifyImportRepo.importProgress.value.isImporting) return
         viewModelScope.launch {
             _spotifyHomeError.value = null
+            val report = spotifyValidationEngine.validateAndRectify(forceRemoteProbe = true)
+            if (report.overallState == com.rexmusic.app.data.spotify.SpotifyHealthState.SETUP_BLOCKED ||
+                report.overallState == com.rexmusic.app.data.spotify.SpotifyHealthState.NEEDS_REAUTH ||
+                report.overallState == com.rexmusic.app.data.spotify.SpotifyHealthState.NETWORK_OFFLINE
+            ) {
+                _spotifyHomeError.value = report.summary
+                _statusMessage.value = report.summary
+                return@launch
+            }
             spotifyImportRepo.syncLibraryMetadata(includeLikedSongs = true).onSuccess { count ->
                 _statusMessage.value = "Synced $count Spotify songs"
                 loadSpotifyHomeInternal(forceRefresh = false)
@@ -421,6 +434,15 @@ class OnlineMusicViewModel @Inject constructor(
     fun refreshOnlineHome(forceRefresh: Boolean = true) {
         viewModelScope.launch {
             if (activeOnlineSource.value == "SPOTIFY") {
+                if (forceRefresh && spotifySession.value.isConnected) {
+                    val report = spotifyValidationEngine.validateAndRectify(forceRemoteProbe = true)
+                    if (report.overallState == com.rexmusic.app.data.spotify.SpotifyHealthState.SETUP_BLOCKED ||
+                        report.overallState == com.rexmusic.app.data.spotify.SpotifyHealthState.NEEDS_REAUTH
+                    ) {
+                        _spotifyHomeError.value = report.summary
+                        return@launch
+                    }
+                }
                 loadSpotifyHomeInternal(forceRefresh = forceRefresh)
             } else {
                 onlineRepo.loadOnlineHome(forceRefresh = forceRefresh)

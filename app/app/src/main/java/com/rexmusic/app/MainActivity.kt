@@ -86,6 +86,8 @@ class MainActivity : ComponentActivity() {
         }
         val data = intent?.data ?: return
         if (data.scheme == "rexmusic" && data.host == "spotify-callback") {
+            // Clear consumed single-use OAuth redirect URI so configuration changes never replay it
+            intent.data = null
             val vm = ViewModelProvider(this)[SpotifyAndDownloadsViewModel::class.java]
             vm.handleSpotifyCallback(data)
         }

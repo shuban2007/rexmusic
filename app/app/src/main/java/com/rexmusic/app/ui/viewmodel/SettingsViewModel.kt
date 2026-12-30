@@ -11,6 +11,8 @@ import com.rexmusic.app.data.spotify.SpotifyImportProgress
 import com.rexmusic.app.data.spotify.SpotifyImportRepository
 import com.rexmusic.app.data.spotify.SpotifyPkceAuthManager
 import com.rexmusic.app.data.spotify.SpotifySessionLifecycleManager
+import com.rexmusic.app.data.spotify.SpotifyDiagnosticReport
+import com.rexmusic.app.data.spotify.SpotifySyncValidationEngine
 import com.rexmusic.app.domain.model.SpotifyPlaylist
 import com.rexmusic.app.data.update.AppUpdateRepository
 import com.rexmusic.app.data.youtube.YouTubeMusicRepository
@@ -51,10 +53,12 @@ class SettingsViewModel @Inject constructor(
     private val spotifyLifecycle: SpotifySessionLifecycleManager,
     private val spotifyRepo: SpotifyImportRepository,
     private val spotifySource: com.rexmusic.app.data.spotify.SpotifySource,
-    private val spotifyWebPlaybackEngine: com.rexmusic.app.data.spotify.SpotifyWebPlaybackEngine
+    private val spotifyWebPlaybackEngine: com.rexmusic.app.data.spotify.SpotifyWebPlaybackEngine,
+    private val spotifyValidationEngine: SpotifySyncValidationEngine
 ) : ViewModel() {
 
     val spotifyReloginNotice = spotifyLifecycle.reloginNotice
+    val spotifyDiagnosticReport: StateFlow<SpotifyDiagnosticReport> = spotifyValidationEngine.report
     val spotifyPlaylists: StateFlow<List<SpotifyPlaylist>> = spotifyRepo.playlists
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
     val spotifyImportProgress: StateFlow<SpotifyImportProgress> = spotifyRepo.importProgress
@@ -62,8 +66,23 @@ class SettingsViewModel @Inject constructor(
         spotifyWebPlaybackEngine.readiness
     val hasBuiltInSpotifyClientId: Boolean = spotifyAuth.hasBuiltInClientId()
 
-    fun refreshSpotifyPlaybackReadiness(isPremium: Boolean) {
-        spotifyWebPlaybackEngine.checkWidevineCompatibility(isPremium)
+    init {
+        viewModelScope.launch {
+            var lastConnected = false
+            prefsRepo.preferences.map { it.spotifySession.isConnected }.collect { connected ->
+                if (connected && !lastConnected) {
+                    val cur = _spotifyBanner.value.orEmpty()
+                    if (cur.contains("Disconnected", ignoreCase = true) || cur.contains("cleared", ignoreCase = true)) {
+                        _spotifyBanner.value = null
+                    }
+                }
+                lastConnected = connected
+            }
+        }
+    }
+
+    fun refreshSpotifyPlaybackReadiness(isPremium: Boolean, isTierUnknown: Boolean = false) {
+        spotifyWebPlaybackEngine.checkWidevineCompatibility(isPremium, isTierUnknown)
     }
 
     fun chooseInitialMusicSource(sourceMode: String) {
@@ -115,13 +134,14 @@ class SettingsViewModel @Inject constructor(
 
     fun connectSpotify(activityContext: Context, clientIdOverride: String? = null) {
         viewModelScope.launch {
+            _spotifyBanner.value = null
             if (clientIdOverride != null) {
                 val trimmed = clientIdOverride.trim()
                 if (trimmed != preferences.value.spotifyClientId.trim()) {
                     prefsRepo.setSpotifyClientId(trimmed)
                 }
             }
-            val res = spotifyAuth.launchAuthorizationFlow(activityContext)
+            val res = spotifyAuth.launchAuthorizationFlow(activityContext, forceShowDialog = true)
             res.onFailure { err ->
                 _spotifyBanner.value = err.message
                     ?: "Couldn’t launch Spotify sign-in right now."
@@ -132,6 +152,15 @@ class SettingsViewModel @Inject constructor(
     fun syncSpotifyLibrary() {
         if (spotifyImportProgress.value.isImporting) return
         viewModelScope.launch {
+            _spotifyBanner.value = null
+            val report = spotifyValidationEngine.validateAndRectify(forceRemoteProbe = true)
+            if (report.overallState == com.rexmusic.app.data.spotify.SpotifyHealthState.SETUP_BLOCKED ||
+                report.overallState == com.rexmusic.app.data.spotify.SpotifyHealthState.NEEDS_REAUTH ||
+                report.overallState == com.rexmusic.app.data.spotify.SpotifyHealthState.NETWORK_OFFLINE
+            ) {
+                _spotifyBanner.value = report.summary
+                return@launch
+            }
             spotifyRepo.syncLibraryMetadata(includeLikedSongs = true).onSuccess { count ->
                 _spotifyBanner.value = "Synced $count Spotify songs"
             }.onFailure { err ->
@@ -140,10 +169,19 @@ class SettingsViewModel @Inject constructor(
         }
     }
 
+    fun runSpotifyConnectionCheck() {
+        viewModelScope.launch {
+            _spotifyBanner.value = null
+            val report = spotifyValidationEngine.validateAndRectify(forceRemoteProbe = true)
+            if (report.summary.isNotBlank()) _spotifyBanner.value = report.summary
+        }
+    }
+
     fun disconnectSpotify() {
         viewModelScope.launch {
             spotifySource.clearCachedSession()
             spotifyRepo.resetProgressState()
+            spotifyValidationEngine.resetOnDisconnect()
             spotifyAuth.disconnect()
             if (preferences.value.activeOnlineSource == "SPOTIFY") {
                 prefsRepo.setActiveOnlineSource("YOUTUBE_MUSIC")
@@ -157,7 +195,19 @@ class SettingsViewModel @Inject constructor(
     }
 
     fun checkSpotifySessionOnForeground() {
-        viewModelScope.launch { spotifyAuth.checkSessionOnForeground() }
+        viewModelScope.launch {
+            spotifyAuth.checkSessionOnForeground()
+            val sess = preferences.value.spotifySession
+            if (sess.isConnected && !sess.needsReauth) {
+                val cur = _spotifyBanner.value.orEmpty()
+                if (cur.contains("Disconnected", ignoreCase = true)) {
+                    _spotifyBanner.value = null
+                }
+                if (sess.spotifyUserId.isBlank() || sess.displayName == "Spotify Listener") {
+                    spotifyValidationEngine.validateAndRectify(forceRemoteProbe = true)
+                }
+            }
+        }
     }
 
     val preferences: StateFlow<UserPreferencesSnapshot> = prefsRepo.preferences

@@ -73,6 +73,8 @@ import androidx.compose.ui.unit.dp
 import com.rexmusic.app.BuildConfig
 import com.rexmusic.app.core.error.RexErrorTranslator
 import com.rexmusic.app.core.error.RexUserNotice
+import com.rexmusic.app.data.spotify.SpotifyDiagnosticReport
+import com.rexmusic.app.data.spotify.SpotifyHealthState
 import com.rexmusic.app.domain.model.SpotifyUserSession
 import com.rexmusic.app.ui.theme.LocalRexGlassEnv
 import com.rexmusic.app.ui.theme.RexColors
@@ -123,12 +125,14 @@ fun SpotifyConnectCard(
     syncStatusText: String,
     playlistCount: Int,
     modifier: Modifier = Modifier,
+    diagnosticReport: SpotifyDiagnosticReport? = null,
     webPlaybackSummary: String? = null,
     statusMessage: String? = null,
     onConnect: (clientIdToSave: String) -> Unit,
     onSaveClientId: (String) -> Unit,
     onSync: () -> Unit,
     onDisconnect: () -> Unit,
+    onVerifyConnection: (() -> Unit)? = null,
     onRematch: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
@@ -610,14 +614,18 @@ fun SpotifyConnectCard(
                     )
                 }
 
-                if (!statusMessage.isNullOrBlank()) {
+                // Never show a contradictory stale "Disconnected" message while connected
+                val filteredStatus = statusMessage?.takeUnless {
+                    it.contains("Disconnected", ignoreCase = true)
+                }
+                if (!filteredStatus.isNullOrBlank()) {
                     Surface(
                         shape = RoundedCornerShape(12.dp),
                         color = RexColors.IceCyan.copy(alpha = 0.12f),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(
-                            text = statusMessage,
+                            text = filteredStatus,
                             style = MaterialTheme.typography.bodySmall,
                             color = RexColors.TextPrimary,
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
@@ -653,7 +661,11 @@ fun SpotifyConnectCard(
                     }
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = session.displayName.ifBlank { "Spotify Connected" },
+                            text = if (diagnosticReport?.profileDisplayName?.isNotBlank() == true) {
+                                diagnosticReport.profileDisplayName
+                            } else {
+                                session.displayName.ifBlank { "Spotify Connected" }
+                            },
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.SemiBold,
                             color = RexColors.EmeraldGlow,
@@ -666,7 +678,12 @@ fun SpotifyConnectCard(
                                 if (isNotEmpty()) append(" • ")
                                 append("$playlistCount playlists")
                             }
-                            if (isEmpty()) append("Connected")
+                            if (isEmpty()) {
+                                append(
+                                    if (diagnosticReport?.overallState == SpotifyHealthState.HEALTHY) "Verified"
+                                    else "Connected"
+                                )
+                            }
                         }
                         Text(
                             text = meta,
@@ -676,18 +693,77 @@ fun SpotifyConnectCard(
                             overflow = TextOverflow.Ellipsis
                         )
                     }
+                    val (pillText, pillColor) = when (diagnosticReport?.overallState) {
+                        SpotifyHealthState.VALIDATING -> "Checking" to RexColors.IceCyan
+                        SpotifyHealthState.HEALTHY -> (
+                            if (session.productTier.displayLabel != "Connected") session.productTier.displayLabel else "Verified"
+                        ) to RexColors.EmeraldGlow
+                        SpotifyHealthState.SETUP_BLOCKED -> "Blocked" to RexColors.CrimsonRose
+                        SpotifyHealthState.NEEDS_REAUTH -> "Refresh" to RexColors.WarmAmber
+                        SpotifyHealthState.RATE_LIMITED -> "Busy" to RexColors.WarmAmber
+                        SpotifyHealthState.NETWORK_OFFLINE -> "Offline" to RexColors.WarmAmber
+                        SpotifyHealthState.DEGRADED -> "Needs Fix" to RexColors.WarmAmber
+                        else -> session.productTier.displayLabel to RexColors.EmeraldGlow
+                    }
                     Box(
                         modifier = Modifier
                             .clip(CircleShape)
-                            .background(RexColors.EmeraldGlow.copy(alpha = 0.16f))
+                            .background(pillColor.copy(alpha = 0.16f))
                             .padding(horizontal = 10.dp, vertical = 4.dp)
                     ) {
                         Text(
-                            text = session.productTier.displayLabel,
+                            text = pillText,
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.SemiBold,
-                            color = RexColors.EmeraldGlow
+                            color = pillColor
                         )
+                    }
+                }
+
+                // Live backend validation status card when any probe fails or needs attention
+                if (diagnosticReport != null && diagnosticReport.hasActionableIssue) {
+                    val issueTint = if (diagnosticReport.overallState == SpotifyHealthState.SETUP_BLOCKED) {
+                        RexColors.CrimsonRose
+                    } else {
+                        RexColors.WarmAmber
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = issueTint.copy(alpha = 0.14f),
+                        border = BorderStroke(1.dp, issueTint.copy(alpha = 0.35f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = diagnosticReport.summary.ifBlank { "Spotify sync needs attention" },
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = RexColors.TextPrimary
+                            )
+                            val checkLine = buildString {
+                                append(if (diagnosticReport.profileOk) "Profile ✓" else "Profile ✗")
+                                append("  •  ")
+                                append(if (diagnosticReport.likedOk) "Likes ✓" else "Likes ✗")
+                                append("  •  ")
+                                append(if (diagnosticReport.playlistsOk) "Playlists ✓" else "Playlists ✗")
+                                diagnosticReport.lastHttpCode?.let { append("  •  HTTP $it") }
+                            }
+                            Text(
+                                text = checkLine,
+                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                                color = RexColors.TextSecondary
+                            )
+                            diagnosticReport.recommendedAction?.takeIf { it.isNotBlank() }?.let { rec ->
+                                Text(
+                                    text = rec,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = issueTint
+                                )
+                            }
+                        }
                     }
                 }
 
@@ -772,14 +848,18 @@ fun SpotifyConnectCard(
                     }
                 }
 
-                if (!statusMessage.isNullOrBlank()) {
+                // Never show a contradictory stale "Disconnected" message while connected
+                val filteredStatus = statusMessage?.takeUnless {
+                    it.contains("Disconnected", ignoreCase = true)
+                }
+                if (!filteredStatus.isNullOrBlank()) {
                     Surface(
                         shape = RoundedCornerShape(12.dp),
                         color = RexColors.IceCyan.copy(alpha = 0.12f),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(
-                            text = statusMessage,
+                            text = filteredStatus,
                             style = MaterialTheme.typography.bodySmall,
                             color = RexColors.TextPrimary,
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
@@ -864,6 +944,21 @@ fun SpotifyConnectCard(
                                         modifier = Modifier.weight(1f)
                                     ) {
                                         Text(if (copiedUri) "Copied URI" else "Copy URI", maxLines = 1)
+                                    }
+                                }
+                                if (onVerifyConnection != null) {
+                                    OutlinedButton(
+                                        onClick = onVerifyConnection,
+                                        enabled = diagnosticReport?.overallState != SpotifyHealthState.VALIDATING,
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Icon(Icons.Rounded.CheckCircle, contentDescription = null, modifier = Modifier.size(15.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text(
+                                            if (diagnosticReport?.overallState == SpotifyHealthState.VALIDATING) "Checking Spotify..."
+                                            else "Run Connection Check",
+                                            maxLines = 1
+                                        )
                                     }
                                 }
                                 Row(

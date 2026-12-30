@@ -111,6 +111,14 @@ class SpotifyImportRepository @Inject constructor(
 
     private val syncMutex = Mutex()
 
+    @Volatile
+    private var validationEngine: SpotifySyncValidationEngine? = null
+
+    @Inject
+    fun attachValidationEngine(engine: SpotifySyncValidationEngine) {
+        this.validationEngine = engine
+    }
+
     fun resetProgressState() {
         _importProgress.value = SpotifyImportProgress()
     }
@@ -182,26 +190,46 @@ class SpotifyImportRepository @Inject constructor(
                 statusText = "Fetching Spotify playlists..."
             )
 
-            // Backfill accountId cleanly if /v1/me transiently failed during OAuth redirect
+            // Backfill accountId & real profile cleanly if /v1/me transiently failed during OAuth redirect
             val accountId = authManager.activeAccountId()
                 ?.takeIf { it.isNotBlank() }
                 ?: runCatching { authManager.refreshUserProfileIfMissing() }.getOrDefault("")
 
             val fetchedPlaylists = mutableListOf<SpotifyPlaylist>()
             var savedErrorNote: String? = null
+            var lastFailedEndpoint: String? = null
+            var lastFailedHttpCode: Int? = null
             if (includeLikedSongs) {
-                val savedHeader = runCatching {
+                val savedHeader = try {
                     executeWithRateLimitRetry {
-                        webApi.getSavedTracks(bearer, limit = 1, offset = 0)
+                        webApi.getSavedTracksRaw(bearer, limit = 1, offset = 0)
                     }
-                }.getOrNull()
-                if (savedHeader != null && !savedHeader.isSuccessful) {
-                    if (savedHeader.code() == 401) {
-                        throw IllegalStateException(friendlySpotifyHttpError(401, "loading saved tracks"))
-                    }
-                    savedErrorNote = friendlySpotifyHttpError(savedHeader.code(), "loading Liked Songs")
+                } catch (t: Throwable) {
+                    savedErrorNote = friendlySpotifyThrowable("Liked Songs", t)
+                    lastFailedEndpoint = "GET /v1/me/tracks"
+                    null
                 }
-                val savedTotal = savedHeader?.body()?.total ?: 0
+                if (savedHeader != null && !savedHeader.isSuccessful) {
+                    val errDetail = SpotifyJsonParser.extractSpotifyErrorMessage(savedHeader)
+                    lastFailedEndpoint = "GET /v1/me/tracks"
+                    lastFailedHttpCode = savedHeader.code()
+                    if (savedHeader.code() == 401) {
+                        val msg = friendlySpotifyHttpError(401, "Liked Songs", errDetail)
+                        validationEngine?.reportSyncOutcome(
+                            succeeded = false,
+                            playlistsCount = 0,
+                            tracksCount = 0,
+                            lastError = msg,
+                            lastEndpoint = lastFailedEndpoint,
+                            lastHttpCode = 401
+                        )
+                        throw IllegalStateException(msg)
+                    }
+                    savedErrorNote = friendlySpotifyHttpError(savedHeader.code(), "Liked Songs", errDetail)
+                }
+                val savedTotal = if (savedHeader?.isSuccessful == true) {
+                    SpotifyJsonParser.parseTrackItemsPage(savedHeader.body()).total
+                } else 0
                 fetchedPlaylists.add(
                     SpotifyPlaylist(
                         spotifyId = LIKED_SONGS_PLAYLIST_ID,
@@ -220,17 +248,29 @@ class SpotifyImportRepository @Inject constructor(
             var playlistsFetchError: String? = null
             while (true) {
                 val pageResp = executeWithRateLimitRetry {
-                    webApi.getUserPlaylists(bearer, limit = 50, offset = offset)
+                    webApi.getUserPlaylistsRaw(bearer, limit = 50, offset = offset)
                 }
                 if (!pageResp.isSuccessful) {
+                    val errDetail = SpotifyJsonParser.extractSpotifyErrorMessage(pageResp)
+                    lastFailedEndpoint = "GET /v1/me/playlists"
+                    lastFailedHttpCode = pageResp.code()
+                    val msg = friendlySpotifyHttpError(pageResp.code(), "your playlists", errDetail)
                     if (fetchedPlaylists.size <= (if (includeLikedSongs) 1 else 0)) {
-                        throw IllegalStateException(friendlySpotifyHttpError(pageResp.code(), "loading your playlists"))
+                        validationEngine?.reportSyncOutcome(
+                            succeeded = false,
+                            playlistsCount = 0,
+                            tracksCount = 0,
+                            lastError = msg,
+                            lastEndpoint = lastFailedEndpoint,
+                            lastHttpCode = pageResp.code()
+                        )
+                        throw IllegalStateException(msg)
                     }
-                    playlistsFetchError = friendlySpotifyHttpError(pageResp.code(), "loading remaining playlists")
+                    playlistsFetchError = msg
                     break
                 }
-                val body = pageResp.body() ?: break
-                for (dto in body.items) {
+                val page = SpotifyJsonParser.parsePlaylistsPage(pageResp.body())
+                for (dto in page.items) {
                     playlistMetaById[dto.id] = dto
                     fetchedPlaylists.add(
                         SpotifyPlaylist(
@@ -246,8 +286,8 @@ class SpotifyImportRepository @Inject constructor(
                         )
                     )
                 }
-                val step = body.limit.takeIf { it > 0 } ?: body.items.size
-                if (body.next == null || body.items.isEmpty() || step <= 0) break
+                val step = page.limit.takeIf { it > 0 } ?: page.items.size
+                if (page.next == null || page.items.isEmpty() || step <= 0) break
                 offset += step
             }
 
@@ -395,6 +435,15 @@ class SpotifyImportRepository @Inject constructor(
 
             prefsRepo.updateSpotifySyncTimestamp(System.currentTimeMillis())
             _syncEpoch.value += 1L
+            validationEngine?.reportSyncOutcome(
+                succeeded = true,
+                playlistsCount = enriched.count { it.spotifyId != LIKED_SONGS_PLAYLIST_ID },
+                tracksCount = totalFetchedTracks,
+                failedPlaylists = failedPlaylists,
+                lastError = lastPlaylistError,
+                lastEndpoint = lastFailedEndpoint,
+                lastHttpCode = lastFailedHttpCode
+            )
             _importProgress.value = SpotifyImportProgress(
                 isImporting = false,
                 statusText = if (failedPlaylists > 0 && totalFetchedTracks == 0) {
@@ -415,8 +464,17 @@ class SpotifyImportRepository @Inject constructor(
             _importProgress.value = _importProgress.value.copy(isImporting = false)
             throw ce
         } catch (t: Throwable) {
-            val friendly = friendlySpotifyThrowable("Spotify library sync", t)
-                .ifBlank { "Couldn’t finish syncing Spotify right now — check your connection and tap Sync Now." }
+            val friendly = if (t is IllegalStateException && !t.message.isNullOrBlank()) {
+                t.message.orEmpty()
+            } else {
+                friendlySpotifyThrowable("your Spotify library", t)
+            }
+            validationEngine?.reportSyncOutcome(
+                succeeded = false,
+                playlistsCount = 0,
+                tracksCount = 0,
+                lastError = friendly
+            )
             _importProgress.value = _importProgress.value.copy(
                 isImporting = false,
                 lastError = friendly
@@ -967,21 +1025,24 @@ class SpotifyImportRepository @Inject constructor(
             var position = 0
             while (true) {
                 val resp = executeWithRateLimitRetry(fastFailOnRateLimit = fastFailOnRateLimit) {
-                    webApi.getSavedTracks(bearer, limit = 50, offset = offset)
+                    webApi.getSavedTracksRaw(bearer, limit = 50, offset = offset)
                 }
                 if (!resp.isSuccessful) {
-                    return PlaylistFetchResult(list, if (list.isEmpty()) "HTTP ${resp.code()} fetching saved tracks" else null)
+                    val errDetail = SpotifyJsonParser.extractSpotifyErrorMessage(resp)
+                    return PlaylistFetchResult(
+                        list,
+                        if (list.isEmpty()) friendlySpotifyHttpError(resp.code(), "Liked Songs", errDetail) else null
+                    )
                 }
-                val body = resp.body() ?: break
-                for (entry in body.items) {
-                    val t = entry.resolvedTrack() ?: continue
+                val page = SpotifyJsonParser.parseTrackItemsPage(resp.body())
+                for (t in page.items) {
                     if (t.isLocal || t.name.isBlank()) continue
                     val tid = t.id?.takeIf { it.isNotBlank() } ?: continue
                     if (!seenIds.add(tid)) continue
                     list.add(dtoToCandidate(t, playlistSpotifyId, position++))
                 }
-                val step = body.limit.takeIf { it > 0 } ?: body.items.size
-                if (body.next == null || body.items.isEmpty() || step <= 0) break
+                val step = page.limit.takeIf { it > 0 } ?: page.items.size
+                if (page.next == null || page.items.isEmpty() || step <= 0) break
                 offset += step
             }
             return PlaylistFetchResult(list)
@@ -1029,26 +1090,27 @@ class SpotifyImportRepository @Inject constructor(
         while (true) {
             val resp = executeWithRateLimitRetry(fastFailOnRateLimit = fastFailOnRateLimit) {
                 if (useItemsEndpoint) {
-                    webApi.getPlaylistItems(bearer, playlistSpotifyId, limit = 50, offset = offset)
+                    webApi.getPlaylistItemsRaw(bearer, playlistSpotifyId, limit = 50, offset = offset)
                 } else {
-                    webApi.getPlaylistTracks(bearer, playlistSpotifyId, limit = 50, offset = offset)
+                    webApi.getPlaylistTracksRaw(bearer, playlistSpotifyId, limit = 50, offset = offset)
                 }
             }
             if (!resp.isSuccessful) {
+                val errDetail = SpotifyJsonParser.extractSpotifyErrorMessage(resp)
                 errorNote = friendlySpotifyHttpError(
                     resp.code(),
-                    "reading playlist (${if (useItemsEndpoint) "/items" else "/tracks"})"
+                    "playlist tracks (${if (useItemsEndpoint) "/items" else "/tracks"})",
+                    errDetail
                 )
                 break
             }
-            val body = resp.body() ?: break
-            for (entry in body.items) {
-                val t = entry.resolvedTrack() ?: continue
+            val page = SpotifyJsonParser.parseTrackItemsPage(resp.body())
+            for (t in page.items) {
                 if (t.isLocal || t.name.isBlank()) continue
                 list.add(dtoToCandidate(t, playlistSpotifyId, position++))
             }
-            val step = body.limit.takeIf { it > 0 } ?: body.items.size
-            if (body.next == null || body.items.isEmpty() || step <= 0) break
+            val step = page.limit.takeIf { it > 0 } ?: page.items.size
+            if (page.next == null || page.items.isEmpty() || step <= 0) break
             offset += step
         }
         return PlaylistFetchResult(list, errorNote)
@@ -1081,14 +1143,18 @@ class SpotifyImportRepository @Inject constructor(
         )
     }
 
-    private fun friendlySpotifyHttpError(code: Int, context: String): String =
-        com.rexmusic.app.core.error.RexErrorTranslator.translateSpotifyAuthError(httpCode = code).message
-            .ifBlank { "Sync paused temporarily while $context. Cached library remains available." }
+    private fun friendlySpotifyHttpError(code: Int, context: String, spotifyErrorMessage: String? = null): String =
+        com.rexmusic.app.core.error.RexErrorTranslator.translateSpotifySyncError(
+            endpointLabel = context,
+            httpCode = code,
+            spotifyErrorMessage = spotifyErrorMessage
+        ).message
 
-    private fun friendlySpotifyThrowable(action: String, t: Throwable): String {
-        val notice = com.rexmusic.app.core.error.RexErrorTranslator.translateSpotifyAuthError(throwable = t)
-        return if (notice.shouldShowToUser) notice.message else ""
-    }
+    private fun friendlySpotifyThrowable(action: String, t: Throwable): String =
+        com.rexmusic.app.core.error.RexErrorTranslator.translateSpotifySyncError(
+            endpointLabel = action,
+            throwable = t
+        ).message
 
     private suspend fun <T> executeWithRateLimitRetry(
         fastFailOnRateLimit: Boolean = false,

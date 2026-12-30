@@ -148,6 +148,43 @@ class SecureTokenStore(
         val AVATAR_URL = stringPreferencesKey("sp_avatar_url")
         val REAUTH_REQUIRED = stringPreferencesKey("sp_reauth_required")
         val GRANTED_SCOPES = stringPreferencesKey("sp_granted_scopes")
+        val PENDING_PKCE_VERIFIER = stringPreferencesKey("sp_enc_pkce_verifier")
+        val PENDING_PKCE_STATE = stringPreferencesKey("sp_pkce_state")
+        val PENDING_PKCE_CREATED_AT = longPreferencesKey("sp_pkce_created_at_ms")
+    }
+
+    data class PendingPkceData(
+        val codeVerifier: String,
+        val state: String,
+        val createdAtMs: Long
+    )
+
+    suspend fun writePendingPkce(codeVerifier: String, state: String, createdAtMs: Long) = mutex.withLock {
+        val encVerifier = safeEncrypt(codeVerifier)
+        context.rexSecureTokenStore.edit { prefs ->
+            prefs[Keys.PENDING_PKCE_VERIFIER] = encVerifier
+            prefs[Keys.PENDING_PKCE_STATE] = state
+            prefs[Keys.PENDING_PKCE_CREATED_AT] = createdAtMs
+        }
+    }
+
+    suspend fun readPendingPkce(): PendingPkceData? = mutex.withLock {
+        val prefs = context.rexSecureTokenStore.data.first()
+        val encVerifier = prefs[Keys.PENDING_PKCE_VERIFIER].orEmpty()
+        val state = prefs[Keys.PENDING_PKCE_STATE].orEmpty()
+        val createdAt = prefs[Keys.PENDING_PKCE_CREATED_AT] ?: 0L
+        if (encVerifier.isBlank() || state.isBlank() || createdAt <= 0L) return null
+        val verifier = cipher.decrypt(encVerifier).orEmpty()
+        if (verifier.isBlank()) return null
+        PendingPkceData(codeVerifier = verifier, state = state, createdAtMs = createdAt)
+    }
+
+    suspend fun clearPendingPkce() = mutex.withLock {
+        context.rexSecureTokenStore.edit { prefs ->
+            prefs.remove(Keys.PENDING_PKCE_VERIFIER)
+            prefs.remove(Keys.PENDING_PKCE_STATE)
+            prefs.remove(Keys.PENDING_PKCE_CREATED_AT)
+        }
     }
 
     suspend fun readSpotifyCredentials(): StoredSpotifyCredentials = mutex.withLock {

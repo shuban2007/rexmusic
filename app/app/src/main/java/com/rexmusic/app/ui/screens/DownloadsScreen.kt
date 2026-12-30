@@ -120,6 +120,7 @@ fun DownloadsScreen(
     val storedClientId by viewModel.spotifyClientId.collectAsStateWithLifecycle()
     val session by viewModel.spotifySession.collectAsStateWithLifecycle()
     val spotifyReloginNotice by viewModel.spotifyReloginNotice.collectAsStateWithLifecycle()
+    val spotifyDiagnosticReport by viewModel.spotifyDiagnosticReport.collectAsStateWithLifecycle()
     val linkPreview by viewModel.linkPreview.collectAsStateWithLifecycle()
     val isResolvingLink by viewModel.isResolvingLink.collectAsStateWithLifecycle()
     val linkValidationError by viewModel.linkValidationError.collectAsStateWithLifecycle()
@@ -1286,10 +1287,12 @@ fun DownloadsScreen(
                         isSyncing = importProgress.isImporting,
                         syncStatusText = importProgress.statusText,
                         playlistCount = spotifyPlaylists.size,
+                        diagnosticReport = spotifyDiagnosticReport,
                         onConnect = { id -> viewModel.connectSpotify(context, id) },
                         onSaveClientId = viewModel::saveSpotifyClientId,
                         onSync = viewModel::syncSpotifyLibrary,
                         onDisconnect = viewModel::disconnectSpotify,
+                        onVerifyConnection = viewModel::runSpotifyConnectionCheck,
                         onRematch = viewModel::rematchSpotifyWithLocal
                     )
                 }

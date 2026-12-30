@@ -48,6 +48,8 @@ object AppModule {
         ignoreUnknownKeys = true
         encodeDefaults = true
         isLenient = true
+        coerceInputValues = true
+        explicitNulls = false
     }
 
     @Provides

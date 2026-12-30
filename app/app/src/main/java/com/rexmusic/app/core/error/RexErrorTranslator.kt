@@ -102,6 +102,98 @@ object RexErrorTranslator {
         )
     }
 
+    /**
+     * Dedicated translator for authenticated Spotify Web API sync/probe calls.
+     * Never falsely tells an already-signed-in user that "sign-in failed" for HTTP 400/403/404,
+     * schema mismatches, rate limits, or transient outages.
+     */
+    fun translateSpotifySyncError(
+        endpointLabel: String,
+        httpCode: Int? = null,
+        spotifyErrorMessage: String? = null,
+        throwable: Throwable? = null
+    ): RexUserNotice {
+        val rawDetail = spotifyErrorMessage?.trim().orEmpty()
+        val lowerDetail = rawDetail.lowercase()
+        val safeDetail = rawDetail
+            .replace(Regex("[\\r\\n]+"), " ")
+            .take(140)
+            .takeIf { it.isNotBlank() && !it.startsWith("<") && "bearer " !in lowerDetail }
+
+        return when {
+            httpCode == 401 -> RexUserNotice(
+                category = RexNoticeCategory.SPOTIFY_RELOGIN,
+                title = SPOTIFY_RELOGIN_TITLE,
+                message = "Spotify session expired while loading $endpointLabel — tap Sign in again.",
+                actionLabel = "Sign in again"
+            )
+            httpCode == 403 -> {
+                val msg = when {
+                    "premium" in lowerDetail ->
+                        "Spotify requires the Developer Dashboard app owner to have Spotify Premium (Feb 2026 rule)."
+                    "registered" in lowerDetail || "dashboard" in lowerDetail || "not allow" in lowerDetail || "user may not" in lowerDetail ->
+                        "Add your Spotify account email under User Management in your Spotify Developer app, then retry."
+                    "scope" in lowerDetail || "permission" in lowerDetail ->
+                        "Spotify permissions need a refresh — tap Sign in again to approve full library access."
+                    safeDetail != null ->
+                        "Spotify blocked $endpointLabel: $safeDetail"
+                    else ->
+                        "Spotify denied access to $endpointLabel. Check your account email under User Management in the Spotify Developer Dashboard."
+                }
+                RexUserNotice(
+                    category = RexNoticeCategory.UNRECOVERABLE_FAILURE,
+                    title = "Spotify access blocked",
+                    message = msg,
+                    actionLabel = "Fix & Retry"
+                )
+            }
+            httpCode == 429 -> RexUserNotice(
+                category = RexNoticeCategory.UNRECOVERABLE_FAILURE,
+                title = "Spotify busy",
+                message = "Spotify is temporarily rate-limiting requests. Wait a few seconds and tap Retry.",
+                actionLabel = "Retry"
+            )
+            httpCode != null && httpCode in 500..599 -> RexUserNotice(
+                category = RexNoticeCategory.UNRECOVERABLE_FAILURE,
+                title = "Spotify unavailable",
+                message = "Spotify servers had a temporary issue while loading $endpointLabel (HTTP $httpCode). Your saved library is safe.",
+                actionLabel = "Retry"
+            )
+            httpCode != null && httpCode in 400..499 -> RexUserNotice(
+                category = RexNoticeCategory.UNRECOVERABLE_FAILURE,
+                title = "Sync request rejected",
+                message = if (safeDetail != null) {
+                    "Spotify couldn’t return $endpointLabel (HTTP $httpCode): $safeDetail"
+                } else {
+                    "Spotify couldn’t return $endpointLabel (HTTP $httpCode). Tap Verify & Sync to diagnose."
+                },
+                actionLabel = "Verify & Sync"
+            )
+            throwable is SerializationException -> RexUserNotice(
+                category = RexNoticeCategory.UNRECOVERABLE_FAILURE,
+                title = "Unexpected Spotify response",
+                message = "Spotify sent an unexpected format for $endpointLabel. Tap Verify & Sync to retry cleanly.",
+                actionLabel = "Verify & Sync"
+            )
+            isTransientNetwork(throwable) -> RexUserNotice(
+                category = RexNoticeCategory.UNRECOVERABLE_FAILURE,
+                title = "Connection issue",
+                message = "Couldn’t reach Spotify while loading $endpointLabel. Check Wi-Fi or mobile data and tap Retry.",
+                actionLabel = "Retry"
+            )
+            else -> RexUserNotice(
+                category = RexNoticeCategory.UNRECOVERABLE_FAILURE,
+                title = "Sync issue",
+                message = if (safeDetail != null) {
+                    "Couldn’t sync $endpointLabel: $safeDetail"
+                } else {
+                    "Couldn’t sync $endpointLabel right now. Tap Verify & Sync to check your connection."
+                },
+                actionLabel = "Verify & Sync"
+            )
+        }
+    }
+
     fun translateLinkValidationError(
         platformLabel: String = "music",
         httpCode: Int? = null,
