@@ -483,7 +483,10 @@ class OnlineExoPlayerController @Inject constructor(
     }
 
     private fun createAuxExoPlayer(): ExoPlayer {
-        val auxDsp = DjDeckDspProcessor().also { deckBDsp = it }
+        val auxDsp = DjDeckDspProcessor().also {
+            it.snapGainTo(0f)
+            deckBDsp = it
+        }
         val renderersFactory = object : DefaultRenderersFactory(context) {
             override fun buildAudioSink(
                 context: Context,
@@ -539,6 +542,7 @@ class OnlineExoPlayerController @Inject constructor(
                 .setMimeType(resolved.mimeType)
                 .setCustomCacheKey(stableCacheKeyFromUri(uri))
                 .build()
+            deckBDsp.snapGainTo(0f)
             deckB.volume = 0f
             deckB.playWhenReady = false
             deckB.setMediaSource(sourceFactory.createMediaSource(item), 0L)
@@ -673,7 +677,7 @@ class OnlineExoPlayerController @Inject constructor(
         crossfadeJob = scope.launch(Dispatchers.Main.immediate) {
             deckBDsp.snapGainTo(0f)
             dB.lowGainDb = if (djSettings.bassSwapEnabled) -36f else 0f
-            deckB.volume = pendingVolume
+            deckB.volume = 0f
             deckB.setPlaybackParameters(PlaybackParameters(targetStartTempo, 1.0f))
             deckB.playWhenReady = true
             deckB.play()
@@ -779,7 +783,7 @@ class OnlineExoPlayerController @Inject constructor(
                 dA.deckGain = gA
                 dB.deckGain = gB
                 deckA.volume = pendingVolume
-                deckB.volume = pendingVolume
+                deckB.volume = computeIncomingDeckVolume(pendingVolume, elapsed, t)
                 _crossfadeProgress.value = t
                 _deckAGain.value = gA
                 _deckBGain.value = gB
@@ -1478,6 +1482,7 @@ class OnlineExoPlayerController @Inject constructor(
     companion object {
         internal const val HIGH_QUALITY_FAST_FALLBACK_MS = 1_800L
         internal const val INITIAL_BUFFER_TIMEOUT_MS = 5_000L
+        internal const val INCOMING_DECK_VOLUME_RAMP_MS = 180L
         private const val BUFFER_STALL_TIMEOUT_MS = 5_000L
         private const val LOAD_CONTROL_MIN_BUFFER_MS = 20_000
         private const val MAX_LOAD_RETRY_COUNT = 4
@@ -1485,6 +1490,19 @@ class OnlineExoPlayerController @Inject constructor(
         private const val MAX_FRESH_REEXTRACT_ATTEMPTS = 3
         private const val STREAM_USER_AGENT =
             "Mozilla/5.0 (Linux; Android 14; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+
+        internal fun computeIncomingDeckVolume(
+            pendingVolume: Float,
+            elapsedMs: Long,
+            t: Float,
+            rampMs: Long = INCOMING_DECK_VOLUME_RAMP_MS
+        ): Float {
+            val safePending = pendingVolume.coerceIn(0f, 1f)
+            if (t >= 1f) return safePending
+            if (t <= 0f || elapsedMs <= 0L) return 0f
+            val timeRamp = (elapsedMs.toFloat() / rampMs.coerceAtLeast(1L).toFloat()).coerceIn(0f, 1f)
+            return safePending * timeRamp
+        }
 
         internal fun computeEffectiveCrossfadeMs(
             style: DjTransitionStyle,

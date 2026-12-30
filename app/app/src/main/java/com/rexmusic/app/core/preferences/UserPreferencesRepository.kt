@@ -2,10 +2,13 @@ package com.rexmusic.app.core.preferences
 
 import android.content.Context
 import android.os.Build
+import androidx.datastore.core.CorruptionException
 import androidx.datastore.core.DataStore
+import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
@@ -30,15 +33,21 @@ import com.rexmusic.app.domain.model.SavedOnlineCollection
 import com.rexmusic.app.domain.model.YouTubeMusicAccountSession
 import com.rexmusic.app.domain.model.YouTubeMusicCredentials
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
+import java.io.IOException
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import javax.inject.Inject
 import javax.inject.Singleton
 
-private val Context.rexDataStore: DataStore<Preferences> by preferencesDataStore(name = "rexmusic_prefs")
+private val Context.rexDataStore: DataStore<Preferences> by preferencesDataStore(
+    name = "rexmusic_prefs",
+    corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() }
+)
 
 fun defaultGlassQualityForDevice(): LiquidGlassQuality {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
@@ -226,170 +235,194 @@ class UserPreferencesRepository @Inject constructor(
         val SAVED_ONLINE_COLLECTIONS_JSON = stringPreferencesKey("saved_online_collections_json")
     }
 
-    val preferences: Flow<UserPreferencesSnapshot> = context.rexDataStore.data.map { prefs ->
-        val queueIds = prefs[Keys.QUEUE_IDS]
+    private val safePrefsData: Flow<Preferences> = context.rexDataStore.data.catch { err ->
+        if (err is CancellationException) throw err
+        if (err is IOException || err is CorruptionException) {
+            emit(emptyPreferences())
+        } else {
+            emit(emptyPreferences())
+        }
+    }
+
+    private fun Preferences.safeString(key: Preferences.Key<String>): String? =
+        runCatching { this[key] }.getOrNull()
+
+    private fun Preferences.safeBoolean(key: Preferences.Key<Boolean>): Boolean? =
+        runCatching { this[key] }.getOrNull()
+
+    private fun Preferences.safeLong(key: Preferences.Key<Long>): Long? =
+        runCatching { this[key] }.getOrNull()
+
+    private fun Preferences.safeFloat(key: Preferences.Key<Float>): Float? =
+        runCatching { this[key] }.getOrNull()
+
+    private fun Preferences.safeStringSet(key: Preferences.Key<Set<String>>): Set<String>? =
+        runCatching { this[key] }.getOrNull()
+
+    val preferences: Flow<UserPreferencesSnapshot> = safePrefsData.map { prefs ->
+        val queueIds = prefs.safeString(Keys.QUEUE_IDS)
             ?.split(',')
             ?.mapNotNull { it.toLongOrNull() }
             ?: emptyList()
 
-        val fallbackDsp = prefs[Keys.FALLBACK_DSP_JSON]?.let { raw ->
+        val fallbackDsp = prefs.safeString(Keys.FALLBACK_DSP_JSON)?.let { raw ->
             runCatching { json.decodeFromString<DspSettings>(raw) }.getOrNull()
         } ?: DspSettings()
 
         UserPreferencesSnapshot(
-            scanMode = prefs[Keys.SCAN_MODE]?.let {
+            scanMode = prefs.safeString(Keys.SCAN_MODE)?.let {
                 runCatching { LibraryScanMode.valueOf(it) }.getOrNull()
             } ?: LibraryScanMode.SELECTED_FOLDERS_ONLY,
-            lastSelectedFolderUri = prefs[Keys.LAST_FOLDER_URI],
-            sortOrder = prefs[Keys.SORT_ORDER]?.let {
+            lastSelectedFolderUri = prefs.safeString(Keys.LAST_FOLDER_URI),
+            sortOrder = prefs.safeString(Keys.SORT_ORDER)?.let {
                 runCatching { TrackSortOrder.valueOf(it) }.getOrNull()
             } ?: TrackSortOrder.TITLE_ASC,
-            appThemeStyle = prefs[Keys.APP_THEME_STYLE]?.let {
+            appThemeStyle = prefs.safeString(Keys.APP_THEME_STYLE)?.let {
                 runCatching { RexAppThemeStyle.valueOf(it) }.getOrNull()
             } ?: RexAppThemeStyle.LIQUID_GLASS,
-            themeColorMode = prefs[Keys.THEME_COLOR_MODE]?.let {
+            themeColorMode = prefs.safeString(Keys.THEME_COLOR_MODE)?.let {
                 runCatching { RexThemeColorMode.valueOf(it) }.getOrNull()
             } ?: RexThemeColorMode.SYSTEM,
-            liquidGlassQuality = prefs[Keys.LIQUID_GLASS_QUALITY]?.let {
+            liquidGlassQuality = prefs.safeString(Keys.LIQUID_GLASS_QUALITY)?.let {
                 val parsed = runCatching { LiquidGlassQuality.valueOf(it) }.getOrNull()
                 if (parsed == LiquidGlassQuality.FROSTED) LiquidGlassQuality.PERFORMANCE else parsed
             } ?: defaultGlassQualityForDevice(),
-            albumVisualizerStyle = prefs[Keys.ALBUM_VISUALIZER_STYLE]?.let {
+            albumVisualizerStyle = prefs.safeString(Keys.ALBUM_VISUALIZER_STYLE)?.let {
                 runCatching { AlbumVisualizerStyle.valueOf(it).canonical() }.getOrNull()
             } ?: AlbumVisualizerStyle.RADIAL_BARS,
-            visualizerIntensity = prefs[Keys.VISUALIZER_INTENSITY] ?: 1.0f,
-            amoledPureBlack = prefs[Keys.AMOLED_PURE_BLACK] ?: true,
-            autoApplyDeviceProfile = prefs[Keys.AUTO_APPLY_DEVICE_PROFILE] ?: true,
-            reducedMotion = prefs[Keys.REDUCED_MOTION] ?: false,
-            karaokeModeEnabled = prefs[Keys.KARAOKE_MODE_ENABLED] ?: true,
-            lyricsLargeFont = prefs[Keys.LYRICS_LARGE_FONT] ?: false,
-            lyricsAutoFetch = prefs[Keys.LYRICS_AUTO_FETCH] ?: true,
-            shuffleEnabled = prefs[Keys.SHUFFLE] ?: false,
-            repeatMode = prefs[Keys.REPEAT]?.let {
+            visualizerIntensity = prefs.safeFloat(Keys.VISUALIZER_INTENSITY) ?: 1.0f,
+            amoledPureBlack = prefs.safeBoolean(Keys.AMOLED_PURE_BLACK) ?: true,
+            autoApplyDeviceProfile = prefs.safeBoolean(Keys.AUTO_APPLY_DEVICE_PROFILE) ?: true,
+            reducedMotion = prefs.safeBoolean(Keys.REDUCED_MOTION) ?: false,
+            karaokeModeEnabled = prefs.safeBoolean(Keys.KARAOKE_MODE_ENABLED) ?: true,
+            lyricsLargeFont = prefs.safeBoolean(Keys.LYRICS_LARGE_FONT) ?: false,
+            lyricsAutoFetch = prefs.safeBoolean(Keys.LYRICS_AUTO_FETCH) ?: true,
+            shuffleEnabled = prefs.safeBoolean(Keys.SHUFFLE) ?: false,
+            repeatMode = prefs.safeString(Keys.REPEAT)?.let {
                 runCatching { RepeatMode.valueOf(it) }.getOrNull()
             } ?: RepeatMode.OFF,
-            lastTrackId = prefs[Keys.LAST_TRACK_ID]?.takeIf { it > 0L },
-            lastPositionMs = prefs[Keys.LAST_POSITION_MS] ?: 0L,
+            lastTrackId = prefs.safeLong(Keys.LAST_TRACK_ID)?.takeIf { it > 0L },
+            lastPositionMs = prefs.safeLong(Keys.LAST_POSITION_MS) ?: 0L,
             persistedQueueIds = queueIds,
             autoDjSettings = AutoDjSettings(
-                automixEnabled = prefs[Keys.AUTOMIX_ENABLED] ?: true,
-                autoDjEnabled = prefs[Keys.AUTO_DJ_ENABLED] ?: false,
-                crossfadeEnabled = prefs[Keys.CROSSFADE_ENABLED] ?: true,
-                crossfadeDurationSec = prefs[Keys.CROSSFADE_DURATION_SEC] ?: 5.0f,
-                maxCrossfadeDurationSec = prefs[Keys.MAX_CROSSFADE_DURATION_SEC] ?: 15.0f,
-                beatMatchingEnabled = prefs[Keys.BEAT_MATCHING] ?: true,
-                energyMatchingEnabled = prefs[Keys.ENERGY_MATCHING] ?: true,
-                harmonicMatchingEnabled = prefs[Keys.HARMONIC_MATCHING] ?: true,
-                bassSwapEnabled = prefs[Keys.BASS_SWAP] ?: true,
-                autoSkipSilenceEnabled = prefs[Keys.AUTO_SKIP_SILENCE] ?: false,
-                transitionStyle = prefs[Keys.DJ_TRANSITION_STYLE]?.let {
+                automixEnabled = prefs.safeBoolean(Keys.AUTOMIX_ENABLED) ?: true,
+                autoDjEnabled = prefs.safeBoolean(Keys.AUTO_DJ_ENABLED) ?: false,
+                crossfadeEnabled = prefs.safeBoolean(Keys.CROSSFADE_ENABLED) ?: true,
+                crossfadeDurationSec = prefs.safeFloat(Keys.CROSSFADE_DURATION_SEC) ?: 5.0f,
+                maxCrossfadeDurationSec = prefs.safeFloat(Keys.MAX_CROSSFADE_DURATION_SEC) ?: 15.0f,
+                beatMatchingEnabled = prefs.safeBoolean(Keys.BEAT_MATCHING) ?: true,
+                energyMatchingEnabled = prefs.safeBoolean(Keys.ENERGY_MATCHING) ?: true,
+                harmonicMatchingEnabled = prefs.safeBoolean(Keys.HARMONIC_MATCHING) ?: true,
+                bassSwapEnabled = prefs.safeBoolean(Keys.BASS_SWAP) ?: true,
+                autoSkipSilenceEnabled = prefs.safeBoolean(Keys.AUTO_SKIP_SILENCE) ?: false,
+                transitionStyle = prefs.safeString(Keys.DJ_TRANSITION_STYLE)?.let {
                     runCatching { com.rexmusic.app.domain.model.DjTransitionStyle.valueOf(it) }.getOrNull()
                 } ?: com.rexmusic.app.domain.model.DjTransitionStyle.AUTO,
-                filterSweepEnabled = prefs[Keys.DJ_FILTER_SWEEP] ?: true,
-                echoOutEnabled = prefs[Keys.DJ_ECHO_OUT] ?: true,
-                tempoSyncEnabled = prefs[Keys.DJ_TEMPO_SYNC] ?: true,
-                aiStemMashupEnabled = prefs[Keys.DJ_AI_STEM_MASHUP] ?: true
+                filterSweepEnabled = prefs.safeBoolean(Keys.DJ_FILTER_SWEEP) ?: true,
+                echoOutEnabled = prefs.safeBoolean(Keys.DJ_ECHO_OUT) ?: true,
+                tempoSyncEnabled = prefs.safeBoolean(Keys.DJ_TEMPO_SYNC) ?: true,
+                aiStemMashupEnabled = prefs.safeBoolean(Keys.DJ_AI_STEM_MASHUP) ?: true
             ),
-            spotifyClientId = prefs[Keys.SPOTIFY_CLIENT_ID] ?: "",
+            spotifyClientId = prefs.safeString(Keys.SPOTIFY_CLIENT_ID) ?: "",
             spotifySession = com.rexmusic.app.domain.model.SpotifyUserSession(
-                isConnected = (prefs[Keys.SPOTIFY_IS_CONNECTED] ?: !prefs[Keys.SPOTIFY_ACCESS_TOKEN].isNullOrBlank()) &&
-                    !(prefs[Keys.SPOTIFY_NEEDS_REAUTH] ?: false),
-                displayName = prefs[Keys.SPOTIFY_DISPLAY_NAME] ?: "",
-                spotifyUserId = prefs[Keys.SPOTIFY_USER_ID] ?: "",
-                email = prefs[Keys.SPOTIFY_EMAIL] ?: "",
-                productTier = com.rexmusic.app.domain.model.SpotifyAccountTier.fromProduct(prefs[Keys.SPOTIFY_PRODUCT_TIER]),
-                avatarUrl = prefs[Keys.SPOTIFY_AVATAR_URL]?.takeIf { it.isNotBlank() },
-                tokenIssuedAtMs = prefs[Keys.SPOTIFY_TOKEN_ISSUED_AT] ?: 0L,
-                expiresAtMs = prefs[Keys.SPOTIFY_EXPIRES_AT] ?: 0L,
-                lastSyncedAtMs = prefs[Keys.SPOTIFY_LAST_SYNC] ?: 0L,
-                needsReauth = prefs[Keys.SPOTIFY_NEEDS_REAUTH] ?: false,
-                grantedScopes = prefs[Keys.SPOTIFY_GRANTED_SCOPES] ?: "",
-                requiresScopeUpgrade = prefs[Keys.SPOTIFY_REQUIRES_SCOPE_UPGRADE] ?: false
+                isConnected = (prefs.safeBoolean(Keys.SPOTIFY_IS_CONNECTED) ?: !prefs.safeString(Keys.SPOTIFY_ACCESS_TOKEN).isNullOrBlank()) &&
+                    !(prefs.safeBoolean(Keys.SPOTIFY_NEEDS_REAUTH) ?: false),
+                displayName = prefs.safeString(Keys.SPOTIFY_DISPLAY_NAME) ?: "",
+                spotifyUserId = prefs.safeString(Keys.SPOTIFY_USER_ID) ?: "",
+                email = prefs.safeString(Keys.SPOTIFY_EMAIL) ?: "",
+                productTier = com.rexmusic.app.domain.model.SpotifyAccountTier.fromProduct(prefs.safeString(Keys.SPOTIFY_PRODUCT_TIER)),
+                avatarUrl = prefs.safeString(Keys.SPOTIFY_AVATAR_URL)?.takeIf { it.isNotBlank() },
+                tokenIssuedAtMs = prefs.safeLong(Keys.SPOTIFY_TOKEN_ISSUED_AT) ?: 0L,
+                expiresAtMs = prefs.safeLong(Keys.SPOTIFY_EXPIRES_AT) ?: 0L,
+                lastSyncedAtMs = prefs.safeLong(Keys.SPOTIFY_LAST_SYNC) ?: 0L,
+                needsReauth = prefs.safeBoolean(Keys.SPOTIFY_NEEDS_REAUTH) ?: false,
+                grantedScopes = prefs.safeString(Keys.SPOTIFY_GRANTED_SCOPES) ?: "",
+                requiresScopeUpgrade = prefs.safeBoolean(Keys.SPOTIFY_REQUIRES_SCOPE_UPGRADE) ?: false
             ),
             youtubeMusicSession = YouTubeMusicAccountSession(
-                isConnected = !prefs[Keys.YTM_COOKIE_HEADER].isNullOrBlank() &&
-                    !prefs[Keys.YTM_SAPISID].isNullOrBlank(),
-                isVerified = prefs[Keys.YTM_VERIFIED] ?: true,
-                needsReauth = prefs[Keys.YTM_NEEDS_REAUTH] ?: false,
-                displayName = prefs[Keys.YTM_DISPLAY_NAME] ?: "",
-                handleOrEmail = prefs[Keys.YTM_HANDLE] ?: "",
-                avatarUrl = prefs[Keys.YTM_AVATAR_URL]?.takeIf { it.isNotBlank() },
-                authUserIndex = prefs[Keys.YTM_AUTH_USER] ?: "0",
-                pageId = prefs[Keys.YTM_PAGE_ID] ?: "",
-                lastSyncedAtMs = prefs[Keys.YTM_LAST_SYNC] ?: 0L
+                isConnected = !prefs.safeString(Keys.YTM_COOKIE_HEADER).isNullOrBlank() &&
+                    !prefs.safeString(Keys.YTM_SAPISID).isNullOrBlank(),
+                isVerified = prefs.safeBoolean(Keys.YTM_VERIFIED) ?: true,
+                needsReauth = prefs.safeBoolean(Keys.YTM_NEEDS_REAUTH) ?: false,
+                displayName = prefs.safeString(Keys.YTM_DISPLAY_NAME) ?: "",
+                handleOrEmail = prefs.safeString(Keys.YTM_HANDLE) ?: "",
+                avatarUrl = prefs.safeString(Keys.YTM_AVATAR_URL)?.takeIf { it.isNotBlank() },
+                authUserIndex = prefs.safeString(Keys.YTM_AUTH_USER) ?: "0",
+                pageId = prefs.safeString(Keys.YTM_PAGE_ID) ?: "",
+                lastSyncedAtMs = prefs.safeLong(Keys.YTM_LAST_SYNC) ?: 0L
             ),
             pendingYouTubeAuth = run {
-                val activeRaw = prefs[Keys.YTM_PENDING_ACTIVE] ?: false
-                val updatedAt = prefs[Keys.YTM_PENDING_AT] ?: 0L
+                val activeRaw = prefs.safeBoolean(Keys.YTM_PENDING_ACTIVE) ?: false
+                val updatedAt = prefs.safeLong(Keys.YTM_PENDING_AT) ?: 0L
                 val ageMs = System.currentTimeMillis() - updatedAt
                 val stillFresh = activeRaw && updatedAt > 0L && ageMs in 0L..1_800_000L
                 PendingYouTubeAuthState(
                     active = stillFresh,
-                    sourceScreen = prefs[Keys.YTM_PENDING_SOURCE] ?: PendingYouTubeAuthState.SOURCE_DOWNLOADS,
-                    lastUrl = prefs[Keys.YTM_PENDING_URL] ?: "",
-                    clearCookies = prefs[Keys.YTM_PENDING_CLEAR] ?: false,
+                    sourceScreen = prefs.safeString(Keys.YTM_PENDING_SOURCE) ?: PendingYouTubeAuthState.SOURCE_DOWNLOADS,
+                    lastUrl = prefs.safeString(Keys.YTM_PENDING_URL) ?: "",
+                    clearCookies = prefs.safeBoolean(Keys.YTM_PENDING_CLEAR) ?: false,
                     updatedAtMs = updatedAt
                 )
             },
             downloaderConfig = DownloaderServerConfig(
-                baseUrl = prefs[Keys.DOWNLOADER_URL] ?: "http://10.0.2.2:8765",
-                apiToken = prefs[Keys.DOWNLOADER_TOKEN] ?: "",
-                autoImportToLibrary = prefs[Keys.DOWNLOADER_AUTO_IMPORT] ?: true,
-                preferredFormat = prefs[Keys.DOWNLOADER_FORMAT]?.lowercase()
+                baseUrl = prefs.safeString(Keys.DOWNLOADER_URL) ?: "http://10.0.2.2:8765",
+                apiToken = prefs.safeString(Keys.DOWNLOADER_TOKEN) ?: "",
+                autoImportToLibrary = prefs.safeBoolean(Keys.DOWNLOADER_AUTO_IMPORT) ?: true,
+                preferredFormat = prefs.safeString(Keys.DOWNLOADER_FORMAT)?.lowercase()
                     ?.takeIf { it == "flac" || it == "mp3" } ?: "flac",
-                preferredQuality = prefs[Keys.DOWNLOADER_QUALITY]?.let {
+                preferredQuality = prefs.safeString(Keys.DOWNLOADER_QUALITY)?.let {
                     runCatching { DownloadAudioQuality.valueOf(it) }.getOrNull()
                 } ?: DownloadAudioQuality.HIGH
             ),
             fallbackDspSettings = fallbackDsp,
-            likedSongsPinned = prefs[Keys.LIKED_SONGS_PINNED] ?: true,
-            likedSongsPinnedAtMs = prefs[Keys.LIKED_SONGS_PINNED_AT] ?: 1L,
-            downloadedPinned = prefs[Keys.DOWNLOADED_PINNED] ?: true,
-            downloadedPinnedAtMs = prefs[Keys.DOWNLOADED_PINNED_AT] ?: 2L,
-            pinnedAlbums = decodePinnedMap(prefs[Keys.PINNED_ALBUMS]),
-            pinnedArtists = decodePinnedMap(prefs[Keys.PINNED_ARTISTS]),
-            killMusicOnExit = prefs[Keys.KILL_MUSIC_ON_EXIT] ?: false,
-            autoCheckUpdates = prefs[Keys.AUTO_CHECK_UPDATES] ?: true,
-            onlineModeEnabled = prefs[Keys.ONLINE_MODE_ENABLED] ?: false,
-            activeOnlineSource = prefs[Keys.ACTIVE_ONLINE_SOURCE]?.takeIf { it.isNotBlank() } ?: "YOUTUBE_MUSIC",
-            firstLaunchSourcePickerDone = prefs[Keys.FIRST_LAUNCH_SOURCE_PICKER_DONE] ?: false,
-            onlineStreamQuality = OnlineStreamQuality.fromPreferenceName(prefs[Keys.ONLINE_STREAM_QUALITY]),
-            lyricsProvider = prefs[Keys.LYRICS_PROVIDER]?.let { p ->
+            likedSongsPinned = prefs.safeBoolean(Keys.LIKED_SONGS_PINNED) ?: true,
+            likedSongsPinnedAtMs = prefs.safeLong(Keys.LIKED_SONGS_PINNED_AT) ?: 1L,
+            downloadedPinned = prefs.safeBoolean(Keys.DOWNLOADED_PINNED) ?: true,
+            downloadedPinnedAtMs = prefs.safeLong(Keys.DOWNLOADED_PINNED_AT) ?: 2L,
+            pinnedAlbums = decodePinnedMap(prefs.safeStringSet(Keys.PINNED_ALBUMS)),
+            pinnedArtists = decodePinnedMap(prefs.safeStringSet(Keys.PINNED_ARTISTS)),
+            killMusicOnExit = prefs.safeBoolean(Keys.KILL_MUSIC_ON_EXIT) ?: false,
+            autoCheckUpdates = prefs.safeBoolean(Keys.AUTO_CHECK_UPDATES) ?: true,
+            onlineModeEnabled = prefs.safeBoolean(Keys.ONLINE_MODE_ENABLED) ?: false,
+            activeOnlineSource = prefs.safeString(Keys.ACTIVE_ONLINE_SOURCE)?.takeIf { it.isNotBlank() } ?: "YOUTUBE_MUSIC",
+            firstLaunchSourcePickerDone = prefs.safeBoolean(Keys.FIRST_LAUNCH_SOURCE_PICKER_DONE) ?: false,
+            onlineStreamQuality = OnlineStreamQuality.fromPreferenceName(prefs.safeString(Keys.ONLINE_STREAM_QUALITY)),
+            lyricsProvider = prefs.safeString(Keys.LYRICS_PROVIDER)?.let { p ->
                 when (runCatching { LyricsProviderPreference.valueOf(p) }.getOrNull()) {
                     LyricsProviderPreference.YOUTUBE_MUSIC,
                     LyricsProviderPreference.SESSION_PROVIDER -> LyricsProviderPreference.SESSION_PROVIDER
                     else -> LyricsProviderPreference.LRCLIB
                 }
             } ?: LyricsProviderPreference.LRCLIB,
-            deviceFolderPinned = prefs[Keys.DEVICE_FOLDER_PINNED] ?: true,
-            deviceFolderPinnedAtMs = prefs[Keys.DEVICE_FOLDER_PINNED_AT] ?: 3L,
-            shareListeningActivity = prefs[Keys.SHARE_LISTENING_ACTIVITY] ?: true,
-            spotifyShareListeningActivity = prefs[Keys.SPOTIFY_SHARE_LISTENING_ACTIVITY] ?: true,
-            pinnedYtPlaylists = decodePinnedMap(prefs[Keys.PINNED_YT_PLAYLISTS]),
-            favoriteAlbumKeys = prefs[Keys.FAVORITE_ALBUM_KEYS] ?: emptySet(),
-            favoritePlaylistKeys = prefs[Keys.FAVORITE_PLAYLIST_KEYS] ?: emptySet(),
-            subscribedArtists = prefs[Keys.SUBSCRIBED_ARTISTS] ?: emptySet(),
-            savedOnlineCollections = decodeSavedOnlineCollections(prefs[Keys.SAVED_ONLINE_COLLECTIONS_JSON])
+            deviceFolderPinned = prefs.safeBoolean(Keys.DEVICE_FOLDER_PINNED) ?: true,
+            deviceFolderPinnedAtMs = prefs.safeLong(Keys.DEVICE_FOLDER_PINNED_AT) ?: 3L,
+            shareListeningActivity = prefs.safeBoolean(Keys.SHARE_LISTENING_ACTIVITY) ?: true,
+            spotifyShareListeningActivity = prefs.safeBoolean(Keys.SPOTIFY_SHARE_LISTENING_ACTIVITY) ?: true,
+            pinnedYtPlaylists = decodePinnedMap(prefs.safeStringSet(Keys.PINNED_YT_PLAYLISTS)),
+            favoriteAlbumKeys = prefs.safeStringSet(Keys.FAVORITE_ALBUM_KEYS) ?: emptySet(),
+            favoritePlaylistKeys = prefs.safeStringSet(Keys.FAVORITE_PLAYLIST_KEYS) ?: emptySet(),
+            subscribedArtists = prefs.safeStringSet(Keys.SUBSCRIBED_ARTISTS) ?: emptySet(),
+            savedOnlineCollections = decodeSavedOnlineCollections(prefs.safeString(Keys.SAVED_ONLINE_COLLECTIONS_JSON))
         )
     }
 
-    val spotifyTokens: Flow<SpotifyTokens> = context.rexDataStore.data.map { prefs ->
+    val spotifyTokens: Flow<SpotifyTokens> = safePrefsData.map { prefs ->
         SpotifyTokens(
-            accessToken = prefs[Keys.SPOTIFY_ACCESS_TOKEN] ?: "",
-            refreshToken = prefs[Keys.SPOTIFY_REFRESH_TOKEN] ?: "",
-            expiresAtMs = prefs[Keys.SPOTIFY_EXPIRES_AT] ?: 0L
+            accessToken = prefs.safeString(Keys.SPOTIFY_ACCESS_TOKEN) ?: "",
+            refreshToken = prefs.safeString(Keys.SPOTIFY_REFRESH_TOKEN) ?: "",
+            expiresAtMs = prefs.safeLong(Keys.SPOTIFY_EXPIRES_AT) ?: 0L
         )
     }
 
-    val youtubeCredentials: Flow<YouTubeMusicCredentials> = context.rexDataStore.data.map { prefs ->
+    val youtubeCredentials: Flow<YouTubeMusicCredentials> = safePrefsData.map { prefs ->
         YouTubeMusicCredentials(
-            cookieHeader = prefs[Keys.YTM_COOKIE_HEADER] ?: "",
-            sapisid = prefs[Keys.YTM_SAPISID] ?: "",
-            visitorData = prefs[Keys.YTM_VISITOR_DATA] ?: "",
-            clientVersion = prefs[Keys.YTM_CLIENT_VERSION] ?: "",
-            dataSyncId = prefs[Keys.YTM_DATA_SYNC_ID] ?: "",
-            pageId = prefs[Keys.YTM_PAGE_ID] ?: "",
-            authUserIndex = prefs[Keys.YTM_AUTH_USER] ?: "0"
+            cookieHeader = prefs.safeString(Keys.YTM_COOKIE_HEADER) ?: "",
+            sapisid = prefs.safeString(Keys.YTM_SAPISID) ?: "",
+            visitorData = prefs.safeString(Keys.YTM_VISITOR_DATA) ?: "",
+            clientVersion = prefs.safeString(Keys.YTM_CLIENT_VERSION) ?: "",
+            dataSyncId = prefs.safeString(Keys.YTM_DATA_SYNC_ID) ?: "",
+            pageId = prefs.safeString(Keys.YTM_PAGE_ID) ?: "",
+            authUserIndex = prefs.safeString(Keys.YTM_AUTH_USER) ?: "0"
         )
     }
 

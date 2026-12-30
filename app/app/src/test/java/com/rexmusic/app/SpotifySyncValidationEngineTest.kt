@@ -258,16 +258,16 @@ class SpotifySyncValidationEngineTest {
             assertEquals(2, syncRes.getOrNull())
             assertEquals(SpotifyHealthState.HEALTHY, engine.report.value.overallState)
 
-            // 3. 403 surfaces SETUP_BLOCKED with User Management hint (never claims sign-in failed)
+            // 3. 403 on core endpoints surfaces SETUP_BLOCKED with User Management hint (never claims sign-in failed)
             mode = "blocked_403"
-            val rBlocked = engine.validateAndRectify(forceRemoteProbe = true)
+            val rBlocked = engine.validateAndRectify(forceRemoteProbe = true, bypassCooldown = true)
             assertEquals(SpotifyHealthState.SETUP_BLOCKED, rBlocked.overallState)
             assertEquals(403, rBlocked.lastHttpCode)
             assertTrue(rBlocked.summary.contains("User Management"))
 
             // 4. 429 reports RATE_LIMITED without wiping active tokens
             mode = "rate_limited_429"
-            val rRate = engine.validateAndRectify(forceRemoteProbe = true)
+            val rRate = engine.validateAndRectify(forceRemoteProbe = true, bypassCooldown = true)
             assertEquals(SpotifyHealthState.RATE_LIMITED, rRate.overallState)
             assertTrue(tokenStore.readSpotifyCredentials().hasActiveTokens)
         } finally {

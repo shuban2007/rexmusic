@@ -1,21 +1,21 @@
 {
-  "versionCode": 64,
-  "versionName": "1.0.47",
+  "versionCode": 65,
+  "versionName": "1.0.48",
   "publishedAt": "2026-12-30",
   "downloadPageUrl": "https://rexmusic.antideploy.app/download#beta-release",
-  "apkUrl": "https://github.com/shuban2007/rexmusic/releases/download/v1.0.47/RexMusic-1.0.47.apk",
-  "githubReleaseUrl": "https://github.com/shuban2007/rexmusic/releases/tag/v1.0.47",
-  "fileName": "RexMusic-1.0.47.apk",
+  "apkUrl": "https://github.com/shuban2007/rexmusic/releases/download/v1.0.48/RexMusic-1.0.48.apk",
+  "githubReleaseUrl": "https://github.com/shuban2007/rexmusic/releases/tag/v1.0.48",
+  "fileName": "RexMusic-1.0.48.apk",
   "fileSizeLabel": "93.6 MB",
-  "channelLabel": "Matches Stable v1.0.47",
+  "channelLabel": "Matches Stable v1.0.48",
   "minAndroid": "Android 8.0 – 15",
   "targetSdk": 35,
-  "sha256": "adaf4751bc7fa23ce7545ca48b0588598cc9f34767dc9336e19b127b1752bdc5",
+  "sha256": "1f71bd1334c3d6a17cdc3fb3b936bd7fd0e3d2ceb1f6c8d5b86e9f622f18a968",
   "releaseNotes": [
-    "Note: Current Beta matches Stable v1.0.47 until a newer beta build is uploaded.",
-    "Added full-fledged Podcasts (Shows & Episodes), Videos, Audiobooks, and Profiles search across Spotify and YouTube Music sessions with source-specific filter chips",
-    "Added full Podcast Show and Audiobook detail views with show descriptions, badges, episode/chapter lists, durations, release dates, Play All, Shuffle, and Save/Pin actions",
-    "Added spoken-word episode playback routing in Spotify mode via anonymous InnerTube + yt-dlp fallback using isolated sp_ep_v5 cache keys (and /v1/me/library episode favorites)",
-    "Added automatic Spotify search HTTP 400 fallback for regions/accounts without Audiobooks, plus schema-tolerant parsing for shows, episodes, audiobooks, and YouTube multi-row podcast feeds"
+    "Note: Current Beta matches Stable v1.0.48 until a newer beta build is uploaded.",
+    "Fixed post-update launch crashes by adding corruption-safe DataStore recovery, typed preference guards, uncaught Keystore encryption fallback, Room downgrade fallback, guarded startup workers/cache hydration, and local crash breadcrumbs",
+    "Fixed the crossfade split-second full-volume spike on incoming tracks by snapping standby Deck B DSP gain and AudioTrack volume to 0 before prepare() and ramping Deck B volume smoothly over the first 180 ms",
+    "Fixed Spotify login & sync regressions vs v1.0.43: disabled forced show_dialog by default, persisted Client ID inside pending PKCE state, safely unwrapped Activity context for Custom Tabs, added a 5 s validation probe cooldown, prevented partial /v1/me/tracks 403 from blocking playlist sync, restored 5x parallel playlist sync, and cleared stale Disconnected banners",
+    "Updated YouTube Music native notification controls only: removed Dislike, moved Like (thumbs up) into slot 1, and moved the Shuffle / Repeat All / Repeat One / Off cycle button into slot 2 while keeping Spotify and Local notification controls unchanged"
   ]
 }

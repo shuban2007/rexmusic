@@ -1176,7 +1176,7 @@ class SpotifyImportRepository @Inject constructor(
 
     companion object {
         const val LIKED_SONGS_PLAYLIST_ID = "__liked_songs__"
-        private const val PARALLEL_PLAYLIST_CONCURRENCY = 3
+        private const val PARALLEL_PLAYLIST_CONCURRENCY = 5
 
         private val NEXT_DATA_REGEX = Regex(
             """<script\s+id="__NEXT_DATA__"[^>]*>(.*?)</script>""",

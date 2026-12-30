@@ -83,12 +83,17 @@ class SpotifySyncValidationEngine @Inject constructor(
     val report: StateFlow<SpotifyDiagnosticReport> = _report.asStateFlow()
 
     private val validateMutex = Mutex()
+    @Volatile
+    private var lastRemoteProbeCompletedAtMs: Long = 0L
+    internal var clockMs: () -> Long = { System.currentTimeMillis() }
+    internal var minProbeIntervalMs: Long = DEFAULT_PROBE_COOLDOWN_MS
 
     fun resetOnDisconnect() {
+        lastRemoteProbeCompletedAtMs = 0L
         _report.value = SpotifyDiagnosticReport(
             overallState = SpotifyHealthState.DISCONNECTED,
             summary = "Disconnected",
-            lastCheckedAtMs = System.currentTimeMillis()
+            lastCheckedAtMs = clockMs()
         )
     }
 
@@ -142,11 +147,24 @@ class SpotifySyncValidationEngine @Inject constructor(
      * - Missing `accountId` / `"Spotify Listener"` display name (live `/v1/me` backfill)
      * - Stale contradictory UI banners
      */
-    suspend fun validateAndRectify(forceRemoteProbe: Boolean = true): SpotifyDiagnosticReport =
+    suspend fun validateAndRectify(
+        forceRemoteProbe: Boolean = true,
+        bypassCooldown: Boolean = false
+    ): SpotifyDiagnosticReport =
         withContext(Dispatchers.IO) {
+            val nowCheck = clockMs()
+            val cached = _report.value
+            if (forceRemoteProbe && !bypassCooldown &&
+                lastRemoteProbeCompletedAtMs > 0L &&
+                (nowCheck - lastRemoteProbeCompletedAtMs) in 0L until minProbeIntervalMs &&
+                cached.overallState != SpotifyHealthState.DISCONNECTED &&
+                cached.overallState != SpotifyHealthState.VALIDATING
+            ) {
+                return@withContext cached
+            }
             if (!validateMutex.tryLock()) return@withContext _report.value
             try {
-                val now = System.currentTimeMillis()
+                val now = clockMs()
                 val clientId = authManager.resolveClientId()
                 val clientIdOk = CLIENT_ID_HEX_REGEX.matches(clientId)
 
@@ -244,7 +262,8 @@ class SpotifySyncValidationEngine @Inject constructor(
                 var resolvedAccountId = creds.accountId
                 var resolvedDisplayName = creds.displayName
                 var saw401AfterRefresh = false
-                var saw403 = false
+                var sawCore403 = false
+                var sawPartial403 = false
                 var saw429 = false
                 var sawNetwork = false
 
@@ -340,7 +359,7 @@ class SpotifySyncValidationEngine @Inject constructor(
                     if (!pOk && pCode == 401) saw401AfterRefresh = true
                 }
                 profileOk = pOk
-                if (pCode == 403) saw403 = true
+                if (pCode == 403) sawCore403 = true
                 if (pCode == 429) saw429 = true
 
                 // Stage 2: Probe GET /v1/me/tracks?limit=1 (Liked Songs read access)
@@ -353,7 +372,7 @@ class SpotifySyncValidationEngine @Inject constructor(
                         } else {
                             val errMsg = SpotifyJsonParser.extractSpotifyErrorMessage(resp)
                             if (resp.code() == 401) saw401AfterRefresh = true
-                            if (resp.code() == 403) saw403 = true
+                            if (resp.code() == 403) sawPartial403 = true
                             if (resp.code() == 429) saw429 = true
                             if (lastErrorDetail == null || resp.code() == 403) {
                                 lastEndpoint = "GET /v1/me/tracks"
@@ -384,7 +403,7 @@ class SpotifySyncValidationEngine @Inject constructor(
                         } else {
                             val errMsg = SpotifyJsonParser.extractSpotifyErrorMessage(resp)
                             if (resp.code() == 401) saw401AfterRefresh = true
-                            if (resp.code() == 403) saw403 = true
+                            if (resp.code() == 403) sawCore403 = true
                             if (resp.code() == 429) saw429 = true
                             if (lastErrorDetail == null || resp.code() == 403) {
                                 lastEndpoint = "GET /v1/me/playlists"
@@ -405,12 +424,15 @@ class SpotifySyncValidationEngine @Inject constructor(
                     }
                 }
 
+                // Only block full library sync when core profile/playlists endpoints return 403.
+                // If only Liked Songs returned 403, mark DEGRADED so playlists still sync cleanly.
                 val overall = when {
                     saw401AfterRefresh -> SpotifyHealthState.NEEDS_REAUTH
-                    saw403 -> SpotifyHealthState.SETUP_BLOCKED
+                    sawCore403 -> SpotifyHealthState.SETUP_BLOCKED
                     saw429 && !(profileOk && playlistsOk) -> SpotifyHealthState.RATE_LIMITED
                     sawNetwork && !(profileOk || playlistsOk) -> SpotifyHealthState.NETWORK_OFFLINE
                     profileOk && likedOk && playlistsOk -> SpotifyHealthState.HEALTHY
+                    sawPartial403 -> SpotifyHealthState.DEGRADED
                     else -> SpotifyHealthState.DEGRADED
                 }
 
@@ -442,11 +464,12 @@ class SpotifySyncValidationEngine @Inject constructor(
                     else -> null
                 }
 
+                val completedAt = clockMs()
                 val out = SpotifyDiagnosticReport(
                     overallState = overall,
                     summary = summary,
                     recommendedAction = action,
-                    lastCheckedAtMs = System.currentTimeMillis(),
+                    lastCheckedAtMs = completedAt,
                     clientIdOk = true,
                     tokenOk = !saw401AfterRefresh,
                     profileOk = profileOk,
@@ -463,6 +486,7 @@ class SpotifySyncValidationEngine @Inject constructor(
                     accountId = resolvedAccountId,
                     grantedScopeCount = scopeCount
                 )
+                lastRemoteProbeCompletedAtMs = completedAt
                 _report.value = out
                 out
             } finally {
@@ -471,6 +495,7 @@ class SpotifySyncValidationEngine @Inject constructor(
         }
 
     companion object {
+        const val DEFAULT_PROBE_COOLDOWN_MS = 5_000L
         private val CLIENT_ID_HEX_REGEX = Regex("^[a-fA-F0-9]{32}$")
     }
 }

@@ -398,7 +398,7 @@ class MusicPlaybackService : MediaLibraryService() {
         /**
          * Source-matched system notification controls:
          * - SPOTIFY: Heart (Like/Save) + Shuffle + Repeat (Off/All/One) — matching native Spotify controls.
-         * - YOUTUBE_MUSIC: Thumbs Down (Dislike) + Thumbs Up (Like) + Shuffle — matching native YT Music controls.
+         * - YOUTUBE_MUSIC: Thumbs Up (Like) in slot 1 + Playback Mode Cycle (Off -> Shuffle -> Repeat All -> Repeat One) in slot 2 (no Dislike).
          * - LOCAL: Heart (Favorite) + Shuffle + Repeat (Off/All/One).
          */
         internal fun buildNotificationCustomLayout(
@@ -431,16 +431,6 @@ class MusicPlaybackService : MediaLibraryService() {
 
             return when (sourceKind) {
                 com.rexmusic.app.domain.source.MusicSourceKind.YOUTUBE_MUSIC -> {
-                    val thumbDownBtn = CommandButton.Builder(
-                        if (isDisliked) CommandButton.ICON_THUMB_DOWN_FILLED else CommandButton.ICON_THUMB_DOWN_UNFILLED
-                    )
-                        .setCustomIconResId(
-                            if (isDisliked) R.drawable.ic_notif_thumb_down_on else R.drawable.ic_notif_dislike
-                        )
-                        .setDisplayName(if (isDisliked) "Remove Dislike" else "Dislike")
-                        .setSessionCommand(SessionCommand(CMD_TOGGLE_DISLIKE, Bundle.EMPTY))
-                        .build()
-
                     val thumbUpBtn = CommandButton.Builder(
                         if (isFavorite) CommandButton.ICON_THUMB_UP_FILLED else CommandButton.ICON_THUMB_UP_UNFILLED
                     )
@@ -451,7 +441,35 @@ class MusicPlaybackService : MediaLibraryService() {
                         .setSessionCommand(SessionCommand(CMD_TOGGLE_LIKE, Bundle.EMPTY))
                         .build()
 
-                    ImmutableList.of(thumbDownBtn, thumbUpBtn, shuffleBtn)
+                    val (modeConst, modeRes, modeLabel) = when {
+                        shuffleEnabled -> Triple(
+                            CommandButton.ICON_SHUFFLE_ON,
+                            R.drawable.ic_notif_shuffle_on,
+                            "Shuffle On"
+                        )
+                        repeatMode == RepeatMode.ONE -> Triple(
+                            CommandButton.ICON_REPEAT_ONE,
+                            R.drawable.ic_notif_repeat_one,
+                            "Repeat One"
+                        )
+                        repeatMode == RepeatMode.ALL -> Triple(
+                            CommandButton.ICON_REPEAT_ALL,
+                            R.drawable.ic_notif_repeat_all,
+                            "Repeat All"
+                        )
+                        else -> Triple(
+                            CommandButton.ICON_SHUFFLE_OFF,
+                            R.drawable.ic_notif_shuffle_off,
+                            "Shuffle Off"
+                        )
+                    }
+                    val playbackModeBtn = CommandButton.Builder(modeConst)
+                        .setCustomIconResId(modeRes)
+                        .setDisplayName(modeLabel)
+                        .setSessionCommand(SessionCommand(CMD_CYCLE_PLAYBACK_MODE, Bundle.EMPTY))
+                        .build()
+
+                    ImmutableList.of(thumbUpBtn, playbackModeBtn)
                 }
 
                 com.rexmusic.app.domain.source.MusicSourceKind.SPOTIFY,

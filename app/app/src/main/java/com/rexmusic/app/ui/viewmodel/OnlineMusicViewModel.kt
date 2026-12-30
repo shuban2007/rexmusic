@@ -291,8 +291,12 @@ class OnlineMusicViewModel @Inject constructor(
 
     init {
         viewModelScope.launch {
-            spotifySource.attachDiskCacheDir(appContext.filesDir)
-            spotifySource.hydrateDiskCacheIfAvailable()
+            runCatching {
+                spotifySource.attachDiskCacheDir(appContext.filesDir)
+                spotifySource.hydrateDiskCacheIfAvailable()
+            }.onFailure { err ->
+                if (err is kotlinx.coroutines.CancellationException) throw err
+            }
         }
         viewModelScope.launch {
             spotifySyncRepo.syncErrorEvents.collect { msg ->
@@ -310,10 +314,14 @@ class OnlineMusicViewModel @Inject constructor(
         }
         viewModelScope.launch {
             spotifySession.collect { sess ->
-                if (sess.isConnected && !sess.needsReauth) {
-                    com.rexmusic.app.service.SpotifyInboundSyncWorker.schedulePeriodic(appContext)
-                } else {
-                    com.rexmusic.app.service.SpotifyInboundSyncWorker.cancelPeriodic(appContext)
+                runCatching {
+                    if (sess.isConnected && !sess.needsReauth) {
+                        com.rexmusic.app.service.SpotifyInboundSyncWorker.schedulePeriodic(appContext)
+                    } else {
+                        com.rexmusic.app.service.SpotifyInboundSyncWorker.cancelPeriodic(appContext)
+                    }
+                }.onFailure { err ->
+                    if (err is kotlinx.coroutines.CancellationException) throw err
                 }
             }
         }

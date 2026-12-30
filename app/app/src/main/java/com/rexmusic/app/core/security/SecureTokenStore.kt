@@ -5,12 +5,16 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import androidx.datastore.core.DataStore
+import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -23,7 +27,8 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 private val Context.rexSecureTokenStore: DataStore<Preferences> by preferencesDataStore(
-    name = "rexmusic_secure_tokens"
+    name = "rexmusic_secure_tokens",
+    corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() }
 )
 
 data class StoredSpotifyCredentials(
@@ -151,53 +156,81 @@ class SecureTokenStore(
         val PENDING_PKCE_VERIFIER = stringPreferencesKey("sp_enc_pkce_verifier")
         val PENDING_PKCE_STATE = stringPreferencesKey("sp_pkce_state")
         val PENDING_PKCE_CREATED_AT = longPreferencesKey("sp_pkce_created_at_ms")
+        val PENDING_PKCE_CLIENT_ID = stringPreferencesKey("sp_pkce_client_id")
     }
 
     data class PendingPkceData(
         val codeVerifier: String,
         val state: String,
-        val createdAtMs: Long
+        val createdAtMs: Long,
+        val clientId: String = ""
     )
 
-    suspend fun writePendingPkce(codeVerifier: String, state: String, createdAtMs: Long) = mutex.withLock {
-        val encVerifier = safeEncrypt(codeVerifier)
-        context.rexSecureTokenStore.edit { prefs ->
-            prefs[Keys.PENDING_PKCE_VERIFIER] = encVerifier
-            prefs[Keys.PENDING_PKCE_STATE] = state
-            prefs[Keys.PENDING_PKCE_CREATED_AT] = createdAtMs
+    private suspend fun safeReadPrefs(): Preferences =
+        context.rexSecureTokenStore.data
+            .catch { err ->
+                if (err is CancellationException) throw err
+                emit(emptyPreferences())
+            }
+            .first()
+
+    private fun Preferences.safeString(key: Preferences.Key<String>): String? =
+        runCatching { this[key] }.getOrNull()
+
+    private fun Preferences.safeLong(key: Preferences.Key<Long>): Long? =
+        runCatching { this[key] }.getOrNull()
+
+    suspend fun writePendingPkce(
+        codeVerifier: String,
+        state: String,
+        createdAtMs: Long,
+        clientId: String = ""
+    ) = mutex.withLock {
+        val encVerifier = safeEncrypt(codeVerifier) ?: return@withLock
+        runCatching {
+            context.rexSecureTokenStore.edit { prefs ->
+                prefs[Keys.PENDING_PKCE_VERIFIER] = encVerifier
+                prefs[Keys.PENDING_PKCE_STATE] = state
+                prefs[Keys.PENDING_PKCE_CREATED_AT] = createdAtMs
+                prefs[Keys.PENDING_PKCE_CLIENT_ID] = clientId.trim()
+            }
         }
     }
 
     suspend fun readPendingPkce(): PendingPkceData? = mutex.withLock {
-        val prefs = context.rexSecureTokenStore.data.first()
-        val encVerifier = prefs[Keys.PENDING_PKCE_VERIFIER].orEmpty()
-        val state = prefs[Keys.PENDING_PKCE_STATE].orEmpty()
-        val createdAt = prefs[Keys.PENDING_PKCE_CREATED_AT] ?: 0L
+        val prefs = safeReadPrefs()
+        val encVerifier = prefs.safeString(Keys.PENDING_PKCE_VERIFIER).orEmpty()
+        val state = prefs.safeString(Keys.PENDING_PKCE_STATE).orEmpty()
+        val createdAt = prefs.safeLong(Keys.PENDING_PKCE_CREATED_AT) ?: 0L
+        val clientId = prefs.safeString(Keys.PENDING_PKCE_CLIENT_ID).orEmpty().trim()
         if (encVerifier.isBlank() || state.isBlank() || createdAt <= 0L) return null
-        val verifier = cipher.decrypt(encVerifier).orEmpty()
+        val verifier = runCatching { cipher.decrypt(encVerifier) }.getOrNull().orEmpty()
         if (verifier.isBlank()) return null
-        PendingPkceData(codeVerifier = verifier, state = state, createdAtMs = createdAt)
+        PendingPkceData(codeVerifier = verifier, state = state, createdAtMs = createdAt, clientId = clientId)
     }
 
     suspend fun clearPendingPkce() = mutex.withLock {
-        context.rexSecureTokenStore.edit { prefs ->
-            prefs.remove(Keys.PENDING_PKCE_VERIFIER)
-            prefs.remove(Keys.PENDING_PKCE_STATE)
-            prefs.remove(Keys.PENDING_PKCE_CREATED_AT)
+        runCatching {
+            context.rexSecureTokenStore.edit { prefs ->
+                prefs.remove(Keys.PENDING_PKCE_VERIFIER)
+                prefs.remove(Keys.PENDING_PKCE_STATE)
+                prefs.remove(Keys.PENDING_PKCE_CREATED_AT)
+                prefs.remove(Keys.PENDING_PKCE_CLIENT_ID)
+            }
         }
     }
 
     suspend fun readSpotifyCredentials(): StoredSpotifyCredentials = mutex.withLock {
-        val prefs = context.rexSecureTokenStore.data.first()
-        val encAccess = prefs[Keys.ACCESS_TOKEN].orEmpty()
-        val encRefresh = prefs[Keys.REFRESH_TOKEN].orEmpty()
-        val encEmail = prefs[Keys.EMAIL].orEmpty()
+        val prefs = safeReadPrefs()
+        val encAccess = prefs.safeString(Keys.ACCESS_TOKEN).orEmpty()
+        val encRefresh = prefs.safeString(Keys.REFRESH_TOKEN).orEmpty()
+        val encEmail = prefs.safeString(Keys.EMAIL).orEmpty()
 
-        val access = if (encAccess.isBlank()) "" else cipher.decrypt(encAccess) ?: ""
-        val refresh = if (encRefresh.isBlank()) "" else cipher.decrypt(encRefresh) ?: ""
-        val email = if (encEmail.isBlank()) "" else cipher.decrypt(encEmail) ?: ""
+        val access = if (encAccess.isBlank()) "" else runCatching { cipher.decrypt(encAccess) }.getOrNull() ?: ""
+        val refresh = if (encRefresh.isBlank()) "" else runCatching { cipher.decrypt(encRefresh) }.getOrNull() ?: ""
+        val email = if (encEmail.isBlank()) "" else runCatching { cipher.decrypt(encEmail) }.getOrNull() ?: ""
 
-        // If encrypted tokens existed but Keystore key was invalidated (e.g., OEM backup restore),
+        // If encrypted tokens existed but Keystore key was invalidated (e.g., OEM backup restore or update),
         // treat cleanly as requiring re-login rather than crashing.
         val keyInvalidated = (encAccess.isNotBlank() && access.isEmpty()) ||
             (encRefresh.isNotBlank() && refresh.isEmpty())
@@ -209,15 +242,15 @@ class SecureTokenStore(
         StoredSpotifyCredentials(
             accessToken = access,
             refreshToken = refresh,
-            tokenIssuedAtMs = prefs[Keys.TOKEN_ISSUED_AT] ?: 0L,
-            expiresAtMs = prefs[Keys.EXPIRES_AT] ?: 0L,
-            accountId = prefs[Keys.ACCOUNT_ID].orEmpty(),
-            displayName = prefs[Keys.DISPLAY_NAME].orEmpty(),
+            tokenIssuedAtMs = prefs.safeLong(Keys.TOKEN_ISSUED_AT) ?: 0L,
+            expiresAtMs = prefs.safeLong(Keys.EXPIRES_AT) ?: 0L,
+            accountId = prefs.safeString(Keys.ACCOUNT_ID).orEmpty(),
+            displayName = prefs.safeString(Keys.DISPLAY_NAME).orEmpty(),
             email = email,
-            productTier = prefs[Keys.PRODUCT_TIER].orEmpty().ifBlank { "unknown" },
-            avatarUrl = prefs[Keys.AVATAR_URL].orEmpty(),
-            reauthRequired = prefs[Keys.REAUTH_REQUIRED] == "true",
-            grantedScopes = prefs[Keys.GRANTED_SCOPES].orEmpty()
+            productTier = prefs.safeString(Keys.PRODUCT_TIER).orEmpty().ifBlank { "unknown" },
+            avatarUrl = prefs.safeString(Keys.AVATAR_URL).orEmpty(),
+            reauthRequired = prefs.safeString(Keys.REAUTH_REQUIRED) == "true",
+            grantedScopes = prefs.safeString(Keys.GRANTED_SCOPES).orEmpty()
         )
     }
 
@@ -225,29 +258,35 @@ class SecureTokenStore(
         val encAccess = if (creds.accessToken.isBlank()) "" else safeEncrypt(creds.accessToken)
         val encRefresh = if (creds.refreshToken.isBlank()) "" else safeEncrypt(creds.refreshToken)
         val encEmail = if (creds.email.isBlank()) "" else safeEncrypt(creds.email)
+        val encryptFailed = (creds.accessToken.isNotBlank() && encAccess == null) ||
+            (creds.refreshToken.isNotBlank() && encRefresh == null)
 
-        context.rexSecureTokenStore.edit { prefs ->
-            prefs[Keys.ACCESS_TOKEN] = encAccess
-            prefs[Keys.REFRESH_TOKEN] = encRefresh
-            prefs[Keys.TOKEN_ISSUED_AT] = creds.tokenIssuedAtMs
-            prefs[Keys.EXPIRES_AT] = creds.expiresAtMs
-            prefs[Keys.ACCOUNT_ID] = creds.accountId
-            prefs[Keys.DISPLAY_NAME] = creds.displayName
-            prefs[Keys.EMAIL] = encEmail
-            prefs[Keys.PRODUCT_TIER] = creds.productTier.ifBlank { "unknown" }
-            prefs[Keys.AVATAR_URL] = creds.avatarUrl
-            prefs[Keys.REAUTH_REQUIRED] = creds.reauthRequired.toString()
-            prefs[Keys.GRANTED_SCOPES] = creds.grantedScopes
+        runCatching {
+            context.rexSecureTokenStore.edit { prefs ->
+                prefs[Keys.ACCESS_TOKEN] = if (encryptFailed) "" else encAccess.orEmpty()
+                prefs[Keys.REFRESH_TOKEN] = if (encryptFailed) "" else encRefresh.orEmpty()
+                prefs[Keys.TOKEN_ISSUED_AT] = creds.tokenIssuedAtMs
+                prefs[Keys.EXPIRES_AT] = creds.expiresAtMs
+                prefs[Keys.ACCOUNT_ID] = creds.accountId
+                prefs[Keys.DISPLAY_NAME] = creds.displayName
+                prefs[Keys.EMAIL] = encEmail.orEmpty()
+                prefs[Keys.PRODUCT_TIER] = creds.productTier.ifBlank { "unknown" }
+                prefs[Keys.AVATAR_URL] = creds.avatarUrl
+                prefs[Keys.REAUTH_REQUIRED] = (creds.reauthRequired || encryptFailed).toString()
+                prefs[Keys.GRANTED_SCOPES] = creds.grantedScopes
+            }
         }
     }
 
     suspend fun markSpotifyReauthRequired() = mutex.withLock {
-        context.rexSecureTokenStore.edit { prefs ->
-            prefs.remove(Keys.ACCESS_TOKEN)
-            prefs.remove(Keys.REFRESH_TOKEN)
-            prefs.remove(Keys.TOKEN_ISSUED_AT)
-            prefs.remove(Keys.EXPIRES_AT)
-            prefs[Keys.REAUTH_REQUIRED] = "true"
+        runCatching {
+            context.rexSecureTokenStore.edit { prefs ->
+                prefs.remove(Keys.ACCESS_TOKEN)
+                prefs.remove(Keys.REFRESH_TOKEN)
+                prefs.remove(Keys.TOKEN_ISSUED_AT)
+                prefs.remove(Keys.EXPIRES_AT)
+                prefs[Keys.REAUTH_REQUIRED] = "true"
+            }
         }
     }
 
@@ -256,20 +295,22 @@ class SecureTokenStore(
     }
 
     private suspend fun clearSpotifyCredentialsUnlocked() {
-        context.rexSecureTokenStore.edit { prefs ->
-            prefs.clear()
+        runCatching {
+            context.rexSecureTokenStore.edit { prefs ->
+                prefs.clear()
+            }
         }
     }
 
-    private fun safeEncrypt(value: String): String {
+    private fun safeEncrypt(value: String): String? {
         return runCatching { cipher.encrypt(value) }
             .getOrElse {
-                // Retry once after dropping potentially corrupted Keystore entry
+                // Retry once after dropping potentially corrupted Keystore entry; never crash app launch
                 runCatching {
                     val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
                     ks.deleteEntry("rexmusic_spotify_token_aes_key_v1")
                 }
-                cipher.encrypt(value)
+                runCatching { cipher.encrypt(value) }.getOrNull()
             }
     }
 }

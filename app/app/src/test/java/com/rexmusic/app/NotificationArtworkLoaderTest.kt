@@ -443,10 +443,11 @@ class NotificationArtworkLoaderTest {
             shuffleEnabled = false,
             repeatMode = RepeatMode.ONE
         )
-        assertEquals(3, ytLayout.size)
-        assertEquals(MusicPlaybackService.CMD_TOGGLE_DISLIKE, ytLayout[0].sessionCommand?.customAction)
-        assertEquals(MusicPlaybackService.CMD_TOGGLE_LIKE, ytLayout[1].sessionCommand?.customAction)
-        assertEquals(MusicPlaybackService.CMD_TOGGLE_SHUFFLE, ytLayout[2].sessionCommand?.customAction)
-        assertEquals("Remove Like", ytLayout[1].displayName.toString())
+        assertEquals(2, ytLayout.size)
+        assertEquals(MusicPlaybackService.CMD_TOGGLE_LIKE, ytLayout[0].sessionCommand?.customAction)
+        assertEquals("Remove Like", ytLayout[0].displayName.toString())
+        assertEquals(MusicPlaybackService.CMD_CYCLE_PLAYBACK_MODE, ytLayout[1].sessionCommand?.customAction)
+        assertEquals("Repeat One", ytLayout[1].displayName.toString())
+        assertTrue(ytLayout.none { it.sessionCommand?.customAction == MusicPlaybackService.CMD_TOGGLE_DISLIKE })
     }
 }

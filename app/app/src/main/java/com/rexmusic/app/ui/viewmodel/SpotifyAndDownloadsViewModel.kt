@@ -220,7 +220,7 @@ class SpotifyAndDownloadsViewModel @Inject constructor(
                     prefsRepo.setSpotifyClientId(trimmed)
                 }
             }
-            val res = spotifyAuth.launchAuthorizationFlow(activityContext, forceShowDialog = true)
+            val res = spotifyAuth.launchAuthorizationFlow(activityContext, forceShowDialog = false)
             res.onFailure { err ->
                 _statusBanner.value = err.message ?: "Unable to launch Spotify OAuth"
             }
@@ -234,15 +234,15 @@ class SpotifyAndDownloadsViewModel @Inject constructor(
             res.onSuccess { name ->
                 prefsRepo.setActiveOnlineSource("SPOTIFY")
                 prefsRepo.setOnlineModeEnabled(true)
-                val report = spotifyValidationEngine.validateAndRectify(forceRemoteProbe = true)
-                if (report.overallState == com.rexmusic.app.data.spotify.SpotifyHealthState.SETUP_BLOCKED ||
-                    report.overallState == com.rexmusic.app.data.spotify.SpotifyHealthState.NEEDS_REAUTH
-                ) {
-                    _statusBanner.value = report.summary
-                    return@onSuccess
+                _statusBanner.value = "Connected Spotify: $name — syncing your library..."
+                // Sync library directly (avoids back-to-back multi-probe 429 burst right after OAuth)
+                if (!importProgress.value.isImporting) {
+                    spotifyRepo.syncLibraryMetadata(includeLikedSongs = true).onSuccess { count ->
+                        _statusBanner.value = "Synced $count Spotify songs"
+                    }.onFailure { err ->
+                        if (!err.message.isNullOrBlank()) _statusBanner.value = err.message
+                    }
                 }
-                _statusBanner.value = "Connected Spotify: ${report.profileDisplayName.ifBlank { name }} — syncing your library..."
-                syncSpotifyLibrary()
             }.onFailure { err ->
                 if (!err.message.isNullOrBlank()) {
                     _statusBanner.value = err.message
@@ -281,7 +281,7 @@ class SpotifyAndDownloadsViewModel @Inject constructor(
 
     fun runSpotifyConnectionCheck() {
         viewModelScope.launch {
-            val report = spotifyValidationEngine.validateAndRectify(forceRemoteProbe = true)
+            val report = spotifyValidationEngine.validateAndRectify(forceRemoteProbe = true, bypassCooldown = true)
             if (report.summary.isNotBlank()) _statusBanner.value = report.summary
         }
     }

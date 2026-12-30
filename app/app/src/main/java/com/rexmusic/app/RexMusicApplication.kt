@@ -5,6 +5,9 @@ import androidx.hilt.work.HiltWorkerFactory
 import androidx.work.Configuration
 import com.rexmusic.app.audio.devices.AudioDeviceManager
 import dagger.hilt.android.HiltAndroidApp
+import java.io.File
+import java.io.PrintWriter
+import java.io.StringWriter
 import javax.inject.Inject
 
 @HiltAndroidApp
@@ -23,6 +26,28 @@ class RexMusicApplication : Application(), Configuration.Provider {
 
     override fun onCreate() {
         super.onCreate()
-        audioDeviceManager.startMonitoring()
+        installCrashBreadcrumbHandler()
+        runCatching { audioDeviceManager.startMonitoring() }
+    }
+
+    private fun installCrashBreadcrumbHandler() {
+        val previousHandler = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
+            runCatching {
+                val sw = StringWriter()
+                throwable.printStackTrace(PrintWriter(sw))
+                val stackLines = sw.toString().lineSequence().take(28).joinToString("\n")
+                val safeMsg = (throwable.message ?: "").take(240)
+                val body = buildString {
+                    appendLine("ts=${System.currentTimeMillis()}")
+                    appendLine("version=${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
+                    appendLine("thread=${thread.name}")
+                    appendLine("exception=${throwable.javaClass.name}: $safeMsg")
+                    appendLine(stackLines)
+                }.take(4096)
+                File(filesDir, "last_crash.txt").writeText(body)
+            }
+            previousHandler?.uncaughtException(thread, throwable)
+        }
     }
 }

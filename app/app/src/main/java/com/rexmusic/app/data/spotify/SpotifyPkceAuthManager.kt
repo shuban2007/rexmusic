@@ -1,7 +1,9 @@
 package com.rexmusic.app.data.spotify
 
+import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import android.net.Uri
 import android.util.Base64
@@ -150,7 +152,7 @@ class SpotifyPkceAuthManager @Inject constructor(
 
     suspend fun launchAuthorizationFlow(
         activityContext: Context,
-        forceShowDialog: Boolean = true
+        forceShowDialog: Boolean = false
     ): Result<Unit> {
         val clientId = resolveClientId()
         if (clientId.isBlank()) {
@@ -163,8 +165,15 @@ class SpotifyPkceAuthManager @Inject constructor(
         val state = generateStateToken()
         pendingCodeVerifier = verifier
         pendingState = state
-        // Persist PKCE state so Android process-kill during browser login / 2FA never loses it
-        runCatching { tokenStore.writePendingPkce(verifier, state, System.currentTimeMillis()) }
+        // Persist PKCE verifier + state + clientId so Android process-kill during browser login / 2FA never loses them
+        runCatching {
+            tokenStore.writePendingPkce(
+                codeVerifier = verifier,
+                state = state,
+                createdAtMs = System.currentTimeMillis(),
+                clientId = clientId
+            )
+        }
 
         val authUri = Uri.Builder()
             .scheme("https")
@@ -182,23 +191,42 @@ class SpotifyPkceAuthManager @Inject constructor(
             }
             .build()
 
+        val launchContext = unwrapActivity(activityContext) ?: activityContext
         return try {
             val customTabsIntent = CustomTabsIntent.Builder()
                 .setShowTitle(true)
                 .build()
-            customTabsIntent.launchUrl(activityContext, authUri)
+            if (launchContext !is Activity) {
+                customTabsIntent.intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            customTabsIntent.launchUrl(launchContext, authUri)
             Result.success(Unit)
         } catch (_: ActivityNotFoundException) {
             runCatching {
-                activityContext.startActivity(
+                launchContext.startActivity(
                     Intent(Intent.ACTION_VIEW, authUri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 )
             }.recoverCatching {
                 throw IllegalStateException("Please install or enable a web browser to sign in to Spotify.")
             }
         } catch (_: Throwable) {
-            Result.failure(IllegalStateException("Couldn’t open the sign-in screen. Please try again."))
+            runCatching {
+                launchContext.startActivity(
+                    Intent(Intent.ACTION_VIEW, authUri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                )
+            }.recoverCatching {
+                throw IllegalStateException("Couldn’t open the sign-in screen. Please try again.")
+            }
         }
+    }
+
+    private fun unwrapActivity(ctx: Context): Activity? {
+        var cur: Context? = ctx
+        while (cur is ContextWrapper) {
+            if (cur is Activity) return cur
+            cur = cur.baseContext
+        }
+        return null
     }
 
     suspend fun handleRedirectCallback(callbackUri: Uri): Result<String> = withContext(Dispatchers.IO) {
@@ -216,12 +244,13 @@ class SpotifyPkceAuthManager @Inject constructor(
         val state = callbackUri.getQueryParameter("state")
         var verifier = pendingCodeVerifier
         var expectedState = pendingState
+        var persistedClientId = ""
         if (verifier.isNullOrBlank()) {
             val persisted = runCatching { tokenStore.readPendingPkce() }.getOrNull()
-            val freshEnough = persisted != null && (System.currentTimeMillis() - persisted.createdAtMs) < PENDING_PKCE_TTL_MS
-            if (freshEnough && persisted != null) {
+            if (persisted != null && (System.currentTimeMillis() - persisted.createdAtMs) < PENDING_PKCE_TTL_MS) {
                 verifier = persisted.codeVerifier
                 expectedState = persisted.state
+                persistedClientId = persisted.clientId
             }
         }
 
@@ -233,7 +262,14 @@ class SpotifyPkceAuthManager @Inject constructor(
             return@withContext Result.failure(IllegalStateException(notice.message))
         }
 
-        val clientId = resolveClientId()
+        val clientId = resolveClientId().ifBlank { persistedClientId }
+        if (clientId.isBlank()) {
+            pendingCodeVerifier = null
+            pendingState = null
+            runCatching { tokenStore.clearPendingPkce() }
+            val notice = RexErrorTranslator.translateSpotifyAuthError(missingClientConfig = true)
+            return@withContext Result.failure(IllegalStateException(notice.message))
+        }
         return@withContext try {
             val tokenResp = accountsApi.exchangeAuthorizationCode(
                 code = code,

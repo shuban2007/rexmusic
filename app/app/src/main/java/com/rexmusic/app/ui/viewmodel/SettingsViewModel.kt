@@ -68,15 +68,13 @@ class SettingsViewModel @Inject constructor(
 
     init {
         viewModelScope.launch {
-            var lastConnected = false
             prefsRepo.preferences.map { it.spotifySession.isConnected }.collect { connected ->
-                if (connected && !lastConnected) {
+                if (connected) {
                     val cur = _spotifyBanner.value.orEmpty()
                     if (cur.contains("Disconnected", ignoreCase = true) || cur.contains("cleared", ignoreCase = true)) {
                         _spotifyBanner.value = null
                     }
                 }
-                lastConnected = connected
             }
         }
     }
@@ -141,7 +139,7 @@ class SettingsViewModel @Inject constructor(
                     prefsRepo.setSpotifyClientId(trimmed)
                 }
             }
-            val res = spotifyAuth.launchAuthorizationFlow(activityContext, forceShowDialog = true)
+            val res = spotifyAuth.launchAuthorizationFlow(activityContext, forceShowDialog = false)
             res.onFailure { err ->
                 _spotifyBanner.value = err.message
                     ?: "Couldn’t launch Spotify sign-in right now."
@@ -172,7 +170,7 @@ class SettingsViewModel @Inject constructor(
     fun runSpotifyConnectionCheck() {
         viewModelScope.launch {
             _spotifyBanner.value = null
-            val report = spotifyValidationEngine.validateAndRectify(forceRemoteProbe = true)
+            val report = spotifyValidationEngine.validateAndRectify(forceRemoteProbe = true, bypassCooldown = true)
             if (report.summary.isNotBlank()) _spotifyBanner.value = report.summary
         }
     }
@@ -196,16 +194,20 @@ class SettingsViewModel @Inject constructor(
 
     fun checkSpotifySessionOnForeground() {
         viewModelScope.launch {
-            spotifyAuth.checkSessionOnForeground()
-            val sess = preferences.value.spotifySession
-            if (sess.isConnected && !sess.needsReauth) {
-                val cur = _spotifyBanner.value.orEmpty()
-                if (cur.contains("Disconnected", ignoreCase = true)) {
-                    _spotifyBanner.value = null
+            runCatching {
+                spotifyAuth.checkSessionOnForeground()
+                val sess = preferences.value.spotifySession
+                if (sess.isConnected && !sess.needsReauth) {
+                    val cur = _spotifyBanner.value.orEmpty()
+                    if (cur.contains("Disconnected", ignoreCase = true)) {
+                        _spotifyBanner.value = null
+                    }
+                    if (sess.spotifyUserId.isBlank() || sess.displayName == "Spotify Listener") {
+                        spotifyValidationEngine.validateAndRectify(forceRemoteProbe = true, bypassCooldown = false)
+                    }
                 }
-                if (sess.spotifyUserId.isBlank() || sess.displayName == "Spotify Listener") {
-                    spotifyValidationEngine.validateAndRectify(forceRemoteProbe = true)
-                }
+            }.onFailure { err ->
+                if (err is kotlinx.coroutines.CancellationException) throw err
             }
         }
     }
