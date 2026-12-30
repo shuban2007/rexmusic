@@ -119,6 +119,26 @@ class SpotifySource @Inject constructor(
     private val itunesCatalogCache = ConcurrentHashMap<String, DeezerArtistCatalogFallback>()
     private val itunesAlbumDetailCache = ConcurrentHashMap<String, OnlineAlbumDetail>()
     private val editorialCoverCache = ConcurrentHashMap<String, Pair<String?, Int>>()
+    private val editorialPlaylistCache = ConcurrentHashMap<String, Pair<Long, ResolvedSpotifyCollection>>()
+
+    fun getCachedPlaylist(playlistId: String): ResolvedSpotifyCollection? {
+        val entry = editorialPlaylistCache[playlistId] ?: return null
+        if (System.currentTimeMillis() - entry.first > PLAYLIST_CACHE_TTL_MS) {
+            editorialPlaylistCache.remove(playlistId)
+            return null
+        }
+        return entry.second.takeIf { it.tracks.isNotEmpty() }
+    }
+
+    fun cachePlaylist(playlistId: String, collection: ResolvedSpotifyCollection) {
+        if (collection.tracks.isEmpty()) return
+        if (editorialPlaylistCache.size >= 24 && !editorialPlaylistCache.containsKey(playlistId)) {
+            val oldest = editorialPlaylistCache.entries.minByOrNull { it.value.first }?.key
+            if (oldest != null) editorialPlaylistCache.remove(oldest)
+        }
+        editorialPlaylistCache[playlistId] = System.currentTimeMillis() to collection
+        editorialCoverCache[playlistId] = collection.artworkUrl to collection.tracks.size
+    }
 
     @Volatile
     private var syncRepository: SpotifySyncRepository? = null
@@ -225,6 +245,8 @@ class SpotifySource @Inject constructor(
         deezerAlbumDetailCache.clear()
         itunesCatalogCache.clear()
         itunesAlbumDetailCache.clear()
+        editorialCoverCache.clear()
+        editorialPlaylistCache.clear()
         lastHomeLoadedAtMs = 0L
         collectionsLoadedOnce = false
         audioBridge.clearCache()
@@ -2424,31 +2446,32 @@ class SpotifySource @Inject constructor(
     private suspend fun hydrateEditorialCuratedCards(): List<OnlineCatalogCard> = coroutineScope {
         CURATED_EDITORIAL_PLAYLISTS.map { (id, fallbackTitle, mood) ->
             async {
-                val cached = editorialCoverCache[id]
-                if (cached != null) {
-                    val subtitle = if (cached.second > 0) "${cached.second} songs • $mood" else mood
+                val cachedPlaylist = getCachedPlaylist(id)
+                if (cachedPlaylist != null) {
+                    val subtitle = "${cachedPlaylist.tracks.size} songs • $mood"
                     return@async OnlineCatalogCard(
                         itemType = OnlineItemType.PLAYLIST,
-                        title = fallbackTitle,
+                        title = cachedPlaylist.collectionName.ifBlank { fallbackTitle },
                         subtitle = subtitle,
-                        artworkUrl = cached.first,
+                        artworkUrl = cachedPlaylist.artworkUrl ?: editorialCoverCache[id]?.first,
                         browseId = "spotify:playlist:$id",
                         playlistId = id
                     )
                 }
-                val resolved = withTimeoutOrNull(2_800L) {
+                val resolved = withTimeoutOrNull(4_500L) {
                     spotifyImportRepo.resolveShareLinkPublicEmbed(
                         ParsedSpotifyLink(
                             type = SpotifyLinkType.PLAYLIST,
                             id = id,
                             canonicalUrl = "https://open.spotify.com/playlist/$id"
-                        )
+                        ),
+                        includeLocalMatching = false
                     ).getOrNull()
                 }
                 if (resolved != null && resolved.tracks.isNotEmpty()) {
+                    cachePlaylist(id, resolved)
                     val art = resolved.artworkUrl
                     val cnt = resolved.tracks.size
-                    editorialCoverCache[id] = art to cnt
                     OnlineCatalogCard(
                         itemType = OnlineItemType.PLAYLIST,
                         title = resolved.collectionName.ifBlank { fallbackTitle },
@@ -2462,7 +2485,7 @@ class SpotifySource @Inject constructor(
                         itemType = OnlineItemType.PLAYLIST,
                         title = fallbackTitle,
                         subtitle = mood,
-                        artworkUrl = null,
+                        artworkUrl = editorialCoverCache[id]?.first,
                         browseId = "spotify:playlist:$id",
                         playlistId = id
                     )
@@ -2485,6 +2508,7 @@ class SpotifySource @Inject constructor(
     companion object {
         const val SPOTIFY_SEARCH_MAX_LIMIT = 10
         const val HOME_STALE_WINDOW_MS = 60_000L
+        private const val PLAYLIST_CACHE_TTL_MS = 10L * 60L * 1000L
         private const val DISK_CACHE_PREFIX = "spotify_home_cache_"
 
         /**

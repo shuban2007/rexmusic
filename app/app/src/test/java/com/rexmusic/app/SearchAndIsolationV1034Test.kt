@@ -137,4 +137,90 @@ class SearchAndIsolationV1034Test {
         assertEquals("4NRXx6U8ABQ", spResolved.track.youtubeVideoId)
         assertEquals("", spResolved.sourceLabel)
     }
+
+    @Test
+    fun spotifyEmbedSkipLocalMatchingAndPlaylistCacheWorkFast() = runTest {
+        val spSource = com.rexmusic.app.data.spotify.SpotifySource(
+            authManager = mockk(relaxed = true),
+            spotifyImportRepo = mockk(relaxed = true),
+            spotifyDao = mockk(relaxed = true),
+            audioBridge = mockk(relaxed = true)
+        )
+        val col = com.rexmusic.app.data.spotify.ResolvedSpotifyCollection(
+            collectionId = "37i9dQZF1DXcBWIGoYBM5M",
+            collectionName = "Today's Top Hits",
+            tracks = listOf(
+                com.rexmusic.app.domain.model.SpotifyTrackCandidate(
+                    spotifyTrackId = "3h5T5JypYU7huFiVYhv1dr",
+                    playlistSpotifyId = "37i9dQZF1DXcBWIGoYBM5M",
+                    positionInPlaylist = 0,
+                    title = "BbY WOW",
+                    artist = "KAROL G",
+                    album = "Single",
+                    durationMs = 225834L
+                )
+            ),
+            artworkUrl = "https://i.scdn.co/image/test",
+            isPlaylist = true
+        )
+        spSource.cachePlaylist("37i9dQZF1DXcBWIGoYBM5M", col)
+        val hit = spSource.getCachedPlaylist("37i9dQZF1DXcBWIGoYBM5M")
+        assertEquals("Today's Top Hits", hit?.collectionName)
+        assertEquals(1, hit?.tracks?.size)
+
+        spSource.clearCachedSession()
+        assertEquals(null, spSource.getCachedPlaylist("37i9dQZF1DXcBWIGoYBM5M"))
+
+        // Verify public embed resolves cleanly without reading local LibraryRepository when includeLocalMatching = false
+        val server = okhttp3.mockwebserver.MockWebServer()
+        server.enqueue(
+            okhttp3.mockwebserver.MockResponse()
+                .setResponseCode(200)
+                .setBody(
+                    """<html><script id="__NEXT_DATA__" type="application/json">{"props":{"pageProps":{"state":{"data":{"entity":{"name":"Today's Top Hits","coverArt":{"sources":[{"url":"https://i.scdn.co/image/abc"}]},"trackList":[{"uri":"spotify:track:trk1","title":"Starboy","subtitle":"The Weeknd,\u00a0Daft Punk","duration":230000}]}}}}}}</script></html>"""
+                )
+        )
+        server.start()
+        try {
+            val libRepo = mockk<LibraryRepository>(relaxed = true)
+            val interceptClient = okhttp3.OkHttpClient.Builder()
+                .addInterceptor { chain ->
+                    val redirected = chain.request().newBuilder()
+                        .url(
+                            chain.request().url.newBuilder()
+                                .scheme("http")
+                                .host(server.hostName)
+                                .port(server.port)
+                                .build()
+                        )
+                        .build()
+                    chain.proceed(redirected)
+                }
+                .build()
+            val repo = com.rexmusic.app.data.spotify.SpotifyImportRepository(
+                authManager = mockk(relaxed = true),
+                spotifyDao = mockk(relaxed = true),
+                playlistDao = mockk(relaxed = true),
+                libraryRepository = libRepo,
+                prefsRepo = mockk(relaxed = true),
+                okHttpClient = interceptClient,
+                json = kotlinx.serialization.json.Json { ignoreUnknownKeys = true; isLenient = true }
+            )
+            val res = repo.resolveShareLinkPublicEmbed(
+                com.rexmusic.app.data.spotify.ParsedSpotifyLink(
+                    type = com.rexmusic.app.data.spotify.SpotifyLinkType.PLAYLIST,
+                    id = "37i9dQZF1DXcBWIGoYBM5M",
+                    canonicalUrl = "https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M"
+                ),
+                includeLocalMatching = false
+            ).getOrThrow()
+            assertEquals("Today's Top Hits", res.collectionName)
+            assertEquals(1, res.tracks.size)
+            assertEquals("trk1", res.tracks.first().spotifyTrackId)
+            assertEquals("The Weeknd, Daft Punk", res.tracks.first().artist)
+            io.mockk.verify(exactly = 0) { libRepo.allTracks }
+        } finally {
+            server.shutdown()
+        }
+    }
 }

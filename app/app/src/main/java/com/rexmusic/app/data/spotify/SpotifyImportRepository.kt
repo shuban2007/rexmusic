@@ -331,11 +331,14 @@ class SpotifyImportRepository @Inject constructor(
      * Resolves any Spotify share link completely independently without requiring a Spotify Developer Key
      * or user OAuth sign-in. Supports open.spotify.com links, spotify: URIs, and spotify.link short URLs.
      */
-    suspend fun resolveShareLinkAnyMethod(rawUrl: String): Result<ResolvedSpotifyCollection> = withContext(Dispatchers.IO) {
+    suspend fun resolveShareLinkAnyMethod(
+        rawUrl: String,
+        includeLocalMatching: Boolean = true
+    ): Result<ResolvedSpotifyCollection> = withContext(Dispatchers.IO) {
         val unwrapped = unwrapShortShareLink(rawUrl)
         val parsed = parseSpotifyShareUrl(unwrapped)
             ?: return@withContext Result.failure(IllegalArgumentException("Enter a valid Spotify track, album, or playlist link."))
-        return@withContext resolveShareLinkPublicEmbed(parsed)
+        return@withContext resolveShareLinkPublicEmbed(parsed, includeLocalMatching = includeLocalMatching)
     }
 
     suspend fun unwrapShortShareLink(rawUrl: String): String = withContext(Dispatchers.IO) {
@@ -359,7 +362,10 @@ class SpotifyImportRepository @Inject constructor(
         }.getOrDefault(cleaned)
     }
 
-    suspend fun resolveShareLinkPublicEmbed(parsed: ParsedSpotifyLink): Result<ResolvedSpotifyCollection> =
+    suspend fun resolveShareLinkPublicEmbed(
+        parsed: ParsedSpotifyLink,
+        includeLocalMatching: Boolean = true
+    ): Result<ResolvedSpotifyCollection> =
         withContext(Dispatchers.IO) {
             val embedKind = when (parsed.type) {
                 SpotifyLinkType.TRACK -> "track"
@@ -373,9 +379,15 @@ class SpotifyImportRepository @Inject constructor(
                     "User-Agent",
                     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36"
                 )
+                .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+                .build()
+            val embedClient = okHttpClient.newBuilder()
+                .connectTimeout(6, java.util.concurrent.TimeUnit.SECONDS)
+                .readTimeout(8, java.util.concurrent.TimeUnit.SECONDS)
+                .callTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
                 .build()
             return@withContext runCatching {
-                okHttpClient.newCall(req).execute().use { resp ->
+                embedClient.newCall(req).execute().use { resp ->
                     if (!resp.isSuccessful) {
                         error("Spotify metadata unavailable (HTTP ${resp.code})")
                     }
@@ -400,7 +412,11 @@ class SpotifyImportRepository @Inject constructor(
                         SpotifyLinkType.TRACK -> "link_track_${parsed.id}"
                     }
 
-                    val localTracks = libraryRepository.allTracks.first()
+                    val localTracks = if (includeLocalMatching) {
+                        libraryRepository.allTracks.first()
+                    } else {
+                        emptyList()
+                    }
                     val rawTrackList: List<JsonObject> = entity["trackList"]?.jsonArray
                         ?.mapNotNull { it as? JsonObject }
                         ?: if (parsed.type == SpotifyLinkType.TRACK) listOf(entity) else emptyList()
@@ -468,14 +484,18 @@ class SpotifyImportRepository @Inject constructor(
                             durationMs = duration,
                             artworkUrl = extractEmbedImageUrl(obj) ?: collectionCover ?: itunesExtra?.artworkUrl
                         )
-                        val eval = SpotifyTrackMatcher.evaluateAgainstLocalLibrary(cand, localTracks)
-                        cand.copy(
-                            matchedLocalTrackId = eval.matchedTrack?.id,
-                            matchStatus = eval.status,
-                            matchConfidence = eval.confidence,
-                            matchNotes = eval.notes,
-                            approvedForDownload = eval.matchedTrack == null
-                        )
+                        if (includeLocalMatching) {
+                            val eval = SpotifyTrackMatcher.evaluateAgainstLocalLibrary(cand, localTracks)
+                            cand.copy(
+                                matchedLocalTrackId = eval.matchedTrack?.id,
+                                matchStatus = eval.status,
+                                matchConfidence = eval.confidence,
+                                matchNotes = eval.notes,
+                                approvedForDownload = eval.matchedTrack == null
+                            )
+                        } else {
+                            cand
+                        }
                     }
                     if (candidates.isEmpty()) error("No tracks found in Spotify link")
                     ResolvedSpotifyCollection(
@@ -581,7 +601,10 @@ class SpotifyImportRepository @Inject constructor(
      * Resolves an open.spotify.com or spotify: share link (Track / Album / Playlist) using
      * the authenticated user's Spotify OAuth PKCE token.
      */
-    suspend fun resolveShareLinkWithUserToken(rawUrl: String): Result<ResolvedSpotifyCollection> = withContext(Dispatchers.IO) {
+    suspend fun resolveShareLinkWithUserToken(
+        rawUrl: String,
+        includeLocalMatching: Boolean = true
+    ): Result<ResolvedSpotifyCollection> = withContext(Dispatchers.IO) {
         val parsed = parseSpotifyShareUrl(rawUrl)
             ?: return@withContext Result.failure(IllegalArgumentException("Enter a valid Spotify track, album, or playlist link."))
         val token = authManager.getValidAccessToken().getOrElse {
@@ -590,7 +613,11 @@ class SpotifyImportRepository @Inject constructor(
         val bearer = "Bearer $token"
 
         return@withContext try {
-            val localTracks = libraryRepository.allTracks.first()
+            val localTracks = if (includeLocalMatching) {
+                libraryRepository.allTracks.first()
+            } else {
+                emptyList()
+            }
             when (parsed.type) {
                 SpotifyLinkType.TRACK -> {
                     val resp = executeWithRateLimitRetry { webApi.getTrack(bearer, parsed.id) }
@@ -681,25 +708,39 @@ class SpotifyImportRepository @Inject constructor(
                 }
 
                 SpotifyLinkType.PLAYLIST -> {
-                    val plResp = executeWithRateLimitRetry { webApi.getPlaylistDetails(bearer, parsed.id) }
+                    val fastMode = !includeLocalMatching
+                    val plResp = executeWithRateLimitRetry(fastFailOnRateLimit = fastMode) {
+                        webApi.getPlaylistDetails(bearer, parsed.id)
+                    }
                     val plDto = plResp.body()
                     val plName = plDto?.name?.takeIf { it.isNotBlank() } ?: "Spotify Playlist"
                     val expected = plDto?.items?.total ?: plDto?.tracks?.total ?: 0
                     val plCover = plDto?.images?.firstOrNull()?.url
                     val plDesc = plDto?.description.orEmpty()
-                    val outcome = fetchPlaylistTracksInternal(bearer, parsed.id, expectedTotal = expected)
+                    val outcome = fetchPlaylistTracksInternal(
+                        bearer = bearer,
+                        playlistSpotifyId = parsed.id,
+                        expectedTotal = expected,
+                        isPrivate = plDto?.isPublic == false,
+                        includeLocalMatching = includeLocalMatching,
+                        fastFailOnRateLimit = fastMode
+                    )
                     if (outcome.tracks.isEmpty() && outcome.errorNote != null) {
                         return@withContext Result.failure(IllegalStateException(outcome.errorNote))
                     }
-                    val evaluated = outcome.tracks.map { cand ->
-                        val eval = SpotifyTrackMatcher.evaluateAgainstLocalLibrary(cand, localTracks)
-                        cand.copy(
-                            matchedLocalTrackId = eval.matchedTrack?.id,
-                            matchStatus = eval.status,
-                            matchConfidence = eval.confidence,
-                            matchNotes = eval.notes,
-                            approvedForDownload = eval.matchedTrack == null
-                        )
+                    val evaluated = if (includeLocalMatching) {
+                        outcome.tracks.map { cand ->
+                            val eval = SpotifyTrackMatcher.evaluateAgainstLocalLibrary(cand, localTracks)
+                            cand.copy(
+                                matchedLocalTrackId = eval.matchedTrack?.id,
+                                matchStatus = eval.status,
+                                matchConfidence = eval.confidence,
+                                matchNotes = eval.notes,
+                                approvedForDownload = eval.matchedTrack == null
+                            )
+                        }
+                    } else {
+                        outcome.tracks
                     }
                     Result.success(
                         ResolvedSpotifyCollection(
@@ -813,14 +854,16 @@ class SpotifyImportRepository @Inject constructor(
         bearer: String,
         playlistSpotifyId: String,
         expectedTotal: Int = 0,
-        isPrivate: Boolean = false
+        isPrivate: Boolean = false,
+        includeLocalMatching: Boolean = true,
+        fastFailOnRateLimit: Boolean = false
     ): PlaylistFetchResult {
         if (playlistSpotifyId == LIKED_SONGS_PLAYLIST_ID) {
             val list = mutableListOf<SpotifyTrackCandidate>()
             var offset = 0
             var position = 0
             while (true) {
-                val resp = executeWithRateLimitRetry {
+                val resp = executeWithRateLimitRetry(fastFailOnRateLimit = fastFailOnRateLimit) {
                     webApi.getSavedTracks(bearer, limit = 50, offset = offset)
                 }
                 if (!resp.isSuccessful) {
@@ -839,34 +882,38 @@ class SpotifyImportRepository @Inject constructor(
         }
 
         // Spotify Web API 2026+ uses /v1/playlists/{id}/items with item payloads, while legacy uses /tracks.
-        val itemsAttempt = fetchPagedPlaylistEndpoint(bearer, playlistSpotifyId, useItemsEndpoint = true)
-        if (itemsAttempt.tracks.isNotEmpty() || (itemsAttempt.errorNote == null && expectedTotal == 0)) {
+        val itemsAttempt = fetchPagedPlaylistEndpoint(bearer, playlistSpotifyId, useItemsEndpoint = true, fastFailOnRateLimit = fastFailOnRateLimit)
+        if (itemsAttempt.tracks.isNotEmpty()) {
             return itemsAttempt
         }
 
-        val tracksAttempt = fetchPagedPlaylistEndpoint(bearer, playlistSpotifyId, useItemsEndpoint = false)
-        if (tracksAttempt.tracks.isNotEmpty() || tracksAttempt.errorNote == null) {
+        val tracksAttempt = fetchPagedPlaylistEndpoint(bearer, playlistSpotifyId, useItemsEndpoint = false, fastFailOnRateLimit = fastFailOnRateLimit)
+        if (tracksAttempt.tracks.isNotEmpty()) {
             return tracksAttempt
         }
 
-        // Fallback to public embed metadata if OAuth Web API playlist endpoint is restricted
-        val embedFallback = resolveShareLinkPublicEmbed(
-            ParsedSpotifyLink(
-                type = SpotifyLinkType.PLAYLIST,
-                id = playlistSpotifyId,
-                canonicalUrl = "https://open.spotify.com/playlist/$playlistSpotifyId"
-            )
-        ).getOrNull()
-        if (embedFallback != null && embedFallback.tracks.isNotEmpty()) {
-            return PlaylistFetchResult(embedFallback.tracks)
+        // Fallback to public embed metadata if OAuth Web API playlist endpoints returned empty or restricted
+        if (!isPrivate) {
+            val embedFallback = resolveShareLinkPublicEmbed(
+                ParsedSpotifyLink(
+                    type = SpotifyLinkType.PLAYLIST,
+                    id = playlistSpotifyId,
+                    canonicalUrl = "https://open.spotify.com/playlist/$playlistSpotifyId"
+                ),
+                includeLocalMatching = includeLocalMatching
+            ).getOrNull()
+            if (embedFallback != null && embedFallback.tracks.isNotEmpty()) {
+                return PlaylistFetchResult(embedFallback.tracks)
+            }
         }
-        return itemsAttempt
+        return if (itemsAttempt.errorNote != null) itemsAttempt else tracksAttempt
     }
 
     private suspend fun fetchPagedPlaylistEndpoint(
         bearer: String,
         playlistSpotifyId: String,
-        useItemsEndpoint: Boolean
+        useItemsEndpoint: Boolean,
+        fastFailOnRateLimit: Boolean = false
     ): PlaylistFetchResult {
         val list = mutableListOf<SpotifyTrackCandidate>()
         var offset = 0
@@ -874,7 +921,7 @@ class SpotifyImportRepository @Inject constructor(
         var errorNote: String? = null
 
         while (true) {
-            val resp = executeWithRateLimitRetry {
+            val resp = executeWithRateLimitRetry(fastFailOnRateLimit = fastFailOnRateLimit) {
                 if (useItemsEndpoint) {
                     webApi.getPlaylistItems(bearer, playlistSpotifyId, limit = 50, offset = offset)
                 } else {
@@ -936,11 +983,14 @@ class SpotifyImportRepository @Inject constructor(
         return if (notice.shouldShowToUser) notice.message else ""
     }
 
-    private suspend fun <T> executeWithRateLimitRetry(call: suspend () -> Response<T>): Response<T> {
+    private suspend fun <T> executeWithRateLimitRetry(
+        fastFailOnRateLimit: Boolean = false,
+        call: suspend () -> Response<T>
+    ): Response<T> {
         var attempt = 0
         while (true) {
             val resp = call()
-            if (resp.code() == 429 && attempt < 4) {
+            if (resp.code() == 429 && attempt < (if (fastFailOnRateLimit) 0 else 4)) {
                 val retryAfterSec = resp.headers()["Retry-After"]?.toLongOrNull() ?: (2L shl attempt)
                 delay(retryAfterSec.coerceIn(1L, 30L) * 1000L)
                 attempt++

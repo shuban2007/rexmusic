@@ -1033,47 +1033,117 @@ class OnlineMusicViewModel @Inject constructor(
             val spPlaylistId = browseId.removePrefix("spotify:playlist:")
             detailLoadJob = viewModelScope.launch {
                 _isLoadingDetail.value = true
-                val localMap = deviceFolderTracks.value.associateBy { it.id }
                 val cached = spotifyDao.getCandidatesForPlaylistSnapshot(spPlaylistId)
                 val cachedPl = spotifyDao.getPlaylist(spPlaylistId)
+                val memCached = spotifySource.getCachedPlaylist(spPlaylistId)
                 val canonicalShareUrl = "https://open.spotify.com/playlist/$spPlaylistId"
                 val playlistEditable = cachedPl?.isEditable ?: false
+
+                fun toOnlineTracks(
+                    list: List<com.rexmusic.app.domain.model.SpotifyTrackCandidate>,
+                    resolvedArt: String?
+                ): List<OnlineCatalogTrack> = list.map { c ->
+                    OnlineCatalogTrack(
+                        videoId = "sp:${c.spotifyTrackId}",
+                        title = c.title,
+                        artist = c.artist,
+                        album = c.album,
+                        durationMs = c.durationMs,
+                        artworkUrl = c.artworkUrl ?: resolvedArt,
+                        isrc = c.isrc
+                    )
+                }
+
+                // Instant open from in-memory editorial/recent cache OR synced Room DB cache
+                if (memCached != null && memCached.tracks.isNotEmpty()) {
+                    val resolvedArt = memCached.artworkUrl ?: fallbackArtworkUrl ?: cachedPl?.artworkUrl
+                    _detailModal.value = OnlineDetailModalState.Playlist(
+                        OnlinePlaylistDetail(
+                            browseId = browseId,
+                            title = memCached.collectionName.ifBlank { titleHint.ifBlank { "Spotify Playlist" } },
+                            subtitle = "${memCached.tracks.size} tracks • Spotify",
+                            artworkUrl = resolvedArt,
+                            tracks = toOnlineTracks(memCached.tracks, resolvedArt),
+                            isEditable = playlistEditable,
+                            shareUrl = canonicalShareUrl
+                        )
+                    )
+                    _isLoadingDetail.value = false
+                    return@launch
+                }
+
                 if (cached.isNotEmpty()) {
+                    val resolvedArt = fallbackArtworkUrl ?: cachedPl?.artworkUrl
                     _detailModal.value = OnlineDetailModalState.Playlist(
                         OnlinePlaylistDetail(
                             browseId = browseId,
                             title = titleHint.ifBlank { cachedPl?.name ?: "Spotify Playlist" },
                             subtitle = "${cached.size} tracks • Spotify",
-                            artworkUrl = fallbackArtworkUrl ?: cachedPl?.artworkUrl,
-                            tracks = cached.map { c ->
-                                val local = c.matchedLocalTrackId?.let { localMap[it] }
-                                OnlineCatalogTrack(
-                                    videoId = "sp:${c.spotifyTrackId}",
-                                    title = c.title,
-                                    artist = c.artist,
-                                    album = c.album,
-                                    durationMs = c.durationMs,
-                                    artworkUrl = c.artworkUrl ?: fallbackArtworkUrl ?: cachedPl?.artworkUrl,
-                                    isrc = c.isrc,
-                                    matchedLocalTrackId = local?.id,
-                                    isLocalDownloaded = local?.isDownloadedFile == true,
-                                    localFolderName = local?.folderName
-                                )
-                            },
+                            artworkUrl = resolvedArt,
+                            tracks = toOnlineTracks(cached.map { it.toDomain() }, resolvedArt),
                             isEditable = playlistEditable,
                             shareUrl = canonicalShareUrl
                         )
                     )
-                    // Instant open for synced playlists without blocking on slow network
                     _isLoadingDetail.value = false
                 }
-                val live = kotlinx.coroutines.withTimeoutOrNull(9_000L) {
-                    spotifyImportRepo.resolveShareLinkWithUserToken(browseId)
-                        .getOrNull()
-                        ?.takeIf { it.tracks.isNotEmpty() }
-                        ?: spotifyImportRepo.resolveShareLinkAnyMethod(canonicalShareUrl).getOrNull()
+
+                // Smart routing with separate timeouts so slow/429 Web API calls NEVER starve public embed:
+                // - Editorial (37i9dQZF1D*) & non-synced public playlists ("Your Top Mixes") try fast embed FIRST.
+                // - User-synced/private playlists try authenticated Web API FIRST, then public embed if not private.
+                val preferEmbedFirst = cachedPl == null ||
+                    spPlaylistId.startsWith("37i9dQZF1D", ignoreCase = true) ||
+                    spPlaylistId.startsWith("37i9dQZF1DW", ignoreCase = true)
+
+                var lastFailureReason: String? = null
+                val parsedLink = com.rexmusic.app.data.spotify.ParsedSpotifyLink(
+                    type = com.rexmusic.app.data.spotify.SpotifyLinkType.PLAYLIST,
+                    id = spPlaylistId,
+                    canonicalUrl = canonicalShareUrl
+                )
+
+                val live = if (preferEmbedFirst) {
+                    val embedResult = kotlinx.coroutines.withTimeoutOrNull(9_000L) {
+                        spotifyImportRepo.resolveShareLinkPublicEmbed(parsedLink, includeLocalMatching = false)
+                    }
+                    val embedCol = embedResult?.getOrNull()?.takeIf { it.tracks.isNotEmpty() }
+                    if (embedCol != null) {
+                        embedCol
+                    } else {
+                        lastFailureReason = embedResult?.exceptionOrNull()?.message ?: if (embedResult == null) "Request timed out" else null
+                        val tokenResult = kotlinx.coroutines.withTimeoutOrNull(7_000L) {
+                            spotifyImportRepo.resolveShareLinkWithUserToken(browseId, includeLocalMatching = false)
+                        }
+                        val tokenCol = tokenResult?.getOrNull()?.takeIf { it.tracks.isNotEmpty() }
+                        if (tokenCol == null && lastFailureReason.isNullOrBlank()) {
+                            lastFailureReason = tokenResult?.exceptionOrNull()?.message
+                        }
+                        tokenCol
+                    }
+                } else {
+                    val tokenResult = kotlinx.coroutines.withTimeoutOrNull(7_000L) {
+                        spotifyImportRepo.resolveShareLinkWithUserToken(browseId, includeLocalMatching = false)
+                    }
+                    val tokenCol = tokenResult?.getOrNull()?.takeIf { it.tracks.isNotEmpty() }
+                    if (tokenCol != null) {
+                        tokenCol
+                    } else {
+                        lastFailureReason = tokenResult?.exceptionOrNull()?.message
+                        if (!cachedPl.isPrivate) {
+                            val embedResult = kotlinx.coroutines.withTimeoutOrNull(9_000L) {
+                                spotifyImportRepo.resolveShareLinkPublicEmbed(parsedLink, includeLocalMatching = false)
+                            }
+                            val embedCol = embedResult?.getOrNull()?.takeIf { it.tracks.isNotEmpty() }
+                            if (embedCol == null && lastFailureReason.isNullOrBlank()) {
+                                lastFailureReason = embedResult?.exceptionOrNull()?.message
+                            }
+                            embedCol
+                        } else null
+                    }
                 }
+
                 if (live != null && live.tracks.isNotEmpty()) {
+                    spotifySource.cachePlaylist(spPlaylistId, live)
                     val resolvedArt = live.artworkUrl ?: fallbackArtworkUrl ?: cachedPl?.artworkUrl
                     _detailModal.value = OnlineDetailModalState.Playlist(
                         OnlinePlaylistDetail(
@@ -1081,27 +1151,24 @@ class OnlineMusicViewModel @Inject constructor(
                             title = live.collectionName.ifBlank { titleHint.ifBlank { "Spotify Playlist" } },
                             subtitle = "${live.tracks.size} tracks • Spotify",
                             artworkUrl = resolvedArt,
-                            tracks = live.tracks.map { c ->
-                                val local = c.matchedLocalTrackId?.let { localMap[it] }
-                                OnlineCatalogTrack(
-                                    videoId = "sp:${c.spotifyTrackId}",
-                                    title = c.title,
-                                    artist = c.artist,
-                                    album = c.album,
-                                    durationMs = c.durationMs,
-                                    artworkUrl = c.artworkUrl ?: resolvedArt,
-                                    isrc = c.isrc,
-                                    matchedLocalTrackId = local?.id,
-                                    isLocalDownloaded = local?.isDownloadedFile == true,
-                                    localFolderName = local?.folderName
-                                )
-                            },
+                            tracks = toOnlineTracks(live.tracks, resolvedArt),
                             isEditable = playlistEditable,
                             shareUrl = canonicalShareUrl
                         )
                     )
                 } else if (_detailModal.value == null) {
-                    _statusMessage.value = "Spotify doesn't expose tracks for personalized mixes. Try Daily Curated Playlists, your own playlists, or Artist Radio!"
+                    _statusMessage.value = if (
+                        com.rexmusic.app.data.spotify.SpotifySource.isUnplayablePersonalizedMixId(spPlaylistId)
+                    ) {
+                        "Spotify doesn't expose tracks for personalized mixes. Try Daily Curated Playlists, your own playlists, or Artist Radio!"
+                    } else {
+                        val detailMsg = lastFailureReason?.takeIf { it.isNotBlank() }
+                        if (detailMsg != null) {
+                            "Couldn't load playlist: $detailMsg. Please try again."
+                        } else {
+                            "Couldn't load tracks for this playlist right now. Please try again."
+                        }
+                    }
                 }
                 _isLoadingDetail.value = false
             }
