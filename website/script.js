@@ -1,22 +1,21 @@
 import { initAcousticStage } from '/js/acoustic-scene.js?v=1.0.22';
 
 const DEFAULT_RELEASE = {
-  versionCode: 54,
-  versionName: '1.0.37',
+  versionCode: 55,
+  versionName: '1.0.38',
   publishedAt: '2026-12-29',
   downloadPageUrl: 'https://rexmusic.antideploy.app/download',
-  apkUrl: 'https://github.com/shuban2007/rexmusic/releases/download/v1.0.37/RexMusic-1.0.37.apk',
-  githubReleaseUrl: 'https://github.com/shuban2007/rexmusic/releases/tag/v1.0.37',
-  fileName: 'RexMusic-1.0.37.apk',
+  apkUrl: 'https://github.com/shuban2007/rexmusic/releases/download/v1.0.38/RexMusic-1.0.38.apk',
+  githubReleaseUrl: 'https://github.com/shuban2007/rexmusic/releases/tag/v1.0.38',
+  fileName: 'RexMusic-1.0.38.apk',
   fileSizeLabel: '86.1 MB',
   minAndroid: 'Android 8.0 – 15',
-  sha256: '628fcef57603718411d0787da5554277e38b03b4ecd4b7e7789c57cce01aac87',
+  sha256: '6a91cd021aec355b4b0d93f74139e775e671312567b9124ea96693dcd6d4ba43',
   releaseNotes: [
-      "Note: Current Beta matches Stable v1.0.37 until a newer beta build is uploaded.",
-      "Fixed Up Next Queue top & bottom drag swaps: dragging the 2nd song above the playing 1st song (or above the queue box) and dragging near the bottom now swaps cleanly using unclamped finger coordinates, dynamically sliding the displaced track down/up",
-      "Removed clipped left/right pill borders while dragging in Up Next Queue and gave the dragged row a solid opaque tinted fill with crisp highlight border so text never bleeds through",
-      "Full online Auto DJ & Mix Now support: tapping Mix Now during online playback now warms standby Deck B and performs an immediate equal-power crossfade, and next-track preloading runs only when Auto DJ / Crossfade is enabled to save mobile data",
-      "Player Auto DJ / Mix Now controls (both Liquid Glass and Turntable players, plus Up Next mix banner) are now hidden when Auto DJ is turned off in Settings and appear only when Auto DJ is enabled"
+      "Note: Current Beta matches Stable v1.0.38 until a newer beta build is uploaded.",
+      "Uncropped RexMusic app icon across all Android launchers (circle, squircle, and rounded square) and startup loading screen: regenerated adaptive background/foreground layers so the full logo and corner glows stay cleanly inside the safe zone",
+      "Removed redundant \"Done\" bottom button from all Settings cards while keeping the top-right close (X) icon",
+      "Live Dual-Deck Auto DJ Mixer during online playback: Deck A now tracks the actively playing online song, Deck B selects and preloads the next queued song, and crossfade progress/gains animate live instead of sitting on IDLE"
     ],
   },
   {
@@ -426,16 +425,16 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   // Hydrate optional Beta Testing Channel card strictly from /version-beta.json cleanly without touching Stable card metadata
   const DEFAULT_BETA_RELEASE = {
-    versionCode: 54,
-    versionName: '1.0.37',
+    versionCode: 55,
+    versionName: '1.0.38',
     publishedAt: '2026-12-29',
-    apkUrl: 'https://github.com/shuban2007/rexmusic/releases/download/v1.0.37/RexMusic-1.0.37.apk',
-    githubReleaseUrl: 'https://github.com/shuban2007/rexmusic/releases/tag/v1.0.37',
+    apkUrl: 'https://github.com/shuban2007/rexmusic/releases/download/v1.0.38/RexMusic-1.0.38.apk',
+    githubReleaseUrl: 'https://github.com/shuban2007/rexmusic/releases/tag/v1.0.38',
     fileSizeLabel: '86.1 MB',
-    channelLabel: 'Matches Stable v1.0.37',
-    sha256: '628fcef57603718411d0787da5554277e38b03b4ecd4b7e7789c57cce01aac87',
+    channelLabel: 'Matches Stable v1.0.38',
+    sha256: '6a91cd021aec355b4b0d93f74139e775e671312567b9124ea96693dcd6d4ba43',
     releaseNotes: [
-      'Note: Current Beta matches Stable v1.0.37 until a newer beta build is uploaded.',
+      'Note: Current Beta matches Stable v1.0.38 until a newer beta build is uploaded.',
       'Online Mode with dual streaming sources (YouTube Music and Spotify) directly inside Settings → Go Online.',
       'Dedicated top-level Spotify Account pearl card in Settings with automated OAuth 2.0 PKCE login, tier detection, sync, and optional Client ID setup.',
       'Expanded Downloads → Link supporting Spotify, YouTube Music, and YouTube songs, albums, and playlists.',

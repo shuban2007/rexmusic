@@ -98,7 +98,16 @@ class RexPlaybackManager @Inject constructor(
     val isFetchingLyrics: StateFlow<Boolean> = _isFetchingLyrics.asStateFlow()
 
     val positionMs: StateFlow<Long> = _unifiedPositionMs.asStateFlow()
-    val autoDjState = engine.autoDjState
+    private val _autoDjState = MutableStateFlow(com.rexmusic.app.domain.model.AutoDjLiveState())
+    val autoDjState: StateFlow<com.rexmusic.app.domain.model.AutoDjLiveState> = _autoDjState.asStateFlow()
+
+    private data class OnlineDeckMixSnapshot(
+        val isCrossfading: Boolean,
+        val progress: Float,
+        val deckAGain: Float,
+        val deckBGain: Float,
+        val standbyReady: Boolean
+    )
     val visualizerFrame: StateFlow<VisualizerFrame> = engine.visualizerFrame
 
     private val _timelineSyncVersion = MutableStateFlow(0L)
@@ -631,6 +640,79 @@ class RexPlaybackManager @Inject constructor(
                 )
             }.collect { state ->
                 _uiState.value = state
+            }
+        }
+
+        // Unified Dual-Deck Auto DJ live console state (Offline PCM DualDeck OR Online Queue Decks A ↔ B)
+        scope.launch {
+            val onlineMixFlow = combine(
+                onlineExoPlayer.isCrossfading,
+                onlineExoPlayer.crossfadeProgress,
+                onlineExoPlayer.deckAGain,
+                onlineExoPlayer.deckBGain,
+                onlineExoPlayer.standbyReadyFlow
+            ) { xfading, prog, gA, gB, ready ->
+                OnlineDeckMixSnapshot(xfading, prog, gA, gB, ready)
+            }
+            combine(
+                _activeEngineOnline,
+                engine.autoDjState,
+                _uiState,
+                _unifiedPositionMs,
+                onlineMixFlow
+            ) { isOnline, localState, ui, posMs, mix ->
+                if (!isOnline) {
+                    localState
+                } else {
+                    val currentTrack = ui.currentTrack
+                    val nextIdx = computeNextIndex()
+                    val nextTrack = nextIdx?.let { ui.queue.getOrNull(it) }
+                    val durMs = ui.durationMs.takeIf { it > 0L } ?: (currentTrack?.durationMs ?: 0L)
+                    val phase = when {
+                        mix.isCrossfading -> com.rexmusic.app.domain.model.TransitionPhase.CROSSFADING
+                        nextTrack != null && (mix.standbyReady || (currentAutoDjSettings.automixEnabled && (currentAutoDjSettings.autoDjEnabled || currentAutoDjSettings.crossfadeEnabled))) ->
+                            com.rexmusic.app.domain.model.TransitionPhase.PRELOADING
+                        else -> com.rexmusic.app.domain.model.TransitionPhase.IDLE
+                    }
+                    val reasonText = when {
+                        mix.isCrossfading && nextTrack != null ->
+                            "Mixing Deck A → Deck B (${(mix.progress * 100).toInt()}%) • ${nextTrack.title}"
+                        nextTrack != null && mix.standbyReady ->
+                            "Deck B preloaded • ${nextTrack.title} ready for equal-power crossfade"
+                        nextTrack != null && currentAutoDjSettings.automixEnabled && currentAutoDjSettings.autoDjEnabled ->
+                            "Auto DJ armed • Next from queue: ${nextTrack.title}"
+                        nextTrack != null ->
+                            "Next in queue: ${nextTrack.title}"
+                        else ->
+                            "Standby — add another song to the queue to mix"
+                    }
+                    com.rexmusic.app.domain.model.AutoDjLiveState(
+                        phase = phase,
+                        activeDeck = com.rexmusic.app.domain.model.DeckId.A,
+                        primaryDeck = com.rexmusic.app.domain.model.DeckSnapshot(
+                            deckId = com.rexmusic.app.domain.model.DeckId.A,
+                            track = currentTrack,
+                            positionMs = posMs,
+                            durationMs = durMs,
+                            gain = if (mix.isCrossfading) mix.deckAGain else 1f,
+                            isPlaying = ui.isPlaying
+                        ),
+                        secondaryDeck = com.rexmusic.app.domain.model.DeckSnapshot(
+                            deckId = com.rexmusic.app.domain.model.DeckId.B,
+                            track = nextTrack,
+                            positionMs = 0L,
+                            durationMs = nextTrack?.durationMs ?: 0L,
+                            gain = if (mix.isCrossfading) mix.deckBGain else 0f,
+                            isPlaying = mix.isCrossfading
+                        ),
+                        transitionProgress = mix.progress,
+                        compatibilityScore = null,
+                        nextRecommendedTrack = nextTrack,
+                        reason = reasonText
+                    )
+                }
+            }.collect { live ->
+                _autoDjState.value = live
             }
         }
 

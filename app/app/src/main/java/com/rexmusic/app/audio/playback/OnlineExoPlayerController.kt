@@ -94,6 +94,24 @@ class OnlineExoPlayerController @Inject constructor(
     private val _events = MutableSharedFlow<Event>(extraBufferCapacity = 16)
     val events: SharedFlow<Event> = _events.asSharedFlow()
 
+    private val _isCrossfading = MutableStateFlow(false)
+    val isCrossfading: StateFlow<Boolean> = _isCrossfading.asStateFlow()
+
+    private val _crossfadeProgress = MutableStateFlow(0f)
+    val crossfadeProgress: StateFlow<Float> = _crossfadeProgress.asStateFlow()
+
+    private val _deckAGain = MutableStateFlow(1f)
+    val deckAGain: StateFlow<Float> = _deckAGain.asStateFlow()
+
+    private val _deckBGain = MutableStateFlow(0f)
+    val deckBGain: StateFlow<Float> = _deckBGain.asStateFlow()
+
+    private val _standbyTrackFlow = MutableStateFlow<Track?>(null)
+    val standbyTrackFlow: StateFlow<Track?> = _standbyTrackFlow.asStateFlow()
+
+    private val _standbyReadyFlow = MutableStateFlow(false)
+    val standbyReadyFlow: StateFlow<Boolean> = _standbyReadyFlow.asStateFlow()
+
     private var player: ExoPlayer? = null
     private var standbyPlayer: ExoPlayer? = null
     private var progressiveSourceFactory: ProgressiveMediaSource.Factory? = null
@@ -127,12 +145,14 @@ class OnlineExoPlayerController @Inject constructor(
     suspend fun preloadNextForAutoDj(nextTrack: Track, quality: OnlineStreamQuality) {
         val videoId = nextTrack.resolvedYoutubeVideoId ?: return
         standbyTrack = nextTrack
+        _standbyTrackFlow.value = nextTrack
         standbyQuality = quality
         val resolved = runCatching {
             streamResolver.resolveAudioStream(videoId, quality, forceRefresh = false).getOrNull()
         }.getOrNull() ?: return
         if (standbyTrack?.resolvedYoutubeVideoId == videoId) {
             standbyResolved = resolved
+            _standbyReadyFlow.value = true
         }
     }
 
@@ -182,6 +202,11 @@ class OnlineExoPlayerController @Inject constructor(
         standbyPrepJob?.cancel()
         standbyPrepJob = null
         crossfadeInProgress = false
+        _isCrossfading.value = false
+        _crossfadeProgress.value = 0f
+        _deckAGain.value = 1f
+        _deckBGain.value = 0f
+        _standbyReadyFlow.value = false
         standbyPlayerPreparedForVideoId = null
         runCatching {
             standbyPlayer?.stop()
@@ -255,6 +280,8 @@ class OnlineExoPlayerController @Inject constructor(
         if (deckB.playbackState != Player.STATE_READY) return
 
         crossfadeInProgress = true
+        _isCrossfading.value = true
+        _crossfadeProgress.value = 0f
         val xfadeMs = onlineCrossfadeDurationMs.coerceIn(1_500L, 12_000L)
         crossfadeJob = scope.launch(Dispatchers.Main.immediate) {
             deckB.volume = 0f
@@ -265,8 +292,13 @@ class OnlineExoPlayerController @Inject constructor(
                 val elapsed = android.os.SystemClock.elapsedRealtime() - startAt
                 val t = (elapsed.toFloat() / xfadeMs.toFloat()).coerceIn(0f, 1f)
                 val angle = (t * (Math.PI / 2.0))
-                deckA.volume = (kotlin.math.cos(angle) * pendingVolume).toFloat().coerceIn(0f, 1f)
-                deckB.volume = (kotlin.math.sin(angle) * pendingVolume).toFloat().coerceIn(0f, 1f)
+                val gA = kotlin.math.cos(angle).toFloat().coerceIn(0f, 1f)
+                val gB = kotlin.math.sin(angle).toFloat().coerceIn(0f, 1f)
+                deckA.volume = (gA * pendingVolume).coerceIn(0f, 1f)
+                deckB.volume = (gB * pendingVolume).coerceIn(0f, 1f)
+                _crossfadeProgress.value = t
+                _deckAGain.value = gA
+                _deckBGain.value = gB
                 if (t >= 1f) break
                 delay(33L) // ~30fps smooth equal-power ramp with minimal CPU
             }
@@ -290,11 +322,17 @@ class OnlineExoPlayerController @Inject constructor(
             standbyPlayerPreparedForVideoId = null
             standbyTrack = null
             standbyResolved = null
+            _standbyTrackFlow.value = null
+            _standbyReadyFlow.value = false
             activeTrack = next
             activeResolved = resolved
             activeUrl = resolved.url
             hasReachedReadyForAttempt = true
             crossfadeInProgress = false
+            _isCrossfading.value = false
+            _crossfadeProgress.value = 0f
+            _deckAGain.value = 1f
+            _deckBGain.value = 0f
             _positionMs.value = deckB.currentPosition.coerceAtLeast(0L)
             val dur = deckB.duration.takeIf { it != C.TIME_UNSET && it > 0L } ?: resolved.durationMs.takeIf { it > 0L } ?: next.durationMs
             _durationMs.value = dur

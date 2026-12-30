@@ -1793,15 +1793,6 @@ fun SettingsScreen(
                                         }
                                     }
                                 }
-
-                                // Dismiss Pearl Toast Pill
-                                RexLiquidButton(
-                                    onClick = { activePearlName = null },
-                                    tint = activeSpec.tint,
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Text("Done", color = Color.White, fontWeight = FontWeight.SemiBold)
-                                }
                             }
                         }
                     }
