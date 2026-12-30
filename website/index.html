@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>RexMusic — Lossless Android Music Player for IEMs, USB-C DACs &amp; Audiophiles</title>
-  <meta name="description" content="Built for listeners using wired In-Ear Monitors, USB-C DACs, and studio headphones. Enjoy lossless FLAC downloads, Liquid Glass and Vinyl Turntable players, Dual-Deck Auto DJ, word-by-word lyrics, and per-device EQ on Android." />
+  <meta name="description" content="Built for IEMs, USB-C DACs, and Android listeners. Liquid Glass, Vinyl Turntable &amp; Material 3 themes with AMOLED mode, 32-band circular visualizers, isolated Spotify &amp; YouTube Music Online Mode, AI Party DJ, lossless FLAC downloads, and per-device EQ." />
   <meta name="theme-color" content="#09090b" />
   <link rel="canonical" href="https://rexmusic.antideploy.app/" />
   <meta property="og:type" content="website" />
@@ -24,7 +24,7 @@
   <meta name="twitter:image" content="https://rexmusic.antideploy.app/assets/logo.jpeg?v=1.0.45" />
   <link rel="icon" type="image/jpeg" href="/assets/logo.jpeg" />
   <script>try{var qt=new URLSearchParams(location.search).get('theme');var t=(qt==='light'||qt==='dark')?qt:localStorage.getItem('rexmusic_theme_v1');if(!t&&window.matchMedia&&window.matchMedia('(prefers-color-scheme:light)').matches)t='light';if(t==='light'||t==='dark'){document.documentElement.setAttribute('data-theme',t);}var p=location.pathname.replace(/\/+$/,'')||'/';if(p==='/download.html'){location.replace('/download');}else if(p==='/terms.html'){location.replace('/terms');}else if(p==='/privacy.html'){location.replace('/privacy');}else if(p==='/cookies.html'){location.replace('/cookies');}else if(p==='/index.html'){history.replaceState(null,'','/');}else if(p==='/download'||p==='/terms'||p==='/privacy'||p==='/cookies'){document.documentElement.setAttribute('data-hydrating','1');}}catch(e){}</script>
-  <link rel="stylesheet" href="/styles.css?v=1.0.45" />
+  <link rel="stylesheet" href="/styles.css?v=1.0.45-fix1" />
 </head>
 <body data-page="home">
   <canvas id="acousticStageCanvas" class="stage-canvas" aria-hidden="true"></canvas>
@@ -135,8 +135,8 @@
           </div>
 
           <div class="hero-facts">
-            <span><strong>Lossless Output:</strong> FLAC, WAV, ALAC &amp; 320 kbps MP3</span>
-            <span><strong>Hardware Aware:</strong> Automatic USB-C DAC &amp; Bluetooth EQ recall</span>
+            <span><strong>Themes &amp; Modes:</strong> Liquid Glass, Vinyl &amp; Material 3 • AMOLED</span>
+            <span><strong>Isolated Sessions:</strong> Offline Local, Spotify &amp; YouTube Music</span>
             <span><strong>Open Source:</strong> <a href="https://github.com/shuban2007/rexmusic" target="_blank" rel="noopener noreferrer" style="text-decoration: underline;">github.com/shuban2007/rexmusic</a></span>
           </div>
         </div>
@@ -187,12 +187,12 @@
 
         <div class="chapter-strip" role="navigation" aria-label="Jump to app screen">
           <button type="button" class="chapter-pill is-active" data-jump-chapter="home-feed">Home Feed</button>
-          <button type="button" class="chapter-pill" data-jump-chapter="liquid-player">Liquid Glass Player</button>
+          <button type="button" class="chapter-pill" data-jump-chapter="liquid-player">Liquid Glass &amp; M3</button>
           <button type="button" class="chapter-pill" data-jump-chapter="turntable-player">Vinyl Turntable</button>
           <button type="button" class="chapter-pill" data-jump-chapter="karaoke-lyrics">Karaoke Lyrics</button>
-          <button type="button" class="chapter-pill" data-jump-chapter="library-sync">Library &amp; Sync</button>
+          <button type="button" class="chapter-pill" data-jump-chapter="library-sync">Library &amp; Online</button>
           <button type="button" class="chapter-pill" data-jump-chapter="downloads-hub">Downloads</button>
-          <button type="button" class="chapter-pill" data-jump-chapter="auto-dj">Auto DJ Mixer</button>
+          <button type="button" class="chapter-pill" data-jump-chapter="auto-dj">AI Party DJ</button>
           <button type="button" class="chapter-pill" data-jump-chapter="audio-lab">Audio Lab EQ</button>
           <button type="button" class="chapter-pill" data-jump-chapter="device-profiles">Device Profiles</button>
           <button type="button" class="chapter-pill" data-jump-chapter="landscape-layouts">Landscape Modes</button>
@@ -240,28 +240,28 @@
             </article>
 
             <article class="chapter-block" data-chapter-id="liquid-player">
-              <h3>Liquid Glass Now Playing</h3>
+              <h3>Liquid Glass &amp; Material 3</h3>
               <p>
-                Edge-to-edge album artwork sits over a deeply diffused studio backdrop, paired with an optical frosted deck putting every control under your thumb.
+                Pick between three distinct themes in Settings — Liquid Glass (Quality full lens refraction or tuned Performance mode), Vinyl Turntable Studio, or minimal native Material 3 — all with pure-black AMOLED Mode support.
               </p>
               <ul class="chapter-highlights">
-                <li>Live connected headphone &amp; active EQ readout alongside BPM and harmonic key</li>
-                <li>Dedicated media volume slider tucked right below playback controls for fine IEM gain dialing</li>
-                <li>Up Next Equal-Power blend pill previews incoming tracks or opens the dual-deck mixer</li>
+                <li>Four Liquid Glass artwork presets: Radial Pulse Bars, Layered Wave Halo, Neon Wave Stroke, and Static Cover</li>
+                <li>Silky 32-band GPU-only circular visualizers driven directly from internal audio (zero mic permission)</li>
+                <li>Live output route readout, hardware volume slider, and seamless online/offline Up Next controls</li>
               </ul>
               <div class="chapter-mobile-media">
-                <img src="/assets/screenshots/LiquidGlassPlayer.jpeg" alt="Liquid Glass Player screen" class="chapter-mobile-shot" data-lightbox-src="/assets/screenshots/LiquidGlassPlayer.jpeg" data-lightbox-title="Liquid Glass Now Playing" loading="lazy" />
+                <img src="/assets/screenshots/LiquidGlassPlayer.jpeg" alt="Liquid Glass Player screen" class="chapter-mobile-shot" data-lightbox-src="/assets/screenshots/LiquidGlassPlayer.jpeg" data-lightbox-title="Liquid Glass & Material 3" loading="lazy" />
               </div>
             </article>
 
             <article class="chapter-block" data-chapter-id="turntable-player">
               <h3>Vinyl Turntable Studio — Dark &amp; Cream Light</h3>
               <p>
-                Switch themes in Settings to experience an acoustic analog platter rendered in Dark Anodized Aluminum or Cream Light. Tap the machined chrome tonearm itself to pause or drop the stylus.
+                Switch to an acoustic analog platter in Dark Anodized, pure-black AMOLED, or Cream Light. Tap the tonearm to play/pause, or rotate the spinning vinyl disc directly to scrub forward and backward.
               </p>
               <ul class="chapter-highlights">
                 <li>Physical rocker keycaps, scrub bar, and dedicated hardware volume slider</li>
-                <li>Quick Auto Mix toggle beside Favorites synced directly with your Audio Lab setting</li>
+                <li>Subtle Auto Mix &amp; one-tap Download buttons aligned cleanly beside Favorites</li>
                 <li>Adaptive system light/dark switching or manual studio look lock</li>
               </ul>
               <div class="chapter-mobile-media">
@@ -272,12 +272,12 @@
             <article class="chapter-block" data-chapter-id="karaoke-lyrics">
               <h3>Word-by-Word Karaoke Lyrics</h3>
               <p>
-                Follow vocals word by word with smooth luminous sweep highlights synchronized accurately to your actual headphone output timing — even over wireless earbuds.
+                Follow vocals with smooth luminous highlights synchronized to your output timing. Open full-screen lyrics cleanly without the turntable in portrait mode, or keep the spinning deck beside your lyrics in landscape.
               </p>
               <ul class="chapter-highlights">
-                <li>Automatic lyric fetching with offline library caching and embedded LRC support</li>
-                <li>Gentle blur clears instantly when you scroll manually and resumes live sync automatically</li>
-                <li>Tap any stanza line to jump straight to that moment in the song</li>
+                <li>Choose open LRCLIB or session-matched lyrics right from the lyrics menu, cached offline</li>
+                <li>Gentle focus blur clears on manual scroll and resumes live sync automatically</li>
+                <li>Tap any stanza line — or the glowing inline lyric strip on the player — to jump or expand</li>
               </ul>
               <div class="chapter-mobile-media">
                 <img src="/assets/screenshots/PotraitLyrics.jpeg" alt="Word-by-Word Karaoke Lyrics" class="chapter-mobile-shot" data-lightbox-src="/assets/screenshots/PotraitLyrics.jpeg" data-lightbox-title="Word-by-Word Karaoke Lyrics" loading="lazy" />
@@ -285,47 +285,47 @@
             </article>
 
             <article class="chapter-block" data-chapter-id="library-sync">
-              <h3>Your Library &amp; Unified Search</h3>
+              <h3>Library, Online Mode &amp; Search</h3>
               <p>
-                Organize offline folders and imported collections without duplicates. Browse cleanly across pinned playlists, consolidated main artists, albums, downloads, and genres.
+                Keep Offline Local folders, Spotify, and YouTube Music strictly isolated — switch sessions anytime inside Settings without mixing playlists, Likes, or listening history.
               </p>
               <ul class="chapter-highlights">
-                <li>Unified search finds Artists, Albums, Playlists, and individual Songs together</li>
-                <li>Tapping any artist on the Now Playing screen opens their complete discography and features</li>
-                <li>Pin favorite collections or albums to the top with automatic artist portrait matching</li>
+                <li>Two-way Spotify Liked Songs sync validation, Follow/Subscribe artists, and vibe-tag filters</li>
+                <li>Expanded Artist pages with top songs, albums, singles, EPs, and individually clickable collaborator credits</li>
+                <li>Top Result search across Artists, Albums, Playlists, and tracks with zero-jitter queue drag reordering</li>
               </ul>
               <div class="chapter-mobile-media">
-                <img src="/assets/screenshots/LibraryWithSpotifySync.jpeg" alt="Library & Spotify Sync screen" class="chapter-mobile-shot" data-lightbox-src="/assets/screenshots/LibraryWithSpotifySync.jpeg" data-lightbox-title="Your Library & Unified Search" loading="lazy" />
+                <img src="/assets/screenshots/LibraryWithSpotifySync.jpeg" alt="Library & Spotify Sync screen" class="chapter-mobile-shot" data-lightbox-src="/assets/screenshots/LibraryWithSpotifySync.jpeg" data-lightbox-title="Library, Online Mode & Search" loading="lazy" />
               </div>
             </article>
 
             <article class="chapter-block" data-chapter-id="downloads-hub">
-              <h3>High-Quality Downloads &amp; Spotify Sync</h3>
+              <h3>Downloads &amp; Spotify Client ID Setup</h3>
               <p>
-                Acquire tracks, albums, and playlists straight inside your phone — no companion PC or separate server needed. Paste any share link or connect your Spotify account directly.
+                Acquire songs, albums, and playlists straight on your phone from Spotify, YouTube Music, or YouTube links — or connect your Spotify account with the built-in 3-step Client ID setup card (<a href="/spotify-guide" style="color: var(--link-accent); text-decoration: underline;">full web guide</a>).
               </p>
               <ul class="chapter-highlights">
-                <li>Choose <strong>High Quality Lossless FLAC</strong>, <strong>320 kbps MP3</strong>, or compact Low Quality MP3</li>
-                <li>Synced playlists organize cleanly into matching library playlists with cover art</li>
-                <li>Batch queue management with Pause All, Resume, Retry, and one-tap Queue Clear</li>
+                <li>Choose <strong>Lossless FLAC</strong>, <strong>320 kbps MP3</strong>, or compact Low Quality MP3</li>
+                <li>Immediate playlist-header sync and incremental per-playlist persistence that survives partial errors</li>
+                <li>Batch queue controls with Pause All, Resume, Retry, and one-tap Clear Queue</li>
               </ul>
               <div class="chapter-mobile-media">
-                <img src="/assets/screenshots/DownloadByLink.jpeg" alt="On-Device Downloads Hub" class="chapter-mobile-shot" data-lightbox-src="/assets/screenshots/DownloadByLink.jpeg" data-lightbox-title="Direct Link & Spotify Playlist Downloads" loading="lazy" />
+                <img src="/assets/screenshots/DownloadByLink.jpeg" alt="On-Device Downloads Hub" class="chapter-mobile-shot" data-lightbox-src="/assets/screenshots/DownloadByLink.jpeg" data-lightbox-title="Downloads & Spotify Setup" loading="lazy" />
               </div>
             </article>
 
             <article class="chapter-block" data-chapter-id="auto-dj">
-              <h3>Dual-Deck Auto DJ Mixer</h3>
+              <h3>AI Party DJ &amp; Automix</h3>
               <p>
-                Two independent audio decks preload the incoming track, analyze tempo and harmonic key compatibility, and blend transitions seamlessly — or switch off completely for pure album order.
+                Dual decks preload your next track and blend seamlessly across both Online Mode (Spotify &amp; YouTube Music) and local playback — with an optional <strong>28.3 MB on-device AI Stem Pack</strong> (<code>UVR MDX-Net v3</code>, MIT) downloaded right inside the app.
               </p>
               <ul class="chapter-highlights">
-                <li>Live Deck A / Deck B telemetry showing tempo lock, compatibility %, and transition curves</li>
-                <li>Configurable crossfade duration, energy matching, beat alignment, and sub-bass swap</li>
-                <li>Manual DJ Transition button blends immediately into the queued track on demand</li>
+                <li>Live Deck A / Deck B telemetry with seamless in-place crossfade handoff (never restarts at 0:00)</li>
+                <li>Configurable club mixing styles, BPM/vibe-tag energy matching, and bass-swap filters</li>
+                <li>Auto-hide player Mix toggle whenever Automix is turned off in Audio Lab</li>
               </ul>
               <div class="chapter-mobile-media">
-                <img src="/assets/screenshots/DJ-Mix.jpeg" alt="Dual-Deck Auto DJ Mixer screen" class="chapter-mobile-shot" data-lightbox-src="/assets/screenshots/DJ-Mix.jpeg" data-lightbox-title="Dual-Deck Auto DJ Mixer" loading="lazy" />
+                <img src="/assets/screenshots/DJ-Mix.jpeg" alt="AI Party DJ Mixer screen" class="chapter-mobile-shot" data-lightbox-src="/assets/screenshots/DJ-Mix.jpeg" data-lightbox-title="AI Party DJ & Automix" loading="lazy" />
               </div>
             </article>
 
@@ -448,7 +448,14 @@
                   <a href="https://github.com/Kyant0/AndroidLiquidGlass" target="_blank" rel="noopener noreferrer" class="oss-link">Kyant0 / AndroidLiquidGlass &amp; Shapes ↗</a>
                   <span class="oss-license">Apache-2.0</span>
                 </div>
-                <p class="oss-desc">Real-time optical liquid glass shaders, light refraction, and smooth capsule surface shapes.</p>
+                <p class="oss-desc">Real-time optical liquid glass shaders, lens refraction, chromatic aberration, and capsule shapes.</p>
+              </li>
+              <li class="oss-item">
+                <div class="oss-item-head">
+                  <a href="https://github.com/miller198/ComposeCircleAudioVisualizer" target="_blank" rel="noopener noreferrer" class="oss-link">miller198 / ComposeCircleAudioVisualizer ↗</a>
+                  <span class="oss-license">Apache-2.0</span>
+                </div>
+                <p class="oss-desc">Catmull-Rom spline wave rings and radial pulse bars driving our zero-permission 32-band circular visualizers.</p>
               </li>
               <li class="oss-item">
                 <div class="oss-item-head">
@@ -532,6 +539,13 @@
                   <span class="oss-license">MIT</span>
                 </div>
                 <p class="oss-desc">Inspiration for playlist link resolution, metadata enrichment, and our optional companion Python backend.</p>
+              </li>
+              <li class="oss-item">
+                <div class="oss-item-head">
+                  <a href="https://github.com/microsoft/onnxruntime" target="_blank" rel="noopener noreferrer" class="oss-link">ONNX Runtime &amp; UVR MDX-Net v3 ↗</a>
+                  <span class="oss-license">MIT</span>
+                </div>
+                <p class="oss-desc">Powers the optional on-device AI Party DJ stem-separation model pack (28.3 MB, downloaded in-app).</p>
               </li>
             </ul>
           </div>
@@ -617,10 +631,10 @@
           <div>
             <h3>Patch Notes — <span data-spec-version>v1.0.45</span></h3>
             <ul class="notes-list" data-release-notes>
-              <li>Fixed missing album artwork on Android notification, lock-screen, and Bluetooth media controllers across local and downloaded songs.</li>
-              <li>Added multi-stage cover art recovery (embedded FLAC/OGG/MP3 tags, OS MediaStore thumbnails, and album fallback covers) when device providers fail.</li>
-              <li>Capped notification artwork payloads so large queues and playlists stay responsive without artwork dropouts.</li>
-              <li>Resuming playback from lock screen or notification now restores and heals missing song covers automatically.</li>
+              <li>Fixed Spotify library sync leaving Library empty after disconnecting and reconnecting with a Client ID — playlist headers now persist immediately in one stable batch, and each playlist saves its tracks incrementally so partial errors never wipe the library.</li>
+              <li>Added single-flight sync locking, gentler concurrency (3 playlists), longer OkHttp timeouts (10s/15s/25s), capped HTTP 429 backoff, pagination guards, and automatic /v1/me profile backfill if accountId is blank after OAuth.</li>
+              <li>Clean disconnect &amp; recovery: manual disconnect now clears stale sync tables, orphaned blank-account rows, and SPOTIFY_LAST_SYNC; Library hides the empty-library card while syncing, auto-recovers an unsynced session, and shows clear Retry errors.</li>
+              <li>Fixed SpotifySource locking collectionsLoadedOnce=true after a transient reconnect 429 so Saved Albums and Followed Artists retry cleanly.</li>
             </ul>
           </div>
         </div>
@@ -738,6 +752,6 @@
 
   <div class="toast-banner" id="siteToast" hidden role="status" aria-live="polite"></div>
 
-  <script type="module" src="/script.js?v=1.0.45"></script>
+  <script type="module" src="/script.js?v=1.0.45-fix1"></script>
 </body>
 </html>

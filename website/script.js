@@ -3,7 +3,7 @@ import { initAcousticStage } from '/js/acoustic-scene.js?v=1.0.22';
 const DEFAULT_RELEASE = {
   versionCode: 62,
   versionName: '1.0.45',
-  publishedAt: '2026-12-29',
+  publishedAt: '2026-12-30',
   downloadPageUrl: 'https://rexmusic.antideploy.app/download',
   apkUrl: 'https://github.com/shuban2007/rexmusic/releases/download/v1.0.45/RexMusic-1.0.45.apk',
   githubReleaseUrl: 'https://github.com/shuban2007/rexmusic/releases/tag/v1.0.45',
@@ -12,16 +12,32 @@ const DEFAULT_RELEASE = {
   minAndroid: 'Android 8.0 – 15',
   sha256: '072bf7419f592a3e087ece034db6ecef533a13c9492f0c8a822720b9a5e1f0cd',
   releaseNotes: [
-      "Note: Current Beta matches Stable v1.0.45 until a newer beta build is uploaded.",
-      "Fixed Spotify library sync leaving Library empty after disconnecting and reconnecting with a Client ID — playlist headers now persist immediately in one stable batch, and each playlist saves its tracks incrementally so partial errors never wipe the library",
-      "Added single-flight sync locking, gentler concurrency (3 playlists), longer OkHttp timeouts (10s/15s/25s), capped HTTP 429 backoff (no 2-minute hangs), pagination guards, and automatic /v1/me profile backfill if accountId is blank after OAuth",
-      "Clean disconnect & recovery: manual disconnect now clears stale sync tables, orphaned blank-account rows, and SPOTIFY_LAST_SYNC; Library now hides the empty-library card while syncing, auto-recovers an unsynced session, and shows clear Retry errors instead of silent blanks",
-      "Fixed SpotifySource locking collectionsLoadedOnce=true after a transient reconnect 429 so Saved Albums and Followed Artists retry cleanly"
+    'Fixed Spotify library sync leaving Library empty after disconnecting and reconnecting with a Client ID — playlist headers now persist immediately in one stable batch, and each playlist saves its tracks incrementally so partial errors never wipe the library',
+    'Added single-flight sync locking, gentler concurrency (3 playlists), longer OkHttp timeouts (10s/15s/25s), capped HTTP 429 backoff, pagination guards, and automatic /v1/me profile backfill if accountId is blank after OAuth',
+    'Clean disconnect & recovery: manual disconnect now clears stale sync tables, orphaned blank-account rows, and SPOTIFY_LAST_SYNC; Library hides the empty-library card while syncing, auto-recovers an unsynced session, and shows clear Retry errors',
+    'Fixed SpotifySource locking collectionsLoadedOnce=true after a transient reconnect 429 so Saved Albums and Followed Artists retry cleanly',
+  ],
+};
+
+const SCREEN_CHAPTERS = [
+  {
+    id: 'home-feed',
+    title: 'Home Feed',
+    moodPrimary: '#10b981',
+    moodSecondary: '#3b82f6',
+    energy: 0.36,
+    variants: [
+      {
+        label: 'Home View',
+        src: '/assets/screenshots/HomePage.jpeg',
+        caption: 'Top Auto DJ & Device pills, Recently Added, Top Mixes, Daily Curated playlists, Wrapped Highlights, and mini player with Like toggle.',
+        landscape: false,
+      },
     ],
   },
   {
     id: 'liquid-player',
-    title: 'Liquid Glass Player',
+    title: 'Liquid Glass & Material 3',
     moodPrimary: '#d97706',
     moodSecondary: '#10b981',
     energy: 0.56,
@@ -29,7 +45,7 @@ const DEFAULT_RELEASE = {
       {
         label: 'Liquid Glass',
         src: '/assets/screenshots/LiquidGlassPlayer.jpeg',
-        caption: 'Dynamic artwork tinting, beat aura, active route & BPM readout, hardware volume slider, and Up Next blend badge.',
+        caption: 'Quality lens-refraction or Performance glass modes, AMOLED dark mode, 32-band circular visualizers, live output badge, and volume slider.',
         landscape: false,
       },
     ],
@@ -44,13 +60,13 @@ const DEFAULT_RELEASE = {
       {
         label: 'Dark Anodized',
         src: '/assets/screenshots/TurnTablePlayer.jpeg',
-        caption: 'Dark studio platter with spinning 33 1/3 RPM record, clickable tonearm play/pause, hardware keycaps, and Auto Mix toggle.',
+        caption: 'Dark studio platter with clickable tonearm play/pause, interactive vinyl drag-to-seek, hardware keycaps, and Auto Mix toggle.',
         landscape: false,
       },
       {
         label: 'Cream Light',
         src: '/assets/screenshots/Turntable(Light).jpeg',
-        caption: 'Warm Cream Light turntable studio matching daytime lighting with tactile rocker controls.',
+        caption: 'Warm Cream Light turntable studio matching daytime lighting with full AMOLED support in dark mode.',
         landscape: false,
       },
     ],
@@ -65,20 +81,20 @@ const DEFAULT_RELEASE = {
       {
         label: 'Portrait',
         src: '/assets/screenshots/PotraitLyrics.jpeg',
-        caption: 'Syllable-synced glow highlight locked to audio output timing with focus blur around upcoming lines and tap-to-seek.',
+        caption: 'Clean full-screen portrait lyrics (turntable disc moves aside in portrait), LRCLIB or session lyrics, focus blur, and tap-to-seek.',
         landscape: false,
       },
       {
         label: 'Landscape',
         src: '/assets/screenshots/LandscapeLyrics.jpeg',
-        caption: 'Split-pane landscape lyrics with persistent artwork and quick track navigation.',
+        caption: 'Split-pane landscape lyrics keeping the spinning turntable alongside synced lines.',
         landscape: true,
       },
     ],
   },
   {
     id: 'library-sync',
-    title: 'Library & Pinned Collections',
+    title: 'Library, Online Mode & Search',
     moodPrimary: '#6366f1',
     moodSecondary: '#10b981',
     energy: 0.34,
@@ -86,14 +102,14 @@ const DEFAULT_RELEASE = {
       {
         label: 'Library Grid',
         src: '/assets/screenshots/LibraryWithSpotifySync.jpeg',
-        caption: 'Unified browsing for Liked Songs, playlists, clean artist portraits, albums, downloads, and selected music folders.',
+        caption: 'Isolated Offline, Spotify, and YouTube Music sessions with two-way Likes sync, Follow/Subscribe artists, vibe tags, and pinned collections.',
         landscape: false,
       },
     ],
   },
   {
     id: 'downloads-hub',
-    title: 'On-Device Downloads & Spotify',
+    title: 'Downloads & Spotify Setup',
     moodPrimary: '#10b981',
     moodSecondary: '#059669',
     energy: 0.48,
@@ -101,20 +117,20 @@ const DEFAULT_RELEASE = {
       {
         label: 'Link Downloader',
         src: '/assets/screenshots/DownloadByLink.jpeg',
-        caption: 'Paste track, album, or playlist links directly on your phone — pick lossless FLAC, 320 kbps MP3, or compact Low Quality.',
+        caption: 'Paste Spotify, YouTube Music, or YouTube links — choose Lossless FLAC, 320 kbps MP3, or compact Low Quality MP3.',
         landscape: false,
       },
       {
         label: 'Spotify Sync',
         src: '/assets/screenshots/SpotifyConnect.jpeg',
-        caption: 'Connect your Spotify library with Spotify sign-in to pick playlists and tracks directly for batch high-quality offline download.',
+        caption: 'Clean 3-step Client ID setup card with one-tap Paste, Redirect URI copy, live validation, and incremental playlist syncing.',
         landscape: false,
       },
     ],
   },
   {
     id: 'auto-dj',
-    title: 'Dual-Deck Auto DJ',
+    title: 'AI Party DJ & Automix',
     moodPrimary: '#10b981',
     moodSecondary: '#3b82f6',
     energy: 0.72,
@@ -122,7 +138,7 @@ const DEFAULT_RELEASE = {
       {
         label: 'Deck A & B Mixer',
         src: '/assets/screenshots/DJ-Mix.jpeg',
-        caption: 'True two-deck mixer displaying BPM, harmonic key match %, equal-power curves, beat matching, or one-tap Automix off.',
+        caption: 'Live Deck A / Deck B telemetry across online & offline tracks, seamless in-place crossfades, vibe matching, and optional 28.3 MB ONNX Stem Pack.',
         landscape: false,
       },
     ],
@@ -428,7 +444,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   const DEFAULT_BETA_RELEASE = {
     versionCode: 62,
     versionName: '1.0.45',
-    publishedAt: '2026-12-29',
+    publishedAt: '2026-12-30',
     apkUrl: 'https://github.com/shuban2007/rexmusic/releases/download/v1.0.45/RexMusic-1.0.45.apk',
     githubReleaseUrl: 'https://github.com/shuban2007/rexmusic/releases/tag/v1.0.45',
     fileSizeLabel: '93.5 MB',
@@ -436,9 +452,10 @@ document.addEventListener('DOMContentLoaded', async () => {
     sha256: '072bf7419f592a3e087ece034db6ecef533a13c9492f0c8a822720b9a5e1f0cd',
     releaseNotes: [
       'Note: Current Beta matches Stable v1.0.45 until a newer beta build is uploaded.',
-      'Online Mode with dual streaming sources (YouTube Music and Spotify) directly inside Settings → Go Online.',
-      'Dedicated top-level Spotify Account pearl card in Settings with automated OAuth 2.0 PKCE login, tier detection, sync, and optional Client ID setup.',
-      'Expanded Downloads → Link supporting Spotify, YouTube Music, and YouTube songs, albums, and playlists.',
+      'Fixed Spotify library sync after disconnect/reconnect with immediate playlist-header persistence, single-flight locking, and clear Retry states.',
+      'Redesigned Spotify Account card with a 3-step Quick Setup guide, required Client ID validation, and one-tap Paste.',
+      'Silky 32-band circular Liquid Glass visualizers (Radial Pulse Bars, Layered Wave Halo, Neon Wave Stroke) adapted from ComposeCircleAudioVisualizer.',
+      'Three themes (Liquid Glass Quality/Performance, Vinyl Turntable, Material 3) with AMOLED Mode and optional on-device AI Party DJ stem pack.',
     ],
   };
 
