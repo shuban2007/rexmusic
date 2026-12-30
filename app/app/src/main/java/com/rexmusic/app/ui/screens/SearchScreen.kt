@@ -710,9 +710,18 @@ private fun OnlineSearchContent(
                                     Spacer(Modifier.width(12.dp))
                                     Column(Modifier.weight(1f)) {
                                         Text(top.title, style = MaterialTheme.typography.titleLarge, color = RexColors.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        if (top.subtitle.isNotBlank()) {
-                                            Text(top.subtitle, style = MaterialTheme.typography.bodyMedium, color = RexColors.TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        val topTypeBadge = when (top.itemType) {
+                                            OnlineItemType.ARTIST -> "Artist"
+                                            OnlineItemType.ALBUM -> "Album"
+                                            OnlineItemType.PLAYLIST -> "Playlist"
+                                            OnlineItemType.SONG, OnlineItemType.VIDEO -> "Song"
                                         }
+                                        val topSub = if (top.subtitle.isNotBlank() && !top.subtitle.equals(topTypeBadge, ignoreCase = true)) {
+                                            "$topTypeBadge • ${top.subtitle}"
+                                        } else {
+                                            topTypeBadge
+                                        }
+                                        Text(topSub, style = MaterialTheme.typography.bodyMedium, color = RexColors.TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     }
                                 }
                             }

@@ -3696,9 +3696,10 @@ private fun LibraryDetailContainer(
         }
     }.collectAsStateWithLifecycle(initialValue = emptyList())
 
-    val combinedLikedPlayables = remember(ytLikedCatalogTracks, detailTracks, detailView) {
+    val combinedLikedPlayables = remember(ytLikedCatalogTracks, detailTracks, detailView, onlineModeEnabled) {
         if (detailView is LibraryDetailView.LikedSongs) {
-            ytLikedCatalogTracks.map { it.toPlayableStreamTrack() } + detailTracks
+            if (onlineModeEnabled) ytLikedCatalogTracks.map { it.toPlayableStreamTrack() }
+            else detailTracks
         } else emptyList()
     }
 
@@ -3905,18 +3906,20 @@ private fun LibraryDetailContainer(
                             )
                             val metaLine = when (detailView) {
                                 is LibraryDetailView.LikedSongs -> {
-                                    val count = detailTracks.size + ytLikedCatalogTracks.size
-                                    val dur = detailTracks.sumOf { it.durationMs } + ytLikedCatalogTracks.sumOf { it.durationMs }
-                                    val sourceNote = if (onlineModeEnabled && isYtSignedIn && ytLikedCatalogTracks.isNotEmpty()) {
-                                        if (isSpotifyActive) " • Local + Spotify" else " • Local + YT Music"
+                                    if (onlineModeEnabled) {
+                                        val count = ytLikedCatalogTracks.size
+                                        val dur = ytLikedCatalogTracks.sumOf { it.durationMs }
+                                        val src = if (isSpotifyActive) "Spotify" else "YouTube Music"
+                                        "$count liked tracks • ${formatDurationMs(dur)} • $src"
                                     } else {
-                                        " • Local Liked"
+                                        val count = detailTracks.size
+                                        val dur = detailTracks.sumOf { it.durationMs }
+                                        "$count liked tracks • ${formatDurationMs(dur)} • Local"
                                     }
-                                    "$count liked tracks • ${formatDurationMs(dur)}$sourceNote"
                                 }
                                 is LibraryDetailView.DeviceFolders -> "${detailTracks.size} local folder & downloaded tracks • Unified offline playback"
                                 is LibraryDetailView.SpotifyFolderDetail -> "${spotifyFolderPlaylists.size} downloaded Spotify playlists • ${spotifyFolderPlaylists.sumOf { it.trackCount }} tracks"
-                                is LibraryDetailView.YouTubePlaylistDetail -> "YouTube Music • ${ytPlaylistCatalogTracks.size} tracks • Offline/Online unified"
+                                is LibraryDetailView.YouTubePlaylistDetail -> "YouTube Music • ${ytPlaylistCatalogTracks.size} tracks"
                                 is LibraryDetailView.PlaylistDetail -> "Playlist • ${detailTracks.size} tracks • ${formatDurationMs(detailTracks.sumOf { it.durationMs })}"
                                 is LibraryDetailView.AlbumDetail -> buildString {
                                     append("Album • ${detailView.album.artist}")
@@ -4192,7 +4195,7 @@ private fun LibraryDetailContainer(
                         )
                     }
                 }
-                if (detailTracks.isNotEmpty()) {
+                if (!onlineModeEnabled && detailTracks.isNotEmpty()) {
                     if (ytLikedCatalogTracks.isNotEmpty()) {
                         item(key = "local_liked_hdr") {
                             Text(

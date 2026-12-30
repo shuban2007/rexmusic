@@ -69,6 +69,7 @@ class OnlineExoPlayerController @Inject constructor(
 ) {
     sealed class Event {
         data class TrackEnded(val track: Track) : Event()
+        data class TrackCrossfaded(val newTrack: Track, val completedTrack: Track) : Event()
         data class PlaybackError(val message: String, val failedTrack: Track) : Event()
         data class StreamInfoReady(val track: Track, val stream: ResolvedAudioStream) : Event()
     }
@@ -94,10 +95,175 @@ class OnlineExoPlayerController @Inject constructor(
     val events: SharedFlow<Event> = _events.asSharedFlow()
 
     private var player: ExoPlayer? = null
+    private var standbyPlayer: ExoPlayer? = null
     private var progressiveSourceFactory: ProgressiveMediaSource.Factory? = null
     private var positionTickerJob: Job? = null
     private var activeLoadJob: Job? = null
     private var bufferingWatchdogJob: Job? = null
+    private var standbyPrepJob: Job? = null
+    private var crossfadeJob: Job? = null
+
+    @Volatile private var onlineCrossfadeEnabled: Boolean = false
+    @Volatile private var onlineCrossfadeDurationMs: Long = 5_000L
+    @Volatile private var standbyTrack: Track? = null
+    @Volatile private var standbyResolved: ResolvedAudioStream? = null
+    @Volatile private var standbyQuality: OnlineStreamQuality = OnlineStreamQuality.HIGH_AAC
+    @Volatile private var standbyPlayerPreparedForVideoId: String? = null
+    @Volatile private var crossfadeInProgress: Boolean = false
+
+    fun configureOnlineAutoDj(enabled: Boolean, crossfadeDurationSec: Float) {
+        onlineCrossfadeEnabled = enabled
+        onlineCrossfadeDurationMs = (crossfadeDurationSec.coerceIn(1.5f, 12f) * 1000f).toLong()
+        if (!enabled) {
+            scope.launch(Dispatchers.Main.immediate) { cancelStandbyAndCrossfade() }
+        }
+    }
+
+    /**
+     * Warms stream metadata/cache for the next queued online track immediately WITHOUT spawning a
+     * second decoder yet; the lightweight standby `ExoPlayer` is lazily allocated only ~10s before
+     * the crossfade window to keep RAM, CPU, and battery minimal during steady playback.
+     */
+    suspend fun preloadNextForAutoDj(nextTrack: Track, quality: OnlineStreamQuality) {
+        val videoId = nextTrack.resolvedYoutubeVideoId ?: return
+        standbyTrack = nextTrack
+        standbyQuality = quality
+        val resolved = runCatching {
+            streamResolver.resolveAudioStream(videoId, quality, forceRefresh = false).getOrNull()
+        }.getOrNull() ?: return
+        if (standbyTrack?.resolvedYoutubeVideoId == videoId) {
+            standbyResolved = resolved
+        }
+    }
+
+    private fun cancelStandbyAndCrossfade() {
+        crossfadeJob?.cancel()
+        crossfadeJob = null
+        standbyPrepJob?.cancel()
+        standbyPrepJob = null
+        crossfadeInProgress = false
+        standbyPlayerPreparedForVideoId = null
+        runCatching {
+            standbyPlayer?.stop()
+            standbyPlayer?.clearMediaItems()
+            standbyPlayer?.release()
+        }
+        standbyPlayer = null
+        player?.volume = pendingVolume
+    }
+
+    private fun createAuxExoPlayer(): ExoPlayer {
+        val renderersFactory = object : DefaultRenderersFactory(context) {
+            override fun buildAudioSink(
+                context: Context,
+                enableFloatOutput: Boolean,
+                enableAudioTrackPlaybackParams: Boolean
+            ): AudioSink {
+                return DefaultAudioSink.Builder(context)
+                    .setAudioProcessors(arrayOf(RexDspAudioProcessor(dspEngine)))
+                    .build()
+            }
+        }
+        val loadControl = DefaultLoadControl.Builder()
+            .setBufferDurationsMs(12_000, 45_000, 250, 750)
+            .build()
+        val audioAttrs = AudioAttributes.Builder()
+            .setUsage(C.USAGE_MEDIA)
+            .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
+            .build()
+        return ExoPlayer.Builder(context, renderersFactory)
+            .setLoadControl(loadControl)
+            .setWakeMode(C.WAKE_MODE_NETWORK)
+            .setAudioAttributes(audioAttrs, /* handleAudioFocus = */ false)
+            .setHandleAudioBecomingNoisy(false)
+            .build()
+            .also { it.volume = 0f }
+    }
+
+    private fun maybeWarmStandbyDeck() {
+        if (!onlineCrossfadeEnabled || crossfadeInProgress) return
+        val next = standbyTrack ?: return
+        val resolved = standbyResolved ?: return
+        val nextVid = next.resolvedYoutubeVideoId ?: return
+        if (standbyPlayerPreparedForVideoId == nextVid && standbyPlayer != null) return
+        if (standbyPrepJob?.isActive == true) return
+        val sourceFactory = progressiveSourceFactory ?: return
+        standbyPrepJob = scope.launch(Dispatchers.Main.immediate) {
+            val deckB = standbyPlayer ?: createAuxExoPlayer().also { standbyPlayer = it }
+            val uri = Uri.parse(resolved.url)
+            val item = MediaItem.Builder()
+                .setUri(uri)
+                .setMimeType(resolved.mimeType)
+                .setCustomCacheKey(stableCacheKeyFromUri(uri))
+                .build()
+            deckB.volume = 0f
+            deckB.playWhenReady = false
+            deckB.setMediaSource(sourceFactory.createMediaSource(item), 0L)
+            deckB.prepare()
+            standbyPlayerPreparedForVideoId = nextVid
+        }
+    }
+
+    private fun maybeStartEqualPowerCrossfade() {
+        if (!onlineCrossfadeEnabled || crossfadeInProgress) return
+        val deckA = player ?: return
+        val deckB = standbyPlayer ?: return
+        val next = standbyTrack ?: return
+        val resolved = standbyResolved ?: return
+        val completed = activeTrack ?: return
+        if (standbyPlayerPreparedForVideoId != next.resolvedYoutubeVideoId) return
+        if (deckB.playbackState != Player.STATE_READY) return
+
+        crossfadeInProgress = true
+        val xfadeMs = onlineCrossfadeDurationMs.coerceIn(1_500L, 12_000L)
+        crossfadeJob = scope.launch(Dispatchers.Main.immediate) {
+            deckB.volume = 0f
+            deckB.playWhenReady = true
+            deckB.play()
+            val startAt = android.os.SystemClock.elapsedRealtime()
+            while (isActive) {
+                val elapsed = android.os.SystemClock.elapsedRealtime() - startAt
+                val t = (elapsed.toFloat() / xfadeMs.toFloat()).coerceIn(0f, 1f)
+                val angle = (t * (Math.PI / 2.0))
+                deckA.volume = (kotlin.math.cos(angle) * pendingVolume).toFloat().coerceIn(0f, 1f)
+                deckB.volume = (kotlin.math.sin(angle) * pendingVolume).toFloat().coerceIn(0f, 1f)
+                if (t >= 1f) break
+                delay(33L) // ~30fps smooth equal-power ramp with minimal CPU
+            }
+
+            // Promote Deck B -> Deck A and immediately release Deck A's decoder!
+            deckA.removeListener(playerListener)
+            runCatching {
+                deckA.stop()
+                deckA.clearMediaItems()
+                deckA.release()
+            }
+            deckB.volume = pendingVolume
+            val focusAttrs = AudioAttributes.Builder()
+                .setUsage(C.USAGE_MEDIA)
+                .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
+                .build()
+            deckB.setAudioAttributes(focusAttrs, /* handleAudioFocus = */ true)
+            deckB.addListener(playerListener)
+            player = deckB
+            standbyPlayer = null
+            standbyPlayerPreparedForVideoId = null
+            standbyTrack = null
+            standbyResolved = null
+            activeTrack = next
+            activeResolved = resolved
+            activeUrl = resolved.url
+            hasReachedReadyForAttempt = true
+            crossfadeInProgress = false
+            _positionMs.value = deckB.currentPosition.coerceAtLeast(0L)
+            val dur = deckB.duration.takeIf { it != C.TIME_UNSET && it > 0L } ?: resolved.durationMs.takeIf { it > 0L } ?: next.durationMs
+            _durationMs.value = dur
+            _isBuffering.value = false
+            _events.tryEmit(Event.TrackCrossfaded(newTrack = next, completedTrack = completed))
+            _events.tryEmit(Event.StreamInfoReady(next, resolved))
+            syncPlayingState(deckB.isPlaying)
+        }
+    }
 
     private var activeTrack: Track? = null
     private var activeResolved: ResolvedAudioStream? = null
@@ -350,6 +516,9 @@ class OnlineExoPlayerController @Inject constructor(
         activeLoadJob?.cancel()
         cancelBufferingWatchdog()
         stopTicker()
+        scope.launch(Dispatchers.Main.immediate) { cancelStandbyAndCrossfade() }
+        standbyTrack = null
+        standbyResolved = null
         activeTrack = track
         activeResolved = null
         activeUrl = null
@@ -382,6 +551,9 @@ class OnlineExoPlayerController @Inject constructor(
         activeLoadJob?.cancel()
         cancelBufferingWatchdog()
         stopTicker()
+        scope.launch(Dispatchers.Main.immediate) { cancelStandbyAndCrossfade() }
+        standbyTrack = null
+        standbyResolved = null
         currentQuality = quality
         activeTrack = track
         activeResolved = null
@@ -638,6 +810,8 @@ class OnlineExoPlayerController @Inject constructor(
         cancelBufferingWatchdog()
         requestedAutoPlay = false
         userPausedExplicitly = true
+        standbyTrack = null
+        standbyResolved = null
         activeTrack = null
         activeResolved = null
         activeUrl = null
@@ -646,6 +820,7 @@ class OnlineExoPlayerController @Inject constructor(
         _positionMs.value = 0L
         stopTicker()
         scope.launch {
+            cancelStandbyAndCrossfade()
             player?.stop()
             player?.clearMediaItems()
         }
@@ -672,6 +847,7 @@ class OnlineExoPlayerController @Inject constructor(
         cancelBufferingWatchdog()
         activeLoadJob?.cancel()
         scope.launch {
+            cancelStandbyAndCrossfade()
             player?.removeListener(playerListener)
             player?.release()
             player = null
@@ -705,6 +881,15 @@ class OnlineExoPlayerController @Inject constructor(
                     val dur = exo.duration
                     if (dur != C.TIME_UNSET && dur > 0L) {
                         _durationMs.value = dur
+                        if (onlineCrossfadeEnabled && !crossfadeInProgress && dur > 20_000L && pos > 0L && standbyTrack != null) {
+                            val remainingMs = dur - pos
+                            if (remainingMs <= onlineCrossfadeDurationMs + 10_000L) {
+                                maybeWarmStandbyDeck()
+                            }
+                            if (remainingMs <= onlineCrossfadeDurationMs && remainingMs > 400L) {
+                                maybeStartEqualPowerCrossfade()
+                            }
+                        }
                     }
                 }
                 delay(16L)

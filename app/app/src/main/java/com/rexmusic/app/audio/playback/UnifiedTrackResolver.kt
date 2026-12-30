@@ -58,35 +58,13 @@ class UnifiedTrackResolver @Inject constructor(
                 )
             }
 
+            // Online mode is strictly isolated from local files: always stream online when playing
+            // from online feeds, playlists, search, or artist pages. Local files only play locally
+            // when opened directly from Device Music (Folders) / Local Library.
             val videoId = requestedTrack.resolvedYoutubeVideoId
-            val localLibrary = runCatching { libraryRepository.allTracks.first() }.getOrDefault(emptyList())
-            val matchedLocal = findReadableLocalMatch(requestedTrack, videoId, localLibrary)
 
-            if (matchedLocal != null) {
-                val origin = if (matchedLocal.isDownloadedFile) {
-                    PlaybackOriginType.DOWNLOADS
-                } else {
-                    PlaybackOriginType.DEVICE_FOLDER
-                }
-                val codec = codecLabelFromMime(matchedLocal.mimeType)
-                val label = when (origin) {
-                    PlaybackOriginType.DOWNLOADS -> "Playing from Downloads • $codec"
-                    PlaybackOriginType.DEVICE_FOLDER -> "Playing from ${matchedLocal.folderName.ifBlank { "Saved Folder" }} • $codec"
-                    PlaybackOriginType.ONLINE_STREAM -> "Streaming Online"
-                }
-                return@withContext ResolvedPlaybackTarget(
-                    track = matchedLocal.copy(
-                        youtubeVideoId = videoId ?: matchedLocal.youtubeVideoId,
-                        streamOriginNote = origin.shortLabel
-                    ),
-                    originType = origin,
-                    sourceLabel = label,
-                    useOnlineExoEngine = false
-                )
-            }
-
-            // Spotify tracks (Free & Premium without the official Spotify app) check local Downloads first,
-            // then invisibly resolve matching audio via SpotifyAudioMatchBridge onto the fast ExoPlayer pipeline.
+            // Spotify tracks (Free & Premium without the official Spotify app) resolve matching audio
+            // via SpotifyAudioMatchBridge onto the fast racing InnerTube ExoPlayer pipeline.
             if (requestedTrack.isSpotifyStream && videoId.isNullOrBlank()) {
                 val matchedVid = spotifyAudioBridge.resolveAudioVideoIdForSpotifyTrack(requestedTrack)
                     .getOrElse { err ->
@@ -99,24 +77,20 @@ class UnifiedTrackResolver @Inject constructor(
                 val bridgedTrack = requestedTrack.copy(
                     sourceType = TrackSource.SPOTIFY_STREAM,
                     youtubeVideoId = matchedVid,
-                    streamOriginNote = "Spotify • Verified Match"
+                    streamOriginNote = ""
                 )
                 return@withContext ResolvedPlaybackTarget(
                     track = bridgedTrack,
                     originType = PlaybackOriginType.ONLINE_STREAM,
-                    sourceLabel = "Spotify • Verified Match",
+                    sourceLabel = "",
                     useOnlineExoEngine = true
                 )
             }
 
-            val fallbackStreamNote = requestedTrack.streamOriginNote?.takeIf {
-                it.isNotBlank() && it != "Downloaded" && it != "Saved Folder"
-            } ?: if (requestedTrack.isSpotifyStream) "Spotify" else "Streaming Online"
-
             ResolvedPlaybackTarget(
-                track = requestedTrack.copy(streamOriginNote = fallbackStreamNote),
+                track = requestedTrack.copy(streamOriginNote = ""),
                 originType = PlaybackOriginType.ONLINE_STREAM,
-                sourceLabel = fallbackStreamNote,
+                sourceLabel = "",
                 useOnlineExoEngine = true
             )
         }

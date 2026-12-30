@@ -901,7 +901,7 @@ fun RexAppShell(
                                         compact = true,
                                         modifier = Modifier.weight(1f),
                                         onToggleFavorite = { playbackViewModel.toggleCurrentFavorite() },
-                                        originTag = playbackState.playbackOrigin.shortLabel,
+                                        originTag = if (playbackState.currentTrack?.isOnlineStream == true) null else playbackState.playbackOrigin.shortLabel,
                                         isBuffering = playbackState.isBuffering
                                     )
                                 }
@@ -925,7 +925,7 @@ fun RexAppShell(
                                     onSkipNext = { playbackViewModel.skipNext() },
                                     onClick = { navController.navigate(RexRoutes.PLAYER) },
                                     onToggleFavorite = { playbackViewModel.toggleCurrentFavorite() },
-                                    originTag = playbackState.playbackOrigin.shortLabel,
+                                    originTag = if (playbackState.currentTrack?.isOnlineStream == true) null else playbackState.playbackOrigin.shortLabel,
                                     isBuffering = playbackState.isBuffering
                                 )
                             }

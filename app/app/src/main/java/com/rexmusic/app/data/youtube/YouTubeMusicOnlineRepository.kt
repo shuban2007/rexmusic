@@ -411,17 +411,70 @@ class YouTubeMusicOnlineRepository @Inject constructor(
             ?: return@withContext Result.failure(browseResult.exceptionOrNull() ?: IllegalStateException("Artist page unavailable."))
         val safeName = resolvedDetail.name.takeIf { it.isNotBlank() && !it.equals("Artist", ignoreCase = true) }
             ?: artistNameHint.trim().ifBlank { "Artist" }
-        val localTracks = libraryRepository.allTracks.first()
-        val matchedMap = candidateVideoMatchMap()
+
+        // Expand truncated Albums / Singles & EPs / Featured On carousels using their "More" browseIds + params
+        val (expandedAlbums, expandedSingles, expandedFeatured) = coroutineScope {
+            val albDef = if (!resolvedDetail.albumsBrowseId.isNullOrBlank()) {
+                async {
+                    withTimeoutOrNull(4_500L) {
+                        fetchArtistReleaseCollection(creds, resolvedDetail.albumsBrowseId, resolvedDetail.albumsParams, OnlineItemType.ALBUM)
+                    }.orEmpty()
+                }
+            } else null
+            val sglDef = if (!resolvedDetail.singlesBrowseId.isNullOrBlank()) {
+                async {
+                    withTimeoutOrNull(4_500L) {
+                        fetchArtistReleaseCollection(creds, resolvedDetail.singlesBrowseId, resolvedDetail.singlesParams, OnlineItemType.ALBUM)
+                    }.orEmpty()
+                }
+            } else null
+            val featDef = if (!resolvedDetail.featuredBrowseId.isNullOrBlank()) {
+                async {
+                    withTimeoutOrNull(4_500L) {
+                        fetchArtistReleaseCollection(creds, resolvedDetail.featuredBrowseId, resolvedDetail.featuredParams, OnlineItemType.PLAYLIST)
+                    }.orEmpty()
+                }
+            } else null
+            Triple(albDef?.await().orEmpty(), sglDef?.await().orEmpty(), featDef?.await().orEmpty())
+        }
+
         val dedupedTopSongs = resolvedDetail.topSongs
             .distinctBy { it.videoId.ifBlank { "${it.title.lowercase()}|${it.artist.lowercase()}" } }
-            .map { enrichTrackWithLocalMatch(it, localTracks, matchedMap) }
+        val mergedAlbums = (resolvedDetail.albums + expandedAlbums)
+            .distinctBy { it.browseId ?: it.title.lowercase() }
+        val mergedSingles = (resolvedDetail.singles + expandedSingles)
+            .distinctBy { it.browseId ?: it.title.lowercase() }
+        val mergedFeatured = (resolvedDetail.featuredOn + expandedFeatured)
+            .distinctBy { it.browseId ?: it.playlistId ?: it.title.lowercase() }
+
         Result.success(
             resolvedDetail.copy(
                 name = safeName,
-                topSongs = dedupedTopSongs
+                topSongs = dedupedTopSongs,
+                albums = mergedAlbums,
+                singles = mergedSingles,
+                featuredOn = mergedFeatured
             )
         )
+    }
+
+    private suspend fun fetchArtistReleaseCollection(
+        creds: YouTubeMusicCredentials,
+        browseId: String,
+        params: String?,
+        expectedType: OnlineItemType
+    ): List<OnlineCatalogCard> {
+        val body = buildJsonObject {
+            put("context", YouTubeMusicInnerTubeParser.buildInnerTubeContext(creds.clientVersion, creds.visitorData))
+            put("browseId", browseId)
+            if (!params.isNullOrBlank()) put("params", params)
+        }
+        val root = youtubeRepo.executeInnerTubePost("browse", creds, body, allowPublicFallback = true).getOrNull()
+            ?: return emptyList()
+        val parsed = YouTubeMusicOnlineParser.parseLibraryCardsPage(root, expectedType).first
+        return parsed.ifEmpty {
+            YouTubeMusicOnlineParser.parseLibraryCardsPage(root, OnlineItemType.ALBUM).first
+        }
     }
 
     /**
@@ -1122,20 +1175,12 @@ class YouTubeMusicOnlineRepository @Inject constructor(
         localTracks: List<Track>,
         knownVideoMap: Map<String, Long>
     ): OnlineCatalogTrack {
-        val localById = knownVideoMap[item.videoId]?.let { id -> localTracks.firstOrNull { it.id == id } }
-            ?.takeIf { UnifiedTrackResolver.isStrictVersionAndTitleMatch(item.title, item.artist, item.durationMs, it) }
-        val resolvedLocal = localById ?: localTracks.firstOrNull { cand ->
-            UnifiedTrackResolver.isStrictVersionAndTitleMatch(item.title, item.artist, item.durationMs, cand)
-        }
-        return if (resolvedLocal != null) {
-            item.copy(
-                matchedLocalTrackId = resolvedLocal.id,
-                isLocalDownloaded = resolvedLocal.isDownloadedFile,
-                localFolderName = resolvedLocal.folderName
-            )
-        } else {
-            item
-        }
+        // Strict Online/Local isolation: never replace or tag online catalog tracks with local files.
+        return item.copy(
+            matchedLocalTrackId = null,
+            isLocalDownloaded = false,
+            localFolderName = null
+        )
     }
 
     private fun hasUsableCredentials(creds: YouTubeMusicCredentials): Boolean {

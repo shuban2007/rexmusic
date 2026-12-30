@@ -192,23 +192,6 @@ fun OnlineCatalogTrackRow(
                 overflow = TextOverflow.Ellipsis
             )
         }
-        Spacer(Modifier.width(6.dp))
-        Row(
-            modifier = Modifier
-                .clip(RoundedCornerShape(50))
-                .background(originTint.copy(alpha = 0.16f))
-                .padding(horizontal = 8.dp, vertical = 3.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            Icon(originIcon, null, tint = originTint, modifier = Modifier.size(12.dp))
-            Text(
-                text = originText,
-                style = MaterialTheme.typography.labelSmall,
-                color = if (env.isVinylStudio) RexColors.TextPrimary else originTint,
-                fontWeight = FontWeight.SemiBold
-            )
-        }
         if (onToggleLike != null) {
             IconButton(
                 onClick = onToggleLike,

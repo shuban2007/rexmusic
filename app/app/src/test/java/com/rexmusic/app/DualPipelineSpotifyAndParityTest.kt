@@ -763,6 +763,9 @@ class DualPipelineSpotifyAndParityTest {
                             Regex("include_groups=appears_on(&|$)").containsMatchIn(p) -> MockResponse().setResponseCode(200).setBody(
                                 """{"items":[{"id":"ap1","name":"Metro Boomin Heroes","album_group":"appears_on","release_date":"2022-12-02","artists":[{"name":"Metro Boomin"}],"images":[{"url":"https://img/ap1.jpg"}]}]}"""
                             )
+                            Regex("include_groups=compilation(&|$)").containsMatchIn(p) -> MockResponse().setResponseCode(200).setBody(
+                                """{"items":[]}"""
+                            )
                             else -> MockResponse().setResponseCode(200).setBody(
                                 """{"items":[{"id":"alb2","name":"After Hours","album_group":"album","release_date":"2020-03-20","artists":[{"name":"The Weeknd"}],"images":[{"url":"https://img/2.jpg"}]}]}"""
                             )

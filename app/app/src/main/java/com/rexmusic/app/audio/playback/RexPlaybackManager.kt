@@ -655,6 +655,10 @@ class RexPlaybackManager @Inject constructor(
             prefsRepo.preferences.collect { prefs ->
                 val wasSkipSilence = currentAutoDjSettings.autoSkipSilenceEnabled
                 currentAutoDjSettings = prefs.autoDjSettings
+                onlineExoPlayer.configureOnlineAutoDj(
+                    enabled = prefs.autoDjSettings.automixEnabled && prefs.autoDjSettings.crossfadeEnabled,
+                    crossfadeDurationSec = prefs.autoDjSettings.crossfadeDurationSec
+                )
                 lyricsAutoFetchEnabled = prefs.lyricsAutoFetch
                 val prevProvider = currentLyricsProvider
                 val prevYtSignedIn = isYouTubeSignedIn
@@ -707,11 +711,8 @@ class RexPlaybackManager @Inject constructor(
                         val cur = _queue.value.getOrNull(_currentIndex.value)
                         if (cur != null && cur.resolvedYoutubeVideoId == event.stream.videoId) {
                             _playbackOrigin.value = PlaybackOriginType.ONLINE_STREAM
-                            _streamSourceLabel.value = if (cur.isSpotifyStream) {
-                                "Spotify Playback • Matched Audio"
-                            } else {
-                                "Streaming Online • ${event.stream.qualityLabel}"
-                            }
+                            // Keep online mode clean: zero "Online" / "Matched Audio" badges in players
+                            _streamSourceLabel.value = ""
                             if (event.stream.durationMs > 0L && cur.durationMs <= 0L) {
                                 _queue.update { list ->
                                     val idx = _currentIndex.value
@@ -722,6 +723,17 @@ class RexPlaybackManager @Inject constructor(
                             }
                             bumpTimelineSync()
                         }
+                    }
+                    is OnlineExoPlayerController.Event.TrackCrossfaded -> {
+                        consecutivePlaybackErrors = 0
+                        val q = _queue.value
+                        val newIdx = q.indexOfFirst { it.id == event.newTrack.id }
+                        if (newIdx >= 0) {
+                            _currentIndex.value = newIdx
+                        }
+                        userPriorityTrackIds.remove(event.newTrack.id)
+                        prefetchTrackContextOnChange(event.newTrack)
+                        onTrackStarted(event.newTrack, completedPrevious = event.completedTrack)
                     }
                     is OnlineExoPlayerController.Event.TrackEnded -> {
                         consecutivePlaybackErrors = 0
@@ -1199,10 +1211,15 @@ class RexPlaybackManager @Inject constructor(
             playTracks(tracks, 0)
             return
         }
-        val existingVids = currentQueue.mapNotNull { it.resolvedYoutubeVideoId }.toHashSet()
+        val existingIds = currentQueue.map { it.id }.toHashSet()
+        val existingYtVids = currentQueue.mapNotNull { it.resolvedYoutubeVideoId }.toHashSet()
+        val existingSpIds = currentQueue.mapNotNull { it.resolvedSpotifyTrackId }.toHashSet()
         val deduped = tracks.filter { t ->
             val vid = t.resolvedYoutubeVideoId
-            vid == null || vid !in existingVids
+            val spId = t.resolvedSpotifyTrackId
+            t.id !in existingIds &&
+                (vid == null || vid !in existingYtVids) &&
+                (spId == null || spId !in existingSpIds)
         }
         if (deduped.isEmpty()) return
         if (markAsPriority) {
@@ -1559,10 +1576,17 @@ class RexPlaybackManager @Inject constructor(
         var nextTrack = queue[nextIdx]
         val isManuallyPinned = nextTrack.id in userPriorityTrackIds
 
-        // If Auto DJ + Automix are enabled, item not pinned by user, and >1 upcoming items exist, select best BPM/key match
-        if (currentAutoDjSettings.automixEnabled && currentAutoDjSettings.autoDjEnabled && !isManuallyPinned && curIdx + 1 < queue.size - 1) {
+        // Only reorder upcoming tracks via TransitionScorer when tracks actually carry local BPM/energy analysis.
+        // Never scramble online playlists/mixes where bpm is null (fixes Next jumping to an unexpected track!).
+        if (currentAutoDjSettings.automixEnabled &&
+            currentAutoDjSettings.autoDjEnabled &&
+            !isManuallyPinned &&
+            !current.isOnlineStream &&
+            current.bpm != null &&
+            curIdx + 1 < queue.size - 1
+        ) {
             val upcomingPool = queue.subList(curIdx + 1, queue.size)
-                .filter { it.id !in userPriorityTrackIds }
+                .filter { it.id !in userPriorityTrackIds && !it.isOnlineStream && it.bpm != null }
             val picked = TransitionScorer.pickBestCandidate(
                 current = current,
                 candidates = upcomingPool,
@@ -1594,9 +1618,10 @@ class RexPlaybackManager @Inject constructor(
             if (resolvedNext.useOnlineExoEngine || _activeEngineOnline.value) {
                 engine.preloadNextTrack(null)
                 // Let the active song reach STATE_READY first before warming up the single next track URL
+                // and arming the lazy equal-power Auto DJ standby deck (~10s before crossfade).
                 if (resolvedNext.useOnlineExoEngine) {
                     delay(650L)
-                    onlineExoPlayer.prefetchTrackStream(resolvedNext.track, currentOnlineQuality)
+                    onlineExoPlayer.preloadNextForAutoDj(resolvedNext.track, currentOnlineQuality)
                 }
             } else {
                 analyzeTrackIfNeeded(resolvedNext.track)

@@ -482,29 +482,18 @@ class OnlineMusicViewModel @Inject constructor(
 
     fun playCatalogTracks(tracks: List<OnlineCatalogTrack>, startIndex: Int = 0) {
         if (tracks.isEmpty()) return
-        val localById = deviceFolderTracks.value.associateBy { it.id }
-        val playable = tracks.map { catalog ->
-            val directLocal = catalog.matchedLocalTrackId?.let { localById[it] }
-            if (directLocal != null && catalog.videoId.startsWith("local_")) {
-                directLocal
-            } else {
-                catalog.toPlayableStreamTrack()
-            }
-        }
+        // Strict Online/Local isolation: online playlists, mixes, search & artist rows always play online.
+        val playable = tracks.map { it.toPlayableStreamTrack() }
         playbackManager.playTracks(playable, startIndex)
     }
 
     fun playNextUnifiedTrack(track: OnlineCatalogTrack) {
-        val local = track.matchedLocalTrackId?.let { id -> deviceFolderTracks.value.firstOrNull { it.id == id } }
-        val playable = if (local != null && track.videoId.startsWith("local_")) local else track.toPlayableStreamTrack()
-        playbackManager.playNext(playable)
+        playbackManager.playNext(track.toPlayableStreamTrack())
         _statusMessage.value = "\"${track.title}\" queued next"
     }
 
     fun addToQueueUnifiedTrack(track: OnlineCatalogTrack) {
-        val local = track.matchedLocalTrackId?.let { id -> deviceFolderTracks.value.firstOrNull { it.id == id } }
-        val playable = if (local != null && track.videoId.startsWith("local_")) local else track.toPlayableStreamTrack()
-        playbackManager.addToQueue(playable)
+        playbackManager.addToQueue(track.toPlayableStreamTrack())
         _statusMessage.value = "Added \"${track.title}\" to queue"
     }
 

@@ -488,7 +488,7 @@ fun FloatingMiniPlayer(
                 }
                 val subLine = buildString {
                     append(track.artist)
-                    val tag = if (isBuffering) "Buffering..." else originTag?.takeIf { it.isNotBlank() }
+                    val tag = if (isBuffering) "Buffering..." else if (!track.isOnlineStream) originTag?.takeIf { it.isNotBlank() } else null
                     if (tag != null) {
                         append(" • ")
                         append(tag)
@@ -733,6 +733,63 @@ val LocalRexBottomChromeInset = compositionLocalOf<Dp> { 180.dp }
 
 @Composable
 fun rexChromeBottomPadding(): Dp = LocalRexBottomChromeInset.current
+
+/**
+ * Splits a multi-artist credit string (e.g. `"Kanye West, Metro Boomin"` or
+ * `"The Weeknd (feat. Anitta)"`) into clean, individually tappable artist names.
+ */
+fun splitIndividualArtists(rawArtist: String): List<String> {
+    val cleaned = rawArtist.trim()
+    if (cleaned.isBlank()) return emptyList()
+    val normalized = cleaned
+        .replace(Regex("""\s*[\(\[](?:feat\.?|ft\.?|featuring|with)\s+([^)\]]+)[\)\]]""", RegexOption.IGNORE_CASE), ", $1")
+        .replace(Regex("""\s+(?:feat\.?|ft\.?|featuring|with)\s+""", RegexOption.IGNORE_CASE), ", ")
+        .replace(" & ", ", ")
+        .replace(" × ", ", ")
+        .replace(" x ", ", ")
+    return normalized
+        .split(",")
+        .map { it.trim().trim('(', ')', '[', ']', '•', '·') }
+        .filter { it.isNotBlank() && !it.equals("Unknown Artist", ignoreCase = true) }
+        .distinctBy { it.lowercase() }
+        .ifEmpty { listOf(cleaned) }
+}
+
+@Composable
+fun ClickableArtistNamesRow(
+    rawArtist: String,
+    textColor: Color,
+    style: androidx.compose.ui.text.TextStyle,
+    onArtistClick: (String) -> Unit,
+    modifier: Modifier = Modifier,
+    trailingIcon: @Composable (() -> Unit)? = null
+) {
+    val artists = remember(rawArtist) { splitIndividualArtists(rawArtist) }
+    androidx.compose.foundation.layout.FlowRow(
+        modifier = modifier,
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+        verticalArrangement = Arrangement.Center
+    ) {
+        artists.forEachIndexed { idx, name ->
+            Text(
+                text = if (idx < artists.lastIndex) "$name," else name,
+                style = style,
+                color = textColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .clickable { onArtistClick(name) }
+                    .padding(horizontal = 2.dp, vertical = 1.dp)
+            )
+        }
+        if (trailingIcon != null) {
+            Box(modifier = Modifier.align(Alignment.CenterVertically)) {
+                trailingIcon()
+            }
+        }
+    }
+}
 
 fun formatDurationMs(ms: Long): String {
     val totalSec = (ms / 1000L).coerceAtLeast(0L)

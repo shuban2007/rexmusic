@@ -1,22 +1,22 @@
 import { initAcousticStage } from '/js/acoustic-scene.js?v=1.0.22';
 
 const DEFAULT_RELEASE = {
-  versionCode: 50,
-  versionName: '1.0.33',
+  versionCode: 51,
+  versionName: '1.0.34',
   publishedAt: '2026-12-29',
   downloadPageUrl: 'https://rexmusic.antideploy.app/download',
-  apkUrl: 'https://github.com/shuban2007/rexmusic/releases/download/v1.0.33/RexMusic-1.0.33.apk',
-  githubReleaseUrl: 'https://github.com/shuban2007/rexmusic/releases/tag/v1.0.33',
-  fileName: 'RexMusic-1.0.33.apk',
+  apkUrl: 'https://github.com/shuban2007/rexmusic/releases/download/v1.0.34/RexMusic-1.0.34.apk',
+  githubReleaseUrl: 'https://github.com/shuban2007/rexmusic/releases/tag/v1.0.34',
+  fileName: 'RexMusic-1.0.34.apk',
   fileSizeLabel: '86.1 MB',
   minAndroid: 'Android 8.0 – 15',
-  sha256: '4e1fd80b009f835384ce618098907ed27b8ea4fc47b23f7ca62bab7f1765846d',
+  sha256: '8eba29f4b9ed69a7e8a979eb64c134f28eb8bd13ced72ed1cc690df9a914d99f',
   releaseNotes: [
-      "Note: Current Beta matches Stable v1.0.33 until a newer beta build is uploaded.",
-      "Fixed Home \"Your Top Mixes\": filtered out unplayable Spotify-personalized 37i9dQZF1E* mixes (0 tracks on Web API and embed) and added verified Daily Curated Playlists (14 editorial Spotify playlists returning 50-100 real playable tracks via embed fallback) plus expanded Recommended Stations (up to 18), Heavy Rotation (medium_term), All-Time Top Artists (long_term), and Saved Albums/Followed Artists",
-      "Added Share Playlist action across online playlist modals and Library playlists (shares canonical Spotify/YouTube Music URLs ready for friends or in-app downloading) plus a clear Read-only badge for non-editable/editorial playlists",
-      "Implemented offline-first Two-Way Spotify Sync Engine: Room schema v6->v7 (snapshotId, isOwnedByUser, isEditable, isLocallyPinned, TrackLikeEntity, FollowedArtistEntity, PendingMutationEntity), FIFO WorkManager mutation queue with 401 refresh, 429 Retry-After rescheduling, 400/403/404 rollback + error notices, inbound snapshot_id diffing, delta Liked Songs with 24h full reconciliation, followed-artist sync, and 6-hour periodic background sync",
-      "Added full OAuth PKCE two-way sync scopes (including playlist-modify-public, playlist-modify-private, user-read-currently-playing), persisted grantedScopes, and a non-intrusive Upgrade Permissions prompt inside Settings -> Spotify Account when existing sessions lack write scopes"
+      "Note: Current Beta matches Stable v1.0.34 until a newer beta build is uploaded.",
+      "Individually clickable artist names on both Liquid Glass and Turntable players: tap any collaborator (e.g. Kanye West or Metro Boomin, The Weeknd or Anitta) to open that exact artist's page",
+      "Smarter Search Top Result ranking across both Spotify & YouTube Music: exact/prefix artist queries (like \"wee\") now surface \"The Weeknd\" (Artist) first with clear type labels instead of random songs",
+      "Expanded full Artist Pages for both Spotify & YouTube Music: deeper pagination across albums, singles/EPs, appears-on & compilations, Deezer Fans Also Like related artists, artist playlists (\"This Is...\"), and expanded YouTube Music more-browse carousels",
+      "Strict Online vs. Local isolation & clean UI: online playlists, search, artist pages, and Liked Songs never merge or substitute local files, and all \"Online\" / \"Folder\" / \"Spotify Playback\" badges were removed from online track rows, mini-player, full players, and queue"
     ],
   },
   {
@@ -426,16 +426,16 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   // Hydrate optional Beta Testing Channel card strictly from /version-beta.json cleanly without touching Stable card metadata
   const DEFAULT_BETA_RELEASE = {
-    versionCode: 50,
-    versionName: '1.0.33',
+    versionCode: 51,
+    versionName: '1.0.34',
     publishedAt: '2026-12-29',
-    apkUrl: 'https://github.com/shuban2007/rexmusic/releases/download/v1.0.33/RexMusic-1.0.33.apk',
-    githubReleaseUrl: 'https://github.com/shuban2007/rexmusic/releases/tag/v1.0.33',
+    apkUrl: 'https://github.com/shuban2007/rexmusic/releases/download/v1.0.34/RexMusic-1.0.34.apk',
+    githubReleaseUrl: 'https://github.com/shuban2007/rexmusic/releases/tag/v1.0.34',
     fileSizeLabel: '86.1 MB',
-    channelLabel: 'Matches Stable v1.0.33',
-    sha256: '4e1fd80b009f835384ce618098907ed27b8ea4fc47b23f7ca62bab7f1765846d',
+    channelLabel: 'Matches Stable v1.0.34',
+    sha256: '8eba29f4b9ed69a7e8a979eb64c134f28eb8bd13ced72ed1cc690df9a914d99f',
     releaseNotes: [
-      'Note: Current Beta matches Stable v1.0.33 until a newer beta build is uploaded.',
+      'Note: Current Beta matches Stable v1.0.34 until a newer beta build is uploaded.',
       'Online Mode with dual streaming sources (YouTube Music and Spotify) directly inside Settings → Go Online.',
       'Dedicated top-level Spotify Account pearl card in Settings with automated OAuth 2.0 PKCE login, tier detection, sync, and optional Client ID setup.',
       'Expanded Downloads → Link supporting Spotify, YouTube Music, and YouTube songs, albums, and playlists.',

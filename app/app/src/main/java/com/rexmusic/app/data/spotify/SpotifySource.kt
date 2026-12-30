@@ -66,7 +66,8 @@ data class DeezerArtistCatalogFallback(
     val topSongs: List<OnlineCatalogTrack> = emptyList(),
     val albums: List<OnlineCatalogCard> = emptyList(),
     val singles: List<OnlineCatalogCard> = emptyList(),
-    val compilations: List<OnlineCatalogCard> = emptyList()
+    val compilations: List<OnlineCatalogCard> = emptyList(),
+    val relatedArtists: List<OnlineCatalogCard> = emptyList()
 )
 
 private data class SpotifyRecentlyPlayedBatch(
@@ -734,10 +735,14 @@ class SpotifySource @Inject constructor(
                     parseSpotifySearchPlaylists(body2?.get("playlists") as? JsonObject))
                     .distinctBy { it.browseId }
 
-                val topResult = songs.firstOrNull()?.toCatalogCard()
-                    ?: artists.firstOrNull()
-                    ?: albums.firstOrNull()
-                    ?: playlists.firstOrNull()
+                val topResult = com.rexmusic.app.data.youtube.YouTubeMusicOnlineParser.computeBestTopResult(
+                    query = trimmed,
+                    fallbackTop = null,
+                    songs = songs,
+                    artists = artists,
+                    albums = albums,
+                    playlists = playlists
+                )
 
                 Result.success(
                     OnlineSearchBundle(
@@ -794,10 +799,11 @@ class SpotifySource @Inject constructor(
                             }.getOrNull()
                         }
                         // Feb 2026 Personal/Dev Mode cap: /artists/{id}/albums requires limit 1..10.
-                        // Separate single-group queries avoid Spotify's multi-group pagination bug.
-                        val albumsDef = async { fetchArtistReleasesPaginated(bearer, artistId, "album", maxPages = 2, rateLimitFlag = sawRateLimit) }
-                        val singlesDef = async { fetchArtistReleasesPaginated(bearer, artistId, "single", maxPages = 2, rateLimitFlag = sawRateLimit) }
-                        val appearsOnDef = async { fetchArtistReleasesPaginated(bearer, artistId, "appears_on", maxPages = 1, rateLimitFlag = sawRateLimit) }
+                        // Paginate across album, single, appears_on & compilation for a complete discography.
+                        val albumsDef = async { fetchArtistReleasesPaginated(bearer, artistId, "album", maxPages = 5, rateLimitFlag = sawRateLimit) }
+                        val singlesDef = async { fetchArtistReleasesPaginated(bearer, artistId, "single", maxPages = 5, rateLimitFlag = sawRateLimit) }
+                        val appearsOnDef = async { fetchArtistReleasesPaginated(bearer, artistId, "appears_on", maxPages = 3, rateLimitFlag = sawRateLimit) }
+                        val compilationsDef = async { fetchArtistReleasesPaginated(bearer, artistId, "compilation", maxPages = 2, rateLimitFlag = sawRateLimit) }
 
                         val profileResp = profileDef.await()
                         if (profileResp.code() == 429) {
@@ -832,7 +838,31 @@ class SpotifySource @Inject constructor(
 
                         var albums = albumsDef.await()
                         var singles = singlesDef.await()
-                        var appearsOn = appearsOnDef.await()
+                        var appearsOn = (appearsOnDef.await() + compilationsDef.await())
+                            .distinctBy { LibraryMetadataEngine.normalizeMatchKey(it.title) }
+                        var relatedArtists: List<OnlineCatalogCard> = emptyList()
+                        var playlistsByArtist: List<OnlineCatalogCard> = emptyList()
+
+                        val artistPlaylistsDef = if (!sawRateLimit.get()) {
+                            async {
+                                withTimeoutOrNull(3_500L) {
+                                    runCatching {
+                                        val pResp = authManager.authenticatedWebApi.searchCatalog(
+                                            bearer = bearer,
+                                            query = "This Is $name",
+                                            type = "playlist",
+                                            limit = SPOTIFY_SEARCH_MAX_LIMIT,
+                                            offset = 0
+                                        )
+                                        if (pResp.isSuccessful) {
+                                            parseSpotifySearchPlaylists(pResp.body()?.get("playlists") as? JsonObject)
+                                                .filterNot { isUnplayablePersonalizedMixId(it.playlistId ?: it.browseId) }
+                                                .take(10)
+                                        } else emptyList()
+                                    }.getOrDefault(emptyList())
+                                }.orEmpty()
+                            }
+                        } else null
 
                         // Layer 2: if all 3 filtered calls came back empty, try 1 unfiltered call (no include_groups)
                         if (albums.isEmpty() && singles.isEmpty() && appearsOn.isEmpty() && !sawRateLimit.get()) {
@@ -1038,14 +1068,15 @@ class SpotifySource @Inject constructor(
                             else -> genres
                         }
 
-                        // ArtistCompletenessEngine: verify every section loaded; fill any missing
-                        // songs/albums/singles/artwork/fans via Deezer's open public catalog API.
-                        val needsSongs = finalTopSongs.size < 5
-                        val needsAlbums = finalAlbums.isEmpty()
-                        val needsSingles = finalSingles.isEmpty()
+                        // ArtistCompletenessEngine: verify every section loaded AND merge missing
+                        // songs/albums/singles/EPs/compilations/related artists via Deezer's open public API.
+                        val needsSongs = finalTopSongs.size < 10
+                        val needsAlbums = finalAlbums.size < 6
+                        val needsSingles = finalSingles.size < 6
+                        val needsRelated = relatedArtists.isEmpty()
                         val needsArtwork = finalArtUrl.isNullOrBlank()
                         val needsStats = subText.isBlank()
-                        if (needsSongs || needsAlbums || needsSingles || needsArtwork || needsStats) {
+                        if (needsSongs || needsAlbums || needsSingles || needsRelated || needsArtwork || needsStats) {
                             val dzFallback = withTimeoutOrNull(4_500L) {
                                 val custom = deezerCatalogFallbackFetcher
                                 if (custom != null) custom(name)
@@ -1068,25 +1099,31 @@ class SpotifySource @Inject constructor(
                                 if (needsSongs && dzFallback.topSongs.isNotEmpty()) {
                                     finalTopSongs = (finalTopSongs + dzFallback.topSongs)
                                         .distinctBy { "${LibraryMetadataEngine.normalizeMatchKey(it.title)}|${it.durationMs / 2000L}" }
-                                        .take(25)
+                                        .take(30)
                                 }
                                 if (needsAlbums && dzFallback.albums.isNotEmpty()) {
-                                    finalAlbums = dzFallback.albums
+                                    finalAlbums = (finalAlbums + dzFallback.albums)
+                                        .distinctBy { LibraryMetadataEngine.normalizeMatchKey(it.title) }
                                 }
                                 if (needsSingles && dzFallback.singles.isNotEmpty()) {
-                                    finalSingles = dzFallback.singles
+                                    finalSingles = (finalSingles + dzFallback.singles)
+                                        .distinctBy { LibraryMetadataEngine.normalizeMatchKey(it.title) }
                                 }
-                                if (finalAppearsOn.isEmpty() && dzFallback.compilations.isNotEmpty()) {
-                                    finalAppearsOn = dzFallback.compilations
+                                if (dzFallback.compilations.isNotEmpty()) {
+                                    finalAppearsOn = (finalAppearsOn + dzFallback.compilations)
+                                        .distinctBy { LibraryMetadataEngine.normalizeMatchKey(it.title) }
+                                }
+                                if (needsRelated && dzFallback.relatedArtists.isNotEmpty()) {
+                                    relatedArtists = dzFallback.relatedArtists
                                 }
                             }
                         }
 
                         // Tertiary fallback: iTunes Search API (zero regional UMG blocks — rescues artists
                         // like The Weeknd, Doja Cat, Rihanna & Dua Lipa when Deezer returns empty data:[]).
-                        val stillNeedsSongs = finalTopSongs.size < 5
-                        val stillNeedsAlbums = finalAlbums.isEmpty()
-                        val stillNeedsSingles = finalSingles.isEmpty()
+                        val stillNeedsSongs = finalTopSongs.size < 10
+                        val stillNeedsAlbums = finalAlbums.size < 6
+                        val stillNeedsSingles = finalSingles.size < 6
                         if (stillNeedsSongs || stillNeedsAlbums || stillNeedsSingles) {
                             val itFallback = withTimeoutOrNull(4_500L) {
                                 val custom = itunesCatalogFallbackFetcher
@@ -1107,19 +1144,24 @@ class SpotifySource @Inject constructor(
                                 if (stillNeedsSongs && itFallback.topSongs.isNotEmpty()) {
                                     finalTopSongs = (finalTopSongs + itFallback.topSongs)
                                         .distinctBy { "${LibraryMetadataEngine.normalizeMatchKey(it.title)}|${it.durationMs / 2000L}" }
-                                        .take(25)
+                                        .take(30)
                                 }
                                 if (stillNeedsAlbums && itFallback.albums.isNotEmpty()) {
-                                    finalAlbums = itFallback.albums
+                                    finalAlbums = (finalAlbums + itFallback.albums)
+                                        .distinctBy { LibraryMetadataEngine.normalizeMatchKey(it.title) }
                                 }
                                 if (stillNeedsSingles && itFallback.singles.isNotEmpty()) {
-                                    finalSingles = itFallback.singles
+                                    finalSingles = (finalSingles + itFallback.singles)
+                                        .distinctBy { LibraryMetadataEngine.normalizeMatchKey(it.title) }
                                 }
-                                if (finalAppearsOn.isEmpty() && itFallback.compilations.isNotEmpty()) {
-                                    finalAppearsOn = itFallback.compilations
+                                if (itFallback.compilations.isNotEmpty()) {
+                                    finalAppearsOn = (finalAppearsOn + itFallback.compilations)
+                                        .distinctBy { LibraryMetadataEngine.normalizeMatchKey(it.title) }
                                 }
                             }
                         }
+
+                        playlistsByArtist = artistPlaylistsDef?.await().orEmpty()
 
                         val isFollowed = artistId !in locallyUnfollowedArtistIds &&
                             _followedArtists.value.any { it.browseId == "spotify:artist:$artistId" }
@@ -1134,7 +1176,9 @@ class SpotifySource @Inject constructor(
                             topSongs = finalTopSongs,
                             albums = finalAlbums,
                             singles = finalSingles,
-                            featuredOn = finalAppearsOn
+                            featuredOn = finalAppearsOn,
+                            playlistsByArtist = playlistsByArtist,
+                            relatedArtists = relatedArtists
                         )
                     }
                 }
@@ -1310,7 +1354,7 @@ class SpotifySource @Inject constructor(
             ?: matchedArtist["picture_big"]?.jsonPrimitive?.contentOrNull
             ?: matchedArtist["picture_medium"]?.jsonPrimitive?.contentOrNull
 
-        val (topSongs, albumsTriple) = coroutineScope {
+        val (topSongs, albumsTriple, relatedArtistsList) = coroutineScope {
             val songsDef = if (includeSongs) {
                 async {
                     runCatching {
@@ -1398,7 +1442,36 @@ class SpotifySource @Inject constructor(
                 }
             } else null
 
-            (songsDef?.await().orEmpty()) to (releasesDef?.await() ?: Triple(emptyList(), emptyList(), emptyList()))
+            val relatedDef = async {
+                runCatching {
+                    val req = Request.Builder().url("https://api.deezer.com/artist/$dzId/related?limit=15").build()
+                    publicMetaClient.newCall(req).execute().use { resp ->
+                        if (!resp.isSuccessful) return@use emptyList()
+                        val root = cacheJson.parseToJsonElement(resp.body.string()).jsonObject
+                        val data = root["data"] as? JsonArray ?: return@use emptyList()
+                        data.mapNotNull { el ->
+                            val obj = el as? JsonObject ?: return@mapNotNull null
+                            val rName = obj["name"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                            val rPic = obj["picture_big"]?.jsonPrimitive?.contentOrNull
+                                ?: obj["picture_xl"]?.jsonPrimitive?.contentOrNull
+                                ?: obj["picture_medium"]?.jsonPrimitive?.contentOrNull
+                            OnlineCatalogCard(
+                                itemType = OnlineItemType.ARTIST,
+                                title = rName,
+                                subtitle = "Artist",
+                                artworkUrl = rPic,
+                                browseId = null
+                            )
+                        }
+                    }
+                }.getOrDefault(emptyList())
+            }
+
+            Triple(
+                songsDef?.await().orEmpty(),
+                releasesDef?.await() ?: Triple(emptyList(), emptyList(), emptyList()),
+                relatedDef.await()
+            )
         }
 
         val fallback = DeezerArtistCatalogFallback(
@@ -1408,7 +1481,8 @@ class SpotifySource @Inject constructor(
             topSongs = topSongs,
             albums = albumsTriple.first,
             singles = albumsTriple.second,
-            compilations = albumsTriple.third
+            compilations = albumsTriple.third,
+            relatedArtists = relatedArtistsList
         )
         deezerCatalogCache[cacheKey] = fallback
         return fallback

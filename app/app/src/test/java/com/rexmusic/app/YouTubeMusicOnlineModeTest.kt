@@ -347,8 +347,8 @@ class YouTubeMusicOnlineModeTest {
 
         val bundle = YouTubeMusicOnlineParser.parseSearchResults(root, "The Weeknd")
         assertNotNull(bundle.topResult)
-        assertEquals("Starboy", bundle.topResult?.title)
-        assertEquals(OnlineItemType.SONG, bundle.topResult?.itemType)
+        assertEquals("The Weeknd", bundle.topResult?.title)
+        assertEquals(OnlineItemType.ARTIST, bundle.topResult?.itemType)
         assertTrue(bundle.songs.any { it.videoId == "topVid1" })
 
         val blinding = bundle.songs.firstOrNull { it.videoId == "songVid2" }
@@ -857,19 +857,19 @@ class YouTubeMusicOnlineModeTest {
             every { libraryRepo.allTracks } returns flowOf(listOf(localDownloadedMatch))
 
             val resolver = UnifiedTrackResolver(context, libraryRepo, database.youtubeImportDao(), mockk(relaxed = true))
-            val unifiedDownloaded = resolver.resolveForPlayback(
+            val unifiedOnlineOnly = resolver.resolveForPlayback(
                 onlineTrack.copy(durationMs = 234_000L)
             )
-            assertFalse(unifiedDownloaded.useOnlineExoEngine)
-            assertEquals(PlaybackOriginType.DOWNLOADS, unifiedDownloaded.originType)
-            assertTrue(unifiedDownloaded.sourceLabel.contains("Playing from Downloads"))
+            assertTrue(unifiedOnlineOnly.useOnlineExoEngine)
+            assertEquals(PlaybackOriginType.ONLINE_STREAM, unifiedOnlineOnly.originType)
+            assertEquals("", unifiedOnlineOnly.sourceLabel)
 
             every { libraryRepo.allTracks } returns flowOf(emptyList())
             val resolverNoLocal = UnifiedTrackResolver(context, libraryRepo, database.youtubeImportDao(), mockk(relaxed = true))
             val fallbackOnline = resolverNoLocal.resolveForPlayback(onlineTrack)
             assertTrue(fallbackOnline.useOnlineExoEngine)
             assertEquals(PlaybackOriginType.ONLINE_STREAM, fallbackOnline.originType)
-            assertEquals("Streaming Online", fallbackOnline.sourceLabel)
+            assertEquals("", fallbackOnline.sourceLabel)
         } finally {
             runCatching { Thread.sleep(600L) }
             runCatching { database.close() }

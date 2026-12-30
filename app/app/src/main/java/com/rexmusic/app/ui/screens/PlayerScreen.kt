@@ -143,6 +143,7 @@ import com.rexmusic.app.domain.model.RepeatMode
 import com.rexmusic.app.domain.model.TransitionPhase
 import com.rexmusic.app.domain.model.VisualizerFrame
 import com.rexmusic.app.ui.components.InlineMiniLyricsStrip
+import com.rexmusic.app.ui.components.ClickableArtistNamesRow
 import com.rexmusic.app.ui.components.PlaybackOriginBadge
 import com.rexmusic.app.ui.components.RexAmbientBackground
 import com.rexmusic.app.ui.components.RexArtwork
@@ -291,7 +292,7 @@ fun PlayerScreen(
                 onOpenDeviceProfiles = onOpenDeviceProfiles,
                 onShowQueue = { showQueueSheet = true },
                 automixEnabled = autoDjSettings.automixEnabled,
-                onArtistClick = { track?.let { onOpenArtist(it.artist, it.albumArtist) } },
+                onArtistClick = { clickedArtist -> onOpenArtist(clickedArtist, "") },
                 downloadState = trackDownloadState,
                 onDownloadClick = { playbackViewModel.downloadCurrentTrack() }
             )
@@ -740,7 +741,7 @@ fun PlayerScreen(
                         }
                     }
 
-                    fun performDragDelta(deltaY: Float) {
+                    fun performDragDelta(deltaY: Float, isAutoScroll: Boolean = false) {
                         var curIdx = draggingIdx ?: return
                         dragOffsetY += deltaY
                         while (true) {
@@ -764,24 +765,30 @@ fun PlayerScreen(
                                 dragOffsetY += stepHeight
                                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             } else {
+                                val minClamp = if (curIdx == 0) 0f else -stepHeight
+                                val maxClamp = if (curIdx >= latestQueueSize - 1) 0f else stepHeight
+                                dragOffsetY = dragOffsetY.coerceIn(minClamp, maxClamp)
                                 break
                             }
                         }
+                        if (isAutoScroll && curIdx == 0) dragOffsetY = 0f
+                        if (isAutoScroll && curIdx >= latestQueueSize - 1) dragOffsetY = 0f
                     }
 
                     LaunchedEffect(draggingIdx) {
                         while (draggingIdx != null) {
+                            val cur = draggingIdx ?: break
                             val h = viewportHeightPx
                             val y = pointerYInViewport
                             val edgeZone = (h * 0.16f).coerceIn(64f, 140f)
-                            if (h > 0f && y < edgeZone &&
+                            if (h > 0f && y < edgeZone && cur > 0 &&
                                 (queueListState.firstVisibleItemIndex > 0 || queueListState.firstVisibleItemScrollOffset > 0)
                             ) {
-                                val scrolled = queueListState.scrollBy(-14f)
-                                if (scrolled != 0f) performDragDelta(scrolled)
-                            } else if (h > 0f && y > h - edgeZone) {
-                                val scrolled = queueListState.scrollBy(14f)
-                                if (scrolled != 0f) performDragDelta(scrolled)
+                                val scrolled = queueListState.scrollBy(-12f)
+                                if (scrolled != 0f) performDragDelta(scrolled, isAutoScroll = true)
+                            } else if (h > 0f && y > h - edgeZone && cur < latestQueueSize - 1) {
+                                val scrolled = queueListState.scrollBy(12f)
+                                if (scrolled != 0f) performDragDelta(scrolled, isAutoScroll = true)
                             }
                             delay(16L)
                         }
@@ -972,7 +979,7 @@ fun PlayerScreen(
 
                                         Row(
                                             modifier = Modifier
-                                                .then(if (isDragging) Modifier else Modifier.animateItem())
+                                                .then(if (draggingIdx != null) Modifier else Modifier.animateItem())
                                                 .fillMaxWidth()
                                                 .zIndex(if (isDragging) 2f else 0f)
                                                 .graphicsLayer {
@@ -1025,13 +1032,15 @@ fun PlayerScreen(
                                                     maxLines = 1,
                                                     overflow = TextOverflow.Ellipsis
                                                 )
-                                                Text(
-                                                    text = qTrack.shortOriginBadgeLabel(),
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = if (qTrack.isOnlineStream) RexColors.IceCyan else RexColors.EmeraldGlow,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
+                                                if (!qTrack.isOnlineStream) {
+                                                    Text(
+                                                        text = qTrack.shortOriginBadgeLabel(),
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = RexColors.EmeraldGlow,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
                                             }
                                             IconButton(onClick = { playbackViewModel.removeQueueItem(idx) }) {
                                                 Icon(Icons.Rounded.Close, "Remove", tint = qSecondary)
@@ -1112,7 +1121,7 @@ private fun PlayerControlConsole(
     onOpenLyrics: () -> Unit,
     onShowQueue: () -> Unit,
     modifier: Modifier = Modifier,
-    onArtistClick: () -> Unit = {},
+    onArtistClick: (String) -> Unit = {},
     downloadState: com.rexmusic.app.ui.viewmodel.TrackDownloadActionState =
         com.rexmusic.app.ui.viewmodel.TrackDownloadActionState.AVAILABLE,
     onDownloadClick: () -> Unit = {}
@@ -1146,30 +1155,29 @@ private fun PlayerControlConsole(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable(enabled = track != null, onClick = onArtistClick)
-                        .padding(vertical = 2.dp)
-                ) {
+                if (track != null) {
+                    ClickableArtistNamesRow(
+                        rawArtist = track.artist,
+                        textColor = Color.White.copy(alpha = 0.84f),
+                        style = if (compact) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.titleMedium,
+                        onArtistClick = onArtistClick,
+                        trailingIcon = {
+                            Icon(
+                                imageVector = Icons.Rounded.ChevronRight,
+                                contentDescription = "Open Artist Page",
+                                tint = Color.White.copy(alpha = 0.64f),
+                                modifier = Modifier.size(if (compact) 16.dp else 18.dp)
+                            )
+                        }
+                    )
+                } else {
                     Text(
-                        text = track?.artist ?: "RexMusic Audiophile Engine",
+                        text = "RexMusic Audiophile Engine",
                         style = if (compact) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.titleMedium,
                         color = Color.White.copy(alpha = 0.82f),
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false)
+                        overflow = TextOverflow.Ellipsis
                     )
-                    if (track != null) {
-                        Spacer(Modifier.width(2.dp))
-                        Icon(
-                            imageVector = Icons.Rounded.ChevronRight,
-                            contentDescription = "Open Artist Page",
-                            tint = Color.White.copy(alpha = 0.64f),
-                            modifier = Modifier.size(if (compact) 16.dp else 18.dp)
-                        )
-                    }
                 }
             }
             if (track != null) {
@@ -1227,7 +1235,7 @@ private fun PlayerControlConsole(
             }
         }
 
-        if (track != null) {
+        if (track != null && !track.isOnlineStream) {
             PlaybackOriginBadge(
                 origin = uiState.playbackOrigin,
                 detailLabel = uiState.streamSourceLabel,

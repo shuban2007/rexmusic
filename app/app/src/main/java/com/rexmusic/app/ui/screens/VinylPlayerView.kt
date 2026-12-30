@@ -108,6 +108,7 @@ import com.rexmusic.app.domain.model.RepeatMode
 import com.rexmusic.app.domain.model.Track
 import com.rexmusic.app.domain.model.TransitionPhase
 import com.rexmusic.app.ui.components.InlineMiniLyricsStrip
+import com.rexmusic.app.ui.components.ClickableArtistNamesRow
 import com.rexmusic.app.ui.components.PlaybackOriginBadge
 import com.rexmusic.app.ui.components.RexLiquidSlider
 import com.rexmusic.app.ui.components.formatDurationMs
@@ -180,7 +181,7 @@ fun VinylPlayerContent(
     onOpenDeviceProfiles: () -> Unit,
     onShowQueue: () -> Unit,
     automixEnabled: Boolean = true,
-    onArtistClick: () -> Unit = {},
+    onArtistClick: (String) -> Unit = {},
     downloadState: TrackDownloadActionState = TrackDownloadActionState.AVAILABLE,
     onDownloadClick: () -> Unit = {}
 ) {
@@ -920,7 +921,7 @@ private fun VinylControlDeckSection(
     onShowQueue: () -> Unit,
     modifier: Modifier = Modifier,
     automixEnabled: Boolean = true,
-    onArtistClick: () -> Unit = {},
+    onArtistClick: (String) -> Unit = {},
     downloadState: TrackDownloadActionState = TrackDownloadActionState.AVAILABLE,
     onDownloadClick: () -> Unit = {}
 ) {
@@ -947,33 +948,35 @@ private fun VinylControlDeckSection(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable(enabled = track != null, onClick = onArtistClick)
-                        .padding(vertical = 2.dp)
-                ) {
+                if (track != null) {
+                    ClickableArtistNamesRow(
+                        rawArtist = track.artist,
+                        textColor = palette.textSecondary,
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            fontSize = if (compact) 15.sp else 16.sp,
+                            fontWeight = FontWeight.Medium
+                        ),
+                        onArtistClick = onArtistClick,
+                        trailingIcon = {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                contentDescription = "Open Artist Page",
+                                tint = palette.textSecondary.copy(alpha = 0.72f),
+                                modifier = Modifier.size(if (compact) 17.dp else 19.dp)
+                            )
+                        }
+                    )
+                } else {
                     Text(
-                        text = track?.artist ?: "Select a track from Library",
+                        text = "Select a track from Library",
                         fontSize = if (compact) 15.sp else 16.sp,
                         fontWeight = FontWeight.Medium,
                         color = palette.textSecondary,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false)
+                        overflow = TextOverflow.Ellipsis
                     )
-                    if (track != null) {
-                        Spacer(Modifier.width(2.dp))
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                            contentDescription = "Open Artist Page",
-                            tint = palette.textSecondary.copy(alpha = 0.72f),
-                            modifier = Modifier.size(if (compact) 17.dp else 19.dp)
-                        )
-                    }
                 }
-                if (track != null) {
+                if (track != null && !track.isOnlineStream) {
                     Spacer(Modifier.height(2.dp))
                     PlaybackOriginBadge(
                         origin = uiState.playbackOrigin,

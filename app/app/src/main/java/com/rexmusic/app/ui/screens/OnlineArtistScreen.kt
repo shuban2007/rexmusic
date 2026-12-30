@@ -476,15 +476,16 @@ private fun YouTubeMusicArtistPageContent(
     val rawTopSongs = remember(allSongsExpanded, allSongsList, artist.topSongs) {
         if (allSongsExpanded && allSongsList.isNotEmpty()) allSongsList else artist.topSongs
     }
-    val decoratedTopSongs = remember(rawTopSongs, localByVideoId, heroArtwork) {
+    val decoratedTopSongs = remember(rawTopSongs, heroArtwork) {
+        // Strict Online/Local isolation: keep artist song rows purely online with no local merge tags.
         rawTopSongs
             .distinctBy { it.videoId.ifBlank { "${LibraryMetadataEngine.normalizeMatchKey(it.title)}|${it.durationMs / 1000L}" } }
             .map { tr ->
-                val matched = localByVideoId[tr.videoId]
                 tr.copy(
-                    artworkUrl = tr.artworkUrl ?: matched?.artworkUri ?: heroArtwork,
-                    matchedLocalTrackId = matched?.id ?: tr.matchedLocalTrackId,
-                    isLocalDownloaded = matched?.isDownloadedFile == true || tr.isLocalDownloaded
+                    artworkUrl = tr.artworkUrl ?: heroArtwork,
+                    matchedLocalTrackId = null,
+                    isLocalDownloaded = false,
+                    localFolderName = null
                 )
             }
     }

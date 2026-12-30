@@ -163,15 +163,106 @@ object YouTubeMusicOnlineParser {
             }
         }
 
+        val songsList = songs.values.toList()
+        val artistsList = artists.values.toList()
+        val albumsList = albums.values.toList()
+        val playlistsList = playlists.values.toList()
+        val rankedTop = computeBestTopResult(
+            query = query,
+            fallbackTop = topResult,
+            songs = songsList,
+            artists = artistsList,
+            albums = albumsList,
+            playlists = playlistsList
+        )
+
         return OnlineSearchBundle(
             query = query,
-            topResult = topResult,
-            songs = songs.values.toList(),
-            artists = artists.values.toList(),
-            albums = albums.values.toList(),
-            playlists = playlists.values.toList()
+            topResult = rankedTop,
+            songs = songsList,
+            artists = artistsList,
+            albums = albumsList,
+            playlists = playlistsList
         )
     }
+
+    /**
+     * Ranks the closest matching Artist, Song, Album, or Playlist for `query` so exact/prefix
+     * artist queries (e.g. `"wee"` -> `"The Weeknd"`) always surface the best candidate at Top Result.
+     */
+    fun computeBestTopResult(
+        query: String,
+        fallbackTop: OnlineCatalogCard? = null,
+        songs: List<OnlineCatalogTrack>,
+        artists: List<OnlineCatalogCard>,
+        albums: List<OnlineCatalogCard>,
+        playlists: List<OnlineCatalogCard>
+    ): OnlineCatalogCard? {
+        val normQ = normalizeSearchKey(query)
+        if (normQ.isBlank()) return fallbackTop ?: artists.firstOrNull() ?: songs.firstOrNull()?.toTopCard()
+        val strippedQ = normQ.removePrefix("the ").trim().ifBlank { normQ }
+
+        fun matchScore(rawTitle: String, typeBoost: Float, listIndex: Int): Float {
+            val normT = normalizeSearchKey(rawTitle)
+            if (normT.isBlank()) return -1f
+            val strippedT = normT.removePrefix("the ").trim().ifBlank { normT }
+            val textScore = when {
+                normT == normQ || strippedT == strippedQ -> 1.00f
+                strippedT.startsWith(strippedQ) || normT.startsWith(normQ) -> {
+                    val coverage = (strippedQ.length.toFloat() / strippedT.length.coerceAtLeast(1)).coerceIn(0f, 1f)
+                    0.82f + (coverage * 0.14f)
+                }
+                strippedT.split(' ').any { it.startsWith(strippedQ) } -> 0.72f
+                normT.contains(normQ) || strippedT.contains(strippedQ) -> 0.58f
+                else -> 0.18f
+            }
+            val posPenalty = (listIndex.coerceAtMost(10)) * 0.015f
+            return textScore + typeBoost - posPenalty
+        }
+
+        val candidates = mutableListOf<Pair<OnlineCatalogCard, Float>>()
+        artists.forEachIndexed { idx, card ->
+            candidates.add(card to matchScore(card.title, typeBoost = 0.24f, listIndex = idx))
+        }
+        albums.forEachIndexed { idx, card ->
+            candidates.add(card to matchScore(card.title, typeBoost = 0.08f, listIndex = idx))
+        }
+        songs.forEachIndexed { idx, tr ->
+            candidates.add(tr.toTopCard() to matchScore(tr.title, typeBoost = 0.04f, listIndex = idx))
+        }
+        playlists.forEachIndexed { idx, card ->
+            candidates.add(card to matchScore(card.title, typeBoost = 0.00f, listIndex = idx))
+        }
+        fallbackTop?.let { fb ->
+            val boost = when (fb.itemType) {
+                OnlineItemType.ARTIST -> 0.26f
+                OnlineItemType.ALBUM -> 0.09f
+                OnlineItemType.SONG, OnlineItemType.VIDEO -> 0.05f
+                OnlineItemType.PLAYLIST -> 0.01f
+            }
+            candidates.add(fb to matchScore(fb.title, typeBoost = boost, listIndex = 0))
+        }
+
+        return candidates.maxByOrNull { it.second }?.first ?: fallbackTop
+    }
+
+    private fun OnlineCatalogTrack.toTopCard(): OnlineCatalogCard = OnlineCatalogCard(
+        itemType = OnlineItemType.SONG,
+        title = title,
+        subtitle = buildTrackSubtitle(artist, album, durationMs),
+        artworkUrl = artworkUrl,
+        videoId = videoId,
+        durationMs = durationMs,
+        track = this
+    )
+
+    private fun normalizeSearchKey(raw: String): String =
+        java.text.Normalizer.normalize(raw, java.text.Normalizer.Form.NFD)
+            .replace(Regex("""\p{InCombiningDiacriticalMarks}+"""), "")
+            .lowercase()
+            .replace(Regex("""[^a-z0-9\s]"""), " ")
+            .replace(Regex("""\s+"""), " ")
+            .trim()
 
     fun parseLibraryCardsPage(root: JsonObject, expectedType: OnlineItemType): Pair<List<OnlineCatalogCard>, String?> {
         val out = LinkedHashMap<String, OnlineCatalogCard>()
@@ -344,6 +435,11 @@ object YouTubeMusicOnlineParser {
             }
 
         var albumsBrowseId: String? = null
+        var albumsParams: String? = null
+        var singlesBrowseId: String? = null
+        var singlesParams: String? = null
+        var featuredBrowseId: String? = null
+        var featuredParams: String? = null
         val albumsList = mutableListOf<OnlineCatalogCard>()
         val singlesList = mutableListOf<OnlineCatalogCard>()
         val livePerformancesList = mutableListOf<OnlineCatalogCard>()
@@ -356,10 +452,11 @@ object YouTubeMusicOnlineParser {
             val carouselHeader = carousel["header"]?.asObjectOrNull()
                 ?.get("musicCarouselShelfBasicHeaderRenderer")?.asObjectOrNull()
             val sectionTitle = extractRunsText(carouselHeader?.get("title")).trim()
-            val sectionMoreBrowseId = carouselHeader?.let { hdr ->
-                findFirstObjectInElement(hdr["title"] ?: hdr["moreContentButton"] ?: hdr, "browseEndpoint")
-                    ?.get("browseId")?.asStringOrNull()
+            val sectionEndpoint = carouselHeader?.let { hdr ->
+                findFirstObjectInElement(hdr["moreContentButton"] ?: hdr["title"] ?: hdr, "browseEndpoint")
             }
+            val sectionMoreBrowseId = sectionEndpoint?.get("browseId")?.asStringOrNull()
+            val sectionMoreParams = sectionEndpoint?.get("params")?.asStringOrNull()
             val cards = carousel["contents"]?.asArrayOrNull().orEmpty().mapNotNull { el ->
                 el.asObjectOrNull()?.get("musicTwoRowItemRenderer")?.asObjectOrNull()?.let { parseTwoRowCard(it) }
                     ?: el.asObjectOrNull()?.get("musicResponsiveListItemRenderer")?.asObjectOrNull()?.let { row ->
@@ -377,13 +474,23 @@ object YouTubeMusicOnlineParser {
                     }
             }
             when {
-                sectionTitle.contains("single", ignoreCase = true) || sectionTitle.contains("ep", ignoreCase = true) ->
+                sectionTitle.contains("single", ignoreCase = true) || sectionTitle.contains("ep", ignoreCase = true) -> {
+                    if (singlesBrowseId == null) {
+                        singlesBrowseId = sectionMoreBrowseId
+                        singlesParams = sectionMoreParams
+                    }
                     singlesList.addAll(cards.filter { it.itemType == OnlineItemType.ALBUM || it.itemType == OnlineItemType.PLAYLIST })
+                }
                 sectionTitle.contains("live", ignoreCase = true) ->
                     livePerformancesList.addAll(cards)
                 sectionTitle.contains("featured", ignoreCase = true) ||
-                    sectionTitle.contains("appears", ignoreCase = true) ->
+                    sectionTitle.contains("appears", ignoreCase = true) -> {
+                    if (featuredBrowseId == null) {
+                        featuredBrowseId = sectionMoreBrowseId
+                        featuredParams = sectionMoreParams
+                    }
                     featuredOnList.addAll(cards)
+                }
                 sectionTitle.contains("playlist", ignoreCase = true) ->
                     playlistsByArtistList.addAll(cards)
                 sectionTitle.contains("video", ignoreCase = true) ->
@@ -393,7 +500,10 @@ object YouTubeMusicOnlineParser {
                     sectionTitle.contains("related", ignoreCase = true) ->
                     relatedList.addAll(cards.filter { it.itemType == OnlineItemType.ARTIST })
                 sectionTitle.contains("album", ignoreCase = true) -> {
-                    if (albumsBrowseId == null) albumsBrowseId = sectionMoreBrowseId
+                    if (albumsBrowseId == null) {
+                        albumsBrowseId = sectionMoreBrowseId
+                        albumsParams = sectionMoreParams
+                    }
                     albumsList.addAll(cards.filter { it.itemType == OnlineItemType.ALBUM })
                 }
                 else -> {
@@ -418,6 +528,11 @@ object YouTubeMusicOnlineParser {
             radioPlaylistId = radioPlaylistId,
             shufflePlaylistId = shufflePlaylistId,
             albumsBrowseId = albumsBrowseId,
+            albumsParams = albumsParams,
+            singlesBrowseId = singlesBrowseId,
+            singlesParams = singlesParams,
+            featuredBrowseId = featuredBrowseId,
+            featuredParams = featuredParams,
             albums = albumsList.distinctBy { it.browseId ?: it.title },
             singles = singlesList.distinctBy { it.browseId ?: it.title },
             livePerformances = livePerformancesList.distinctBy { it.browseId ?: it.videoId ?: it.title },
