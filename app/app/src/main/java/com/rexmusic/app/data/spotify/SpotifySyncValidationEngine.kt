@@ -495,7 +495,7 @@ class SpotifySyncValidationEngine @Inject constructor(
         }
 
     companion object {
-        const val DEFAULT_PROBE_COOLDOWN_MS = 5_000L
+        const val DEFAULT_PROBE_COOLDOWN_MS = 30_000L
         private val CLIENT_ID_HEX_REGEX = Regex("^[a-fA-F0-9]{32}$")
     }
 }

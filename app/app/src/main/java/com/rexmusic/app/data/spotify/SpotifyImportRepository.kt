@@ -1160,23 +1160,14 @@ class SpotifyImportRepository @Inject constructor(
         fastFailOnRateLimit: Boolean = false,
         call: suspend () -> Response<T>
     ): Response<T> {
-        var attempt = 0
-        while (true) {
-            val resp = call()
-            if (resp.code() == 429 && attempt < (if (fastFailOnRateLimit) 0 else 2)) {
-                val retryAfterSec = resp.headers()["Retry-After"]?.toLongOrNull() ?: (2L shl attempt)
-                // Cap wait so a long Retry-After window never freezes library sync for minutes
-                delay(retryAfterSec.coerceIn(1L, 5L) * 1000L)
-                attempt++
-                continue
-            }
-            return resp
-        }
+        // ResilientRetryInterceptor + SpotifyRateLimitInterceptor own 429 pacing and cooldown.
+        // Retrying 429 again here stacked up to 3x3=9 hits per endpoint and extended lockouts.
+        return call()
     }
 
     companion object {
         const val LIKED_SONGS_PLAYLIST_ID = "__liked_songs__"
-        private const val PARALLEL_PLAYLIST_CONCURRENCY = 5
+        private const val PARALLEL_PLAYLIST_CONCURRENCY = 2
 
         private val NEXT_DATA_REGEX = Regex(
             """<script\s+id="__NEXT_DATA__"[^>]*>(.*?)</script>""",

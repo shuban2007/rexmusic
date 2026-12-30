@@ -270,4 +270,84 @@ class BugfixV1048RegressionTest {
             db.close()
         }
     }
+
+    @Test
+    fun spotifyRateLimitInterceptorTripsCooldownAndShortCircuitsWithoutExtraHttpCalls() {
+        var nowMs = 1_000_000L
+        val interceptor = com.rexmusic.app.data.spotify.SpotifyRateLimitInterceptor(
+            minIntervalMs = 260L,
+            clockMs = { nowMs },
+            sleeper = { ms -> nowMs += ms },
+            publishGlobalState = false
+        ).also { it.matchAnyHostForTest = true }
+
+        val server = MockWebServer()
+        server.enqueue(MockResponse().setResponseCode(429).addHeader("Retry-After", "12"))
+        server.enqueue(MockResponse().setResponseCode(200).setBody("""{"ok":true}"""))
+        server.start()
+        try {
+            val client = OkHttpClient.Builder()
+                .addInterceptor(interceptor)
+                .addInterceptor(
+                    com.rexmusic.app.core.network.ResilientRetryInterceptor(
+                        maxRetries = 2,
+                        sleeper = { ms -> nowMs += ms },
+                        jitterProvider = { 0L }
+                    )
+                )
+                .build()
+
+            // First call hits server and receives 429 Retry-After: 12 -> trips cooldown immediately (no retry!)
+            val r1 = client.newCall(okhttp3.Request.Builder().url(server.url("/v1/me")).build()).execute()
+            assertEquals(429, r1.code)
+            r1.close()
+            assertEquals(1, server.requestCount)
+            assertTrue(interceptor.remainingCooldownSec() in 11..12)
+
+            // Subsequent calls during cooldown short-circuit locally (ZERO extra packets to Spotify)
+            nowMs += 3_000L
+            val r2 = client.newCall(okhttp3.Request.Builder().url(server.url("/v1/me/playlists")).build()).execute()
+            assertEquals(429, r2.code)
+            assertEquals("1", r2.header(com.rexmusic.app.data.spotify.SpotifyRateLimitInterceptor.HEADER_LOCAL_COOLDOWN))
+            r2.close()
+            assertEquals(1, server.requestCount)
+
+            // After cooldown expires, traffic resumes cleanly
+            nowMs += 10_000L
+            val r3 = client.newCall(okhttp3.Request.Builder().url(server.url("/v1/me")).build()).execute()
+            assertEquals(200, r3.code)
+            r3.close()
+            assertEquals(2, server.requestCount)
+        } finally {
+            server.shutdown()
+        }
+    }
+
+    @Test
+    fun resilientRetryInterceptorDoesNotRetryMissingRetryAfter429OrCooldownHeader() {
+        val server = MockWebServer()
+        server.enqueue(MockResponse().setResponseCode(429).setBody("""{"error":{"status":429}}"""))
+        server.enqueue(MockResponse().setResponseCode(429).addHeader("X-Rex-Cooldown", "1"))
+        server.start()
+        try {
+            val client = OkHttpClient.Builder()
+                .addInterceptor(
+                    com.rexmusic.app.core.network.ResilientRetryInterceptor(
+                        maxRetries = 3,
+                        sleeper = {},
+                        jitterProvider = { 0L }
+                    )
+                )
+                .build()
+            client.newCall(okhttp3.Request.Builder().url(server.url("/a")).build()).execute().use {
+                assertEquals(429, it.code)
+            }
+            client.newCall(okhttp3.Request.Builder().url(server.url("/b")).build()).execute().use {
+                assertEquals(429, it.code)
+            }
+            assertEquals(2, server.requestCount)
+        } finally {
+            server.shutdown()
+        }
+    }
 }

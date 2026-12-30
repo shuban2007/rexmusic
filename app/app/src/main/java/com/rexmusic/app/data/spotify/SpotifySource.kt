@@ -168,6 +168,9 @@ class SpotifySource @Inject constructor(
     private var collectionsLoadedOnce = false
 
     @Volatile
+    private var lastCollectionsLoadedAtMs = 0L
+
+    @Volatile
     private var diskCacheDir: File? = null
 
     private val cacheJson = Json { ignoreUnknownKeys = true; isLenient = true }
@@ -249,6 +252,8 @@ class SpotifySource @Inject constructor(
         editorialPlaylistCache.clear()
         lastHomeLoadedAtMs = 0L
         collectionsLoadedOnce = false
+        lastCollectionsLoadedAtMs = 0L
+        SpotifyRateLimitInterceptor.resetGlobalCooldown()
         audioBridge.clearCache()
         runCatching {
             diskCacheDir?.listFiles { f ->
@@ -302,7 +307,14 @@ class SpotifySource @Inject constructor(
     }
 
     suspend fun ensureLibraryCollectionsLoaded(forceRefresh: Boolean = false) = withContext(Dispatchers.IO) {
-        if (collectionsLoadedOnce && !forceRefresh && (_followedArtists.value.isNotEmpty() || _savedAlbums.value.isNotEmpty())) {
+        val now = System.currentTimeMillis()
+        val collectionsFresh = collectionsLoadedOnce &&
+            (now - lastCollectionsLoadedAtMs) in 0L until 120_000L &&
+            (_followedArtists.value.isNotEmpty() || _savedAlbums.value.isNotEmpty())
+        if (!forceRefresh && collectionsFresh) {
+            return@withContext
+        }
+        if (SpotifyRateLimitInterceptor.activeCooldownSeconds(now) > 0) {
             return@withContext
         }
         val token = authManager.getValidAccessToken().getOrNull() ?: return@withContext
@@ -317,6 +329,7 @@ class SpotifySource @Inject constructor(
             if (albums.isNotEmpty() || _savedAlbums.value.isEmpty()) _savedAlbums.value = albums
             if (artists.isNotEmpty() || _followedArtists.value.isEmpty()) _followedArtists.value = artists
             collectionsLoadedOnce = !rateLimited.get() && (albums.isNotEmpty() || artists.isNotEmpty())
+            if (collectionsLoadedOnce) lastCollectionsLoadedAtMs = System.currentTimeMillis()
         }
     }
 
@@ -325,6 +338,17 @@ class SpotifySource @Inject constructor(
             val accountId = authManager.activeAccountId().orEmpty()
             val token = authManager.getValidAccessToken().getOrNull()
             val bearer = token?.let { "Bearer $it" }
+
+            // Avoid duplicate back-to-back Home fetches (e.g. login + syncEpoch + tab resume)
+            if (!forceRefresh &&
+                _cachedHomeFeed.value.shelves.isNotEmpty() &&
+                (System.currentTimeMillis() - lastHomeLoadedAtMs) in 0L until 20_000L
+            ) {
+                return@withContext Result.success(_cachedHomeFeed.value)
+            }
+            if (SpotifyRateLimitInterceptor.activeCooldownSeconds() > 0 && _cachedHomeFeed.value.shelves.isNotEmpty()) {
+                return@withContext Result.success(_cachedHomeFeed.value)
+            }
 
             val cachedPlaylists = (if (accountId.isNotBlank()) {
                 spotifyDao.observePlaylistsForAccount(accountId).first()
@@ -556,8 +580,8 @@ class SpotifySource @Inject constructor(
                             if (resp.isSuccessful) parseArtistCards(resp.body()?.get("items") as? JsonArray) else emptyList()
                         }.getOrDefault(emptyList())
                     }
-                    val savedAlbumsDef = async { fetchAllSavedAlbumsPaginated(bearer, maxPages = 2, rateLimitFlag = sawRateLimit) }
-                    val followedDef = async { fetchAllFollowedArtistsPaginated(bearer, maxPages = 2, rateLimitFlag = sawRateLimit) }
+                    val savedAlbumsDef = async { fetchAllSavedAlbumsPaginated(bearer, maxPages = 1, rateLimitFlag = sawRateLimit) }
+                    val followedDef = async { fetchAllFollowedArtistsPaginated(bearer, maxPages = 1, rateLimitFlag = sawRateLimit) }
                     val topMediumDef = async {
                         runCatching {
                             val resp = authManager.authenticatedWebApi.getTopTracks(bearer, "medium_term", 20)
@@ -603,6 +627,7 @@ class SpotifySource @Inject constructor(
                 _savedAlbums.value = savedAlbumsCards
                 _followedArtists.value = followedArtistCards
                 collectionsLoadedOnce = !sawRateLimit.get() && (savedAlbumsCards.isNotEmpty() || followedArtistCards.isNotEmpty())
+                if (collectionsLoadedOnce) lastCollectionsLoadedAtMs = System.currentTimeMillis()
 
                 val gotFreshPersonalData = recentTracks.isNotEmpty() ||
                     topShortTracks.isNotEmpty() ||
@@ -620,13 +645,14 @@ class SpotifySource @Inject constructor(
 
                 val seedArtists = (topShortArtists + followedArtistCards)
                     .distinctBy { it.browseId ?: it.title.lowercase() }
-                    .take(2)
+                    .take(1)
                 withTimeoutOrNull(4_500L) {
                     coroutineScope {
                         val editorialDef = if (authManager.apiBaseUrlOverride == null) {
                             async { hydrateEditorialCuratedCards() }
                         } else null
-                        val mixSearches = if (!sawRateLimit.get()) seedArtists.map { artist ->
+                        val inCooldown = sawRateLimit.get() || SpotifyRateLimitInterceptor.activeCooldownSeconds() > 0
+                        val mixSearches = if (!inCooldown) seedArtists.map { artist ->
                             async {
                                 runCatching {
                                     val resp = authManager.authenticatedWebApi.searchCatalog(
@@ -645,7 +671,7 @@ class SpotifySource @Inject constructor(
                                 }.getOrDefault(emptyList())
                             }
                         } else emptyList()
-                        val artistDropsDef = if (!sawRateLimit.get()) seedArtists.mapNotNull { card ->
+                        val artistDropsDef = if (!inCooldown) seedArtists.mapNotNull { card ->
                             val rawId = card.browseId?.removePrefix("spotify:artist:")?.takeIf { it.isNotBlank() }
                                 ?: return@mapNotNull null
                             async {

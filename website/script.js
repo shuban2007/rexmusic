@@ -1,21 +1,21 @@
 import { initAcousticStage } from '/js/acoustic-scene.js?v=1.0.22';
 
 const DEFAULT_RELEASE = {
-  versionCode: 65,
-  versionName: '1.0.48',
+  versionCode: 66,
+  versionName: '1.0.49',
   publishedAt: '2026-12-30',
   downloadPageUrl: 'https://rexmusic.antideploy.app/download',
-  apkUrl: 'https://github.com/shuban2007/rexmusic/releases/download/v1.0.48/RexMusic-1.0.48.apk',
-  githubReleaseUrl: 'https://github.com/shuban2007/rexmusic/releases/tag/v1.0.48',
-  fileName: 'RexMusic-1.0.48.apk',
+  apkUrl: 'https://github.com/shuban2007/rexmusic/releases/download/v1.0.49/RexMusic-1.0.49.apk',
+  githubReleaseUrl: 'https://github.com/shuban2007/rexmusic/releases/tag/v1.0.49',
+  fileName: 'RexMusic-1.0.49.apk',
   fileSizeLabel: '93.6 MB',
   minAndroid: 'Android 8.0 – 15',
-  sha256: '1f71bd1334c3d6a17cdc3fb3b936bd7fd0e3d2ceb1f6c8d5b86e9f622f18a968',
+  sha256: 'cf20535fcab51ad6100722917ce4d31b41921a7eb4c6b9f9a2a5923740be14bb',
   releaseNotes: [
-    "Fixed post-update launch crashes by adding corruption-safe DataStore recovery, typed preference guards, uncaught Keystore encryption fallback, Room downgrade fallback, guarded startup workers/cache hydration, and local crash breadcrumbs",
-    "Fixed the crossfade split-second full-volume spike on incoming tracks by snapping standby Deck B DSP gain and AudioTrack volume to 0 before prepare() and ramping Deck B volume smoothly over the first 180 ms",
-    "Fixed Spotify login & sync regressions vs v1.0.43: disabled forced show_dialog by default, persisted Client ID inside pending PKCE state, safely unwrapped Activity context for Custom Tabs, added a 5 s validation probe cooldown, prevented partial /v1/me/tracks 403 from blocking playlist sync, restored 5x parallel playlist sync, and cleared stale Disconnected banners",
-    "Updated YouTube Music native notification controls only: removed Dislike, moved Like (thumbs up) into slot 1, and moved the Shuffle / Repeat All / Repeat One / Off cycle button into slot 2 while keeping Spotify and Local notification controls unchanged"
+    "Fixed Spotify HTTP 429 rate-limit lockouts by adding a process-wide Retry-After cooldown circuit-breaker (short-circuiting requests locally while cooling down) and increasing request spacing from 90 ms to 260 ms",
+    "Eliminated stacked 429 retry amplification (removed duplicate retries inside SpotifyImportRepository and capped ResilientRetryInterceptor to a single retry only when Retry-After <= 2 s)",
+    "Cut Spotify API burst traffic sharply: reduced Liked Songs foreground polling from 10 s to 60 s (using incremental head checks on open), lowered parallel playlist sync concurrency to 2, extended validation probe cooldown to 30 s, and added a 2 min cache on Saved Albums / Followed Artists",
+    "Emulator-verified DataStore corruption self-healing (reproduced crash on v1.0.47 and confirmed zero-crash recovery on v1.0.48+), plus all v1.0.48 crossfade spike, Spotify login/sync, and YouTube Music notification control fixes"
   ],
 };
 
@@ -442,20 +442,20 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   // Hydrate optional Beta Testing Channel card strictly from /version-beta.json cleanly without touching Stable card metadata
   const DEFAULT_BETA_RELEASE = {
-    versionCode: 65,
-    versionName: '1.0.48',
+    versionCode: 66,
+    versionName: '1.0.49',
     publishedAt: '2026-12-30',
-    apkUrl: 'https://github.com/shuban2007/rexmusic/releases/download/v1.0.48/RexMusic-1.0.48.apk',
-    githubReleaseUrl: 'https://github.com/shuban2007/rexmusic/releases/tag/v1.0.48',
+    apkUrl: 'https://github.com/shuban2007/rexmusic/releases/download/v1.0.49/RexMusic-1.0.49.apk',
+    githubReleaseUrl: 'https://github.com/shuban2007/rexmusic/releases/tag/v1.0.49',
     fileSizeLabel: '93.6 MB',
-    channelLabel: 'Matches Stable v1.0.48',
-    sha256: '1f71bd1334c3d6a17cdc3fb3b936bd7fd0e3d2ceb1f6c8d5b86e9f622f18a968',
+    channelLabel: 'Matches Stable v1.0.49',
+    sha256: 'cf20535fcab51ad6100722917ce4d31b41921a7eb4c6b9f9a2a5923740be14bb',
     releaseNotes: [
-      "Note: Current Beta matches Stable v1.0.48 until a newer beta build is uploaded.",
-      "Fixed post-update launch crashes by adding corruption-safe DataStore recovery, typed preference guards, uncaught Keystore encryption fallback, Room downgrade fallback, guarded startup workers/cache hydration, and local crash breadcrumbs",
-      "Fixed the crossfade split-second full-volume spike on incoming tracks by snapping standby Deck B DSP gain and AudioTrack volume to 0 before prepare() and ramping Deck B volume smoothly over the first 180 ms",
-      "Fixed Spotify login & sync regressions vs v1.0.43: disabled forced show_dialog by default, persisted Client ID inside pending PKCE state, safely unwrapped Activity context for Custom Tabs, added a 5 s validation probe cooldown, prevented partial /v1/me/tracks 403 from blocking playlist sync, restored 5x parallel playlist sync, and cleared stale Disconnected banners",
-      "Updated YouTube Music native notification controls only: removed Dislike, moved Like (thumbs up) into slot 1, and moved the Shuffle / Repeat All / Repeat One / Off cycle button into slot 2 while keeping Spotify and Local notification controls unchanged"
+      "Note: Current Beta matches Stable v1.0.49 until a newer beta build is uploaded.",
+      "Fixed Spotify HTTP 429 rate-limit lockouts by adding a process-wide Retry-After cooldown circuit-breaker (short-circuiting requests locally while cooling down) and increasing request spacing from 90 ms to 260 ms",
+      "Eliminated stacked 429 retry amplification (removed duplicate retries inside SpotifyImportRepository and capped ResilientRetryInterceptor to a single retry only when Retry-After <= 2 s)",
+      "Cut Spotify API burst traffic sharply: reduced Liked Songs foreground polling from 10 s to 60 s (using incremental head checks on open), lowered parallel playlist sync concurrency to 2, extended validation probe cooldown to 30 s, and added a 2 min cache on Saved Albums / Followed Artists",
+      "Emulator-verified DataStore corruption self-healing (reproduced crash on v1.0.47 and confirmed zero-crash recovery on v1.0.48+), plus all v1.0.48 crossfade spike, Spotify login/sync, and YouTube Music notification control fixes"
     ],
   };
 

@@ -27,15 +27,22 @@ class ResilientRetryInterceptor(
             request.method.equals("HEAD", ignoreCase = true)
 
         var attempt = 0
+        var retried429Once = false
         var response = chain.proceed(request)
 
         while (canRetryMethod && attempt < maxRetries && isRetryableStatus(response.code)) {
-            val retryAfterHeader = response.header("Retry-After")
-            val retryAfterSec = retryAfterHeader?.trim()?.toLongOrNull()
-            // Fail fast when rate-limited with a long Retry-After window so UI never hangs for 30-90s.
-            if (response.code == 429 && retryAfterSec != null && retryAfterSec > 3L) {
-                return response
+            if (response.code == 429) {
+                // Never retry synthetic cooldown responses or long/unspecified 429 lockouts
+                if (response.header("X-Rex-Cooldown") == "1" || retried429Once) {
+                    return response
+                }
+                val retryAfterSec = response.header("Retry-After")?.trim()?.toLongOrNull()
+                if (retryAfterSec == null || retryAfterSec > 2L) {
+                    return response
+                }
+                retried429Once = true
             }
+            val retryAfterHeader = response.header("Retry-After")
             val delayMs = computeBackoffDelayMs(
                 attempt = attempt,
                 retryAfterHeader = retryAfterHeader

@@ -68,12 +68,14 @@ class SpotifyPkceAuthManager @Inject constructor(
             .create(SpotifyAccountsApiService::class.java)
     }
 
+    val rateLimitInterceptor = SpotifyRateLimitInterceptor(publishGlobalState = true)
+
     val authenticatedOkHttpClient: OkHttpClient by lazy {
         okHttpClient.newBuilder()
             .connectTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
             .readTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
             .callTimeout(25, java.util.concurrent.TimeUnit.SECONDS)
-            .addInterceptor(SpotifyRateLimitInterceptor())
+            .addInterceptor(rateLimitInterceptor)
             .addInterceptor(ResilientRetryInterceptor())
             .authenticator(
                 SpotifyAuthAuthenticator(
@@ -607,6 +609,7 @@ class SpotifyPkceAuthManager @Inject constructor(
 
     suspend fun disconnect() {
         val accountId = activeAccountId().orEmpty()
+        rateLimitInterceptor.clearCooldown()
         lifecycleManager.onManualDisconnect(accountId)
     }
 
