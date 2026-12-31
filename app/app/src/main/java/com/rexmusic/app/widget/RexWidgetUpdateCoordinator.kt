@@ -1,17 +1,22 @@
 package com.rexmusic.app.widget
 
 import android.appwidget.AppWidgetManager
+import android.content.ComponentCallbacks2
 import android.content.ComponentName
 import android.content.Context
+import android.content.res.Configuration
+import android.util.Log
 import com.rexmusic.app.audio.playback.RexPlaybackManager
 import com.rexmusic.app.core.preferences.UserPreferencesRepository
 import com.rexmusic.app.core.preferences.UserPreferencesSnapshot
 import com.rexmusic.app.domain.model.PlaybackUiState
+import com.rexmusic.app.domain.model.RexThemeColorMode
 import com.rexmusic.app.domain.source.MusicSourceKind
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
@@ -20,9 +25,9 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 /**
- * Observes playback state, loaded artwork, and user preferences, persisting lightweight
- * widget snapshots and dispatching [RexWidgetProviders.updateAllWidgets] strictly on
- * meaningful transitions (zero 1 Hz polling timer).
+ * Observes playback state, loaded artwork, user preferences, and system night-mode changes,
+ * persisting lightweight widget snapshots and dispatching [RexWidgetProviders.updateAllWidgets]
+ * strictly on meaningful transitions (zero 1 Hz polling timer).
  */
 @Singleton
 class RexWidgetUpdateCoordinator @Inject constructor(
@@ -32,21 +37,39 @@ class RexWidgetUpdateCoordinator @Inject constructor(
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val started = AtomicBoolean(false)
+    private val nightModeFlow = MutableStateFlow(Configuration.UI_MODE_NIGHT_UNDEFINED)
+
+    private val configCallbacks = object : ComponentCallbacks2 {
+        override fun onConfigurationChanged(newConfig: Configuration) {
+            nightModeFlow.value = readUiNightModeMask(newConfig)
+        }
+
+        override fun onLowMemory() = Unit
+
+        @Deprecated("Deprecated in Java")
+        override fun onTrimMemory(level: Int) = Unit
+    }
 
     private data class WidgetEmission(
         val state: RexWidgetState,
         val key: RexWidgetTransitionKey,
-        val artworkBytes: ByteArray?
+        val artworkBytes: ByteArray?,
+        val effectiveNightModeMask: Int
     )
 
     fun start() {
         if (!started.compareAndSet(false, true)) return
+        nightModeFlow.value = readUiNightModeMask(appContext.resources?.configuration)
+        runCatching { appContext.registerComponentCallbacks(configCallbacks) }
+            .onFailure { Log.w(TAG, "Failed to register widget night-mode listener", it) }
+
         scope.launch {
             combine(
                 playbackManager.uiState,
                 playbackManager.currentArtwork,
-                prefsRepo.preferences
-            ) { ui, artworkPair, prefs ->
+                prefsRepo.preferences,
+                nightModeFlow
+            ) { ui, artworkPair, prefs, nightModeMask ->
                 val activeSource = playbackManager.activeNotificationSource()
                 val state = buildRexWidgetState(
                     playbackState = ui,
@@ -65,10 +88,17 @@ class RexWidgetUpdateCoordinator @Inject constructor(
                 WidgetEmission(
                     state = state,
                     key = state.toTransitionKey(artworkHash = artHash),
-                    artworkBytes = matchingArt
+                    artworkBytes = matchingArt,
+                    effectiveNightModeMask = resolveEffectiveNightModeMask(
+                        themeColorMode = state.themeColorMode,
+                        nightModeMask = nightModeMask
+                    )
                 )
             }
-                .distinctUntilChanged { old, new -> old.key == new.key }
+                .distinctUntilChanged { old, new ->
+                    old.key == new.key &&
+                        old.effectiveNightModeMask == new.effectiveNightModeMask
+                }
                 .collect { emission ->
                     persistAndDispatch(emission)
                 }
@@ -98,7 +128,7 @@ class RexWidgetUpdateCoordinator @Inject constructor(
                     state = emission.state,
                     artworkBytes = cachedArtBytes
                 )
-            }
+            }.onFailure { Log.w(TAG, "Failed to update widgets", it) }
         }
     }
 
@@ -110,13 +140,22 @@ class RexWidgetUpdateCoordinator @Inject constructor(
     }.getOrDefault(false)
 
     companion object {
+        private const val TAG = "RexWidgetCoordinator"
+
         private val PROVIDER_CLASSES: List<Class<*>> = listOf(
+            RexSearchPlayerWidgetProvider::class.java,
             RexCompactBarWidgetProvider::class.java,
-            RexVinylTurntableWidgetProvider::class.java,
-            RexLiquidGlassWidgetProvider::class.java,
-            RexMaterial3WidgetProvider::class.java,
-            RexQuickHubWidgetProvider::class.java
+            RexQuickHubWidgetProvider::class.java,
+            RexMaterial3WidgetProvider::class.java
         )
+
+        internal fun readUiNightModeMask(config: Configuration?): Int =
+            config?.uiMode?.and(Configuration.UI_MODE_NIGHT_MASK) ?: Configuration.UI_MODE_NIGHT_UNDEFINED
+
+        internal fun resolveEffectiveNightModeMask(
+            themeColorMode: RexThemeColorMode,
+            nightModeMask: Int
+        ): Int = if (themeColorMode == RexThemeColorMode.SYSTEM) nightModeMask else 0
 
         internal fun buildRexWidgetState(
             playbackState: PlaybackUiState,
@@ -149,6 +188,7 @@ class RexWidgetUpdateCoordinator @Inject constructor(
                 originBadge = originBadge,
                 appThemeStyle = prefs.appThemeStyle,
                 themeColorMode = prefs.themeColorMode,
+                widgetStyle = prefs.widgetStyle,
                 amoledPureBlack = prefs.amoledPureBlack,
                 hasTrack = hasTrack,
                 artworkUri = track?.artworkUri,

@@ -3,9 +3,12 @@ package com.rexmusic.app.widget
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.content.res.Configuration
+import android.os.Looper
 import androidx.test.core.app.ApplicationProvider
 import com.rexmusic.app.MainActivity
 import com.rexmusic.app.RexMusicRobolectricTestApp
+import com.rexmusic.app.core.preferences.UserPreferencesRepository
 import com.rexmusic.app.core.preferences.UserPreferencesSnapshot
 import com.rexmusic.app.domain.model.PlaybackUiState
 import com.rexmusic.app.domain.model.RepeatMode
@@ -18,9 +21,11 @@ import com.rexmusic.app.service.MusicPlaybackService
 import com.rexmusic.app.ui.viewmodel.LibraryPendingNavigation
 import kotlinx.coroutines.flow.asFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.test.runTest
+import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -36,6 +41,8 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import java.io.File
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [26, 35], application = RexMusicRobolectricTestApp::class)
@@ -51,6 +58,22 @@ class RexWidgetCoreTest {
             .clear()
             .commit()
         File(context.cacheDir, "widget_art").deleteRecursively()
+        RexWidgetActionReceiver.commandRunnerOverride = null
+    }
+
+    @After
+    fun tearDown() {
+        RexWidgetActionReceiver.commandRunnerOverride = null
+    }
+
+    private class TrackingWidgetActionReceiver : RexWidgetActionReceiver() {
+        var acquireCount = 0
+        var finishCount = 0
+
+        override fun acquireAsyncResult(): () -> Unit {
+            acquireCount += 1
+            return { finishCount += 1 }
+        }
     }
 
     @Test
@@ -73,6 +96,7 @@ class RexWidgetCoreTest {
             originBadge = "Spotify",
             appThemeStyle = RexAppThemeStyle.LIQUID_GLASS,
             themeColorMode = RexThemeColorMode.LIGHT,
+            widgetStyle = RexWidgetStyle.VINYL_STUDIO,
             amoledPureBlack = false,
             hasTrack = true,
             artworkUri = "https://example.com/cover.jpg",
@@ -95,6 +119,7 @@ class RexWidgetCoreTest {
             .putString("source_kind", "BROKEN")
             .putString("app_theme_style", "LEGACY")
             .putString("theme_color_mode", "INVALID")
+            .putString("widget_style", "UNKNOWN_WIDGET_STYLE")
             .commit()
 
         val recovered = RexWidgetSnapshotStore.load(context)
@@ -102,6 +127,7 @@ class RexWidgetCoreTest {
         assertEquals(MusicSourceKind.LOCAL, recovered.sourceKind)
         assertEquals(RexAppThemeStyle.VINYL_STUDIO, recovered.appThemeStyle)
         assertEquals(RexThemeColorMode.SYSTEM, recovered.themeColorMode)
+        assertEquals(RexWidgetStyle.MATERIAL_3, recovered.widgetStyle)
     }
 
     @Test
@@ -237,6 +263,14 @@ class RexWidgetCoreTest {
                 isLiked = true,
                 appThemeStyle = RexAppThemeStyle.LIQUID_GLASS,
                 updatedAtMs = 9_000L
+            ),
+            base.copy(
+                positionMs = 90_000L,
+                isPlaying = false,
+                isLiked = true,
+                appThemeStyle = RexAppThemeStyle.LIQUID_GLASS,
+                widgetStyle = RexWidgetStyle.VINYL_STUDIO,
+                updatedAtMs = 10_000L
             )
         )
 
@@ -245,11 +279,15 @@ class RexWidgetCoreTest {
             .distinctUntilChanged()
             .toList()
 
-        // 1 initial playing + 1 paused + 1 liked + 1 paused seek + 1 theme switch = 5 (all 4 playing ticks collapsed)
-        assertEquals(5, emittedKeys.size)
+        // 1 initial playing + 1 paused + 1 liked + 1 paused seek + 1 app theme switch + 1 widget style switch = 6
+        assertEquals(6, emittedKeys.size)
         assertNotEquals(
             base.toTransitionKey(artworkHash = 1),
             base.toTransitionKey(artworkHash = 2)
+        )
+        assertNotEquals(
+            base.copy(widgetStyle = RexWidgetStyle.MATERIAL_3).toTransitionKey(),
+            base.copy(widgetStyle = RexWidgetStyle.VINYL_STUDIO).toTransitionKey()
         )
     }
 
@@ -276,6 +314,7 @@ class RexWidgetCoreTest {
             assertEquals(action, shadow.savedIntent.action)
             assertEquals(context.packageName, shadow.savedIntent.`package`)
             assertEquals(RexWidgetActionReceiver::class.java.name, shadow.savedIntent.component?.className)
+            assertTrue((shadow.savedIntent.flags and Intent.FLAG_RECEIVER_FOREGROUND) != 0)
         }
         assertNull(RexWidgetActionReceiver.mapWidgetActionToSessionCommand("com.evil.UNKNOWN"))
         assertNull(RexWidgetActionReceiver.mapWidgetActionToSessionCommand(null))
@@ -315,5 +354,143 @@ class RexWidgetCoreTest {
             is LibraryPendingNavigation.OpenSpotifyFolder -> "spotify"
         }
         assertEquals("liked", label)
+    }
+
+    @Test
+    fun widgetKindContract_matchesFourUnifiedWidgets() {
+        assertEquals(
+            listOf(
+                RexWidgetKind.SEARCH_PLAYER,
+                RexWidgetKind.COMPACT_BAR,
+                RexWidgetKind.QUICK_HUB,
+                RexWidgetKind.HERO_PLAYER
+            ),
+            RexWidgetKind.entries
+        )
+    }
+
+    @Test
+    fun actionReceiver_dispatchesOnMainLooperHandlesInvalidActionsAndAlwaysFinishes() {
+        val observed = mutableListOf<Triple<String, String, Boolean>>()
+        val latch = CountDownLatch(1)
+        RexWidgetActionReceiver.commandRunnerOverride = { _, action, sessionAction ->
+            observed += Triple(action, sessionAction, Looper.myLooper() == Looper.getMainLooper())
+            latch.countDown()
+        }
+
+        val receiver = TrackingWidgetActionReceiver()
+        receiver.onReceive(context, null)
+        receiver.onReceive(context, Intent())
+        receiver.onReceive(context, Intent("com.evil.UNKNOWN"))
+        assertEquals(0, receiver.acquireCount)
+        assertEquals(0, receiver.finishCount)
+        assertTrue(observed.isEmpty())
+
+        val bgThread = Thread {
+            receiver.onReceive(context, Intent(RexWidgetIntents.ACTION_PLAY_PAUSE))
+        }
+        bgThread.start()
+        bgThread.join(2_000L)
+
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue("Expected command runner to execute on main looper", latch.await(2, TimeUnit.SECONDS))
+        assertEquals(
+            listOf(Triple(RexWidgetIntents.ACTION_PLAY_PAUSE, MusicPlaybackService.CMD_WIDGET_PLAY_PAUSE, true)),
+            observed
+        )
+        assertEquals(1, receiver.acquireCount)
+        assertEquals(1, receiver.finishCount)
+
+        val failLatch = CountDownLatch(1)
+        RexWidgetActionReceiver.commandRunnerOverride = { _, _, _ ->
+            failLatch.countDown()
+            throw IllegalStateException("simulated controller error")
+        }
+        val failingReceiver = TrackingWidgetActionReceiver()
+        failingReceiver.onReceive(context, Intent(RexWidgetIntents.ACTION_NEXT))
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(failLatch.await(2, TimeUnit.SECONDS))
+        assertEquals(1, failingReceiver.acquireCount)
+        assertEquals(1, failingReceiver.finishCount)
+    }
+
+    @Test
+    fun widgetStyle_derivesDefaultFromAppThemeAndPersistsExplicitOverride() = runTest {
+        assertEquals(RexWidgetStyle.VINYL_STUDIO, RexWidgetStyle.defaultForAppTheme(RexAppThemeStyle.VINYL_STUDIO))
+        assertEquals(RexWidgetStyle.MATERIAL_3, RexWidgetStyle.defaultForAppTheme(RexAppThemeStyle.MATERIAL_3))
+        assertEquals(RexWidgetStyle.MATERIAL_3, RexWidgetStyle.defaultForAppTheme(RexAppThemeStyle.LIQUID_GLASS))
+
+        assertEquals(
+            RexWidgetStyle.VINYL_STUDIO,
+            UserPreferencesSnapshot(appThemeStyle = RexAppThemeStyle.VINYL_STUDIO).widgetStyle
+        )
+        assertEquals(
+            RexWidgetStyle.MATERIAL_3,
+            UserPreferencesSnapshot(appThemeStyle = RexAppThemeStyle.MATERIAL_3).widgetStyle
+        )
+        assertEquals(
+            RexWidgetStyle.MATERIAL_3,
+            UserPreferencesSnapshot(appThemeStyle = RexAppThemeStyle.LIQUID_GLASS).widgetStyle
+        )
+
+        val prefsRepo = UserPreferencesRepository(context)
+        prefsRepo.setAppThemeStyle(RexAppThemeStyle.LIQUID_GLASS)
+        assertEquals(RexWidgetStyle.MATERIAL_3, prefsRepo.preferences.first().widgetStyle)
+
+        prefsRepo.setAppThemeStyle(RexAppThemeStyle.VINYL_STUDIO)
+        assertEquals(RexWidgetStyle.VINYL_STUDIO, prefsRepo.preferences.first().widgetStyle)
+
+        prefsRepo.setAppThemeStyle(RexAppThemeStyle.MATERIAL_3)
+        assertEquals(RexWidgetStyle.MATERIAL_3, prefsRepo.preferences.first().widgetStyle)
+
+        // Explicit user override survives app theme changes
+        prefsRepo.setWidgetStyle(RexWidgetStyle.VINYL_STUDIO)
+        assertEquals(RexWidgetStyle.VINYL_STUDIO, prefsRepo.preferences.first().widgetStyle)
+        prefsRepo.setAppThemeStyle(RexAppThemeStyle.LIQUID_GLASS)
+        assertEquals(RexWidgetStyle.VINYL_STUDIO, prefsRepo.preferences.first().widgetStyle)
+
+        prefsRepo.setWidgetStyle(RexWidgetStyle.MATERIAL_3)
+        prefsRepo.setAppThemeStyle(RexAppThemeStyle.VINYL_STUDIO)
+        assertEquals(RexWidgetStyle.MATERIAL_3, prefsRepo.preferences.first().widgetStyle)
+    }
+
+    @Test
+    fun themeColorMode_propagatesToWidgetsEvenOnLiquidGlassAndTracksSystemNightFlips() {
+        for (mode in RexThemeColorMode.entries) {
+            val state = RexWidgetUpdateCoordinator.buildRexWidgetState(
+                playbackState = PlaybackUiState(),
+                activeNotificationSource = MusicSourceKind.LOCAL,
+                prefs = UserPreferencesSnapshot(
+                    appThemeStyle = RexAppThemeStyle.LIQUID_GLASS,
+                    themeColorMode = mode,
+                    widgetStyle = RexWidgetStyle.VINYL_STUDIO,
+                    amoledPureBlack = false
+                ),
+                nowMs = 500L
+            )
+            assertEquals(RexAppThemeStyle.LIQUID_GLASS, state.appThemeStyle)
+            assertEquals(mode, state.themeColorMode)
+            assertEquals(RexWidgetStyle.VINYL_STUDIO, state.widgetStyle)
+            assertFalse(state.amoledPureBlack)
+        }
+
+        val nightConfig = Configuration().apply { uiMode = Configuration.UI_MODE_NIGHT_YES }
+        val dayConfig = Configuration().apply { uiMode = Configuration.UI_MODE_NIGHT_NO }
+        assertEquals(Configuration.UI_MODE_NIGHT_YES, RexWidgetUpdateCoordinator.readUiNightModeMask(nightConfig))
+        assertEquals(Configuration.UI_MODE_NIGHT_NO, RexWidgetUpdateCoordinator.readUiNightModeMask(dayConfig))
+        assertEquals(Configuration.UI_MODE_NIGHT_UNDEFINED, RexWidgetUpdateCoordinator.readUiNightModeMask(null))
+
+        assertNotEquals(
+            RexWidgetUpdateCoordinator.resolveEffectiveNightModeMask(RexThemeColorMode.SYSTEM, Configuration.UI_MODE_NIGHT_YES),
+            RexWidgetUpdateCoordinator.resolveEffectiveNightModeMask(RexThemeColorMode.SYSTEM, Configuration.UI_MODE_NIGHT_NO)
+        )
+        assertEquals(
+            0,
+            RexWidgetUpdateCoordinator.resolveEffectiveNightModeMask(RexThemeColorMode.LIGHT, Configuration.UI_MODE_NIGHT_YES)
+        )
+        assertEquals(
+            0,
+            RexWidgetUpdateCoordinator.resolveEffectiveNightModeMask(RexThemeColorMode.DARK, Configuration.UI_MODE_NIGHT_NO)
+        )
     }
 }

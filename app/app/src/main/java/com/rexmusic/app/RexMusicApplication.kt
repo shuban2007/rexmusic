@@ -4,6 +4,7 @@ import android.app.Application
 import androidx.hilt.work.HiltWorkerFactory
 import androidx.work.Configuration
 import com.rexmusic.app.audio.devices.AudioDeviceManager
+import com.rexmusic.app.widget.RexWidgetUpdateCoordinator
 import dagger.hilt.android.HiltAndroidApp
 import java.io.File
 import java.io.PrintWriter
@@ -19,6 +20,9 @@ class RexMusicApplication : Application(), Configuration.Provider {
     @Inject
     lateinit var audioDeviceManager: AudioDeviceManager
 
+    @Inject
+    lateinit var widgetUpdateCoordinator: RexWidgetUpdateCoordinator
+
     override val workManagerConfiguration: Configuration
         get() = Configuration.Builder()
             .setWorkerFactory(workerFactory)
@@ -28,6 +32,7 @@ class RexMusicApplication : Application(), Configuration.Provider {
         super.onCreate()
         installCrashBreadcrumbHandler()
         runCatching { audioDeviceManager.startMonitoring() }
+        runCatching { widgetUpdateCoordinator.start() }
     }
 
     private fun installCrashBreadcrumbHandler() {
