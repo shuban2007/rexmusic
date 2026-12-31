@@ -743,6 +743,9 @@ class YouTubeMusicRepository @Inject constructor(
     internal suspend fun currentCredentialsOrDefault(): YouTubeMusicCredentials =
         prefsRepo.youtubeCredentials.first()
 
+    internal suspend fun isShareListeningActivityEnabled(): Boolean =
+        prefsRepo.preferences.first().shareListeningActivity
+
     /**
      * Synchronizes a Liked / Unliked track cleanly with the user's YouTube Music account (`like/like` or
      * `like/removelike`, matching `sigma67/ytmusicapi.rate_song`) and updates local `ytm_liked_songs` cache.
