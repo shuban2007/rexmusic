@@ -124,7 +124,9 @@ import com.kyant.shapes.Capsule
 import com.rexmusic.app.domain.model.LiquidGlassQuality
 import com.rexmusic.app.ui.theme.LocalRexGlassEnv
 import com.rexmusic.app.ui.theme.RexColors
+import com.rexmusic.app.ui.theme.RexLiquidGlassTokens
 import com.rexmusic.app.ui.theme.adaptiveLiquidGlass
+import com.rexmusic.app.ui.theme.clampRefractionHeightPx
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.drop
@@ -454,6 +456,9 @@ fun RexLiquidButton(
     }
 
     val capsuleShape = remember { Capsule() }
+    val perfBorderBrush = remember(env.accentColor, env.isLightTheme) {
+        RexLiquidGlassTokens.frostedBorderBrush(env.accentColor, env.isLightTheme)
+    }
     val baseMod = modifier
         .alpha(if (enabled) 1f else 0.45f)
         .then(
@@ -463,24 +468,37 @@ fun RexLiquidButton(
                     shape = { capsuleShape },
                     effects = {
                         vibrancy()
-                        if (isOverlaySurface) {
-                            blur(12f.dp.toPx())
-                        } else {
-                            blur(6f.dp.toPx())
-                        }
+                        blur(
+                            if (isOverlaySurface) {
+                                RexLiquidGlassTokens.BUTTON_BLUR_OVERLAY_DP.dp.toPx()
+                            } else {
+                                RexLiquidGlassTokens.BUTTON_BLUR_DP.dp.toPx()
+                            }
+                        )
                         if (size.width > 4f && size.height > 4f) {
                             lens(
-                                refractionHeight = 12f.dp.toPx(),
-                                refractionAmount = 22f.dp.toPx(),
+                                refractionHeight = clampRefractionHeightPx(
+                                    rawPx = RexLiquidGlassTokens.BUTTON_REFRACTION_HEIGHT_DP.dp.toPx(),
+                                    minDimensionPx = size.minDimension
+                                ),
+                                refractionAmount = RexLiquidGlassTokens.BUTTON_REFRACTION_AMOUNT_DP.dp.toPx(),
                                 depthEffect = true,
                                 chromaticAberration = true
                             )
                         }
                     },
-                    highlight = { Highlight.Default.copy(alpha = 0.74f) },
+                    highlight = {
+                        Highlight.Default.copy(alpha = RexLiquidGlassTokens.BUTTON_HIGHLIGHT_ALPHA)
+                    },
                     innerShadow = {
                         val p = highlight.pressProgress
-                        InnerShadow(radius = 1.dp + 4.dp * p, color = Color.White, alpha = 0.45f * p)
+                        InnerShadow(
+                            radius = (RexLiquidGlassTokens.BUTTON_INNER_SHADOW_REST_RADIUS_DP +
+                                RexLiquidGlassTokens.BUTTON_INNER_SHADOW_PRESS_DELTA_RADIUS_DP * p).dp,
+                            color = Color.White,
+                            alpha = (RexLiquidGlassTokens.BUTTON_INNER_SHADOW_REST_ALPHA +
+                                RexLiquidGlassTokens.BUTTON_INNER_SHADOW_PRESS_DELTA_ALPHA * p).coerceIn(0f, 0.92f)
+                        )
                     },
                     layerBlock = if (isInteractive) {
                         {
@@ -501,7 +519,32 @@ fun RexLiquidButton(
                     onDrawSurface = {
                         if (tint.isSpecified) {
                             drawRect(tint, blendMode = BlendMode.Hue)
-                            drawRect(tint.copy(alpha = 0.74f))
+                            val midAlpha = if (tint.alpha < 0.25f) {
+                                tint.alpha
+                            } else {
+                                RexLiquidGlassTokens.BUTTON_TINT_ALPHA
+                            }
+                            drawRect(
+                                Brush.verticalGradient(
+                                    colors = listOf(
+                                        Color.White.copy(alpha = RexLiquidGlassTokens.BUTTON_TOP_SHEEN_ALPHA),
+                                        tint.copy(alpha = midAlpha),
+                                        tint.copy(alpha = midAlpha * 0.6f)
+                                            .compositeOver(Color(0xFF040812))
+                                            .copy(alpha = RexLiquidGlassTokens.BUTTON_BOTTOM_ANCHOR_ALPHA)
+                                    )
+                                )
+                            )
+                        } else if (!surfaceColor.isSpecified) {
+                            drawRect(
+                                Brush.verticalGradient(
+                                    colors = listOf(
+                                        Color.White.copy(alpha = RexLiquidGlassTokens.BUTTON_TOP_SHEEN_ALPHA),
+                                        Color(0xFF0E182D).copy(alpha = RexLiquidGlassTokens.BUTTON_TINT_ALPHA),
+                                        Color(0xFF040812).copy(alpha = RexLiquidGlassTokens.BUTTON_BOTTOM_ANCHOR_ALPHA)
+                                    )
+                                )
+                            )
                         }
                         if (surfaceColor.isSpecified) {
                             drawRect(surfaceColor)
@@ -528,13 +571,41 @@ fun RexLiquidButton(
                         BorderStroke(1.dp, Color.White.copy(alpha = if (env.isLightTheme) 0.14f else 0.20f)),
                         capsuleShape
                     )
+            } else if (tint.isSpecified && tint.alpha >= 0.20f && !surfaceColor.isSpecified) {
+                val frostedColors = RexLiquidGlassTokens.frostedSurfaceColors(
+                    tint = tint,
+                    amoledPureBlack = env.amoledPureBlack,
+                    isLightTheme = env.isLightTheme,
+                    isHazeBacked = false
+                )
+                val accentBrush = Brush.verticalGradient(
+                    colors = listOf(
+                        tint.copy(alpha = 0.62f).compositeOver(frostedColors[0]).copy(alpha = frostedColors[0].alpha),
+                        tint.copy(alpha = 0.72f).compositeOver(frostedColors[1]).copy(alpha = frostedColors[1].alpha),
+                        tint.copy(alpha = 0.56f).compositeOver(frostedColors[2]).copy(alpha = frostedColors[2].alpha)
+                    )
+                )
+                Modifier
+                    .clip(capsuleShape)
+                    .background(accentBrush, capsuleShape)
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(
+                                Color.White.copy(alpha = RexLiquidGlassTokens.PERF_INNER_SHEEN_TOP_ALPHA),
+                                Color.Transparent,
+                                Color.White.copy(alpha = RexLiquidGlassTokens.PERF_INNER_SHEEN_BOTTOM_ALPHA)
+                            )
+                        ),
+                        capsuleShape
+                    )
+                    .border(BorderStroke(RexLiquidGlassTokens.PERF_BORDER_WIDTH_DP.dp, perfBorderBrush), capsuleShape)
             } else {
                 Modifier.adaptiveLiquidGlass(
                     shape = capsuleShape,
                     tint = if (surfaceColor.isSpecified) surfaceColor
-                    else if (tint.isSpecified) tint.copy(alpha = 0.72f)
-                    else Color(0xFF14223B).copy(alpha = 0.72f),
-                    blurRadius = 12.dp,
+                    else if (tint.isSpecified) tint
+                    else Color(0xFF14223B).copy(alpha = RexLiquidGlassTokens.BUTTON_TINT_ALPHA),
+                    blurRadius = RexLiquidGlassTokens.PERF_HAZE_BLUR_DP.dp,
                     isOverlaySurface = isOverlaySurface
                 )
             }
@@ -606,6 +677,9 @@ fun RexLiquidIconCircle(
         RexInteractiveHighlight(scope, enableRuntimeShader = useFullGlass)
     }
     val capsuleShape = remember { Capsule() }
+    val perfBorderBrush = remember(env.accentColor, env.isLightTheme) {
+        RexLiquidGlassTokens.frostedBorderBrush(env.accentColor, env.isLightTheme)
+    }
 
     Box(
         modifier = modifier
@@ -617,27 +691,40 @@ fun RexLiquidIconCircle(
                         shape = { capsuleShape },
                         effects = {
                             vibrancy()
-                            if (isOverlaySurface) {
-                                blur(12f.dp.toPx())
-                            } else {
-                                blur(6f.dp.toPx())
-                            }
+                            blur(
+                                if (isOverlaySurface) {
+                                    RexLiquidGlassTokens.ICON_CIRCLE_BLUR_OVERLAY_DP.dp.toPx()
+                                } else {
+                                    RexLiquidGlassTokens.ICON_CIRCLE_BLUR_DP.dp.toPx()
+                                }
+                            )
                             if (this.size.width > 4f && this.size.height > 4f) {
                                 lens(
-                                    refractionHeight = 11f.dp.toPx(),
-                                    refractionAmount = 20f.dp.toPx(),
+                                    refractionHeight = clampRefractionHeightPx(
+                                        rawPx = RexLiquidGlassTokens.ICON_CIRCLE_REFRACTION_HEIGHT_DP.dp.toPx(),
+                                        minDimensionPx = this.size.minDimension
+                                    ),
+                                    refractionAmount = RexLiquidGlassTokens.ICON_CIRCLE_REFRACTION_AMOUNT_DP.dp.toPx(),
                                     depthEffect = true,
                                     chromaticAberration = true
                                 )
                             }
                         },
-                        highlight = { Highlight.Default.copy(alpha = 0.80f) },
+                        highlight = {
+                            Highlight.Default.copy(alpha = RexLiquidGlassTokens.ICON_CIRCLE_HIGHLIGHT_ALPHA)
+                        },
                         shadow = if (elevatedShadow) {
                             { Shadow(radius = 12.dp, color = Color.Black.copy(alpha = 0.36f)) }
                         } else null,
                         innerShadow = {
                             val p = highlight.pressProgress
-                            InnerShadow(radius = 1.dp + 4.dp * p, color = Color.White, alpha = 0.45f * p)
+                            InnerShadow(
+                                radius = (RexLiquidGlassTokens.ICON_CIRCLE_INNER_SHADOW_REST_RADIUS_DP +
+                                    RexLiquidGlassTokens.ICON_CIRCLE_INNER_SHADOW_PRESS_DELTA_RADIUS_DP * p).dp,
+                                color = Color.White,
+                                alpha = (RexLiquidGlassTokens.ICON_CIRCLE_INNER_SHADOW_REST_ALPHA +
+                                    RexLiquidGlassTokens.ICON_CIRCLE_INNER_SHADOW_PRESS_DELTA_ALPHA * p).coerceIn(0f, 0.92f)
+                            )
                         },
                         layerBlock = if (isInteractive) {
                             {
@@ -650,9 +737,36 @@ fun RexLiquidIconCircle(
                         onDrawSurface = {
                             if (tint.isSpecified) {
                                 drawRect(tint, blendMode = BlendMode.Hue)
-                                drawRect(tint.copy(alpha = 0.65f))
+                                val midAlpha = if (tint.alpha < 0.25f) {
+                                    tint.alpha
+                                } else {
+                                    RexLiquidGlassTokens.ICON_CIRCLE_TINT_ALPHA
+                                }
+                                drawRect(
+                                    Brush.verticalGradient(
+                                        colors = listOf(
+                                            Color.White.copy(alpha = RexLiquidGlassTokens.ICON_CIRCLE_TOP_SHEEN_ALPHA),
+                                            tint.copy(alpha = midAlpha),
+                                            tint.copy(alpha = midAlpha * 0.6f)
+                                                .compositeOver(Color(0xFF040812))
+                                                .copy(alpha = RexLiquidGlassTokens.ICON_CIRCLE_BOTTOM_ANCHOR_ALPHA)
+                                        )
+                                    )
+                                )
                             } else {
-                                drawRect(surfaceColor)
+                                val midAlpha = RexLiquidGlassTokens.resolveQualityMidAlpha(
+                                    surfaceColor.alpha,
+                                    isOverlaySurface
+                                )
+                                drawRect(
+                                    Brush.verticalGradient(
+                                        colors = listOf(
+                                            Color.White.copy(alpha = RexLiquidGlassTokens.ICON_CIRCLE_TOP_SHEEN_ALPHA),
+                                            surfaceColor.copy(alpha = midAlpha),
+                                            Color(0xFF040812).copy(alpha = RexLiquidGlassTokens.ICON_CIRCLE_BOTTOM_ANCHOR_ALPHA)
+                                        )
+                                    )
+                                )
                             }
                         }
                     )
@@ -674,11 +788,42 @@ fun RexLiquidIconCircle(
                         .clip(CircleShape)
                         .background(fillColor, CircleShape)
                         .border(BorderStroke(0.9.dp, rimColor), CircleShape)
+                } else if (tint.isSpecified && tint.alpha >= 0.20f) {
+                    val frostedColors = RexLiquidGlassTokens.frostedSurfaceColors(
+                        tint = tint,
+                        amoledPureBlack = env.amoledPureBlack,
+                        isLightTheme = env.isLightTheme,
+                        isHazeBacked = false
+                    )
+                    val accentBrush = Brush.verticalGradient(
+                        colors = listOf(
+                            tint.copy(alpha = 0.62f).compositeOver(frostedColors[0]).copy(alpha = frostedColors[0].alpha),
+                            tint.copy(alpha = 0.72f).compositeOver(frostedColors[1]).copy(alpha = frostedColors[1].alpha),
+                            tint.copy(alpha = 0.56f).compositeOver(frostedColors[2]).copy(alpha = frostedColors[2].alpha)
+                        )
+                    )
+                    Modifier
+                        .let { mod ->
+                            if (elevatedShadow) mod.shadow(10.dp, CircleShape, clip = false) else mod
+                        }
+                        .clip(CircleShape)
+                        .background(accentBrush, CircleShape)
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(
+                                    Color.White.copy(alpha = RexLiquidGlassTokens.PERF_INNER_SHEEN_TOP_ALPHA),
+                                    Color.Transparent,
+                                    Color.White.copy(alpha = RexLiquidGlassTokens.PERF_INNER_SHEEN_BOTTOM_ALPHA)
+                                )
+                            ),
+                            CircleShape
+                        )
+                        .border(BorderStroke(RexLiquidGlassTokens.PERF_BORDER_WIDTH_DP.dp, perfBorderBrush), CircleShape)
                 } else {
                     Modifier.adaptiveLiquidGlass(
                         shape = capsuleShape,
-                        tint = if (tint.isSpecified) tint.copy(alpha = 0.68f) else surfaceColor,
-                        blurRadius = 14.dp,
+                        tint = if (tint.isSpecified) tint else surfaceColor,
+                        blurRadius = RexLiquidGlassTokens.PERF_HAZE_BLUR_DP.dp,
                         elevatedShadow = elevatedShadow,
                         isOverlaySurface = isOverlaySurface
                     )
@@ -852,30 +997,44 @@ fun RexLiquidSlider(
                             shape = { capsuleShape },
                             effects = {
                                 val p = dampedDragAnimation.pressProgress
-                                if (p > 0.01f) {
-                                    vibrancy()
-                                    blur(4f.dp.toPx() * (1f - p).coerceAtLeast(0.15f))
-                                    if (this.size.width > 4f && this.size.height > 4f) {
-                                        lens(
-                                            refractionHeight = 10f.dp.toPx() * p,
-                                            refractionAmount = 16f.dp.toPx() * p,
-                                            depthEffect = true,
-                                            chromaticAberration = true
-                                        )
-                                    }
+                                vibrancy()
+                                blur(
+                                    (RexLiquidGlassTokens.SLIDER_THUMB_BLUR_REST_DP -
+                                        RexLiquidGlassTokens.SLIDER_THUMB_BLUR_PRESS_DELTA_DP * p).dp.toPx()
+                                )
+                                if (this.size.width > 4f && this.size.height > 4f) {
+                                    lens(
+                                        refractionHeight = clampRefractionHeightPx(
+                                            rawPx = (RexLiquidGlassTokens.SLIDER_THUMB_REFRACTION_HEIGHT_REST_DP +
+                                                RexLiquidGlassTokens.SLIDER_THUMB_REFRACTION_HEIGHT_PRESS_DELTA_DP * p).dp.toPx(),
+                                            minDimensionPx = this.size.minDimension
+                                        ),
+                                        refractionAmount = (RexLiquidGlassTokens.SLIDER_THUMB_REFRACTION_AMOUNT_REST_DP +
+                                            RexLiquidGlassTokens.SLIDER_THUMB_REFRACTION_AMOUNT_PRESS_DELTA_DP * p).dp.toPx(),
+                                        depthEffect = true,
+                                        chromaticAberration = true
+                                    )
                                 }
                             },
                             highlight = {
                                 val p = dampedDragAnimation.pressProgress
-                                Highlight.Ambient.copy(alpha = p)
+                                Highlight.Default.copy(
+                                    alpha = (RexLiquidGlassTokens.SLIDER_THUMB_HIGHLIGHT_REST_ALPHA +
+                                        (1f - RexLiquidGlassTokens.SLIDER_THUMB_HIGHLIGHT_REST_ALPHA) * p).coerceIn(0f, 1f)
+                                )
                             },
                             shadow = {
                                 val p = dampedDragAnimation.pressProgress
-                                Shadow(radius = 1.dp + 4.dp * p, color = Color.Black.copy(alpha = 0.25f * p))
+                                Shadow(radius = 2.dp + 4.dp * p, color = Color.Black.copy(alpha = 0.22f + 0.16f * p))
                             },
                             innerShadow = {
                                 val p = dampedDragAnimation.pressProgress
-                                InnerShadow(radius = 1.dp + 3.dp * p, color = Color.White, alpha = p)
+                                InnerShadow(
+                                    radius = 2.dp + 3.dp * p,
+                                    color = Color.White,
+                                    alpha = (RexLiquidGlassTokens.SLIDER_THUMB_INNER_SHADOW_REST_ALPHA +
+                                        (0.92f - RexLiquidGlassTokens.SLIDER_THUMB_INNER_SHADOW_REST_ALPHA) * p).coerceIn(0f, 0.92f)
+                                )
                             },
                             layerBlock = {
                                 scaleX = dampedDragAnimation.scaleX
@@ -886,7 +1045,18 @@ fun RexLiquidSlider(
                             },
                             onDrawSurface = {
                                 val p = dampedDragAnimation.pressProgress
-                                drawRect(Color.White.copy(alpha = (1f - p * 0.88f).coerceIn(0.10f, 1f)))
+                                drawRect(
+                                    Brush.verticalGradient(
+                                        colors = listOf(
+                                            Color.White.copy(alpha = (0.56f - p * 0.28f).coerceIn(0.18f, 0.62f)),
+                                            Color.White.copy(
+                                                alpha = (RexLiquidGlassTokens.SLIDER_THUMB_WASH_REST_ALPHA - p * 0.26f)
+                                                    .coerceIn(RexLiquidGlassTokens.SLIDER_THUMB_WASH_PRESS_MIN_ALPHA, 0.50f)
+                                            ),
+                                            activeColor.copy(alpha = (0.20f - p * 0.08f).coerceIn(0.08f, 0.24f))
+                                        )
+                                    )
+                                )
                             }
                         )
                     } else if (env.isVinylStudio) {
@@ -901,14 +1071,29 @@ fun RexLiquidSlider(
                             .background(knobBg)
                             .border(BorderStroke(1.dp, knobBorder), capsuleShape)
                     } else {
+                        val frostedThumbBrush = Brush.verticalGradient(
+                            colors = listOf(
+                                Color(0xFFF6F9FF).copy(alpha = 0.90f),
+                                Color(0xFFDAE5F5).copy(alpha = 0.84f),
+                                Color(0xFFBFD0E9).copy(alpha = 0.88f)
+                            )
+                        )
+                        val frostedThumbRim = Brush.linearGradient(
+                            colors = listOf(
+                                Color.White.copy(alpha = 0.92f),
+                                activeColor.copy(alpha = 0.55f),
+                                Color(0xFF94A3B8).copy(alpha = 0.45f)
+                            )
+                        )
                         Modifier
                             .graphicsLayer {
                                 scaleX = dampedDragAnimation.scaleX
                                 scaleY = dampedDragAnimation.scaleY
                             }
+                            .shadow(3.dp, capsuleShape, clip = false)
                             .clip(capsuleShape)
-                            .background(Color.White)
-                            .border(BorderStroke(1.dp, activeColor.copy(alpha = 0.55f)), capsuleShape)
+                            .background(frostedThumbBrush, capsuleShape)
+                            .border(BorderStroke(RexLiquidGlassTokens.PERF_BORDER_WIDTH_DP.dp, frostedThumbRim), capsuleShape)
                     }
                 )
                 .size(36.dp, 22.dp)
@@ -1081,30 +1266,44 @@ fun RexLiquidToggle(
                             shape = { capsuleShape },
                             effects = {
                                 val p = dampedDragAnimation.pressProgress
-                                if (p > 0.01f) {
-                                    vibrancy()
-                                    blur(4f.dp.toPx() * (1f - p).coerceAtLeast(0.15f))
-                                    if (this.size.width > 4f && this.size.height > 4f) {
-                                        lens(
-                                            refractionHeight = 5f.dp.toPx() * p,
-                                            refractionAmount = 10f.dp.toPx() * p,
-                                            depthEffect = true,
-                                            chromaticAberration = true
-                                        )
-                                    }
+                                vibrancy()
+                                blur(
+                                    (RexLiquidGlassTokens.TOGGLE_THUMB_BLUR_REST_DP -
+                                        RexLiquidGlassTokens.TOGGLE_THUMB_BLUR_PRESS_DELTA_DP * p).dp.toPx()
+                                )
+                                if (this.size.width > 4f && this.size.height > 4f) {
+                                    lens(
+                                        refractionHeight = clampRefractionHeightPx(
+                                            rawPx = (RexLiquidGlassTokens.TOGGLE_THUMB_REFRACTION_HEIGHT_REST_DP +
+                                                RexLiquidGlassTokens.TOGGLE_THUMB_REFRACTION_HEIGHT_PRESS_DELTA_DP * p).dp.toPx(),
+                                            minDimensionPx = this.size.minDimension
+                                        ),
+                                        refractionAmount = (RexLiquidGlassTokens.TOGGLE_THUMB_REFRACTION_AMOUNT_REST_DP +
+                                            RexLiquidGlassTokens.TOGGLE_THUMB_REFRACTION_AMOUNT_PRESS_DELTA_DP * p).dp.toPx(),
+                                        depthEffect = true,
+                                        chromaticAberration = true
+                                    )
                                 }
                             },
                             highlight = {
                                 val p = dampedDragAnimation.pressProgress
-                                Highlight.Ambient.copy(alpha = p)
+                                Highlight.Default.copy(
+                                    alpha = (RexLiquidGlassTokens.TOGGLE_THUMB_HIGHLIGHT_REST_ALPHA +
+                                        (1f - RexLiquidGlassTokens.TOGGLE_THUMB_HIGHLIGHT_REST_ALPHA) * p).coerceIn(0f, 1f)
+                                )
                             },
                             shadow = {
                                 val p = dampedDragAnimation.pressProgress
-                                Shadow(radius = 1.dp + 3.dp * p, color = Color.Black.copy(alpha = 0.16f * p))
+                                Shadow(radius = 2.dp + 3.dp * p, color = Color.Black.copy(alpha = 0.22f + 0.14f * p))
                             },
                             innerShadow = {
                                 val p = dampedDragAnimation.pressProgress
-                                InnerShadow(radius = 1.dp + 3.dp * p, color = Color.White, alpha = p)
+                                InnerShadow(
+                                    radius = 2.dp + 3.dp * p,
+                                    color = Color.White,
+                                    alpha = (RexLiquidGlassTokens.TOGGLE_THUMB_INNER_SHADOW_REST_ALPHA +
+                                        (0.92f - RexLiquidGlassTokens.TOGGLE_THUMB_INNER_SHADOW_REST_ALPHA) * p).coerceIn(0f, 0.92f)
+                                )
                             },
                             layerBlock = {
                                 scaleX = dampedDragAnimation.scaleX
@@ -1115,10 +1314,21 @@ fun RexLiquidToggle(
                             },
                             onDrawSurface = {
                                 val p = dampedDragAnimation.pressProgress
-                                drawRect(Color.White.copy(alpha = (1f - p * 0.90f).coerceIn(0.08f, 1f)))
+                                drawRect(
+                                    Brush.verticalGradient(
+                                        colors = listOf(
+                                            Color.White.copy(alpha = (0.56f - p * 0.28f).coerceIn(0.18f, 0.62f)),
+                                            Color.White.copy(
+                                                alpha = (RexLiquidGlassTokens.TOGGLE_THUMB_WASH_REST_ALPHA - p * 0.26f)
+                                                    .coerceIn(RexLiquidGlassTokens.TOGGLE_THUMB_WASH_PRESS_MIN_ALPHA, 0.50f)
+                                            ),
+                                            activeColor.copy(alpha = (0.18f - p * 0.08f).coerceIn(0.06f, 0.22f))
+                                        )
+                                    )
+                                )
                             }
                         )
-                    } else {
+                    } else if (env.isVinylStudio) {
                         Modifier
                             .graphicsLayer {
                                 scaleX = dampedDragAnimation.scaleX
@@ -1126,6 +1336,30 @@ fun RexLiquidToggle(
                             }
                             .clip(capsuleShape)
                             .background(Color.White.copy(alpha = 0.96f))
+                    } else {
+                        val frostedThumbBrush = Brush.verticalGradient(
+                            colors = listOf(
+                                Color(0xFFF6F9FF).copy(alpha = 0.90f),
+                                Color(0xFFDAE5F5).copy(alpha = 0.84f),
+                                Color(0xFFBFD0E9).copy(alpha = 0.88f)
+                            )
+                        )
+                        val frostedThumbRim = Brush.linearGradient(
+                            colors = listOf(
+                                Color.White.copy(alpha = 0.92f),
+                                activeColor.copy(alpha = 0.45f),
+                                Color(0xFF94A3B8).copy(alpha = 0.42f)
+                            )
+                        )
+                        Modifier
+                            .graphicsLayer {
+                                scaleX = dampedDragAnimation.scaleX
+                                scaleY = dampedDragAnimation.scaleY
+                            }
+                            .shadow(3.dp, capsuleShape, clip = false)
+                            .clip(capsuleShape)
+                            .background(frostedThumbBrush, capsuleShape)
+                            .border(BorderStroke(RexLiquidGlassTokens.PERF_BORDER_WIDTH_DP.dp, frostedThumbRim), capsuleShape)
                     }
                 )
                 .size(34.dp, 24.dp)
@@ -1486,7 +1720,7 @@ fun RexLiquidBottomDock(
             Modifier.adaptiveLiquidGlass(
                 shape = dockShape,
                 tint = containerTint,
-                blurRadius = 18.dp,
+                blurRadius = RexLiquidGlassTokens.PERF_HAZE_BLUR_OVERLAY_DP.dp,
                 elevatedShadow = true,
                 isOverlaySurface = true
             )
@@ -1693,28 +1927,43 @@ fun RexLiquidBottomDock(
                             .background(thumbFill)
                             .border(width = 1.dp, brush = thumbRim, shape = dockShape)
                     } else {
+                        val frostedPillColors = RexLiquidGlassTokens.frostedSurfaceColors(
+                            tint = accentColor.copy(alpha = 0.45f),
+                            amoledPureBlack = env.amoledPureBlack,
+                            isLightTheme = env.isLightTheme,
+                            isHazeBacked = false
+                        )
+                        val frostedPillBrush = Brush.verticalGradient(
+                            colors = listOf(
+                                accentColor.copy(alpha = 0.22f).compositeOver(frostedPillColors[0]).copy(alpha = frostedPillColors[0].alpha),
+                                accentColor.copy(alpha = 0.30f).compositeOver(frostedPillColors[1]).copy(alpha = frostedPillColors[1].alpha),
+                                accentColor.copy(alpha = 0.36f).compositeOver(frostedPillColors[2]).copy(alpha = frostedPillColors[2].alpha)
+                            )
+                        )
                         Modifier
                             .graphicsLayer {
                                 scaleX = dampedDragAnimation.scaleX
                                 scaleY = dampedDragAnimation.scaleY
                             }
                             .clip(dockShape)
+                            .background(frostedPillBrush, dockShape)
                             .background(
                                 Brush.verticalGradient(
                                     colors = listOf(
-                                        Color.White.copy(alpha = 0.24f),
-                                        Color(0xFF141F3A).copy(alpha = 0.62f),
-                                        accentColor.copy(alpha = 0.30f)
+                                        Color.White.copy(alpha = RexLiquidGlassTokens.PERF_INNER_SHEEN_TOP_ALPHA),
+                                        Color.Transparent,
+                                        Color.White.copy(alpha = RexLiquidGlassTokens.PERF_INNER_SHEEN_BOTTOM_ALPHA)
                                     )
-                                )
+                                ),
+                                dockShape
                             )
                             .border(
-                                width = 0.9.dp,
+                                width = RexLiquidGlassTokens.PERF_BORDER_WIDTH_DP.dp,
                                 brush = Brush.linearGradient(
                                     colors = listOf(
-                                        Color.White.copy(alpha = 0.58f),
-                                        accentColor.copy(alpha = 0.45f),
-                                        Color.White.copy(alpha = 0.18f)
+                                        Color.White.copy(alpha = 0.42f),
+                                        accentColor.copy(alpha = 0.40f),
+                                        Color.White.copy(alpha = RexLiquidGlassTokens.PERF_BORDER_BOTTOM_ALPHA)
                                     )
                                 ),
                                 shape = dockShape

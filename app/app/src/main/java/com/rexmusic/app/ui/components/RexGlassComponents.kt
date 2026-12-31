@@ -84,6 +84,7 @@ import com.rexmusic.app.domain.model.PlaybackOriginType
 import com.rexmusic.app.domain.model.Track
 import com.rexmusic.app.ui.theme.LocalRexGlassEnv
 import com.rexmusic.app.ui.theme.RexColors
+import com.rexmusic.app.ui.theme.RexLiquidGlassTokens
 import com.rexmusic.app.ui.theme.adaptiveLiquidGlass
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.StateFlow
@@ -235,9 +236,12 @@ fun RexGlassCard(
             .adaptiveLiquidGlass(
                 shape = shape,
                 tint = tint,
-                blurRadius = 10.dp,
-                refractionHeight = 10.dp,
-                refractionAmount = 18.dp,
+                blurRadius = RexLiquidGlassTokens.CARD_BLUR_DP.dp,
+                refractionHeight = RexLiquidGlassTokens.CARD_REFRACTION_HEIGHT_DP.dp,
+                refractionAmount = RexLiquidGlassTokens.CARD_REFRACTION_AMOUNT_DP.dp,
+                depthRefraction = RexLiquidGlassTokens.CARD_DEPTH_EFFECT,
+                chromaticDispersion = RexLiquidGlassTokens.CARD_CHROMATIC_ABERRATION,
+                innerGlowAlpha = RexLiquidGlassTokens.CARD_INNER_SHADOW_ALPHA,
                 isOverlaySurface = false
             )
             .then(clickableMod)
@@ -456,10 +460,13 @@ fun FloatingMiniPlayer(
             .padding(horizontal = if (compact) 4.dp else 12.dp)
             .adaptiveLiquidGlass(
                 shape = RoundedRectangle(if (compact) 22.dp else 24.dp),
-                tint = Color(0xFF0E182D).copy(alpha = 0.68f),
-                blurRadius = 22.dp,
-                refractionHeight = 16.dp,
-                refractionAmount = 26.dp,
+                tint = Color(0xFF0B1324).copy(alpha = RexLiquidGlassTokens.SHEET_TINT_QUALITY_ALPHA),
+                blurRadius = RexLiquidGlassTokens.OVERLAY_BLUR_DP.dp,
+                refractionHeight = RexLiquidGlassTokens.OVERLAY_REFRACTION_HEIGHT_DP.dp,
+                refractionAmount = RexLiquidGlassTokens.OVERLAY_REFRACTION_AMOUNT_DP.dp,
+                depthRefraction = RexLiquidGlassTokens.OVERLAY_DEPTH_EFFECT,
+                chromaticDispersion = RexLiquidGlassTokens.OVERLAY_CHROMATIC_ABERRATION,
+                innerGlowAlpha = RexLiquidGlassTokens.OVERLAY_INNER_SHADOW_ALPHA,
                 elevatedShadow = true,
                 isOverlaySurface = true
             )

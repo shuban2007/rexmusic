@@ -69,11 +69,13 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.kyant.shapes.Capsule
 import com.kyant.shapes.RoundedRectangle
+import com.rexmusic.app.domain.model.LiquidGlassQuality
 import com.rexmusic.app.domain.model.OnlineCatalogCard
 import com.rexmusic.app.domain.model.OnlineCatalogTrack
 import com.rexmusic.app.domain.model.OnlineItemType
 import com.rexmusic.app.ui.theme.LocalRexGlassEnv
 import com.rexmusic.app.ui.theme.RexColors
+import com.rexmusic.app.ui.theme.RexLiquidGlassTokens
 import com.rexmusic.app.ui.theme.adaptiveLiquidGlass
 import com.rexmusic.app.ui.viewmodel.OnlineDetailModalState
 
@@ -419,15 +421,23 @@ fun OnlineDetailModalDialog(
             contentAlignment = Alignment.Center
         ) {
             val shape = remember { RoundedRectangle(28.dp) }
+            val modalTintAlpha = if (env.quality == LiquidGlassQuality.FULL_REFRACTION) {
+                RexLiquidGlassTokens.MODAL_TINT_QUALITY_ALPHA
+            } else {
+                RexLiquidGlassTokens.MODAL_TINT_PERFORMANCE_ALPHA
+            }
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .adaptiveLiquidGlass(
                         shape = shape,
-                        tint = Color(0xFF0C1426).copy(alpha = 0.84f),
-                        blurRadius = 22.dp,
-                        refractionHeight = 16.dp,
-                        refractionAmount = 24.dp,
+                        tint = Color(0xFF0C1426).copy(alpha = modalTintAlpha),
+                        blurRadius = RexLiquidGlassTokens.CARD_BLUR_DP.dp,
+                        refractionHeight = RexLiquidGlassTokens.OVERLAY_REFRACTION_HEIGHT_DP.dp,
+                        refractionAmount = RexLiquidGlassTokens.OVERLAY_REFRACTION_AMOUNT_DP.dp,
+                        depthRefraction = RexLiquidGlassTokens.CARD_DEPTH_EFFECT,
+                        chromaticDispersion = RexLiquidGlassTokens.CARD_CHROMATIC_ABERRATION,
+                        innerGlowAlpha = RexLiquidGlassTokens.CARD_INNER_SHADOW_ALPHA,
                         isOverlaySurface = false
                     )
                     .clickable(enabled = false) {}
