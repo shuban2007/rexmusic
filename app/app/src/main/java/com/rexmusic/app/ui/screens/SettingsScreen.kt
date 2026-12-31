@@ -63,6 +63,7 @@ import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.SystemUpdate
+import androidx.compose.material.icons.rounded.Widgets
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -130,6 +131,7 @@ private enum class SettingsPearlCategory {
     SPOTIFY_LOGIN,
     YOUTUBE_LOGIN,
     APPEARANCE,
+    WIDGETS,
     PLAYBACK,
     LYRICS_PRIVACY,
     UPDATES,
@@ -302,6 +304,29 @@ fun SettingsScreen(
                 },
                 icon = Icons.Rounded.Palette,
                 tint = env.accentColor
+            ),
+            SettingsPearlSpec(
+                category = SettingsPearlCategory.WIDGETS,
+                title = "Widgets",
+                summary = buildString {
+                    append(
+                        when (prefs.widgetStyle) {
+                            RexWidgetStyle.MATERIAL_3 -> "Material 3"
+                            RexWidgetStyle.VINYL_STUDIO -> "Vinyl"
+                        }
+                    )
+                    append(" • ")
+                    append(prefs.widgetColorMode.label)
+                    if (prefs.widgetAmoledPureBlack && prefs.widgetColorMode != RexThemeColorMode.LIGHT) {
+                        append(" • AMOLED")
+                    }
+                },
+                badge = when (prefs.widgetStyle) {
+                    RexWidgetStyle.MATERIAL_3 -> "M3"
+                    RexWidgetStyle.VINYL_STUDIO -> "Vinyl"
+                },
+                icon = Icons.Rounded.Widgets,
+                tint = RexColors.EmeraldGlow
             ),
             SettingsPearlSpec(
                 category = SettingsPearlCategory.PLAYBACK,
@@ -847,7 +872,7 @@ fun SettingsScreen(
                                             }
                                             if (prefs.appThemeStyle == RexAppThemeStyle.LIQUID_GLASS) {
                                                 Text(
-                                                    text = "Controls Light/Dark on Vinyl, Material 3 & Home Screen Widgets (Liquid Glass stays dark)",
+                                                    text = "Controls Light/Dark on Vinyl & Material 3 (Widgets have their own card)",
                                                     style = MaterialTheme.typography.bodySmall,
                                                     color = RexColors.TextSecondary
                                                 )
@@ -879,42 +904,6 @@ fun SettingsScreen(
                                                             Text(quality.label, style = MaterialTheme.typography.titleMedium, color = RexColors.TextPrimary)
                                                             Text(quality.description, style = MaterialTheme.typography.bodyMedium, color = RexColors.TextSecondary)
                                                         }
-                                                    }
-                                                }
-                                            }
-
-                                            Text(
-                                                "Widget Style",
-                                                style = MaterialTheme.typography.titleMedium,
-                                                color = RexColors.TextPrimary
-                                            )
-                                            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                                                RexWidgetStyle.entries.forEachIndexed { idx, style ->
-                                                    SegmentedButton(
-                                                        selected = prefs.widgetStyle == style,
-                                                        onClick = { viewModel.setWidgetStyle(style) },
-                                                        shape = SegmentedButtonDefaults.itemShape(
-                                                            index = idx,
-                                                            count = RexWidgetStyle.entries.size
-                                                        ),
-                                                        icon = {
-                                                            Icon(
-                                                                imageVector = when (style) {
-                                                                    RexWidgetStyle.MATERIAL_3 -> Icons.Rounded.Palette
-                                                                    RexWidgetStyle.VINYL_STUDIO -> Icons.Rounded.Album
-                                                                },
-                                                                contentDescription = null,
-                                                                modifier = Modifier.size(16.dp)
-                                                            )
-                                                        }
-                                                    ) {
-                                                        Text(
-                                                            when (style) {
-                                                                RexWidgetStyle.MATERIAL_3 -> "Material 3"
-                                                                RexWidgetStyle.VINYL_STUDIO -> "Vinyl"
-                                                            },
-                                                            maxLines = 1
-                                                        )
                                                     }
                                                 }
                                             }
@@ -987,6 +976,156 @@ fun SettingsScreen(
                                                     style = MaterialTheme.typography.bodySmall,
                                                     color = RexColors.TextSecondary
                                                 )
+                                            }
+                                        }
+
+                                        SettingsPearlCategory.WIDGETS -> {
+                                            var draftStyle by remember(activePearlName) { mutableStateOf(prefs.widgetStyle) }
+                                            var draftColorMode by remember(activePearlName) { mutableStateOf(prefs.widgetColorMode) }
+                                            var draftAmoled by remember(activePearlName) { mutableStateOf(prefs.widgetAmoledPureBlack) }
+                                            var savedFeedback by remember(activePearlName) { mutableStateOf(false) }
+
+                                            val hasUnsavedChanges = draftStyle != prefs.widgetStyle ||
+                                                draftColorMode != prefs.widgetColorMode ||
+                                                draftAmoled != prefs.widgetAmoledPureBlack
+
+                                            Text(
+                                                "Preset Style",
+                                                style = MaterialTheme.typography.titleMedium,
+                                                color = RexColors.TextPrimary
+                                            )
+                                            RexWidgetStyle.entries.forEach { style ->
+                                                val selected = draftStyle == style
+                                                val presetTitle = when (style) {
+                                                    RexWidgetStyle.MATERIAL_3 -> "Material 3 (Default)"
+                                                    RexWidgetStyle.VINYL_STUDIO -> "Vinyl Turntable"
+                                                }
+                                                val presetSubtitle = when (style) {
+                                                    RexWidgetStyle.MATERIAL_3 -> "Clean adaptive rounded cover-art card matching Auto Light/Dark"
+                                                    RexWidgetStyle.VINYL_STUDIO -> "Exact player vinyl platter with real chrome tonearm & drop/lift animation"
+                                                }
+                                                Row(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .clip(RoundedCornerShape(14.dp))
+                                                        .background(
+                                                            if (selected) env.accentColor.copy(alpha = 0.14f)
+                                                            else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+                                                        )
+                                                        .clickable {
+                                                            draftStyle = style
+                                                            savedFeedback = false
+                                                        }
+                                                        .padding(vertical = 10.dp, horizontal = 10.dp),
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    RadioButton(
+                                                        selected = selected,
+                                                        onClick = {
+                                                            draftStyle = style
+                                                            savedFeedback = false
+                                                        }
+                                                    )
+                                                    Spacer(Modifier.width(6.dp))
+                                                    Column(Modifier.weight(1f)) {
+                                                        Text(presetTitle, style = MaterialTheme.typography.titleMedium, color = RexColors.TextPrimary)
+                                                        Text(presetSubtitle, style = MaterialTheme.typography.bodySmall, color = RexColors.TextSecondary)
+                                                    }
+                                                }
+                                            }
+
+                                            Text(
+                                                "Widget Appearance",
+                                                style = MaterialTheme.typography.titleMedium,
+                                                color = RexColors.TextPrimary
+                                            )
+                                            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                                                RexThemeColorMode.entries.forEachIndexed { idx, mode ->
+                                                    SegmentedButton(
+                                                        selected = draftColorMode == mode,
+                                                        onClick = {
+                                                            draftColorMode = mode
+                                                            savedFeedback = false
+                                                        },
+                                                        shape = SegmentedButtonDefaults.itemShape(
+                                                            index = idx,
+                                                            count = RexThemeColorMode.entries.size
+                                                        ),
+                                                        icon = {
+                                                            Icon(
+                                                                imageVector = when (mode) {
+                                                                    RexThemeColorMode.SYSTEM -> Icons.Rounded.BrightnessAuto
+                                                                    RexThemeColorMode.LIGHT -> Icons.Rounded.LightMode
+                                                                    RexThemeColorMode.DARK -> Icons.Rounded.DarkMode
+                                                                },
+                                                                contentDescription = null,
+                                                                modifier = Modifier.size(16.dp)
+                                                            )
+                                                        }
+                                                    ) {
+                                                        Text(
+                                                            when (mode) {
+                                                                RexThemeColorMode.SYSTEM -> "Auto"
+                                                                RexThemeColorMode.LIGHT -> "Light"
+                                                                RexThemeColorMode.DARK -> "Dark"
+                                                            },
+                                                            maxLines = 1
+                                                        )
+                                                    }
+                                                }
+                                            }
+
+                                            if (draftColorMode != RexThemeColorMode.LIGHT) {
+                                                ToggleRow(
+                                                    title = "AMOLED Pure Black",
+                                                    subtitle = "Use true black backgrounds when widgets render in Dark mode",
+                                                    checked = draftAmoled,
+                                                    onCheckedChange = {
+                                                        draftAmoled = it
+                                                        savedFeedback = false
+                                                    }
+                                                )
+                                            }
+
+                                            Text(
+                                                "Changes apply to both the 4×2 Hero and 2×1 Compact widgets together when you press Save. Android widgets don't support scrubbing the timeline directly — tap a widget to open the player.",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = RexColors.TextSecondary
+                                            )
+
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Button(
+                                                    onClick = {
+                                                        viewModel.saveWidgetPreset(
+                                                            style = draftStyle,
+                                                            colorMode = draftColorMode,
+                                                            amoledPureBlack = draftAmoled
+                                                        ) {
+                                                            savedFeedback = true
+                                                        }
+                                                    },
+                                                    enabled = hasUnsavedChanges,
+                                                    modifier = Modifier.weight(1f)
+                                                ) {
+                                                    Text(if (hasUnsavedChanges) "Save & Apply" else "Saved")
+                                                }
+                                                if (savedFeedback && !hasUnsavedChanges) {
+                                                    Text(
+                                                        "Applied to both",
+                                                        style = MaterialTheme.typography.labelMedium,
+                                                        color = RexColors.EmeraldGlow
+                                                    )
+                                                } else if (hasUnsavedChanges) {
+                                                    Text(
+                                                        "Unsaved",
+                                                        style = MaterialTheme.typography.labelMedium,
+                                                        color = RexColors.WarmAmber
+                                                    )
+                                                }
                                             }
                                         }
 

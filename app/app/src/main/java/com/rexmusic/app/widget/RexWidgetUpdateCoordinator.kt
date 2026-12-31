@@ -26,7 +26,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
@@ -41,21 +40,20 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 /**
- * Always-live, mutex-serialized coordinator syncing RexMusic playback metadata, real ticking
- * timeline (`playbackManager.positionMs`), artwork, Appearance, and `Material 3 ↔ Vinyl` style
- * switches into the home screen widgets — with zero network/API calls and zero rate-limit impact.
+ * Reliable, zero-spam coordinator syncing RexMusic playback metadata, real ticking timeline
+ * (`playbackManager.positionMs`), canonical artwork, and atomic widget presets (`widgetStyle`,
+ * `widgetColorMode`, `widgetAmoledPureBlack`) directly into single-layout `RemoteViews`.
  *
- * Key guarantees:
- * 1. Observes ALL 5 live local streams (`uiState`, `positionMs`, `currentArtwork`, `preferences`,
- *    `nightMode`) plus an explicit sync pulse from `onEnabled` / `onUpdate` / `onAppWidgetOptionsChanged`
- *    and widget transport buttons.
- * 2. Runs a 1 Hz local heartbeat while playing so the timeline advances smoothly every second and
- *    auto-heals any missed emission or stopped Vinyl spin loop.
- * 3. Serializes every full update, style switch, progress tick, and Vinyl spin frame behind
- *    [updateMutex] + [RexWidgetSyncEngine]'s monotonic generation counter — making it impossible
- *    for a stale `partiallyUpdateAppWidget` from the previous style to corrupt a newly switched
- *    `Material 3 ↔ Vinyl` widget.
- * 4. Wraps every emission in `try/catch` so a transient bitmap/launcher hiccup can never kill sync.
+ * Key design choices (fixes Xiaomi HyperOS / `MiuiHome` lag, stale cover art, wrong Like state,
+ * glitched Play/Pause, frozen timeline, and broken `Material 3 ↔ Vinyl` theme switches):
+ * - **NO 160ms Bitmap Binder flood!** (Earlier 12.5 IPCs/sec of bitmaps choked `AppWidgetService`
+ *   and `MiuiHome`, causing dropped Play/Pause, Art, Like, Timeline, and Theme updates.)
+ * - **Single-layout `RemoteViews` per placed `appWidgetId`** matched to its real live size options
+ *   for 100% atomic updates of Title + Artist + Art + Play/Pause + Like + Cycle + Progress + Theme.
+ * - **1 Hz lightweight (~300 byte, zero-bitmap) `partiallyUpdateAppWidget` timeline tick** matched
+ *   to each Hero widget's exact bucket `layoutRes`, strictly while playing & screen is on.
+ * - Serializes every update behind [updateMutex] + [RexWidgetSyncEngine]'s monotonic generation
+ *   counter so stale timeline ticks can never land on top of a newly saved preset.
  */
 @Singleton
 class RexWidgetUpdateCoordinator @Inject constructor(
@@ -75,22 +73,13 @@ class RexWidgetUpdateCoordinator @Inject constructor(
     @Volatile private var lastFullNightMask: Int = Configuration.UI_MODE_NIGHT_UNDEFINED
     @Volatile private var lastProgressBucketSent: Long = -1L
     @Volatile private var lastSnapshotPersistMs: Long = 0L
-
-    // Preserves exact VinylPlayerView.kt platter rotation angle on pause (22°/sec = 16.36s/rev)
-    @Volatile private var turntableAngleDeg: Float = 0f
-    @Volatile private var spinJob: Job? = null
     @Volatile private var heartbeatJob: Job? = null
-    @Volatile private var activeSpinState: RexWidgetState? = null
-    @Volatile private var activeSpinArtBytes: ByteArray? = null
     @Volatile private var screenInteractive: Boolean = true
 
     private val screenReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             when (intent?.action) {
-                Intent.ACTION_SCREEN_OFF -> {
-                    screenInteractive = false
-                    stopVinylSpinLoopAsync()
-                }
+                Intent.ACTION_SCREEN_OFF -> screenInteractive = false
                 Intent.ACTION_SCREEN_ON -> {
                     screenInteractive = true
                     requestImmediateSync(forceFull = false)
@@ -119,7 +108,6 @@ class RexWidgetUpdateCoordinator @Inject constructor(
 
     fun start() {
         if (!started.compareAndSet(false, true)) return
-        instance = this
         nightModeFlow.value = readUiNightModeMask(appContext.resources?.configuration)
         screenInteractive = powerManager?.isInteractive ?: true
         lastRenderedState = runCatching { RexWidgetSnapshotStore.load(appContext) }.getOrNull()
@@ -132,9 +120,8 @@ class RexWidgetUpdateCoordinator @Inject constructor(
                 addAction(Intent.ACTION_SCREEN_OFF)
             }
             ContextCompat.registerReceiver(appContext, screenReceiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
-        }.onFailure { Log.w(TAG, "Failed to register screen state receiver for vinyl widget spin", it) }
+        }.onFailure { Log.w(TAG, "Failed to register screen state receiver", it) }
 
-        // Main reactive collector combining ALL 5 live local streams + explicit sync pulse
         scope.launch {
             var lastHandledPulse = syncPulseFlow.value.first
             combine(
@@ -174,11 +161,12 @@ class RexWidgetUpdateCoordinator @Inject constructor(
             }
         }
 
-        // Lightweight 1 Hz local heartbeat guarantees continuous timeline & self-healing spin loop
+        // Lightweight 1 Hz local heartbeat keeps timeline ticking smoothly and self-heals missed updates
         heartbeatJob = scope.launch {
             while (isActive) {
                 delay(RexWidgetSyncEngine.LIVE_PROGRESS_TICK_MS)
                 try {
+                    if (!screenInteractive || !(powerManager?.isInteractive ?: true)) continue
                     if (!hasInstalledWidgets(appContext)) continue
                     val ui = playbackManager.uiState.value
                     val livePos = playbackManager.positionMs.value
@@ -189,24 +177,17 @@ class RexWidgetUpdateCoordinator @Inject constructor(
                         activeNotificationSource = playbackManager.activeNotificationSource(),
                         prefs = prefs
                     )
-                    val emission = WidgetRawEmission(
-                        state = state,
-                        emittedArtwork = playbackManager.currentArtwork.value,
-                        effectiveNightModeMask = resolveEffectiveNightModeMask(
-                            themeColorMode = state.themeColorMode,
-                            nightModeMask = nightModeFlow.value
-                        ),
-                        forceFull = false
-                    )
-                    handleEmission(emission)
-                    // Self-heal Vinyl spin loop if active & screen on but job stopped
-                    if (shouldSpinVinyl(activeSpinState) && (spinJob?.isActive != true)) {
-                        ensureVinylSpinLoop(
-                            generation = RexWidgetSyncEngine.currentGeneration(),
-                            state = activeSpinState,
-                            artworkBytes = activeSpinArtBytes
+                    handleEmission(
+                        WidgetRawEmission(
+                            state = state,
+                            emittedArtwork = playbackManager.currentArtwork.value,
+                            effectiveNightModeMask = resolveEffectiveNightModeMask(
+                                themeColorMode = state.themeColorMode,
+                                nightModeMask = nightModeFlow.value
+                            ),
+                            forceFull = false
                         )
-                    }
+                    )
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (err: Throwable) {
@@ -230,7 +211,7 @@ class RexWidgetUpdateCoordinator @Inject constructor(
         }
         val artHash = resolvedArtBytes?.contentHashCode() ?: 0
 
-        val spinRestartSpec: Triple<Long, RexWidgetState, ByteArray?>? = updateMutex.withLock {
+        updateMutex.withLock {
             val plan = RexWidgetSyncEngine.planUpdate(
                 previousState = lastRenderedState,
                 previousTransitionKey = lastFullTransitionKey,
@@ -243,7 +224,7 @@ class RexWidgetUpdateCoordinator @Inject constructor(
             )
 
             when (plan.action) {
-                RexWidgetSyncEngine.UpdateAction.NO_OP -> null
+                RexWidgetSyncEngine.UpdateAction.NO_OP -> Unit
 
                 RexWidgetSyncEngine.UpdateAction.PARTIAL_PROGRESS_ONLY -> {
                     val gen = RexWidgetSyncEngine.currentGeneration()
@@ -254,20 +235,11 @@ class RexWidgetUpdateCoordinator @Inject constructor(
                     if (hasInstalledWidgets(appContext)) {
                         RexWidgetProviders.updateProgressOnly(appContext, state, expectedGeneration = gen)
                     }
-                    null
                 }
 
                 RexWidgetSyncEngine.UpdateAction.FULL_STYLE_SWITCH,
                 RexWidgetSyncEngine.UpdateAction.FULL_METADATA_CHANGE -> {
-                    // Advance generation FIRST and cancel+join spin job BEFORE swapping layouts
-                    // so no stale Vinyl partial update can EVER land on a Material 3 widget.
-                    val newGen = RexWidgetSyncEngine.nextGeneration()
-                    val oldSpin = spinJob
-                    spinJob = null
-                    if (oldSpin != null && oldSpin.isActive) {
-                        oldSpin.cancelAndJoin()
-                    }
-
+                    RexWidgetSyncEngine.nextGeneration()
                     val state = plan.sanitizedState
                     if (plan.action == RexWidgetSyncEngine.UpdateAction.FULL_STYLE_SWITCH) {
                         RexWidgetArtworkRenderer.clearCache()
@@ -290,105 +262,17 @@ class RexWidgetUpdateCoordinator @Inject constructor(
                     }
                     persistSnapshotThrottled(state, force = true)
 
-                    activeSpinState = state
-                    activeSpinArtBytes = cachedArt
-
                     if (hasInstalledWidgets(appContext)) {
                         runCatching {
                             RexWidgetProviders.updateAllWidgets(
                                 context = appContext,
                                 state = state,
                                 artworkBytes = cachedArt,
-                                previousIsPlaying = plan.previousIsPlayingForAnimation,
-                                turntableAngleDeg = turntableAngleDeg
+                                previousIsPlaying = plan.previousIsPlayingForAnimation
                             )
                         }.onFailure { Log.w(TAG, "Failed full widget update (${plan.action})", it) }
                     }
-                    if (shouldSpinVinyl(state)) Triple(newGen, state, cachedArt) else null
                 }
-            }
-        }
-
-        if (spinRestartSpec != null) {
-            ensureVinylSpinLoop(
-                generation = spinRestartSpec.first,
-                state = spinRestartSpec.second,
-                artworkBytes = spinRestartSpec.third
-            )
-        }
-    }
-
-    private fun shouldSpinVinyl(state: RexWidgetState?): Boolean =
-        state != null &&
-            state.hasTrack &&
-            state.isPlaying &&
-            state.widgetStyle == RexWidgetStyle.VINYL_STUDIO &&
-            screenInteractive &&
-            (powerManager?.isInteractive ?: true) &&
-            hasInstalledWidgets(appContext)
-
-    private fun stopVinylSpinLoopAsync() {
-        val job = spinJob
-        spinJob = null
-        job?.cancel()
-    }
-
-    private fun ensureVinylSpinLoop(
-        generation: Long,
-        state: RexWidgetState?,
-        artworkBytes: ByteArray?
-    ) {
-        if (state == null || !shouldSpinVinyl(state)) return
-        if (!RexWidgetSyncEngine.isGenerationCurrent(generation)) return
-        spinJob?.cancel()
-        spinJob = scope.launch {
-            try {
-                val isLight = RexWidgetArtworkRenderer.resolveIsLight(appContext, state.themeColorMode)
-                val palette = RexWidgetArtworkRenderer.resolvePalette(appContext, state, isLight, artworkBytes)
-                val compactBase = RexWidgetArtworkRenderer.renderVinylLabelBase(
-                    appContext, RexWidgetKind.COMPACT_BAR, state, artworkBytes, palette
-                )
-                val heroBase = RexWidgetArtworkRenderer.renderVinylLabelBase(
-                    appContext, RexWidgetKind.HERO_PLAYER, state, artworkBytes, palette
-                )
-                var lastTickMs = SystemClock.elapsedRealtime()
-                while (
-                    isActive &&
-                    RexWidgetSyncEngine.isGenerationCurrent(generation) &&
-                    screenInteractive &&
-                    (powerManager?.isInteractive ?: true)
-                ) {
-                    delay(VINYL_SPIN_FRAME_MS)
-                    if (!RexWidgetSyncEngine.isGenerationCurrent(generation)) break
-                    if (!hasInstalledWidgets(appContext)) break
-                    val nowMs = SystemClock.elapsedRealtime()
-                    val dtSec = ((nowMs - lastTickMs).coerceIn(0L, 500L)) / 1000f
-                    lastTickMs = nowMs
-                    turntableAngleDeg = (turntableAngleDeg + dtSec * RexWidgetArtworkRenderer.TURNTABLE_DEG_PER_SEC) % 360f
-
-                    // Fresh immutable bitmap per frame avoids GPU texture/generationId aliasing on HyperOS
-                    val compactBmp = RexWidgetArtworkRenderer.renderRotatedVinylLabel(compactBase, turntableAngleDeg)
-                    val heroBmp = RexWidgetArtworkRenderer.renderRotatedVinylLabel(heroBase, turntableAngleDeg)
-
-                    updateMutex.withLock {
-                        if (
-                            RexWidgetSyncEngine.isGenerationCurrent(generation) &&
-                            activeSpinState?.widgetStyle == RexWidgetStyle.VINYL_STUDIO &&
-                            activeSpinState?.isPlaying == true
-                        ) {
-                            RexWidgetProviders.updateVinylLabelRotationOnly(
-                                context = appContext,
-                                compactLabelBitmap = compactBmp,
-                                heroLabelBitmap = heroBmp,
-                                expectedGeneration = generation
-                            )
-                        }
-                    }
-                }
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (err: Throwable) {
-                Log.w(TAG, "Vinyl spin frame loop error (heartbeat will recover)", err)
             }
         }
     }
@@ -411,25 +295,16 @@ class RexWidgetUpdateCoordinator @Inject constructor(
 
     companion object {
         private const val TAG = "RexWidgetCoordinator"
-        private const val VINYL_SPIN_FRAME_MS = 160L
         private const val SNAPSHOT_PERSIST_INTERVAL_MS = 5_000L
 
         private val pulseCounter = AtomicLong(0L)
         private val syncPulseFlow = MutableStateFlow(0L to false)
-
-        @Volatile
-        private var instance: RexWidgetUpdateCoordinator? = null
 
         private val PROVIDER_CLASSES: List<Class<*>> = listOf(
             RexCompactBarWidgetProvider::class.java,
             RexMaterial3WidgetProvider::class.java
         )
 
-        /**
-         * Triggers an immediate live sync from `RexPlaybackManager` (safe to call from
-         * `AppWidgetProvider.onEnabled` / `onUpdate` / `onAppWidgetOptionsChanged` and
-         * `RexWidgetActionReceiver`).
-         */
         fun requestImmediateSync(forceFull: Boolean = false) {
             val next = pulseCounter.incrementAndGet()
             syncPulseFlow.value = next to forceFull
@@ -480,9 +355,9 @@ class RexWidgetUpdateCoordinator @Inject constructor(
                     sourceKind = sourceKind,
                     originBadge = originBadge,
                     appThemeStyle = prefs.appThemeStyle,
-                    themeColorMode = prefs.themeColorMode,
+                    themeColorMode = prefs.widgetColorMode,
                     widgetStyle = prefs.widgetStyle,
-                    amoledPureBlack = prefs.amoledPureBlack,
+                    amoledPureBlack = prefs.widgetAmoledPureBlack,
                     hasTrack = hasTrack,
                     artworkUri = surface.artworkUri,
                     updatedAtMs = nowMs

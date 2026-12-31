@@ -23,8 +23,8 @@ enum class RexWidgetStyle {
     VINYL_STUDIO;
 
     companion object {
-        fun defaultForAppTheme(appThemeStyle: RexAppThemeStyle): RexWidgetStyle =
-            if (appThemeStyle == RexAppThemeStyle.VINYL_STUDIO) VINYL_STUDIO else MATERIAL_3
+        fun defaultForAppTheme(@Suppress("UNUSED_PARAMETER") appThemeStyle: RexAppThemeStyle): RexWidgetStyle =
+            MATERIAL_3
 
         fun fromRaw(raw: String?): RexWidgetStyle? {
             val normalized = raw?.trim()?.uppercase() ?: return null

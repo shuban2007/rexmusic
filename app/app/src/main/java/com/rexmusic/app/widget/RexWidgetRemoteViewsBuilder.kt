@@ -43,7 +43,12 @@ object RexWidgetRemoteViewsBuilder {
     private const val RC_CYCLE_REPEAT = 14
     private const val RC_CYCLE_MODE = 15
 
-    fun buildResponsiveRemoteViews(
+    /**
+     * Builds ONE clean single-layout RemoteViews matched to the placed widget's exact
+     * `AppWidgetManager.getAppWidgetOptions(appWidgetId)` dimensions — eliminating
+     * `RemoteViews(Map<SizeF, RemoteViews>)` overhead and Xiaomi HyperOS partial-update drops.
+     */
+    fun buildSingleWidgetRemoteViews(
         context: Context,
         kind: RexWidgetKind,
         state: RexWidgetState,
@@ -52,35 +57,41 @@ object RexWidgetRemoteViewsBuilder {
         previousIsPlaying: Boolean? = null,
         turntableAngleDeg: Float = 0f
     ): RemoteViews {
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            val map = linkedMapOf<SizeF, RemoteViews>()
-            for ((size, bucket) in sizeBreakpointsFor(kind)) {
-                map[size] = buildForBucket(
-                    context = context,
-                    kind = kind,
-                    state = state,
-                    artworkBytes = artworkBytes,
-                    bucket = bucket,
-                    previousIsPlaying = previousIsPlaying,
-                    turntableAngleDeg = turntableAngleDeg
-                )
-            }
-            RemoteViews(map)
-        } else {
-            val minW = options?.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 0) ?: 0
-            val minH = options?.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 0) ?: 0
-            val bucket = selectBucket(kind, minW, minH)
-            buildForBucket(
-                context = context,
-                kind = kind,
-                state = state,
-                artworkBytes = artworkBytes,
-                bucket = bucket,
-                previousIsPlaying = previousIsPlaying,
-                turntableAngleDeg = turntableAngleDeg
-            )
-        }
+        val bucket = resolveBucketFromOptions(kind, options)
+        return buildForBucket(
+            context = context,
+            kind = kind,
+            state = state,
+            artworkBytes = artworkBytes,
+            bucket = bucket,
+            previousIsPlaying = previousIsPlaying,
+            turntableAngleDeg = turntableAngleDeg
+        )
     }
+
+    internal fun resolveBucketFromOptions(kind: RexWidgetKind, options: Bundle?): RexWidgetSizeBucket {
+        val minW = options?.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 0) ?: 0
+        val minH = options?.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 0) ?: 0
+        return selectBucket(kind, minW, minH)
+    }
+
+    fun buildResponsiveRemoteViews(
+        context: Context,
+        kind: RexWidgetKind,
+        state: RexWidgetState,
+        artworkBytes: ByteArray?,
+        options: Bundle?,
+        previousIsPlaying: Boolean? = null,
+        turntableAngleDeg: Float = 0f
+    ): RemoteViews = buildSingleWidgetRemoteViews(
+        context = context,
+        kind = kind,
+        state = state,
+        artworkBytes = artworkBytes,
+        options = options,
+        previousIsPlaying = previousIsPlaying,
+        turntableAngleDeg = turntableAngleDeg
+    )
 
     fun selectBucket(kind: RexWidgetKind, minWidthDp: Int, minHeightDp: Int): RexWidgetSizeBucket {
         if (minWidthDp <= 0 && minHeightDp <= 0) {
@@ -289,22 +300,25 @@ object RexWidgetRemoteViewsBuilder {
     }
 
     /**
-     * Lightweight (~1 KB) partial progress update for [AppWidgetManager.partiallyUpdateAppWidget]
-     * so timelines stay fresh while playing without re-sending bitmaps or resetting turntable animations.
+     * Lightweight (~300 byte, zero-bitmap) partial progress update matched to the widget's exact
+     * live [bucket] layout so OEM launchers (including Xiaomi HyperOS) smoothly advance the
+     * timeline bar every second without re-sending bitmaps or resetting tonearm animations.
      */
     internal fun buildPartialProgressRemoteViews(
         context: Context,
         kind: RexWidgetKind,
-        state: RexWidgetState
+        state: RexWidgetState,
+        bucket: RexWidgetSizeBucket = RexWidgetSizeBucket.WIDE
     ): RemoteViews? {
         if (kind != RexWidgetKind.HERO_PLAYER) return null
+        if (!hasView(kind, bucket, ViewId.PROGRESS)) return null
         val progressVal = (state.progressFraction * PROGRESS_MAX).toInt().coerceIn(0, PROGRESS_MAX)
         val activeId = when (state.sourceKind) {
             MusicSourceKind.LOCAL -> R.id.widget_progress_local
             MusicSourceKind.YOUTUBE_MUSIC -> R.id.widget_progress_yt
             MusicSourceKind.SPOTIFY -> R.id.widget_progress_spotify
         }
-        val layoutRes = layoutResFor(kind, state.widgetStyle, RexWidgetSizeBucket.WIDE)
+        val layoutRes = layoutResFor(kind, state.widgetStyle, bucket)
         return RemoteViews(context.packageName, layoutRes).apply {
             for (id in intArrayOf(R.id.widget_progress_local, R.id.widget_progress_yt, R.id.widget_progress_spotify)) {
                 setViewVisibility(id, if (id == activeId) View.VISIBLE else View.GONE)

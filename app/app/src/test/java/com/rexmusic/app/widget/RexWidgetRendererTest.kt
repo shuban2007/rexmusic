@@ -210,9 +210,9 @@ class RexWidgetRendererTest {
         val state = RexWidgetState(trackId = 7L, widgetStyle = RexWidgetStyle.VINYL_STUDIO, hasTrack = true)
         val palette = RexWidgetArtworkRenderer.resolvePalette(context, state, isLight = false)
         val base = RexWidgetArtworkRenderer.renderVinylLabelBase(context, RexWidgetKind.HERO_PLAYER, state, art, palette)
-        assertEquals(96, base.width)
+        assertEquals(160, base.width)
         val rotated = RexWidgetArtworkRenderer.renderRotatedVinylLabel(base, 44.0f)
-        assertEquals(96, rotated.width)
+        assertEquals(160, rotated.width)
         assertTrue(hasOpaquePixels(rotated))
         val rv = RexWidgetRemoteViewsBuilder.buildPartialVinylLabelRemoteViews(context, RexWidgetKind.HERO_PLAYER, rotated)
         val inflated = rv.apply(context, FrameLayout(context))
@@ -396,6 +396,40 @@ class RexWidgetRendererTest {
         val inflated = partial!!.apply(context, FrameLayout(context))
         assertEquals(View.VISIBLE, inflated.findViewById<View>(R.id.widget_progress_spotify).visibility)
         assertEquals(500, inflated.findViewById<android.widget.ProgressBar>(R.id.widget_progress_spotify).progress)
+        // Compact Hero layout has no progress bar, so partial progress update safely returns null
+        assertNull(
+            RexWidgetRemoteViewsBuilder.buildPartialProgressRemoteViews(
+                context,
+                RexWidgetKind.HERO_PLAYER,
+                RexWidgetState(trackId = 88L, durationMs = 200_000L, positionMs = 100_000L, hasTrack = true),
+                bucket = RexWidgetSizeBucket.COMPACT
+            )
+        )
+        // Single-layout RemoteViews matches live options bucket directly without RemoteViews(Map)
+        val opts = Bundle().apply {
+            putInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 320)
+            putInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 190)
+        }
+        val singleRv = RexWidgetRemoteViewsBuilder.buildSingleWidgetRemoteViews(
+            context = context,
+            kind = RexWidgetKind.HERO_PLAYER,
+            state = RexWidgetState(
+                trackId = 91L,
+                title = "Single Layout",
+                artist = "Rex",
+                durationMs = 100_000L,
+                positionMs = 40_000L,
+                isPlaying = true,
+                isLiked = false,
+                widgetStyle = RexWidgetStyle.MATERIAL_3,
+                hasTrack = true
+            ),
+            artworkBytes = art,
+            options = opts
+        )
+        val singleView = singleRv.apply(context, FrameLayout(context))
+        assertEquals("Single Layout", singleView.findViewById<TextView>(R.id.widget_title).text.toString())
+        assertEquals(400, singleView.findViewById<android.widget.ProgressBar>(R.id.widget_progress_local).progress)
     }
 
     @Test

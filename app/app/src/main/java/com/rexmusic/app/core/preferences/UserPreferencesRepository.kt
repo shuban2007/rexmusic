@@ -114,7 +114,9 @@ data class UserPreferencesSnapshot(
     val favoritePlaylistKeys: Set<String> = emptySet(),
     val subscribedArtists: Set<String> = emptySet(),
     val savedOnlineCollections: List<SavedOnlineCollection> = emptyList(),
-    val widgetStyle: RexWidgetStyle = RexWidgetStyle.defaultForAppTheme(appThemeStyle)
+    val widgetStyle: RexWidgetStyle = RexWidgetStyle.MATERIAL_3,
+    val widgetColorMode: RexThemeColorMode = RexThemeColorMode.SYSTEM,
+    val widgetAmoledPureBlack: Boolean = false
 )
 
 data class SpotifyTokens(
@@ -139,6 +141,8 @@ class UserPreferencesRepository @Inject constructor(
         val APP_THEME_STYLE = stringPreferencesKey("app_theme_style")
         val THEME_COLOR_MODE = stringPreferencesKey("theme_color_mode")
         val WIDGET_STYLE = stringPreferencesKey("widget_style")
+        val WIDGET_COLOR_MODE = stringPreferencesKey("widget_color_mode")
+        val WIDGET_AMOLED_PURE_BLACK = booleanPreferencesKey("widget_amoled_pure_black")
         val LIQUID_GLASS_QUALITY = stringPreferencesKey("liquid_glass_quality")
         val ALBUM_VISUALIZER_STYLE = stringPreferencesKey("album_visualizer_style")
         val VISUALIZER_INTENSITY = floatPreferencesKey("visualizer_intensity")
@@ -272,7 +276,11 @@ class UserPreferencesRepository @Inject constructor(
         } ?: RexAppThemeStyle.VINYL_STUDIO
         val resolvedWidgetStyle = prefs.safeString(Keys.WIDGET_STYLE)?.let {
             RexWidgetStyle.fromRaw(it)
-        } ?: RexWidgetStyle.defaultForAppTheme(resolvedAppThemeStyle)
+        } ?: RexWidgetStyle.MATERIAL_3
+        val resolvedWidgetColorMode = prefs.safeString(Keys.WIDGET_COLOR_MODE)?.let {
+            runCatching { RexThemeColorMode.valueOf(it) }.getOrNull()
+        } ?: RexThemeColorMode.SYSTEM
+        val resolvedWidgetAmoled = prefs.safeBoolean(Keys.WIDGET_AMOLED_PURE_BLACK) ?: false
 
         UserPreferencesSnapshot(
             scanMode = prefs.safeString(Keys.SCAN_MODE)?.let {
@@ -404,7 +412,9 @@ class UserPreferencesRepository @Inject constructor(
             favoritePlaylistKeys = prefs.safeStringSet(Keys.FAVORITE_PLAYLIST_KEYS) ?: emptySet(),
             subscribedArtists = prefs.safeStringSet(Keys.SUBSCRIBED_ARTISTS) ?: emptySet(),
             savedOnlineCollections = decodeSavedOnlineCollections(prefs.safeString(Keys.SAVED_ONLINE_COLLECTIONS_JSON)),
-            widgetStyle = resolvedWidgetStyle
+            widgetStyle = resolvedWidgetStyle,
+            widgetColorMode = resolvedWidgetColorMode,
+            widgetAmoledPureBlack = resolvedWidgetAmoled
         )
     }
 
@@ -452,6 +462,18 @@ class UserPreferencesRepository @Inject constructor(
 
     suspend fun setWidgetStyle(style: RexWidgetStyle) {
         context.rexDataStore.edit { it[Keys.WIDGET_STYLE] = style.name }
+    }
+
+    suspend fun saveWidgetPreset(
+        style: RexWidgetStyle,
+        colorMode: RexThemeColorMode,
+        amoledPureBlack: Boolean
+    ) {
+        context.rexDataStore.edit {
+            it[Keys.WIDGET_STYLE] = style.name
+            it[Keys.WIDGET_COLOR_MODE] = colorMode.name
+            it[Keys.WIDGET_AMOLED_PURE_BLACK] = amoledPureBlack
+        }
     }
 
     suspend fun setLiquidGlassQuality(quality: LiquidGlassQuality) {

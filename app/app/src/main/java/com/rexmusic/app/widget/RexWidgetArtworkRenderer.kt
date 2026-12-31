@@ -687,8 +687,8 @@ object RexWidgetArtworkRenderer {
     }
 
     internal fun sharedVinylLabelSizePx(kind: RexWidgetKind): Int = when (kind) {
-        RexWidgetKind.COMPACT_BAR -> 64
-        RexWidgetKind.HERO_PLAYER -> 96
+        RexWidgetKind.COMPACT_BAR -> 112
+        RexWidgetKind.HERO_PLAYER -> 160
     }
 
     internal fun renderVinylPlatterLayerBitmap(

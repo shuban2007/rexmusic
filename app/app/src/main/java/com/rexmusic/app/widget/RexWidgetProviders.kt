@@ -102,14 +102,17 @@ object RexWidgetProviders {
         val manager = AppWidgetManager.getInstance(context) ?: return
         val ids = manager.getAppWidgetIds(ComponentName(context, RexMaterial3WidgetProvider::class.java))
         if (ids.isEmpty()) return
-        val partial = RexWidgetRemoteViewsBuilder.buildPartialProgressRemoteViews(
-            context = context,
-            kind = RexWidgetKind.HERO_PLAYER,
-            state = state
-        ) ?: return
         for (appWidgetId in ids) {
             if (!RexWidgetSyncEngine.isGenerationCurrent(expectedGeneration)) return
             runCatching {
+                val options = runCatching { manager.getAppWidgetOptions(appWidgetId) }.getOrNull()
+                val bucket = RexWidgetRemoteViewsBuilder.resolveBucketFromOptions(RexWidgetKind.HERO_PLAYER, options)
+                val partial = RexWidgetRemoteViewsBuilder.buildPartialProgressRemoteViews(
+                    context = context,
+                    kind = RexWidgetKind.HERO_PLAYER,
+                    state = state,
+                    bucket = bucket
+                ) ?: return@runCatching
                 manager.partiallyUpdateAppWidget(appWidgetId, partial)
             }.onFailure {
                 Log.w("RexWidgetProviders", "Failed partial progress update for widget $appWidgetId", it)
@@ -129,9 +132,9 @@ object RexWidgetProviders {
     ) {
         val sanitized = RexWidgetSyncEngine.sanitizeState(state)
         for (appWidgetId in appWidgetIds) {
-            val options = runCatching { manager.getAppWidgetOptions(appWidgetId) }.getOrNull()
-            val primaryOk = runCatching {
-                val rv = RexWidgetRemoteViewsBuilder.buildResponsiveRemoteViews(
+            runCatching {
+                val options = runCatching { manager.getAppWidgetOptions(appWidgetId) }.getOrNull()
+                val rv = RexWidgetRemoteViewsBuilder.buildSingleWidgetRemoteViews(
                     context = context,
                     kind = kind,
                     state = sanitized,
@@ -142,27 +145,7 @@ object RexWidgetProviders {
                 )
                 manager.updateAppWidget(appWidgetId, rv)
             }.onFailure {
-                Log.w("RexWidgetProviders", "Primary responsive update failed for $kind widget $appWidgetId; retrying single-bucket", it)
-            }.isSuccess
-
-            if (!primaryOk) {
-                runCatching {
-                    val minW = options?.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 0) ?: 0
-                    val minH = options?.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 0) ?: 0
-                    val bucket = RexWidgetRemoteViewsBuilder.selectBucket(kind, minW, minH)
-                    val fallbackRv = RexWidgetRemoteViewsBuilder.buildForBucket(
-                        context = context,
-                        kind = kind,
-                        state = sanitized,
-                        artworkBytes = artworkBytes,
-                        bucket = bucket,
-                        previousIsPlaying = null,
-                        turntableAngleDeg = turntableAngleDeg
-                    )
-                    manager.updateAppWidget(appWidgetId, fallbackRv)
-                }.onFailure {
-                    Log.w("RexWidgetProviders", "Fallback single-bucket update failed for $kind widget $appWidgetId", it)
-                }
+                Log.w("RexWidgetProviders", "Failed update for $kind widget $appWidgetId", it)
             }
         }
     }

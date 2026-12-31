@@ -260,7 +260,27 @@ class SettingsViewModel @Inject constructor(
     }
 
     fun setWidgetStyle(style: RexWidgetStyle) {
-        viewModelScope.launch { prefsRepo.setWidgetStyle(style) }
+        viewModelScope.launch {
+            prefsRepo.setWidgetStyle(style)
+            com.rexmusic.app.widget.RexWidgetUpdateCoordinator.requestImmediateSync(forceFull = true)
+        }
+    }
+
+    fun saveWidgetPreset(
+        style: RexWidgetStyle,
+        colorMode: RexThemeColorMode,
+        amoledPureBlack: Boolean,
+        onSaved: () -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            prefsRepo.saveWidgetPreset(
+                style = style,
+                colorMode = colorMode,
+                amoledPureBlack = amoledPureBlack
+            )
+            com.rexmusic.app.widget.RexWidgetUpdateCoordinator.requestImmediateSync(forceFull = true)
+            onSaved()
+        }
     }
 
     fun setAlbumVisualizerStyle(style: AlbumVisualizerStyle) {

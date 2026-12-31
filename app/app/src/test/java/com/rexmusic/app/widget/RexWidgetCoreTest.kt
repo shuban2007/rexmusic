@@ -211,8 +211,8 @@ class RexWidgetCoreTest {
                 onlineModeEnabled = false,
                 activeOnlineSource = "YOUTUBE_MUSIC",
                 appThemeStyle = RexAppThemeStyle.MATERIAL_3,
-                themeColorMode = RexThemeColorMode.DARK,
-                amoledPureBlack = true
+                widgetColorMode = RexThemeColorMode.DARK,
+                widgetAmoledPureBlack = true
             ),
             nowMs = 400L
         )
@@ -413,43 +413,36 @@ class RexWidgetCoreTest {
     }
 
     @Test
-    fun widgetStyle_derivesDefaultFromAppThemeAndPersistsExplicitOverride() = runTest {
-        assertEquals(RexWidgetStyle.VINYL_STUDIO, RexWidgetStyle.defaultForAppTheme(RexAppThemeStyle.VINYL_STUDIO))
+    fun widgetStyle_defaultsToMaterial3AutoAndSavesPresetAtomically() = runTest {
+        assertEquals(RexWidgetStyle.MATERIAL_3, RexWidgetStyle.defaultForAppTheme(RexAppThemeStyle.VINYL_STUDIO))
         assertEquals(RexWidgetStyle.MATERIAL_3, RexWidgetStyle.defaultForAppTheme(RexAppThemeStyle.MATERIAL_3))
         assertEquals(RexWidgetStyle.MATERIAL_3, RexWidgetStyle.defaultForAppTheme(RexAppThemeStyle.LIQUID_GLASS))
 
-        assertEquals(
-            RexWidgetStyle.VINYL_STUDIO,
-            UserPreferencesSnapshot(appThemeStyle = RexAppThemeStyle.VINYL_STUDIO).widgetStyle
-        )
-        assertEquals(
-            RexWidgetStyle.MATERIAL_3,
-            UserPreferencesSnapshot(appThemeStyle = RexAppThemeStyle.MATERIAL_3).widgetStyle
-        )
-        assertEquals(
-            RexWidgetStyle.MATERIAL_3,
-            UserPreferencesSnapshot(appThemeStyle = RexAppThemeStyle.LIQUID_GLASS).widgetStyle
-        )
+        assertEquals(RexWidgetStyle.MATERIAL_3, UserPreferencesSnapshot().widgetStyle)
+        assertEquals(RexThemeColorMode.SYSTEM, UserPreferencesSnapshot().widgetColorMode)
+        assertFalse(UserPreferencesSnapshot().widgetAmoledPureBlack)
 
         val prefsRepo = UserPreferencesRepository(context)
-        prefsRepo.setAppThemeStyle(RexAppThemeStyle.LIQUID_GLASS)
-        assertEquals(RexWidgetStyle.MATERIAL_3, prefsRepo.preferences.first().widgetStyle)
-
-        prefsRepo.setAppThemeStyle(RexAppThemeStyle.VINYL_STUDIO)
-        assertEquals(RexWidgetStyle.VINYL_STUDIO, prefsRepo.preferences.first().widgetStyle)
-
-        prefsRepo.setAppThemeStyle(RexAppThemeStyle.MATERIAL_3)
-        assertEquals(RexWidgetStyle.MATERIAL_3, prefsRepo.preferences.first().widgetStyle)
-
-        // Explicit user override survives app theme changes
-        prefsRepo.setWidgetStyle(RexWidgetStyle.VINYL_STUDIO)
-        assertEquals(RexWidgetStyle.VINYL_STUDIO, prefsRepo.preferences.first().widgetStyle)
-        prefsRepo.setAppThemeStyle(RexAppThemeStyle.LIQUID_GLASS)
-        assertEquals(RexWidgetStyle.VINYL_STUDIO, prefsRepo.preferences.first().widgetStyle)
-
-        prefsRepo.setWidgetStyle(RexWidgetStyle.MATERIAL_3)
         prefsRepo.setAppThemeStyle(RexAppThemeStyle.VINYL_STUDIO)
         assertEquals(RexWidgetStyle.MATERIAL_3, prefsRepo.preferences.first().widgetStyle)
+        assertEquals(RexThemeColorMode.SYSTEM, prefsRepo.preferences.first().widgetColorMode)
+
+        prefsRepo.saveWidgetPreset(
+            style = RexWidgetStyle.VINYL_STUDIO,
+            colorMode = RexThemeColorMode.DARK,
+            amoledPureBlack = true
+        )
+        val saved = prefsRepo.preferences.first()
+        assertEquals(RexWidgetStyle.VINYL_STUDIO, saved.widgetStyle)
+        assertEquals(RexThemeColorMode.DARK, saved.widgetColorMode)
+        assertTrue(saved.widgetAmoledPureBlack)
+
+        // App theme changes do NOT overwrite the saved widget preset
+        prefsRepo.setAppThemeStyle(RexAppThemeStyle.LIQUID_GLASS)
+        val afterAppTheme = prefsRepo.preferences.first()
+        assertEquals(RexWidgetStyle.VINYL_STUDIO, afterAppTheme.widgetStyle)
+        assertEquals(RexThemeColorMode.DARK, afterAppTheme.widgetColorMode)
+        assertTrue(afterAppTheme.widgetAmoledPureBlack)
     }
 
     @Test
@@ -460,9 +453,9 @@ class RexWidgetCoreTest {
                 activeNotificationSource = MusicSourceKind.LOCAL,
                 prefs = UserPreferencesSnapshot(
                     appThemeStyle = RexAppThemeStyle.LIQUID_GLASS,
-                    themeColorMode = mode,
+                    widgetColorMode = mode,
                     widgetStyle = RexWidgetStyle.VINYL_STUDIO,
-                    amoledPureBlack = false
+                    widgetAmoledPureBlack = false
                 ),
                 nowMs = 500L
             )
