@@ -133,10 +133,10 @@ If you listen with wired **In-Ear Monitors (IEMs)**, balanced **USB-C DAC dongle
 |---|---|---|
 | **Official Website** | [rexmusic.antideploy.app](https://rexmusic.antideploy.app) | Full showcase, live feature walkthrough & changelog |
 | **Download Portal** | [rexmusic.antideploy.app/download](https://rexmusic.antideploy.app/download) | Guided install instructions & checksum verification |
-| **Latest Stable (`v1.0.52`)** | [**RexMusic-1.0.52.apk**](https://github.com/shuban2007/rexmusic/releases/download/v1.0.52/RexMusic-1.0.52.apk) | Android 8+ • Size TBD (pending release build) • [Release Notes](https://github.com/shuban2007/rexmusic/releases/tag/v1.0.52) |
+| **Latest Stable (`v1.0.52`)** | [**RexMusic-1.0.52.apk**](https://github.com/shuban2007/rexmusic/releases/download/v1.0.52/RexMusic-1.0.52.apk) | Android 8+ • `87.0 MB` • [Release Notes](https://github.com/shuban2007/rexmusic/releases/tag/v1.0.52) |
 | **Archived Offline-Only (`v1.0.22`)** | [**RexMusic-1.0.22.apk**](https://github.com/shuban2007/rexmusic/releases/download/v1.0.22/RexMusic-1.0.22.apk) | Android 8+ • `134.0 MB` • [Release Notes](https://github.com/shuban2007/rexmusic/releases/tag/v1.0.22) |
 
-> **APK SHA-256 (`v1.0.52`):** `PENDING_RELEASE_BUILD_SHA256` *(filled when release APK is built)*  
+> **APK SHA-256 (`v1.0.52`):** `db83391a1d21dd80fec652189f6e79ac922a4e3bb0c5e7fed8988dc812831b17`  
 > **Archived APK SHA-256 (`v1.0.22`):** `7ed03d20117ce65a0cacfdb7e643490b46ec56928dbfc8b5572379720d86d588`
 
 ### Quick 3-Step Setup on Android
