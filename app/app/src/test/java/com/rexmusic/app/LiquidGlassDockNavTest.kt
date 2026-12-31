@@ -1,11 +1,16 @@
 package com.rexmusic.app
 
+import androidx.compose.ui.graphics.Color
+import com.rexmusic.app.domain.model.RexAppThemeStyle
 import com.rexmusic.app.ui.components.DockTabAction
 import com.rexmusic.app.ui.components.RexLiquidDockRefraction
 import com.rexmusic.app.ui.components.computeNextDockDragTarget
 import com.rexmusic.app.ui.components.resolveDockTabAction
 import com.rexmusic.app.ui.components.shouldDispatchDockDragSelection
 import com.rexmusic.app.ui.navigation.RexRoutes
+import com.rexmusic.app.ui.theme.RexColors
+import com.rexmusic.app.ui.theme.RexLiquidGlassTokens
+import com.rexmusic.app.ui.theme.clampRefractionHeightPx
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -182,5 +187,115 @@ class LiquidGlassDockNavTest {
         assertTrue(pressedAmount > 28f)
         assertTrue(pressedBlur >= 1f && pressedBlur < 14f)
         assertTrue(RexLiquidDockRefraction.PILL_CENTER_REST_ALPHA in 0.30f..0.48f)
+    }
+
+    @Test
+    fun clampRefractionHeightPxEnforcesSafeRatioAcrossSmallDimensions() {
+        val dimensions = listOf(22f, 28f, 34f, 44f, 62f)
+        dimensions.forEach { minDim ->
+            val maxAllowed = minDim * RexLiquidGlassTokens.MAX_REFRACTION_HEIGHT_RATIO
+            assertEquals(
+                "Expected 26dp raw height to clamp safely at 0.48 * $minDim",
+                maxAllowed,
+                clampRefractionHeightPx(rawPx = 26f, minDimensionPx = minDim),
+                0.001f
+            )
+            assertTrue(clampRefractionHeightPx(rawPx = 100f, minDimensionPx = minDim) <= maxAllowed)
+            assertEquals(6f, clampRefractionHeightPx(rawPx = 6f, minDimensionPx = minDim), 0.001f)
+        }
+        // Invalid/non-finite inputs must never return negative or NaN
+        assertEquals(0f, clampRefractionHeightPx(Float.NaN, 34f), 0.0f)
+        assertEquals(0f, clampRefractionHeightPx(26f, Float.NaN), 0.0f)
+        assertEquals(0f, clampRefractionHeightPx(Float.POSITIVE_INFINITY, 34f), 0.0f)
+        assertEquals(0f, clampRefractionHeightPx(26f, Float.POSITIVE_INFINITY), 0.0f)
+        assertEquals(0f, clampRefractionHeightPx(-12f, 34f), 0.0f)
+        assertEquals(0f, clampRefractionHeightPx(26f, 0f), 0.0f)
+        assertEquals(0f, clampRefractionHeightPx(26f, -10f), 0.0f)
+    }
+
+    @Test
+    fun fullRefractionTokensMatchDockGradeOpticalParity() {
+        // Depth effect & chromatic aberration enabled across all FULL_REFRACTION tiers
+        assertTrue(RexLiquidGlassTokens.CARD_DEPTH_EFFECT)
+        assertTrue(RexLiquidGlassTokens.CARD_CHROMATIC_ABERRATION)
+        assertTrue(RexLiquidGlassTokens.OVERLAY_DEPTH_EFFECT)
+        assertTrue(RexLiquidGlassTokens.OVERLAY_CHROMATIC_ABERRATION)
+
+        // Crisp optical blur <= 10dp (cards 6..8dp, overlays 6..10dp)
+        assertTrue(RexLiquidGlassTokens.CARD_BLUR_DP in 6f..8f)
+        assertTrue(RexLiquidGlassTokens.OVERLAY_BLUR_DP in 6f..10f)
+        assertTrue(RexLiquidGlassTokens.BUTTON_BLUR_DP <= 10f)
+        assertTrue(RexLiquidGlassTokens.BUTTON_BLUR_OVERLAY_DP <= 10f)
+        assertTrue(RexLiquidGlassTokens.ICON_CIRCLE_BLUR_DP <= 10f)
+        assertTrue(RexLiquidGlassTokens.ICON_CIRCLE_BLUR_OVERLAY_DP <= 10f)
+
+        // Strong lens refraction >= 18dp height / >= 32dp amount
+        assertTrue(RexLiquidGlassTokens.CARD_REFRACTION_HEIGHT_DP >= 18f)
+        assertTrue(RexLiquidGlassTokens.CARD_REFRACTION_AMOUNT_DP >= 32f)
+        assertTrue(RexLiquidGlassTokens.OVERLAY_REFRACTION_HEIGHT_DP >= 26f)
+        assertTrue(RexLiquidGlassTokens.OVERLAY_REFRACTION_AMOUNT_DP >= 44f)
+        assertTrue(RexLiquidGlassTokens.BUTTON_REFRACTION_HEIGHT_DP >= 18f)
+        assertTrue(RexLiquidGlassTokens.BUTTON_REFRACTION_AMOUNT_DP >= 32f)
+        assertTrue(RexLiquidGlassTokens.ICON_CIRCLE_REFRACTION_HEIGHT_DP >= 18f)
+        assertTrue(RexLiquidGlassTokens.ICON_CIRCLE_REFRACTION_AMOUNT_DP >= 32f)
+
+        // Specular highlight 0.90..0.94f and calibrated washes (no heavy opaque slabs)
+        assertTrue(RexLiquidGlassTokens.CARD_HIGHLIGHT_ALPHA in 0.90f..0.94f)
+        assertTrue(RexLiquidGlassTokens.OVERLAY_HIGHLIGHT_ALPHA in 0.90f..0.94f)
+        assertTrue(RexLiquidGlassTokens.QUALITY_TOP_SHEEN_CARD_ALPHA in 0.12f..0.18f)
+        assertTrue(RexLiquidGlassTokens.QUALITY_TOP_SHEEN_OVERLAY_ALPHA in 0.12f..0.18f)
+        assertTrue(RexLiquidGlassTokens.resolveQualityMidAlpha(0.84f, false) in 0.36f..0.46f)
+        assertTrue(RexLiquidGlassTokens.resolveQualityMidAlpha(0.10f, true) in 0.36f..0.46f)
+        assertTrue(RexLiquidGlassTokens.QUALITY_BOTTOM_ANCHOR_CARD_ALPHA in 0.38f..0.44f)
+        assertTrue(RexLiquidGlassTokens.QUALITY_BOTTOM_ANCHOR_OVERLAY_ALPHA in 0.38f..0.44f)
+    }
+
+    @Test
+    fun performanceFrostedOpacityFloorsAndLightSafeBranchHold() {
+        val sampleSeed = Color(0xFF0E1628).copy(alpha = 0.08f)
+        val dark = RexLiquidGlassTokens.frostedSurfaceColors(sampleSeed, amoledPureBlack = false, isLightTheme = false)
+        val amoled = RexLiquidGlassTokens.frostedSurfaceColors(sampleSeed, amoledPureBlack = true, isLightTheme = false)
+        val light = RexLiquidGlassTokens.frostedSurfaceColors(sampleSeed, amoledPureBlack = false, isLightTheme = true)
+        val darkHaze = RexLiquidGlassTokens.frostedSurfaceColors(sampleSeed, amoledPureBlack = false, isLightTheme = false, isHazeBacked = true)
+        val amoledHaze = RexLiquidGlassTokens.frostedSurfaceColors(sampleSeed, amoledPureBlack = true, isLightTheme = false, isHazeBacked = true)
+        val lightHaze = RexLiquidGlassTokens.frostedSurfaceColors(sampleSeed, amoledPureBlack = false, isLightTheme = true, isHazeBacked = true)
+
+        assertTrue(dark.all { it.alpha >= 0.68f })
+        assertTrue(darkHaze.all { it.alpha >= 0.68f })
+        assertTrue(amoled.all { it.alpha >= 0.78f })
+        assertTrue(amoledHaze.all { it.alpha >= 0.78f })
+        assertTrue(light.all { it.alpha >= 0.82f })
+        assertTrue(lightHaze.all { it.alpha >= 0.82f })
+
+        // Light branch must stay bright frosted white (not dark slate)
+        assertTrue(light.all { it.red > 0.80f && it.green > 0.80f && it.blue > 0.85f })
+
+        // Crisp 1dp specular border tokens
+        assertEquals(1f, RexLiquidGlassTokens.PERF_BORDER_WIDTH_DP, 0.001f)
+        assertTrue(RexLiquidGlassTokens.PERF_BORDER_TOP_ALPHA in 0.28f..0.38f)
+        assertEquals(0.12f, RexLiquidGlassTokens.PERF_BORDER_BOTTOM_ALPHA, 0.001f)
+    }
+
+    @Test
+    fun vinylStudioAndMaterial3PalettesRemainUnaffected() {
+        RexColors.applyPalette(RexAppThemeStyle.VINYL_STUDIO, isLightTheme = true, amoledPureBlack = false)
+        assertTrue(RexColors.isLightVinylMode)
+        assertEquals(Color(0xFFF3F0EA), RexColors.Obsidian)
+        assertEquals(Color(0xFFFCFBF7), RexColors.GlassSurface)
+
+        RexColors.applyPalette(RexAppThemeStyle.MATERIAL_3, isLightTheme = true, amoledPureBlack = false)
+        assertTrue(RexColors.isLightVinylMode)
+        assertEquals(Color(0xFFF7F9FC), RexColors.Obsidian)
+        assertEquals(Color(0xFFFFFFFF), RexColors.GlassSurface)
+
+        RexColors.applyPalette(RexAppThemeStyle.MATERIAL_3, isLightTheme = false, amoledPureBlack = true)
+        assertFalse(RexColors.isLightVinylMode)
+        assertEquals(RexColors.PureBlack, RexColors.Obsidian)
+        assertEquals(Color(0xFF101216), RexColors.GlassSurface)
+
+        RexColors.applyPalette(RexAppThemeStyle.LIQUID_GLASS, isLightTheme = true, amoledPureBlack = false)
+        assertFalse(RexColors.isLightVinylMode)
+        assertEquals(Color(0xFF05070D), RexColors.Obsidian)
+        assertEquals(Color(0xFF101829), RexColors.GlassSurface)
     }
 }

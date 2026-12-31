@@ -48,6 +48,7 @@ import com.rexmusic.app.domain.model.RexThemeColorMode
 import dev.chrisbanes.haze.HazeInput
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.blur.HazeBlurStyle
+import dev.chrisbanes.haze.blur.HazeColorEffect
 import dev.chrisbanes.haze.blur.hazeBlur
 import dev.chrisbanes.haze.rememberHazeState
 
@@ -371,7 +372,245 @@ fun RexMusicTheme(
 }
 
 /**
- * Adaptive Kyant0 AndroidLiquidGlass 2.0.2 surface modifier supporting extreme multi-tier glass
+ * Safe physical clamp for SDF lens refraction height so small chips, pills, buttons,
+ * and slider/toggle thumbs (22-34dp) never invert, distort, or crash.
+ * Returns a finite value in [0f, minDimensionPx * [RexLiquidGlassTokens.MAX_REFRACTION_HEIGHT_RATIO]].
+ */
+fun clampRefractionHeightPx(rawPx: Float, minDimensionPx: Float): Float {
+    if (!rawPx.isFinite() || !minDimensionPx.isFinite() || minDimensionPx <= 0f || rawPx <= 0f) {
+        return 0f
+    }
+    return rawPx.coerceAtMost(minDimensionPx * RexLiquidGlassTokens.MAX_REFRACTION_HEIGHT_RATIO)
+}
+
+/**
+ * Shared optical tokens for RexMusic Liquid Glass v1.0.54 across both modes:
+ * - QUALITY (`FULL_REFRACTION`): dock-grade crisp refraction (`6-10dp` blur, strong SDF lens,
+ *   `depthEffect = true`, `chromaticAberration = true`, `0.90-0.94f` specular highlight, inner shadow,
+ *   and calibrated translucent washes).
+ * - PERFORMANCE: proper frosted glassmorphism with API 31+ `hazeBlur` (`22-24dp`, `0.02f` noise) on
+ *   acyclic overlay surfaces, solid frosted density floors (`>= 0.68f` dark / `0.78f` AMOLED /
+ *   `0.82f` light), soft inner sheen, and crisp `1dp` specular rim borders.
+ */
+object RexLiquidGlassTokens {
+    const val MAX_REFRACTION_HEIGHT_RATIO = 0.48f
+
+    // --- FULL_REFRACTION (Quality mode) ---
+    const val CARD_BLUR_DP = 8f
+    const val CARD_BLUR_MIN_DP = 6f
+    const val CARD_BLUR_MAX_DP = 8f
+    const val CARD_REFRACTION_HEIGHT_DP = 22f
+    const val CARD_REFRACTION_AMOUNT_DP = 36f
+    const val CARD_HIGHLIGHT_ALPHA = 0.90f
+    const val CARD_INNER_SHADOW_RADIUS_DP = 5f
+    const val CARD_INNER_SHADOW_ALPHA = 0.26f
+    const val CARD_DEPTH_EFFECT = true
+    const val CARD_CHROMATIC_ABERRATION = true
+
+    const val OVERLAY_BLUR_DP = 8f
+    const val OVERLAY_BLUR_MIN_DP = 6f
+    const val OVERLAY_BLUR_MAX_DP = 10f
+    const val OVERLAY_REFRACTION_HEIGHT_DP = 26f
+    const val OVERLAY_REFRACTION_AMOUNT_DP = 44f
+    const val OVERLAY_HIGHLIGHT_ALPHA = 0.94f
+    const val OVERLAY_INNER_SHADOW_RADIUS_DP = 5f
+    const val OVERLAY_INNER_SHADOW_ALPHA = 0.26f
+    const val OVERLAY_DEPTH_EFFECT = true
+    const val OVERLAY_CHROMATIC_ABERRATION = true
+
+    // Buttons / pills (RexLiquidButton)
+    const val BUTTON_BLUR_DP = 6f
+    const val BUTTON_BLUR_OVERLAY_DP = 8f
+    const val BUTTON_REFRACTION_HEIGHT_DP = 22f
+    const val BUTTON_REFRACTION_AMOUNT_DP = 38f
+    const val BUTTON_HIGHLIGHT_ALPHA = 0.92f
+    const val BUTTON_INNER_SHADOW_REST_RADIUS_DP = 3f
+    const val BUTTON_INNER_SHADOW_PRESS_DELTA_RADIUS_DP = 5f
+    const val BUTTON_INNER_SHADOW_REST_ALPHA = 0.50f
+    const val BUTTON_INNER_SHADOW_PRESS_DELTA_ALPHA = 0.42f
+    const val BUTTON_TINT_ALPHA = 0.40f
+    const val BUTTON_TOP_SHEEN_ALPHA = 0.16f
+    const val BUTTON_BOTTOM_ANCHOR_ALPHA = 0.40f
+
+    // Icon circles (RexLiquidIconCircle)
+    const val ICON_CIRCLE_BLUR_DP = 6f
+    const val ICON_CIRCLE_BLUR_OVERLAY_DP = 8f
+    const val ICON_CIRCLE_REFRACTION_HEIGHT_DP = 20f
+    const val ICON_CIRCLE_REFRACTION_AMOUNT_DP = 36f
+    const val ICON_CIRCLE_HIGHLIGHT_ALPHA = 0.92f
+    const val ICON_CIRCLE_INNER_SHADOW_REST_RADIUS_DP = 3f
+    const val ICON_CIRCLE_INNER_SHADOW_PRESS_DELTA_RADIUS_DP = 5f
+    const val ICON_CIRCLE_INNER_SHADOW_REST_ALPHA = 0.50f
+    const val ICON_CIRCLE_INNER_SHADOW_PRESS_DELTA_ALPHA = 0.42f
+    const val ICON_CIRCLE_TINT_ALPHA = 0.42f
+    const val ICON_CIRCLE_TOP_SHEEN_ALPHA = 0.16f
+    const val ICON_CIRCLE_BOTTOM_ANCHOR_ALPHA = 0.40f
+
+    // Slider & Toggle thumbs (rest-state live liquid glass lens)
+    const val SLIDER_THUMB_BLUR_REST_DP = 6f
+    const val SLIDER_THUMB_BLUR_PRESS_DELTA_DP = 4f
+    const val SLIDER_THUMB_REFRACTION_HEIGHT_REST_DP = 10f
+    const val SLIDER_THUMB_REFRACTION_HEIGHT_PRESS_DELTA_DP = 2f
+    const val SLIDER_THUMB_REFRACTION_AMOUNT_REST_DP = 22f
+    const val SLIDER_THUMB_REFRACTION_AMOUNT_PRESS_DELTA_DP = 12f
+    const val SLIDER_THUMB_HIGHLIGHT_REST_ALPHA = 0.90f
+    const val SLIDER_THUMB_INNER_SHADOW_REST_ALPHA = 0.44f
+    const val SLIDER_THUMB_WASH_REST_ALPHA = 0.42f
+    const val SLIDER_THUMB_WASH_PRESS_MIN_ALPHA = 0.14f
+
+    const val TOGGLE_THUMB_BLUR_REST_DP = 6f
+    const val TOGGLE_THUMB_BLUR_PRESS_DELTA_DP = 4f
+    const val TOGGLE_THUMB_REFRACTION_HEIGHT_REST_DP = 10f
+    const val TOGGLE_THUMB_REFRACTION_HEIGHT_PRESS_DELTA_DP = 2.5f
+    const val TOGGLE_THUMB_REFRACTION_AMOUNT_REST_DP = 20f
+    const val TOGGLE_THUMB_REFRACTION_AMOUNT_PRESS_DELTA_DP = 12f
+    const val TOGGLE_THUMB_HIGHLIGHT_REST_ALPHA = 0.90f
+    const val TOGGLE_THUMB_INNER_SHADOW_REST_ALPHA = 0.44f
+    const val TOGGLE_THUMB_WASH_REST_ALPHA = 0.42f
+    const val TOGGLE_THUMB_WASH_PRESS_MIN_ALPHA = 0.14f
+
+    // Calibrated FULL_REFRACTION washes (top 0.12-0.18f, mid 0.36-0.46f, bottom 0.38-0.44f)
+    const val QUALITY_TOP_SHEEN_OVERLAY_ALPHA = 0.16f
+    const val QUALITY_TOP_SHEEN_CARD_ALPHA = 0.14f
+    const val QUALITY_MID_TINT_MIN_ALPHA = 0.36f
+    const val QUALITY_MID_TINT_MAX_ALPHA = 0.46f
+    const val QUALITY_MID_TINT_OVERLAY_FACTOR = 0.78f
+    const val QUALITY_MID_TINT_CARD_FACTOR = 0.76f
+    const val QUALITY_BOTTOM_ANCHOR_OVERLAY_ALPHA = 0.42f
+    const val QUALITY_BOTTOM_ANCHOR_CARD_ALPHA = 0.40f
+
+    // Shared surface tint tokens
+    const val MODAL_TINT_QUALITY_ALPHA = 0.46f
+    const val MODAL_TINT_PERFORMANCE_ALPHA = 0.86f
+    const val SHEET_TINT_QUALITY_ALPHA = 0.44f
+    const val SHEET_TINT_PERFORMANCE_ALPHA = 0.84f
+    const val NOTICE_PILL_TINT_QUALITY_ALPHA = 0.44f
+    const val NOTICE_PILL_TINT_PERFORMANCE_ALPHA = 0.82f
+
+    // --- PERFORMANCE mode: proper frosted glassmorphism ---
+    const val PERF_HAZE_BLUR_DP = 22f
+    const val PERF_HAZE_BLUR_OVERLAY_DP = 24f
+    const val PERF_HAZE_NOISE_FACTOR = 0.02f
+
+    const val PERF_DARK_TOP_ALPHA = 0.70f
+    const val PERF_DARK_MID_ALPHA = 0.76f
+    const val PERF_DARK_BOTTOM_ALPHA = 0.84f
+
+    const val PERF_AMOLED_TOP_ALPHA = 0.78f
+    const val PERF_AMOLED_MID_ALPHA = 0.84f
+    const val PERF_AMOLED_BOTTOM_ALPHA = 0.90f
+
+    const val PERF_LIGHT_TOP_ALPHA = 0.84f
+    const val PERF_LIGHT_MID_ALPHA = 0.88f
+    const val PERF_LIGHT_BOTTOM_ALPHA = 0.92f
+
+    const val PERF_HAZE_BG_DARK_ALPHA = 0.68f
+    const val PERF_HAZE_BG_AMOLED_ALPHA = 0.78f
+    const val PERF_HAZE_BG_LIGHT_ALPHA = 0.82f
+
+    const val PERF_BORDER_WIDTH_DP = 1f
+    const val PERF_BORDER_TOP_ALPHA = 0.34f
+    const val PERF_BORDER_MID_ALPHA = 0.20f
+    const val PERF_BORDER_BOTTOM_ALPHA = 0.12f
+    const val PERF_BORDER_LIGHT_TOP_ALPHA = 0.82f
+    const val PERF_BORDER_LIGHT_BOTTOM_ALPHA = 0.38f
+    const val PERF_INNER_SHEEN_TOP_ALPHA = 0.14f
+    const val PERF_INNER_SHEEN_BOTTOM_ALPHA = 0.04f
+
+    val PERF_DARK_SLATE_TOP = Color(0xFF1A253A)
+    val PERF_DARK_SLATE_MID = Color(0xFF111A2B)
+    val PERF_DARK_SLATE_BOTTOM = Color(0xFF0A101D)
+
+    val PERF_AMOLED_SLATE_TOP = Color(0xFF141C2B)
+    val PERF_AMOLED_SLATE_MID = Color(0xFF0B111C)
+    val PERF_AMOLED_SLATE_BOTTOM = Color(0xFF05080F)
+
+    val PERF_LIGHT_FROST_TOP = Color(0xFFF6F8FC)
+    val PERF_LIGHT_FROST_MID = Color(0xFFEDF1F8)
+    val PERF_LIGHT_FROST_BOTTOM = Color(0xFFE3E9F4)
+
+    fun resolveQualityMidAlpha(tintAlpha: Float, isOverlaySurface: Boolean): Float {
+        val factor = if (isOverlaySurface) QUALITY_MID_TINT_OVERLAY_FACTOR else QUALITY_MID_TINT_CARD_FACTOR
+        return (tintAlpha * factor).coerceIn(QUALITY_MID_TINT_MIN_ALPHA, QUALITY_MID_TINT_MAX_ALPHA)
+    }
+
+    fun frostedSurfaceColors(
+        tint: Color,
+        amoledPureBlack: Boolean,
+        isLightTheme: Boolean,
+        isHazeBacked: Boolean = false
+    ): List<Color> {
+        val (baseTop, baseMid, baseBottom) = when {
+            isLightTheme -> Triple(PERF_LIGHT_FROST_TOP, PERF_LIGHT_FROST_MID, PERF_LIGHT_FROST_BOTTOM)
+            amoledPureBlack -> Triple(PERF_AMOLED_SLATE_TOP, PERF_AMOLED_SLATE_MID, PERF_AMOLED_SLATE_BOTTOM)
+            else -> Triple(PERF_DARK_SLATE_TOP, PERF_DARK_SLATE_MID, PERF_DARK_SLATE_BOTTOM)
+        }
+        val (topFloor, midFloor, bottomFloor) = when {
+            isLightTheme && isHazeBacked -> Triple(PERF_HAZE_BG_LIGHT_ALPHA, 0.85f, 0.88f)
+            isLightTheme -> Triple(PERF_LIGHT_TOP_ALPHA, PERF_LIGHT_MID_ALPHA, PERF_LIGHT_BOTTOM_ALPHA)
+            amoledPureBlack && isHazeBacked -> Triple(PERF_HAZE_BG_AMOLED_ALPHA, 0.80f, 0.84f)
+            amoledPureBlack -> Triple(PERF_AMOLED_TOP_ALPHA, PERF_AMOLED_MID_ALPHA, PERF_AMOLED_BOTTOM_ALPHA)
+            isHazeBacked -> Triple(PERF_HAZE_BG_DARK_ALPHA, 0.72f, 0.76f)
+            else -> Triple(PERF_DARK_TOP_ALPHA, PERF_DARK_MID_ALPHA, PERF_DARK_BOTTOM_ALPHA)
+        }
+        val topTintMix = if (tint != Color.Transparent && tint.alpha > 0.01f) {
+            tint.copy(alpha = (tint.alpha * if (isLightTheme) 0.14f else 0.24f).coerceIn(0.06f, 0.22f))
+                .compositeOver(baseTop)
+        } else baseTop
+        val midTintMix = if (tint != Color.Transparent && tint.alpha > 0.01f) {
+            tint.copy(alpha = (tint.alpha * if (isLightTheme) 0.22f else 0.36f).coerceIn(0.10f, 0.34f))
+                .compositeOver(baseMid)
+        } else baseMid
+        val bottomTintMix = if (tint != Color.Transparent && tint.alpha > 0.01f) {
+            tint.copy(alpha = (tint.alpha * if (isLightTheme) 0.16f else 0.22f).coerceIn(0.06f, 0.20f))
+                .compositeOver(baseBottom)
+        } else baseBottom
+
+        return listOf(
+            topTintMix.copy(alpha = topFloor),
+            midTintMix.copy(alpha = midFloor),
+            bottomTintMix.copy(alpha = bottomFloor)
+        )
+    }
+
+    fun frostedSurfaceBrush(
+        tint: Color,
+        amoledPureBlack: Boolean,
+        isLightTheme: Boolean,
+        isHazeBacked: Boolean = false
+    ): Brush = Brush.verticalGradient(
+        colors = frostedSurfaceColors(
+            tint = tint,
+            amoledPureBlack = amoledPureBlack,
+            isLightTheme = isLightTheme,
+            isHazeBacked = isHazeBacked
+        )
+    )
+
+    fun frostedBorderBrush(
+        accentColor: Color,
+        isLightTheme: Boolean
+    ): Brush = if (isLightTheme) {
+        Brush.linearGradient(
+            colors = listOf(
+                Color.White.copy(alpha = PERF_BORDER_LIGHT_TOP_ALPHA),
+                accentColor.copy(alpha = 0.22f),
+                Color(0xFF94A3B8).copy(alpha = PERF_BORDER_LIGHT_BOTTOM_ALPHA)
+            )
+        )
+    } else {
+        Brush.linearGradient(
+            colors = listOf(
+                Color.White.copy(alpha = PERF_BORDER_TOP_ALPHA),
+                Color.White.copy(alpha = PERF_BORDER_MID_ALPHA),
+                Color.White.copy(alpha = PERF_BORDER_BOTTOM_ALPHA)
+            )
+        )
+    }
+}
+
+/**
+ * Adaptive Kyant0 AndroidLiquidGlass 2.0.2 surface modifier supporting dock-grade optical glass
  * with chromatic dispersion, SDF depth refraction, specular highlights, and inner shadows while
  * maintaining a strictly acyclic two-layer backdrop graph (ambientBackdrop vs overlayBackdrop).
  */
@@ -380,14 +619,14 @@ fun Modifier.adaptiveLiquidGlass(
     shape: Shape = RoundedRectangle(22.dp),
     tint: Color = Color(0xFF0E1628).copy(alpha = 0.56f),
     borderAlpha: Float = 0.24f,
-    blurRadius: Dp = 16.dp,
-    refractionHeight: Dp = 12.dp,
-    refractionAmount: Dp = 24.dp,
+    blurRadius: Dp = RexLiquidGlassTokens.CARD_BLUR_DP.dp,
+    refractionHeight: Dp = RexLiquidGlassTokens.CARD_REFRACTION_HEIGHT_DP.dp,
+    refractionAmount: Dp = RexLiquidGlassTokens.CARD_REFRACTION_AMOUNT_DP.dp,
     elevatedShadow: Boolean = false,
     isOverlaySurface: Boolean = false,
     chromaticDispersion: Boolean = true,
-    depthRefraction: Boolean = isOverlaySurface,
-    innerGlowAlpha: Float = if (isOverlaySurface) 0.24f else 0f
+    depthRefraction: Boolean = true,
+    innerGlowAlpha: Float = RexLiquidGlassTokens.CARD_INNER_SHADOW_ALPHA
 ): Modifier {
     val env = LocalRexGlassEnv.current
     val density = LocalDensity.current
@@ -482,18 +721,62 @@ fun Modifier.adaptiveLiquidGlass(
 
     return when {
         glassBackdrop != null -> {
-            // Brutal full Kyant0 AndroidLiquidGlass optical pipeline:
-            // vibrancy() + blur() + SDF lens(depthEffect + chromaticAberration) + Highlight + InnerShadow + Shadow
-            val cappedBlur = if (isOverlaySurface) blurRadius.coerceIn(14.dp, 28.dp) else blurRadius.coerceIn(8.dp, 18.dp)
+            // Dock-grade Kyant0 AndroidLiquidGlass optical pipeline across ALL FULL_REFRACTION surfaces:
+            // vibrancy() + crisp 6-10dp blur() + clamped SDF lens(depthEffect + chromaticAberration)
+            // + 0.90-0.94f specular Highlight + crisp InnerShadow + calibrated translucent wash.
+            val cappedBlur = if (isOverlaySurface) {
+                blurRadius.coerceIn(
+                    RexLiquidGlassTokens.OVERLAY_BLUR_MIN_DP.dp,
+                    RexLiquidGlassTokens.OVERLAY_BLUR_MAX_DP.dp
+                )
+            } else {
+                blurRadius.coerceIn(
+                    RexLiquidGlassTokens.CARD_BLUR_MIN_DP.dp,
+                    RexLiquidGlassTokens.CARD_BLUR_MAX_DP.dp
+                )
+            }
             val blurPx = with(density) { cappedBlur.toPx() }
-            val refHeightPx = with(density) {
-                (if (isOverlaySurface) refractionHeight.coerceAtLeast(14.dp) else refractionHeight.coerceAtLeast(10.dp)).toPx()
+            val rawRefHeightPx = with(density) {
+                (if (isOverlaySurface) {
+                    refractionHeight.coerceAtLeast(RexLiquidGlassTokens.OVERLAY_REFRACTION_HEIGHT_DP.dp)
+                } else {
+                    refractionHeight.coerceAtLeast(RexLiquidGlassTokens.CARD_REFRACTION_HEIGHT_DP.dp)
+                }).toPx()
             }
             val refAmountPx = with(density) {
-                (if (isOverlaySurface) refractionAmount.coerceAtLeast(24.dp) else refractionAmount.coerceAtLeast(16.dp)).toPx()
+                (if (isOverlaySurface) {
+                    refractionAmount.coerceAtLeast(RexLiquidGlassTokens.OVERLAY_REFRACTION_AMOUNT_DP.dp)
+                } else {
+                    refractionAmount.coerceAtLeast(RexLiquidGlassTokens.CARD_REFRACTION_AMOUNT_DP.dp)
+                }).toPx()
             }
-            val highlightAlpha = (borderAlpha * if (isOverlaySurface) 3.4f else 2.8f).coerceIn(0.50f, 1.0f)
-            val resolvedInnerGlow = if (isOverlaySurface) innerGlowAlpha.coerceIn(0.18f, 0.90f) else 0.22f
+            val highlightBase = if (isOverlaySurface) {
+                RexLiquidGlassTokens.OVERLAY_HIGHLIGHT_ALPHA
+            } else {
+                RexLiquidGlassTokens.CARD_HIGHLIGHT_ALPHA
+            }
+            val highlightAlpha = (highlightBase * (borderAlpha / 0.24f).coerceIn(0.95f, 1.06f))
+                .coerceIn(RexLiquidGlassTokens.CARD_HIGHLIGHT_ALPHA, 0.94f)
+            val resolvedInnerGlow = if (isOverlaySurface) {
+                innerGlowAlpha.coerceIn(RexLiquidGlassTokens.OVERLAY_INNER_SHADOW_ALPHA, 0.92f)
+            } else {
+                innerGlowAlpha.coerceIn(RexLiquidGlassTokens.CARD_INNER_SHADOW_ALPHA, 0.92f)
+            }
+            val resolvedInnerRadius = if (isOverlaySurface) {
+                RexLiquidGlassTokens.OVERLAY_INNER_SHADOW_RADIUS_DP.dp
+            } else {
+                RexLiquidGlassTokens.CARD_INNER_SHADOW_RADIUS_DP.dp
+            }
+            val resolvedDepth = depthRefraction || if (isOverlaySurface) {
+                RexLiquidGlassTokens.OVERLAY_DEPTH_EFFECT
+            } else {
+                RexLiquidGlassTokens.CARD_DEPTH_EFFECT
+            }
+            val resolvedChromatic = chromaticDispersion || if (isOverlaySurface) {
+                RexLiquidGlassTokens.OVERLAY_CHROMATIC_ABERRATION
+            } else {
+                RexLiquidGlassTokens.CARD_CHROMATIC_ABERRATION
+            }
 
             this
                 .drawBackdrop(
@@ -506,10 +789,10 @@ fun Modifier.adaptiveLiquidGlass(
                         }
                         if (size.width > 4f && size.height > 4f) {
                             lens(
-                                refractionHeight = refHeightPx,
+                                refractionHeight = clampRefractionHeightPx(rawRefHeightPx, size.minDimension),
                                 refractionAmount = refAmountPx,
-                                depthEffect = depthRefraction || isOverlaySurface,
-                                chromaticAberration = chromaticDispersion
+                                depthEffect = resolvedDepth,
+                                chromaticAberration = resolvedChromatic
                             )
                         }
                     },
@@ -522,109 +805,102 @@ fun Modifier.adaptiveLiquidGlass(
                     innerShadow = if (resolvedInnerGlow > 0.02f) {
                         {
                             InnerShadow(
-                                radius = if (isOverlaySurface) 7.dp else 4.dp,
+                                radius = resolvedInnerRadius,
                                 color = Color.White,
                                 alpha = resolvedInnerGlow
                             )
                         }
                     } else null,
                     onDrawSurface = {
-                        drawRect(
-                            Brush.verticalGradient(
-                                colors = listOf(
-                                    Color.White.copy(alpha = if (isOverlaySurface) 0.20f else 0.14f),
-                                    tint.copy(
-                                        alpha = (tint.alpha * if (isOverlaySurface) 0.66f else 0.72f)
-                                            .coerceIn(0.16f, 0.60f)
-                                    ),
-                                    Color(0xFF060A14).copy(alpha = if (isOverlaySurface) 0.24f else 0.20f)
+                        if (tint != Color.Transparent) {
+                            val topSheen = if (isOverlaySurface) {
+                                RexLiquidGlassTokens.QUALITY_TOP_SHEEN_OVERLAY_ALPHA
+                            } else {
+                                RexLiquidGlassTokens.QUALITY_TOP_SHEEN_CARD_ALPHA
+                            }
+                            val midAlpha = RexLiquidGlassTokens.resolveQualityMidAlpha(tint.alpha, isOverlaySurface)
+                            val bottomAnchor = if (isOverlaySurface) {
+                                RexLiquidGlassTokens.QUALITY_BOTTOM_ANCHOR_OVERLAY_ALPHA
+                            } else {
+                                RexLiquidGlassTokens.QUALITY_BOTTOM_ANCHOR_CARD_ALPHA
+                            }
+                            drawRect(
+                                Brush.verticalGradient(
+                                    colors = listOf(
+                                        Color.White.copy(alpha = topSheen),
+                                        tint.copy(alpha = midAlpha),
+                                        Color(0xFF040812).copy(alpha = bottomAnchor)
+                                    )
                                 )
                             )
-                        )
+                        }
                     }
                 )
         }
 
-        effectiveMode == LiquidGlassQuality.FROSTED -> {
-            if (isOverlaySurface) {
-                val blurStyle = HazeBlurStyle {
-                    blurRadius(blurRadius.coerceIn(14.dp, 24.dp))
-                    backgroundColor(tint.copy(alpha = (tint.alpha * 0.85f).coerceIn(0.32f, 0.68f)))
+        else -> {
+            // Proper frosted glassmorphism for PERFORMANCE (and API 31-32 FROSTED fallback).
+            // Strictly keep hazeBlur on acyclic overlay siblings (isOverlaySurface = true) to avoid
+            // self-capture RenderNode cycles inside NavHost.
+            val frostedStops = RexLiquidGlassTokens.frostedSurfaceColors(
+                tint = tint,
+                amoledPureBlack = env.amoledPureBlack,
+                isLightTheme = env.isLightTheme,
+                isHazeBacked = supportsRenderEffect && isOverlaySurface
+            )
+            val borderBrush = RexLiquidGlassTokens.frostedBorderBrush(
+                accentColor = env.accentColor,
+                isLightTheme = env.isLightTheme
+            )
+            val innerSheen = Brush.verticalGradient(
+                colors = listOf(
+                    Color.White.copy(
+                        alpha = if (env.isLightTheme) 0.36f else RexLiquidGlassTokens.PERF_INNER_SHEEN_TOP_ALPHA
+                    ),
+                    Color.Transparent,
+                    Color.White.copy(
+                        alpha = if (env.isLightTheme) 0.12f else RexLiquidGlassTokens.PERF_INNER_SHEEN_BOTTOM_ALPHA
+                    )
+                )
+            )
+            val baseShadowMod = if (elevatedShadow) {
+                this.shadow(elevation = if (env.isLightTheme) 8.dp else 12.dp, shape = shape, clip = false)
+            } else this
+
+            if (supportsRenderEffect && isOverlaySurface) {
+                val hazeBaseColor = frostedStops[1]
+                val hazeTintAlpha = when {
+                    env.isLightTheme -> RexLiquidGlassTokens.PERF_HAZE_BG_LIGHT_ALPHA
+                    env.amoledPureBlack -> RexLiquidGlassTokens.PERF_HAZE_BG_AMOLED_ALPHA
+                    else -> RexLiquidGlassTokens.PERF_HAZE_BG_DARK_ALPHA
                 }
-                this
+                val blurStyle = HazeBlurStyle {
+                    blurRadius(
+                        blurRadius.coerceIn(
+                            RexLiquidGlassTokens.PERF_HAZE_BLUR_DP.dp,
+                            RexLiquidGlassTokens.PERF_HAZE_BLUR_OVERLAY_DP.dp
+                        )
+                    )
+                    noiseFactor(RexLiquidGlassTokens.PERF_HAZE_NOISE_FACTOR)
+                    backgroundColor(hazeBaseColor.copy(alpha = hazeTintAlpha))
+                    colorEffects(listOf(HazeColorEffect.tint(hazeBaseColor.copy(alpha = hazeTintAlpha))))
+                    fallbackColorEffect(HazeColorEffect.tint(frostedStops[2]))
+                }
+                baseShadowMod
                     .clip(shape)
                     .hazeBlur(
                         input = HazeInput.Sources(env.overlayHazeState),
                         style = blurStyle
                     )
-                    .background(
-                        Brush.verticalGradient(
-                            colors = listOf(
-                                Color.White.copy(alpha = 0.17f),
-                                tint.copy(alpha = 0.14f),
-                                Color.Black.copy(alpha = 0.22f)
-                            )
-                        ),
-                        shape
-                    )
-                    .border(
-                        BorderStroke(
-                            0.95.dp,
-                            Brush.linearGradient(
-                                colors = listOf(
-                                    Color.White.copy(alpha = (borderAlpha * 2.15f).coerceAtMost(0.72f)),
-                                    env.accentColor.copy(alpha = (borderAlpha * 1.15f).coerceAtMost(0.48f)),
-                                    Color.White.copy(alpha = borderAlpha * 0.45f)
-                                )
-                            )
-                        ),
-                        shape
-                    )
+                    .background(innerSheen, shape)
+                    .border(BorderStroke(RexLiquidGlassTokens.PERF_BORDER_WIDTH_DP.dp, borderBrush), shape)
             } else {
-                val cardBrush = Brush.linearGradient(
-                    colors = listOf(
-                        Color.White.copy(alpha = 0.15f),
-                        tint.copy(alpha = (tint.alpha * 0.80f).coerceIn(0.28f, 0.60f)),
-                        Color(0xFF070C17).copy(alpha = 0.62f)
-                    )
-                )
-                this
+                baseShadowMod
                     .clip(shape)
-                    .background(cardBrush, shape)
-                    .border(
-                        BorderStroke(
-                            0.9.dp,
-                            Brush.linearGradient(
-                                colors = listOf(
-                                    Color.White.copy(alpha = (borderAlpha * 2.0f).coerceAtMost(0.64f)),
-                                    env.accentColor.copy(alpha = (borderAlpha * 1.0f).coerceAtMost(0.42f)),
-                                    Color.White.copy(alpha = borderAlpha * 0.38f)
-                                )
-                            )
-                        ),
-                        shape
-                    )
+                    .background(Brush.verticalGradient(colors = frostedStops), shape)
+                    .background(innerSheen, shape)
+                    .border(BorderStroke(RexLiquidGlassTokens.PERF_BORDER_WIDTH_DP.dp, borderBrush), shape)
             }
-        }
-
-        else -> {
-            val perfBrush = Brush.verticalGradient(
-                colors = listOf(
-                    Color.White.copy(alpha = 0.08f),
-                    tint.copy(alpha = (tint.alpha + 0.18f).coerceAtMost(0.88f)),
-                    Color(0xFF070B14).copy(alpha = 0.90f)
-                )
-            )
-            this
-                .clip(shape)
-                .background(perfBrush, shape)
-                .border(
-                    BorderStroke(
-                        0.8.dp,
-                        Color.White.copy(alpha = borderAlpha)
-                    ),
-                    shape
-                )
         }
     }
 }

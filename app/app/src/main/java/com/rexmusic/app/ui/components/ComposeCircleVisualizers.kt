@@ -36,6 +36,7 @@ import androidx.compose.ui.unit.dp
 import com.rexmusic.app.domain.model.AlbumVisualizerStyle
 import com.rexmusic.app.domain.model.VisualizerFrame
 import com.rexmusic.app.ui.theme.RexColors
+import com.rexmusic.app.ui.theme.RexLiquidGlassTokens
 import com.rexmusic.app.ui.theme.adaptiveLiquidGlass
 import kotlinx.coroutines.flow.StateFlow
 import kotlin.math.PI
@@ -342,7 +343,13 @@ fun RexCircleVisualizerArtworkStage(
                     } else {
                         mod.adaptiveLiquidGlass(
                             shape = RoundedCornerShape(28.dp),
-                            tint = Color.Black.copy(alpha = 0.22f)
+                            tint = Color.Black.copy(alpha = 0.24f),
+                            blurRadius = RexLiquidGlassTokens.CARD_BLUR_DP.dp,
+                            refractionHeight = RexLiquidGlassTokens.CARD_REFRACTION_HEIGHT_DP.dp,
+                            refractionAmount = RexLiquidGlassTokens.CARD_REFRACTION_AMOUNT_DP.dp,
+                            depthRefraction = RexLiquidGlassTokens.CARD_DEPTH_EFFECT,
+                            chromaticDispersion = RexLiquidGlassTokens.CARD_CHROMATIC_ABERRATION,
+                            innerGlowAlpha = RexLiquidGlassTokens.CARD_INNER_SHADOW_ALPHA
                         )
                     }
                 },
