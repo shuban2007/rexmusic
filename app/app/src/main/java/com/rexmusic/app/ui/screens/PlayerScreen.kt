@@ -61,7 +61,6 @@ import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.automirrored.rounded.VolumeDown
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
-import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Download
@@ -142,7 +141,6 @@ import com.kyant.shapes.RoundedRectangle
 import com.rexmusic.app.domain.model.AlbumVisualizerStyle
 import com.rexmusic.app.domain.model.LiquidGlassQuality
 import com.rexmusic.app.domain.model.RepeatMode
-import com.rexmusic.app.domain.model.TransitionPhase
 import com.rexmusic.app.domain.model.VisualizerFrame
 import com.rexmusic.app.ui.components.InlineMiniLyricsStrip
 import com.rexmusic.app.ui.components.ClickableArtistNamesRow
@@ -173,7 +171,6 @@ fun PlayerScreen(
     audioLabViewModel: AudioLabViewModel,
     onClose: () -> Unit,
     onOpenLyrics: () -> Unit,
-    onOpenAutoDj: () -> Unit,
     onOpenAudioLab: () -> Unit,
     onOpenDeviceProfiles: () -> Unit,
     onOpenArtist: (rawArtist: String, rawAlbumArtist: String) -> Unit = { _, _ -> }
@@ -182,7 +179,7 @@ fun PlayerScreen(
     val context = LocalContext.current
     val uiState by playbackViewModel.uiState.collectAsStateWithLifecycle()
     val selectedGenres by playbackViewModel.selectedGenres.collectAsStateWithLifecycle()
-    val autoDjState by playbackViewModel.autoDjState.collectAsStateWithLifecycle()
+    val isCrossfading by playbackViewModel.isCrossfading.collectAsStateWithLifecycle()
     val visualizerStyle by playbackViewModel.albumVisualizerStyle.collectAsStateWithLifecycle()
     val visualizerIntensity by playbackViewModel.visualizerIntensity.collectAsStateWithLifecycle()
     val karaokeModeEnabled by playbackViewModel.karaokeModeEnabled.collectAsStateWithLifecycle()
@@ -190,7 +187,6 @@ fun PlayerScreen(
     val playerNotice by playbackViewModel.playerNotice.collectAsStateWithLifecycle()
     val activeDevice by audioLabViewModel.activeDevice.collectAsStateWithLifecycle()
     val activeProfile by audioLabViewModel.activeProfile.collectAsStateWithLifecycle()
-    val autoDjSettings by audioLabViewModel.autoDjSettings.collectAsStateWithLifecycle()
 
     // Dedicated local Backdrop + Haze for Apple Music style full-screen artwork refraction without RenderNode cycles
     val playerBackdrop = rememberLayerBackdrop()
@@ -277,13 +273,12 @@ fun PlayerScreen(
             Material3PlayerContent(
                 track = track,
                 uiState = uiState,
-                autoDjState = autoDjState,
+                isCrossfading = isCrossfading,
                 activeDeviceLabel = "${activeDevice.displayName} • ${activeProfile?.profileName ?: "Flat"}",
                 isLightTheme = parentEnv.isLightTheme,
                 amoledPureBlack = parentEnv.amoledPureBlack,
                 reducedMotion = parentEnv.reducedMotion,
                 karaokeModeEnabled = karaokeModeEnabled,
-                automixEnabled = autoDjSettings.automixEnabled && autoDjSettings.autoDjEnabled,
                 mediaVolumeFraction = mediaVolumeFraction,
                 playbackViewModel = playbackViewModel,
                 onVolumeChange = { fraction ->
@@ -298,7 +293,6 @@ fun PlayerScreen(
                 onBack = onClose,
                 onOpenEqualizer = onOpenAudioLab,
                 onOpenLyrics = onOpenLyrics,
-                onOpenAutoDj = onOpenAutoDj,
                 onOpenDeviceProfiles = onOpenDeviceProfiles,
                 onShowQueue = { showQueueSheet = true },
                 onArtistClick = { clickedArtist -> onOpenArtist(clickedArtist, "") },
@@ -309,7 +303,6 @@ fun PlayerScreen(
             VinylPlayerContent(
                 track = track,
                 uiState = uiState,
-                autoDjState = autoDjState,
                 activeDeviceLabel = "${activeDevice.displayName} • ${activeProfile?.profileName ?: "Flat"}",
                 activeProfile = activeProfile,
                 isLightTheme = parentEnv.isLightTheme,
@@ -329,10 +322,8 @@ fun PlayerScreen(
                 onBack = onClose,
                 onOpenEqualizer = onOpenAudioLab,
                 onOpenLyrics = onOpenLyrics,
-                onOpenAutoDj = onOpenAutoDj,
                 onOpenDeviceProfiles = onOpenDeviceProfiles,
                 onShowQueue = { showQueueSheet = true },
-                automixEnabled = autoDjSettings.automixEnabled && autoDjSettings.autoDjEnabled,
                 onArtistClick = { clickedArtist -> onOpenArtist(clickedArtist, "") },
                 downloadState = trackDownloadState,
                 onDownloadClick = { playbackViewModel.downloadCurrentTrack() }
@@ -441,9 +432,9 @@ fun PlayerScreen(
                                     .padding(horizontal = 12.dp)
                             ) {
                                 Text(
-                                    text = if (autoDjState.phase == TransitionPhase.CROSSFADING) "MIXING DECKS A ↔ B" else "NOW PLAYING",
+                                    text = if (isCrossfading) "CROSSFADING" else "NOW PLAYING",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = if (autoDjState.phase == TransitionPhase.CROSSFADING) RexColors.EmeraldGlow else Color.White.copy(alpha = 0.72f)
+                                    color = if (isCrossfading) RexColors.EmeraldGlow else Color.White.copy(alpha = 0.72f)
                                 )
                                 Text("•", style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.48f))
                                 Text(
@@ -478,9 +469,7 @@ fun PlayerScreen(
                                     .weight(0.43f)
                                     .fillMaxHeight()
                             ) {
-                                val hasUpNext = autoDjSettings.automixEnabled && autoDjSettings.autoDjEnabled &&
-                                    (autoDjState.phase == TransitionPhase.CROSSFADING || autoDjState.nextRecommendedTrack != null)
-                                val artStageSize = minOf(maxWidth - 4.dp, maxHeight - if (hasUpNext) 40.dp else 6.dp)
+                                val artStageSize = minOf(maxWidth - 4.dp, maxHeight - 6.dp)
                                     .coerceIn(136.dp, 310.dp)
 
                                 Column(
@@ -512,14 +501,6 @@ fun PlayerScreen(
                                         onOpenLyrics = onOpenLyrics,
                                         modifier = Modifier.padding(top = 6.dp)
                                     )
-                                    AnimatedVisibility(
-                                        visible = hasUpNext,
-                                        enter = fadeIn(),
-                                        exit = fadeOut()
-                                    ) {
-                                        Spacer(Modifier.height(6.dp))
-                                        PlayerUpNextBadge(autoDjState = autoDjState, onOpenAutoDj = onOpenAutoDj)
-                                    }
                                 }
                             }
 
@@ -533,14 +514,12 @@ fun PlayerScreen(
                                 PlayerControlConsole(
                                     track = track,
                                     uiState = uiState,
-                                    autoDjState = autoDjState,
                                     playerEnv = playerEnv,
                                     activeDeviceLabel = "${activeDevice.displayName} • ${activeProfile?.profileName ?: "Flat"}",
                                     durationMs = durationMs,
                                     heartPressedBump = heartPressedBump,
                                     mediaVolumeFraction = mediaVolumeFraction,
                                     compact = true,
-                                    showMixButton = autoDjSettings.automixEnabled && autoDjSettings.autoDjEnabled,
                                     playbackViewModel = playbackViewModel,
                                     onFavoriteClick = {
                                         heartPressedBump = true
@@ -601,9 +580,9 @@ fun PlayerScreen(
                                     .padding(horizontal = 10.dp)
                             ) {
                                 Text(
-                                    text = if (autoDjState.phase == TransitionPhase.CROSSFADING) "MIXING DECKS A ↔ B" else "NOW PLAYING",
+                                    text = if (isCrossfading) "CROSSFADING" else "NOW PLAYING",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = if (autoDjState.phase == TransitionPhase.CROSSFADING) RexColors.EmeraldGlow else Color.White.copy(alpha = 0.72f)
+                                    color = if (isCrossfading) RexColors.EmeraldGlow else Color.White.copy(alpha = 0.72f)
                                 )
                                 Text(
                                     text = cleanSourceLabel,
@@ -664,26 +643,15 @@ fun PlayerScreen(
                                 modifier = Modifier.padding(vertical = 2.dp)
                             )
 
-                            AnimatedVisibility(
-                                visible = autoDjSettings.automixEnabled && autoDjSettings.autoDjEnabled &&
-                                    (autoDjState.phase == TransitionPhase.CROSSFADING || autoDjState.nextRecommendedTrack != null),
-                                enter = fadeIn(),
-                                exit = fadeOut()
-                            ) {
-                                PlayerUpNextBadge(autoDjState = autoDjState, onOpenAutoDj = onOpenAutoDj)
-                            }
-
                             PlayerControlConsole(
                                 track = track,
                                 uiState = uiState,
-                                autoDjState = autoDjState,
                                 playerEnv = playerEnv,
                                 activeDeviceLabel = "${activeDevice.displayName} • ${activeProfile?.profileName ?: "Flat"}",
                                 durationMs = durationMs,
                                 heartPressedBump = heartPressedBump,
                                 mediaVolumeFraction = mediaVolumeFraction,
                                 compact = false,
-                                showMixButton = autoDjSettings.automixEnabled && autoDjSettings.autoDjEnabled,
                                 playbackViewModel = playbackViewModel,
                                 onFavoriteClick = {
                                     heartPressedBump = true
@@ -1171,61 +1139,15 @@ fun PlayerScreen(
 }
 
 @Composable
-private fun PlayerUpNextBadge(
-    autoDjState: com.rexmusic.app.domain.model.AutoDjLiveState,
-    onOpenAutoDj: () -> Unit
-) {
-    Box(
-        modifier = Modifier
-            .adaptiveLiquidGlass(
-                shape = Capsule(),
-                tint = if (autoDjState.phase == TransitionPhase.CROSSFADING) {
-                    RexColors.EmeraldGlow.copy(alpha = 0.28f)
-                } else Color(0xFF101829).copy(alpha = 0.56f),
-                blurRadius = 18.dp,
-                refractionHeight = 12.dp,
-                refractionAmount = 22.dp,
-                isOverlaySurface = true
-            )
-            .clickable(onClick = onOpenAutoDj)
-            .padding(horizontal = 14.dp, vertical = 6.dp)
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(
-                Icons.Rounded.AutoAwesome,
-                null,
-                tint = if (autoDjState.phase == TransitionPhase.CROSSFADING) RexColors.EmeraldGlow else RexColors.IceCyan,
-                modifier = Modifier.size(15.dp)
-            )
-            Spacer(Modifier.width(6.dp))
-            val text = if (autoDjState.phase == TransitionPhase.CROSSFADING) {
-                "Crossfading ${(autoDjState.transitionProgress * 100).toInt()}% → ${autoDjState.secondaryDeck.track?.title ?: ""}"
-            } else {
-                "Up Next: ${autoDjState.nextRecommendedTrack?.title ?: ""} • ${autoDjState.reason}"
-            }
-            Text(
-                text = text,
-                style = MaterialTheme.typography.labelSmall,
-                color = Color.White,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-    }
-}
-
-@Composable
 private fun PlayerControlConsole(
     track: com.rexmusic.app.domain.model.Track?,
     uiState: com.rexmusic.app.domain.model.PlaybackUiState,
-    autoDjState: com.rexmusic.app.domain.model.AutoDjLiveState,
     playerEnv: com.rexmusic.app.ui.theme.RexGlassEnvironment,
     activeDeviceLabel: String,
     durationMs: Long,
     heartPressedBump: Boolean,
     mediaVolumeFraction: Float,
     compact: Boolean,
-    showMixButton: Boolean = false,
     playbackViewModel: PlaybackViewModel,
     onFavoriteClick: () -> Unit,
     onOpenDeviceProfiles: () -> Unit,
@@ -1357,34 +1279,24 @@ private fun PlayerControlConsole(
             )
         }
 
-        // Audio Output Route & BPM / Key Metadata
+        // Audio Output Route
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(10.dp))
                 .clickable(onClick = onOpenDeviceProfiles)
                 .padding(vertical = 2.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                Icon(Icons.Rounded.Headphones, null, tint = RexColors.IceCyan, modifier = Modifier.size(14.dp))
-                Spacer(Modifier.width(6.dp))
-                Text(
-                    text = activeDeviceLabel,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = RexColors.IceCyan,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            if (track?.bpm != null) {
-                Text(
-                    text = "${track.bpm.toInt()} BPM${track.musicalKey?.let { " • $it" } ?: ""}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = Color.White.copy(alpha = 0.72f)
-                )
-            }
+            Icon(Icons.Rounded.Headphones, null, tint = RexColors.IceCyan, modifier = Modifier.size(14.dp))
+            Spacer(Modifier.width(6.dp))
+            Text(
+                text = activeDeviceLabel,
+                style = MaterialTheme.typography.labelSmall,
+                color = RexColors.IceCyan,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
 
         // Isolated 60FPS Scrubber leaf composable
@@ -1484,7 +1396,7 @@ private fun PlayerControlConsole(
             )
         }
 
-        // Apple Music Bottom Utility Action Strip (Manual "Mix Now" removed — AI Party DJ mixes automatically)
+        // Bottom Utility Action Strip
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceEvenly,

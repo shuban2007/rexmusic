@@ -31,12 +31,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Album
-import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Cloud
 import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Pause
@@ -344,9 +344,6 @@ fun TrackRowItem(
                     append(" • ")
                     append(track.album)
                 }
-                if (track.bpm != null) {
-                    append(" • ${track.bpm.toInt()} BPM")
-                }
             }
             Text(
                 text = meta,
@@ -500,8 +497,8 @@ fun FloatingMiniPlayer(
                     if (isCrossfading) {
                         Spacer(Modifier.width(6.dp))
                         Icon(
-                            imageVector = Icons.Rounded.AutoAwesome,
-                            contentDescription = "Auto DJ Mixing",
+                            imageVector = Icons.Rounded.GraphicEq,
+                            contentDescription = "Crossfading",
                             tint = RexColors.EmeraldGlow,
                             modifier = Modifier.size(14.dp)
                         )

@@ -37,7 +37,6 @@ import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.automirrored.rounded.VolumeDown
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
-import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.Equalizer
@@ -101,12 +100,10 @@ import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import coil3.request.crossfade
 import com.rexmusic.app.R
-import com.rexmusic.app.domain.model.AutoDjLiveState
 import com.rexmusic.app.domain.model.DeviceAudioProfile
 import com.rexmusic.app.domain.model.PlaybackUiState
 import com.rexmusic.app.domain.model.RepeatMode
 import com.rexmusic.app.domain.model.Track
-import com.rexmusic.app.domain.model.TransitionPhase
 import com.rexmusic.app.ui.components.InlineMiniLyricsStrip
 import com.rexmusic.app.ui.components.ClickableArtistNamesRow
 import com.rexmusic.app.ui.components.PlaybackOriginBadge
@@ -114,11 +111,6 @@ import com.rexmusic.app.ui.components.RexLiquidSlider
 import com.rexmusic.app.ui.components.formatDurationMs
 import com.rexmusic.app.ui.viewmodel.PlaybackViewModel
 import com.rexmusic.app.ui.viewmodel.TrackDownloadActionState
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import kotlinx.coroutines.flow.StateFlow
@@ -164,7 +156,6 @@ internal fun computeVinylScrubPositionMs(
 fun VinylPlayerContent(
     track: Track?,
     uiState: PlaybackUiState,
-    autoDjState: AutoDjLiveState,
     activeDeviceLabel: String,
     activeProfile: DeviceAudioProfile?,
     isLightTheme: Boolean,
@@ -178,10 +169,8 @@ fun VinylPlayerContent(
     onBack: () -> Unit,
     onOpenEqualizer: () -> Unit,
     onOpenLyrics: () -> Unit,
-    onOpenAutoDj: () -> Unit,
     onOpenDeviceProfiles: () -> Unit,
     onShowQueue: () -> Unit,
-    automixEnabled: Boolean = true,
     onArtistClick: (String) -> Unit = {},
     downloadState: TrackDownloadActionState = TrackDownloadActionState.AVAILABLE,
     onDownloadClick: () -> Unit = {}
@@ -300,7 +289,6 @@ fun VinylPlayerContent(
                         VinylControlDeckSection(
                             track = track,
                             uiState = uiState,
-                            autoDjState = autoDjState,
                             activeDeviceLabel = activeDeviceLabel,
                             activeProfile = activeProfile,
                             durationMs = durationMs,
@@ -319,10 +307,8 @@ fun VinylPlayerContent(
                             onVolumeChangeFinished = onVolumeChangeFinished,
                             onToggleMute = onToggleMute,
                             onOpenLyrics = onOpenLyrics,
-                            onOpenAutoDj = onOpenAutoDj,
                             onOpenDeviceProfiles = onOpenDeviceProfiles,
                             onShowQueue = onShowQueue,
-                            automixEnabled = automixEnabled,
                             onArtistClick = onArtistClick,
                             downloadState = downloadState,
                             onDownloadClick = onDownloadClick,
@@ -379,7 +365,6 @@ fun VinylPlayerContent(
                 VinylControlDeckSection(
                     track = track,
                     uiState = uiState,
-                    autoDjState = autoDjState,
                     activeDeviceLabel = activeDeviceLabel,
                     activeProfile = activeProfile,
                     durationMs = durationMs,
@@ -398,10 +383,8 @@ fun VinylPlayerContent(
                     onVolumeChangeFinished = onVolumeChangeFinished,
                     onToggleMute = onToggleMute,
                     onOpenLyrics = onOpenLyrics,
-                    onOpenAutoDj = onOpenAutoDj,
                     onOpenDeviceProfiles = onOpenDeviceProfiles,
                     onShowQueue = onShowQueue,
-                    automixEnabled = automixEnabled,
                     onArtistClick = onArtistClick,
                     downloadState = downloadState,
                     onDownloadClick = onDownloadClick,
@@ -916,7 +899,6 @@ internal fun TurntableStage(
 private fun VinylControlDeckSection(
     track: Track?,
     uiState: PlaybackUiState,
-    autoDjState: AutoDjLiveState,
     activeDeviceLabel: String,
     activeProfile: DeviceAudioProfile?,
     durationMs: Long,
@@ -935,11 +917,9 @@ private fun VinylControlDeckSection(
     onVolumeChangeFinished: () -> Unit,
     onToggleMute: () -> Unit,
     onOpenLyrics: () -> Unit,
-    onOpenAutoDj: () -> Unit,
     onOpenDeviceProfiles: () -> Unit,
     onShowQueue: () -> Unit,
     modifier: Modifier = Modifier,
-    automixEnabled: Boolean = true,
     onArtistClick: (String) -> Unit = {},
     downloadState: TrackDownloadActionState = TrackDownloadActionState.AVAILABLE,
     onDownloadClick: () -> Unit = {}
@@ -1009,30 +989,8 @@ private fun VinylControlDeckSection(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(2.dp)
             ) {
-                val iconButtonSize = if (automixEnabled) 35.dp else 40.dp
-                val iconGlyphSize = if (automixEnabled) 20.dp else 22.dp
-                AnimatedVisibility(
-                    visible = automixEnabled,
-                    enter = fadeIn() + scaleIn(initialScale = 0.8f),
-                    exit = fadeOut() + scaleOut(targetScale = 0.8f)
-                ) {
-                    val isCrossfading = autoDjState.phase == TransitionPhase.CROSSFADING
-                    IconButton(
-                        onClick = onOpenAutoDj,
-                        modifier = Modifier.size(iconButtonSize)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.AutoAwesome,
-                            contentDescription = "Auto Mix / Auto DJ",
-                            tint = when {
-                                isCrossfading -> Color(0xFF10B981)
-                                autoDjState.nextRecommendedTrack != null -> palette.activeLedColor
-                                else -> palette.textSecondary
-                            },
-                            modifier = Modifier.size(iconGlyphSize)
-                        )
-                    }
-                }
+                val iconButtonSize = 40.dp
+                val iconGlyphSize = 22.dp
                 if (track != null) {
                     IconButton(
                         onClick = onDownloadClick,
@@ -1086,7 +1044,7 @@ private fun VinylControlDeckSection(
                         imageVector = Icons.AutoMirrored.Rounded.QueueMusic,
                         contentDescription = "Queue",
                         tint = palette.textSecondary,
-                        modifier = Modifier.size(if (automixEnabled) 23.dp else 25.dp)
+                        modifier = Modifier.size(25.dp)
                     )
                 }
             }
@@ -1194,13 +1152,13 @@ private fun VinylControlDeckSection(
             }
 
             IconButton(
-                onClick = if (autoDjState.phase == TransitionPhase.CROSSFADING) onOpenAutoDj else onOpenDeviceProfiles,
+                onClick = onOpenDeviceProfiles,
                 modifier = Modifier.size(40.dp)
             ) {
                 Icon(
-                    imageVector = if (autoDjState.phase == TransitionPhase.CROSSFADING) Icons.Rounded.AutoAwesome else Icons.Rounded.Headphones,
+                    imageVector = Icons.Rounded.Headphones,
                     contentDescription = activeDeviceLabel,
-                    tint = if (autoDjState.phase == TransitionPhase.CROSSFADING) Color(0xFF0E8F63) else palette.textSecondary,
+                    tint = palette.textSecondary,
                     modifier = Modifier.size(22.dp)
                 )
             }

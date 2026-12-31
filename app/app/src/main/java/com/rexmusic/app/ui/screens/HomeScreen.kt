@@ -26,9 +26,9 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Cloud
+import androidx.compose.material.icons.rounded.Equalizer
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -92,7 +92,6 @@ fun HomeScreen(
     scrollToTopTrigger: Int = 0,
     onOpenSearch: () -> Unit,
     onOpenFolders: () -> Unit,
-    onOpenAutoDj: () -> Unit,
     onOpenAudioLab: () -> Unit,
     onOpenDeviceProfiles: () -> Unit,
     onOpenDownloads: () -> Unit,
@@ -263,7 +262,7 @@ fun HomeScreen(
             }
         }
 
-        // Unified Top 3 Linear Pill Shortcuts (Auto DJ • Smart Mix / Online Radio • Devices)
+        // Unified Top 3 Linear Pill Shortcuts (Audio Lab • Smart Mix / Online Radio • Devices)
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -271,11 +270,11 @@ fun HomeScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 HomeQuickPill(
-                    title = "Auto DJ",
-                    subtitle = "Crossfade",
-                    icon = Icons.Rounded.AutoAwesome,
+                    title = "Audio Lab",
+                    subtitle = "Equalizer",
+                    icon = Icons.Rounded.Equalizer,
                     accent = RexColors.EmeraldGlow,
-                    onClick = onOpenAutoDj,
+                    onClick = onOpenAudioLab,
                     modifier = Modifier.weight(1f)
                 )
                 HomeQuickPill(

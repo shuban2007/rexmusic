@@ -15,7 +15,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.rexmusic.app.domain.model.AlbumVisualizerStyle
-import com.rexmusic.app.domain.model.AutoDjSettings
+import com.rexmusic.app.domain.model.CrossfadeSettings
 import com.rexmusic.app.domain.model.DownloadAudioQuality
 import com.rexmusic.app.domain.model.DownloaderServerConfig
 import com.rexmusic.app.domain.model.DspSettings
@@ -83,7 +83,7 @@ data class UserPreferencesSnapshot(
     val lastTrackId: Long? = null,
     val lastPositionMs: Long = 0L,
     val persistedQueueIds: List<Long> = emptyList(),
-    val autoDjSettings: AutoDjSettings = AutoDjSettings(),
+    val crossfadeSettings: CrossfadeSettings = CrossfadeSettings(),
     val spotifyClientId: String = "",
     val spotifyRateLimitedUntilMs: Long = 0L,
     val spotifySession: SpotifyUserSession = SpotifyUserSession(),
@@ -152,21 +152,13 @@ class UserPreferencesRepository @Inject constructor(
         val LAST_POSITION_MS = longPreferencesKey("last_position_ms")
         val QUEUE_IDS = stringPreferencesKey("persisted_queue_ids")
 
-        val AUTOMIX_ENABLED = booleanPreferencesKey("automix_enabled")
-        val AUTO_DJ_ENABLED = booleanPreferencesKey("auto_dj_enabled")
+        val GAPLESS_ENABLED = booleanPreferencesKey("gapless_playback_enabled")
+        // Legacy v1.0.51 key kept read-only for seamless upgrade compatibility
+        val LEGACY_AUTOMIX_ENABLED = booleanPreferencesKey("automix_enabled")
         val CROSSFADE_ENABLED = booleanPreferencesKey("crossfade_enabled")
         val CROSSFADE_DURATION_SEC = floatPreferencesKey("crossfade_duration_sec")
         val MAX_CROSSFADE_DURATION_SEC = floatPreferencesKey("max_crossfade_duration_sec")
-        val BEAT_MATCHING = booleanPreferencesKey("beat_matching_enabled")
-        val ENERGY_MATCHING = booleanPreferencesKey("energy_matching_enabled")
-        val HARMONIC_MATCHING = booleanPreferencesKey("harmonic_matching_enabled")
-        val BASS_SWAP = booleanPreferencesKey("bass_swap_enabled")
         val AUTO_SKIP_SILENCE = booleanPreferencesKey("auto_skip_silence_enabled")
-        val DJ_TRANSITION_STYLE = stringPreferencesKey("dj_transition_style")
-        val DJ_FILTER_SWEEP = booleanPreferencesKey("dj_filter_sweep_enabled")
-        val DJ_ECHO_OUT = booleanPreferencesKey("dj_echo_out_enabled")
-        val DJ_TEMPO_SYNC = booleanPreferencesKey("dj_tempo_sync_enabled")
-        val DJ_AI_STEM_MASHUP = booleanPreferencesKey("dj_ai_stem_mashup_enabled")
 
         val SPOTIFY_CLIENT_ID = stringPreferencesKey("spotify_client_id")
         val SPOTIFY_ACCESS_TOKEN = stringPreferencesKey("spotify_access_token")
@@ -307,25 +299,22 @@ class UserPreferencesRepository @Inject constructor(
             lastTrackId = prefs.safeLong(Keys.LAST_TRACK_ID)?.takeIf { it > 0L },
             lastPositionMs = prefs.safeLong(Keys.LAST_POSITION_MS) ?: 0L,
             persistedQueueIds = queueIds,
-            autoDjSettings = AutoDjSettings(
-                automixEnabled = prefs.safeBoolean(Keys.AUTOMIX_ENABLED) ?: true,
-                autoDjEnabled = prefs.safeBoolean(Keys.AUTO_DJ_ENABLED) ?: false,
-                crossfadeEnabled = prefs.safeBoolean(Keys.CROSSFADE_ENABLED) ?: true,
-                crossfadeDurationSec = prefs.safeFloat(Keys.CROSSFADE_DURATION_SEC) ?: 5.0f,
-                maxCrossfadeDurationSec = prefs.safeFloat(Keys.MAX_CROSSFADE_DURATION_SEC) ?: 15.0f,
-                beatMatchingEnabled = prefs.safeBoolean(Keys.BEAT_MATCHING) ?: true,
-                energyMatchingEnabled = prefs.safeBoolean(Keys.ENERGY_MATCHING) ?: true,
-                harmonicMatchingEnabled = prefs.safeBoolean(Keys.HARMONIC_MATCHING) ?: true,
-                bassSwapEnabled = prefs.safeBoolean(Keys.BASS_SWAP) ?: true,
-                autoSkipSilenceEnabled = prefs.safeBoolean(Keys.AUTO_SKIP_SILENCE) ?: false,
-                transitionStyle = prefs.safeString(Keys.DJ_TRANSITION_STYLE)?.let {
-                    runCatching { com.rexmusic.app.domain.model.DjTransitionStyle.valueOf(it) }.getOrNull()
-                } ?: com.rexmusic.app.domain.model.DjTransitionStyle.AUTO,
-                filterSweepEnabled = prefs.safeBoolean(Keys.DJ_FILTER_SWEEP) ?: true,
-                echoOutEnabled = prefs.safeBoolean(Keys.DJ_ECHO_OUT) ?: true,
-                tempoSyncEnabled = prefs.safeBoolean(Keys.DJ_TEMPO_SYNC) ?: true,
-                aiStemMashupEnabled = prefs.safeBoolean(Keys.DJ_AI_STEM_MASHUP) ?: true
-            ),
+            crossfadeSettings = run {
+                val explicitGapless = prefs.safeBoolean(Keys.GAPLESS_ENABLED)
+                val legacyAutomix = prefs.safeBoolean(Keys.LEGACY_AUTOMIX_ENABLED)
+                val gapless = explicitGapless ?: legacyAutomix ?: true
+                val rawCrossfade = prefs.safeBoolean(Keys.CROSSFADE_ENABLED) ?: true
+                // Preserve v1.0.51 users who had turned off Automix (no overlap)
+                val effectiveCrossfade = if (explicitGapless == null && legacyAutomix == false) false else rawCrossfade
+                val maxDur = (prefs.safeFloat(Keys.MAX_CROSSFADE_DURATION_SEC) ?: 15.0f).coerceIn(5.0f, 15.0f)
+                CrossfadeSettings(
+                    gaplessEnabled = gapless,
+                    crossfadeEnabled = effectiveCrossfade,
+                    crossfadeDurationSec = (prefs.safeFloat(Keys.CROSSFADE_DURATION_SEC) ?: 5.0f).coerceIn(0f, maxDur),
+                    maxCrossfadeDurationSec = maxDur,
+                    autoSkipSilenceEnabled = prefs.safeBoolean(Keys.AUTO_SKIP_SILENCE) ?: false
+                )
+            },
             spotifyClientId = prefs.safeString(Keys.SPOTIFY_CLIENT_ID) ?: "",
             spotifyRateLimitedUntilMs = prefs.safeLong(Keys.SPOTIFY_RATE_LIMITED_UNTIL_MS) ?: 0L,
             spotifySession = com.rexmusic.app.domain.model.SpotifyUserSession(
@@ -504,23 +493,13 @@ class UserPreferencesRepository @Inject constructor(
         }
     }
 
-    suspend fun saveAutoDjSettings(settings: AutoDjSettings) {
+    suspend fun saveCrossfadeSettings(settings: CrossfadeSettings) {
         context.rexDataStore.edit {
-            it[Keys.AUTOMIX_ENABLED] = settings.automixEnabled
-            it[Keys.AUTO_DJ_ENABLED] = settings.autoDjEnabled
+            it[Keys.GAPLESS_ENABLED] = settings.gaplessEnabled
             it[Keys.CROSSFADE_ENABLED] = settings.crossfadeEnabled
             it[Keys.CROSSFADE_DURATION_SEC] = settings.crossfadeDurationSec
             it[Keys.MAX_CROSSFADE_DURATION_SEC] = settings.maxCrossfadeDurationSec
-            it[Keys.BEAT_MATCHING] = settings.beatMatchingEnabled
-            it[Keys.ENERGY_MATCHING] = settings.energyMatchingEnabled
-            it[Keys.HARMONIC_MATCHING] = settings.harmonicMatchingEnabled
-            it[Keys.BASS_SWAP] = settings.bassSwapEnabled
             it[Keys.AUTO_SKIP_SILENCE] = settings.autoSkipSilenceEnabled
-            it[Keys.DJ_TRANSITION_STYLE] = settings.transitionStyle.name
-            it[Keys.DJ_FILTER_SWEEP] = settings.filterSweepEnabled
-            it[Keys.DJ_ECHO_OUT] = settings.echoOutEnabled
-            it[Keys.DJ_TEMPO_SYNC] = settings.tempoSyncEnabled
-            it[Keys.DJ_AI_STEM_MASHUP] = settings.aiStemMashupEnabled
         }
     }
 

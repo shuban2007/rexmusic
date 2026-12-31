@@ -28,7 +28,6 @@ import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.automirrored.rounded.VolumeDown
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
-import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.Equalizer
@@ -71,10 +70,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.rexmusic.app.domain.model.AutoDjLiveState
 import com.rexmusic.app.domain.model.RepeatMode
 import com.rexmusic.app.domain.model.Track
-import com.rexmusic.app.domain.model.TransitionPhase
 import com.rexmusic.app.ui.components.ClickableArtistNamesRow
 import com.rexmusic.app.ui.components.InlineMiniLyricsStrip
 import com.rexmusic.app.ui.components.RexArtwork
@@ -93,13 +90,12 @@ import kotlinx.coroutines.flow.StateFlow
 fun Material3PlayerContent(
     track: Track?,
     uiState: PlaybackUiState,
-    autoDjState: AutoDjLiveState,
+    isCrossfading: Boolean,
     activeDeviceLabel: String,
     isLightTheme: Boolean,
     amoledPureBlack: Boolean,
     reducedMotion: Boolean,
     karaokeModeEnabled: Boolean,
-    automixEnabled: Boolean,
     mediaVolumeFraction: Float,
     playbackViewModel: PlaybackViewModel,
     onVolumeChange: (Float) -> Unit,
@@ -108,7 +104,6 @@ fun Material3PlayerContent(
     onBack: () -> Unit,
     onOpenEqualizer: () -> Unit,
     onOpenLyrics: () -> Unit,
-    onOpenAutoDj: () -> Unit,
     onOpenDeviceProfiles: () -> Unit,
     onShowQueue: () -> Unit,
     onArtistClick: (String) -> Unit,
@@ -154,7 +149,7 @@ fun Material3PlayerContent(
             ) {
                 Material3TopHeader(
                     sourceLabel = sourceLabel,
-                    isMixing = autoDjState.phase == TransitionPhase.CROSSFADING,
+                    isMixing = isCrossfading,
                     onBack = onBack,
                     onOpenEqualizer = onOpenEqualizer
                 )
@@ -190,11 +185,9 @@ fun Material3PlayerContent(
                         Material3TrackAndActions(
                             track = track,
                             isLightTheme = isLightTheme,
-                            automixEnabled = automixEnabled,
                             downloadState = downloadState,
                             onArtistClick = onArtistClick,
                             onToggleLike = { playbackViewModel.toggleCurrentFavorite() },
-                            onOpenAutoDj = onOpenAutoDj,
                             onDownloadClick = onDownloadClick
                         )
                         Material3SeekBar(
@@ -237,7 +230,7 @@ fun Material3PlayerContent(
             ) {
                 Material3TopHeader(
                     sourceLabel = sourceLabel,
-                    isMixing = autoDjState.phase == TransitionPhase.CROSSFADING,
+                    isMixing = isCrossfading,
                     onBack = onBack,
                     onOpenEqualizer = onOpenEqualizer
                 )
@@ -281,11 +274,9 @@ fun Material3PlayerContent(
                     Material3TrackAndActions(
                         track = track,
                         isLightTheme = isLightTheme,
-                        automixEnabled = automixEnabled,
                         downloadState = downloadState,
                         onArtistClick = onArtistClick,
                         onToggleLike = { playbackViewModel.toggleCurrentFavorite() },
-                        onOpenAutoDj = onOpenAutoDj,
                         onDownloadClick = onDownloadClick
                     )
                     Material3SeekBar(
@@ -340,7 +331,7 @@ private fun Material3TopHeader(
             modifier = Modifier.weight(1f).padding(horizontal = 10.dp)
         ) {
             Text(
-                text = if (isMixing) "MIXING DECKS" else "PLAYING FROM",
+                text = if (isMixing) "CROSSFADING" else "PLAYING FROM",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -362,11 +353,9 @@ private fun Material3TopHeader(
 private fun Material3TrackAndActions(
     track: Track?,
     isLightTheme: Boolean,
-    automixEnabled: Boolean,
     downloadState: TrackDownloadActionState,
     onArtistClick: (String) -> Unit,
     onToggleLike: () -> Unit,
-    onOpenAutoDj: () -> Unit,
     onDownloadClick: () -> Unit
 ) {
     Row(
@@ -389,11 +378,6 @@ private fun Material3TrackAndActions(
                 style = MaterialTheme.typography.bodyLarge,
                 onArtistClick = onArtistClick
             )
-        }
-        if (automixEnabled) {
-            FilledTonalIconButton(onClick = onOpenAutoDj) {
-                Icon(Icons.Rounded.AutoAwesome, "AI Party DJ")
-            }
         }
         if (track?.isOnlineStream == true) {
             FilledTonalIconButton(onClick = onDownloadClick) {
