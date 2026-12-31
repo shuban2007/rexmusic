@@ -7,19 +7,21 @@ import android.content.Context
 import android.os.Bundle
 
 /**
- * Shared dispatch entry point and 5 concrete [AppWidgetProvider] subclasses for RexMusic v1.0.53.
+ * Shared dispatch entry point and 4 concrete [AppWidgetProvider] subclasses for RexMusic v1.0.55.
  *
- * All providers load the secret-free [RexWidgetSnapshotStore] snapshot on cold launcher updates
- * and rebuild responsively on [AppWidgetProvider.onAppWidgetOptionsChanged] (API 26–30 & resize).
+ * - [RexSearchPlayerWidgetProvider] (`SEARCH_PLAYER`, 4×2): Art + controls + full-width Search pill
+ * - [RexCompactBarWidgetProvider] (`COMPACT_BAR`, 4×1): Art + stacked metadata & 5-icon strip
+ * - [RexQuickHubWidgetProvider] (`QUICK_HUB`, 4×2): Player controls + 2×2 mode-aware shortcut grid
+ * - [RexMaterial3WidgetProvider] (`HERO_PLAYER`, 4×2): Reuses class name to preserve placed widgets;
+ *   renders Material 3 or spinning Vinyl turntable according to [RexWidgetState.widgetStyle].
  */
 object RexWidgetProviders {
 
     private val providerEntries: List<Pair<RexWidgetKind, Class<out AppWidgetProvider>>> = listOf(
+        RexWidgetKind.SEARCH_PLAYER to RexSearchPlayerWidgetProvider::class.java,
         RexWidgetKind.COMPACT_BAR to RexCompactBarWidgetProvider::class.java,
-        RexWidgetKind.VINYL_TURNTABLE to RexVinylTurntableWidgetProvider::class.java,
-        RexWidgetKind.LIQUID_GLASS to RexLiquidGlassWidgetProvider::class.java,
-        RexWidgetKind.MATERIAL_3 to RexMaterial3WidgetProvider::class.java,
-        RexWidgetKind.QUICK_HUB to RexQuickHubWidgetProvider::class.java
+        RexWidgetKind.QUICK_HUB to RexQuickHubWidgetProvider::class.java,
+        RexWidgetKind.HERO_PLAYER to RexMaterial3WidgetProvider::class.java
     )
 
     fun providerClassFor(kind: RexWidgetKind): Class<out AppWidgetProvider> =
@@ -115,8 +117,7 @@ abstract class BaseRexWidgetProvider(
     }
 }
 
+class RexSearchPlayerWidgetProvider : BaseRexWidgetProvider(RexWidgetKind.SEARCH_PLAYER)
 class RexCompactBarWidgetProvider : BaseRexWidgetProvider(RexWidgetKind.COMPACT_BAR)
-class RexVinylTurntableWidgetProvider : BaseRexWidgetProvider(RexWidgetKind.VINYL_TURNTABLE)
-class RexLiquidGlassWidgetProvider : BaseRexWidgetProvider(RexWidgetKind.LIQUID_GLASS)
-class RexMaterial3WidgetProvider : BaseRexWidgetProvider(RexWidgetKind.MATERIAL_3)
 class RexQuickHubWidgetProvider : BaseRexWidgetProvider(RexWidgetKind.QUICK_HUB)
+class RexMaterial3WidgetProvider : BaseRexWidgetProvider(RexWidgetKind.HERO_PLAYER)
