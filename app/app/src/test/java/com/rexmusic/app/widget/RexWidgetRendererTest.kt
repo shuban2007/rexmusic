@@ -306,6 +306,85 @@ class RexWidgetRendererTest {
         )
     }
 
+    @Test
+    fun `hero and compact share single bounded bitmap instance across breakpoints to prevent TransactionTooLargeException`() {
+        val art = sampleArtBytes()
+        val state = RexWidgetState(
+            trackId = 55L,
+            title = "Bye Bye Bye",
+            artist = "*NSYNC",
+            widgetStyle = RexWidgetStyle.MATERIAL_3,
+            sourceKind = MusicSourceKind.SPOTIFY,
+            hasTrack = true
+        )
+        val palette = RexWidgetArtworkRenderer.resolvePalette(context, state, isLight = true)
+        val heroCompact = RexWidgetArtworkRenderer.renderRoundedArtwork(
+            context, RexWidgetKind.HERO_PLAYER, state, art, palette, RexWidgetSizeBucket.COMPACT
+        )
+        val heroXlarge = RexWidgetArtworkRenderer.renderRoundedArtwork(
+            context, RexWidgetKind.HERO_PLAYER, state, art, palette, RexWidgetSizeBucket.XLARGE
+        )
+        assertTrue("Expected exact shared bitmap reference across Hero SizeF breakpoints", heroCompact === heroXlarge)
+        assertEquals(224, heroXlarge.width)
+        assertTrue("Single widget bitmap must stay well under Binder 1 MB cap", heroXlarge.byteCount <= 256 * 1024)
+
+        val compactTiny = RexWidgetArtworkRenderer.renderRoundedArtwork(
+            context, RexWidgetKind.COMPACT_BAR, state, art, palette, RexWidgetSizeBucket.TINY
+        )
+        val compactTall = RexWidgetArtworkRenderer.renderRoundedArtwork(
+            context, RexWidgetKind.COMPACT_BAR, state, art, palette, RexWidgetSizeBucket.TALL
+        )
+        assertTrue("Expected exact shared bitmap reference across Compact SizeF breakpoints", compactTiny === compactTall)
+        assertEquals(144, compactTall.width)
+    }
+
+    @Test
+    fun `unified cycle mode icon and action match notification across Local YT Music and Spotify`() {
+        assertEquals(R.drawable.ic_notif_shuffle_off, com.rexmusic.app.service.RexNowPlayingSurfaceSync.resolveCycleModeIcon(false, RepeatMode.OFF).iconRes)
+        assertEquals(R.drawable.ic_notif_shuffle_on, com.rexmusic.app.service.RexNowPlayingSurfaceSync.resolveCycleModeIcon(true, RepeatMode.OFF).iconRes)
+        assertEquals(R.drawable.ic_notif_repeat_all, com.rexmusic.app.service.RexNowPlayingSurfaceSync.resolveCycleModeIcon(false, RepeatMode.ALL).iconRes)
+        assertEquals(R.drawable.ic_notif_repeat_one, com.rexmusic.app.service.RexNowPlayingSurfaceSync.resolveCycleModeIcon(false, RepeatMode.ONE).iconRes)
+
+        val art = sampleArtBytes()
+        for (mode in MusicSourceKind.entries) {
+            val state = RexWidgetState(
+                trackId = 88L,
+                title = "Track",
+                artist = "Artist",
+                durationMs = 200_000L,
+                positionMs = 100_000L,
+                isPlaying = true,
+                isLiked = true,
+                shuffleEnabled = true,
+                repeatMode = RepeatMode.OFF,
+                sourceKind = mode,
+                widgetStyle = RexWidgetStyle.MATERIAL_3,
+                hasTrack = true
+            )
+            val clicks = linkedMapOf<Int, PendingIntent>()
+            val view = RexWidgetRemoteViewsBuilder.buildForBucket(
+                context, RexWidgetKind.HERO_PLAYER, state, art, RexWidgetSizeBucket.LARGE,
+                onClickBound = { id, pi -> clicks[id] = pi }
+            ).apply(context, FrameLayout(context))
+            assertEquals(View.VISIBLE, view.findViewById<View>(R.id.widget_btn_mode_cycle).visibility)
+            assertEquals(View.GONE, view.findViewById<View>(R.id.widget_btn_repeat).visibility)
+            assertEquals(
+                RexWidgetIntents.ACTION_CYCLE_MODE,
+                shadowOf(clicks[R.id.widget_btn_mode_cycle]!!).savedIntent.action
+            )
+        }
+
+        val partial = RexWidgetRemoteViewsBuilder.buildPartialProgressRemoteViews(
+            context,
+            RexWidgetKind.HERO_PLAYER,
+            RexWidgetState(trackId = 88L, durationMs = 200_000L, positionMs = 100_000L, sourceKind = MusicSourceKind.SPOTIFY, hasTrack = true)
+        )
+        assertNotNull(partial)
+        val inflated = partial!!.apply(context, FrameLayout(context))
+        assertEquals(View.VISIBLE, inflated.findViewById<View>(R.id.widget_progress_spotify).visibility)
+        assertEquals(500, inflated.findViewById<android.widget.ProgressBar>(R.id.widget_progress_spotify).progress)
+    }
+
     private fun sampleArtBytes(): ByteArray = ByteArrayOutputStream().use { out ->
         Bitmap.createBitmap(48, 48, Bitmap.Config.ARGB_8888).apply {
             eraseColor(Color.parseColor("#FF2D9CFF"))

@@ -5,6 +5,7 @@ import android.appwidget.AppWidgetProvider
 import android.content.ComponentName
 import android.content.Context
 import android.os.Bundle
+import android.util.Log
 
 /**
  * Shared dispatch entry point and the 2 concrete [AppWidgetProvider] subclasses for RexMusic v1.0.56:
@@ -51,6 +52,24 @@ object RexWidgetProviders {
         }
     }
 
+    fun updateProgressOnly(context: Context, state: RexWidgetState) {
+        val manager = AppWidgetManager.getInstance(context) ?: return
+        val ids = manager.getAppWidgetIds(ComponentName(context, RexMaterial3WidgetProvider::class.java))
+        if (ids.isEmpty()) return
+        val partial = RexWidgetRemoteViewsBuilder.buildPartialProgressRemoteViews(
+            context = context,
+            kind = RexWidgetKind.HERO_PLAYER,
+            state = state
+        ) ?: return
+        for (appWidgetId in ids) {
+            runCatching {
+                manager.partiallyUpdateAppWidget(appWidgetId, partial)
+            }.onFailure {
+                Log.w("RexWidgetProviders", "Failed partial progress update for widget $appWidgetId", it)
+            }
+        }
+    }
+
     internal fun updateWidgetsForKind(
         context: Context,
         manager: AppWidgetManager,
@@ -61,16 +80,20 @@ object RexWidgetProviders {
         previousIsPlaying: Boolean? = null
     ) {
         for (appWidgetId in appWidgetIds) {
-            val options = manager.getAppWidgetOptions(appWidgetId)
-            val rv = RexWidgetRemoteViewsBuilder.buildResponsiveRemoteViews(
-                context = context,
-                kind = kind,
-                state = state,
-                artworkBytes = artworkBytes,
-                options = options,
-                previousIsPlaying = previousIsPlaying
-            )
-            manager.updateAppWidget(appWidgetId, rv)
+            runCatching {
+                val options = manager.getAppWidgetOptions(appWidgetId)
+                val rv = RexWidgetRemoteViewsBuilder.buildResponsiveRemoteViews(
+                    context = context,
+                    kind = kind,
+                    state = state,
+                    artworkBytes = artworkBytes,
+                    options = options,
+                    previousIsPlaying = previousIsPlaying
+                )
+                manager.updateAppWidget(appWidgetId, rv)
+            }.onFailure {
+                Log.w("RexWidgetProviders", "Failed update for $kind widget $appWidgetId", it)
+            }
         }
     }
 }

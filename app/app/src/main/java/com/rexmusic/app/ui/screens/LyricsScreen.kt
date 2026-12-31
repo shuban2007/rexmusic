@@ -145,6 +145,9 @@ fun LyricsScreen(
     val positionMs by playbackViewModel.positionMs.collectAsStateWithLifecycle()
     val effectiveKaraokeEnabled = liveKaraokeMode && karaokeModeEnabled
 
+    val isLightLyrics = (env.isVinylStudio || env.isMaterial3) && env.isLightTheme
+    val headerPrimaryInk = if (isLightLyrics) LIGHT_LYRICS_INK else Color.White
+    val headerSecondaryInk = if (isLightLyrics) LIGHT_LYRICS_SECONDARY_INK else RexColors.TextSecondary
     val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     var showEditLrcDialog by remember { mutableStateOf(false) }
     var customLrcInput by remember { mutableStateOf("") }
@@ -306,6 +309,7 @@ fun LyricsScreen(
                             isYouTubeConnected = isYouTubeConnected,
                             isSpotifySession = isSpotifySession,
                             karaokeEnabled = liveKaraokeMode,
+                            isLightSurface = env.isLightTheme,
                             onToggleKaraoke = playbackViewModel::setKaraokeModeEnabled,
                             onSelectProvider = playbackViewModel::setLyricsProvider,
                             onRefreshLyrics = playbackViewModel::refreshLyrics,
@@ -341,6 +345,7 @@ fun LyricsScreen(
                             isYouTubeConnected = isYouTubeConnected,
                             isSpotifySession = isSpotifySession,
                             karaokeEnabled = liveKaraokeMode,
+                            isLightSurface = env.isLightTheme,
                             onToggleKaraoke = playbackViewModel::setKaraokeModeEnabled,
                             onSelectProvider = playbackViewModel::setLyricsProvider,
                             onRefreshLyrics = playbackViewModel::refreshLyrics,
@@ -491,15 +496,15 @@ fun LyricsScreen(
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         IconButton(onClick = onBack) {
-                            Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back", tint = Color.White)
+                            Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back", tint = headerPrimaryInk)
                         }
-                        Text("Karaoke Lyrics", style = MaterialTheme.typography.titleMedium, color = Color.White, maxLines = 1)
+                        Text("Karaoke Lyrics", style = MaterialTheme.typography.titleMedium, color = headerPrimaryInk, maxLines = 1)
                     }
                     Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
                         RexArtwork(track.artworkUri, track.title, size = artSize, cornerRadius = 20.dp)
                         Spacer(Modifier.height(8.dp))
-                        Text(track.title, style = MaterialTheme.typography.titleMedium, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(track.artist, style = MaterialTheme.typography.bodyMedium, color = RexColors.TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(track.title, style = MaterialTheme.typography.titleMedium, color = headerPrimaryInk, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(track.artist, style = MaterialTheme.typography.bodyMedium, color = headerSecondaryInk, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         if (sourceBadge.isNotEmpty()) {
                             Spacer(Modifier.height(2.dp))
                             LyricsSourceBadgePill(text = sourceBadge)
@@ -514,7 +519,7 @@ fun LyricsScreen(
                             Icon(
                                 Icons.Rounded.SkipPrevious,
                                 "Previous Track",
-                                tint = Color.White,
+                                tint = headerPrimaryInk,
                                 modifier = Modifier.size(28.dp)
                             )
                         }
@@ -522,7 +527,7 @@ fun LyricsScreen(
                             Icon(
                                 if (uiState.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                                 "Play/Pause",
-                                tint = Color.White,
+                                tint = headerPrimaryInk,
                                 modifier = Modifier.size(34.dp)
                             )
                         }
@@ -530,7 +535,7 @@ fun LyricsScreen(
                             Icon(
                                 Icons.Rounded.SkipNext,
                                 "Next Track",
-                                tint = Color.White,
+                                tint = headerPrimaryInk,
                                 modifier = Modifier.size(28.dp)
                             )
                         }
@@ -559,6 +564,7 @@ fun LyricsScreen(
                     isYouTubeConnected = isYouTubeConnected,
                     isSpotifySession = isSpotifySession,
                     karaokeEnabled = liveKaraokeMode,
+                    isLightSurface = isLightLyrics,
                     onToggleKaraoke = playbackViewModel::setKaraokeModeEnabled,
                     onSelectProvider = playbackViewModel::setLyricsProvider,
                     onRefreshLyrics = playbackViewModel::refreshLyrics,
@@ -584,7 +590,7 @@ fun LyricsScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 IconButton(onClick = onBack) {
-                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back", tint = Color.White)
+                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back", tint = headerPrimaryInk)
                 }
                 RexArtwork(
                     artworkUri = track?.artworkUri,
@@ -597,14 +603,14 @@ fun LyricsScreen(
                     Text(
                         text = track?.title ?: "No Track Playing",
                         style = MaterialTheme.typography.titleMedium,
-                        color = Color.White,
+                        color = headerPrimaryInk,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
                         text = track?.artist ?: "Select a song from library",
                         style = MaterialTheme.typography.bodyMedium,
-                        color = RexColors.TextSecondary,
+                        color = headerSecondaryInk,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -618,6 +624,7 @@ fun LyricsScreen(
                     isYouTubeConnected = isYouTubeConnected,
                     isSpotifySession = isSpotifySession,
                     karaokeEnabled = liveKaraokeMode,
+                    isLightSurface = isLightLyrics,
                     onToggleKaraoke = playbackViewModel::setKaraokeModeEnabled,
                     onSelectProvider = playbackViewModel::setLyricsProvider,
                     onRefreshLyrics = playbackViewModel::refreshLyrics,
@@ -685,10 +692,15 @@ fun LyricsScreen(
 private fun LyricsSourceBadgePill(text: String) {
     val env = LocalRexGlassEnv.current
     if (!env.isLiquidGlass) {
+        val badgeColor = if (env.isLightTheme && (env.isVinylStudio || env.isMaterial3)) {
+            LIGHT_LYRICS_BADGE_INK
+        } else {
+            RexColors.IceCyan
+        }
         Text(
             text = text,
             style = MaterialTheme.typography.labelSmall,
-            color = RexColors.IceCyan,
+            color = badgeColor,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
@@ -726,6 +738,7 @@ private fun LyricsProviderMenuButton(
     isYouTubeConnected: Boolean,
     isSpotifySession: Boolean,
     karaokeEnabled: Boolean,
+    isLightSurface: Boolean = false,
     onToggleKaraoke: (Boolean) -> Unit,
     onSelectProvider: (LyricsProviderPreference) -> Unit,
     onRefreshLyrics: () -> Unit,
@@ -734,11 +747,21 @@ private fun LyricsProviderMenuButton(
 ) {
     val env = LocalRexGlassEnv.current
     var expanded by remember { mutableStateOf(false) }
+    val menuPrimary = if (isLightSurface && !env.isLiquidGlass) LIGHT_LYRICS_INK else Color.White
+    val menuSecondary = if (isLightSurface && !env.isLiquidGlass) LIGHT_LYRICS_SECONDARY_INK else RexColors.TextSecondary
+    val menuAccent = if (isLightSurface && !env.isLiquidGlass) LIGHT_LYRICS_SELECTED_INK else RexColors.EmeraldGlow
+    val menuDivider = if (isLightSurface && !env.isLiquidGlass) {
+        LIGHT_LYRICS_INK.copy(alpha = 0.12f)
+    } else {
+        Color.White.copy(alpha = 0.10f)
+    }
+    val menuIconMuted = if (isLightSurface && !env.isLiquidGlass) LIGHT_LYRICS_SECONDARY_INK else Color.White.copy(alpha = 0.85f)
+    val menuRefreshTint = if (isLightSurface && !env.isLiquidGlass) LIGHT_LYRICS_BADGE_INK else RexColors.IceCyan
     val menuItems: @Composable ColumnScope.() -> Unit = {
             Text(
                 text = "LYRICS SOURCE",
                 style = MaterialTheme.typography.labelSmall,
-                color = RexColors.TextSecondary,
+                color = menuSecondary,
                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
             )
             val effectiveSelected = when (selectedProvider) {
@@ -780,13 +803,13 @@ private fun LyricsProviderMenuButton(
                         Column {
                             Text(
                                 text = title,
-                                color = if (isSelected) RexColors.EmeraldGlow else Color.White,
+                                color = if (isSelected) menuAccent else menuPrimary,
                                 fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
                             )
                             Text(
                                 text = subtitle,
                                 style = MaterialTheme.typography.labelSmall,
-                                color = RexColors.TextSecondary
+                                color = menuSecondary
                             )
                         }
                     },
@@ -795,7 +818,7 @@ private fun LyricsProviderMenuButton(
                             Icon(
                                 imageVector = Icons.Rounded.Check,
                                 contentDescription = "Selected",
-                                tint = RexColors.EmeraldGlow,
+                                tint = menuAccent,
                                 modifier = Modifier.size(18.dp)
                             )
                         }
@@ -806,12 +829,12 @@ private fun LyricsProviderMenuButton(
                     }
                 )
             }
-            HorizontalDivider(color = Color.White.copy(alpha = 0.10f))
+            HorizontalDivider(color = menuDivider)
             DropdownMenuItem(
                 text = {
                     Column {
-                        Text("Karaoke Word-by-Word", color = if (karaokeEnabled) RexColors.EmeraldGlow else Color.White, fontWeight = FontWeight.Medium)
-                        Text("Glowing word sweep & blurred line focus", style = MaterialTheme.typography.labelSmall, color = RexColors.TextSecondary)
+                        Text("Karaoke Word-by-Word", color = if (karaokeEnabled) menuAccent else menuPrimary, fontWeight = FontWeight.Medium)
+                        Text("Glowing word sweep & blurred line focus", style = MaterialTheme.typography.labelSmall, color = menuSecondary)
                     }
                 },
                 trailingIcon = if (karaokeEnabled) {
@@ -819,7 +842,7 @@ private fun LyricsProviderMenuButton(
                         Icon(
                             imageVector = Icons.Rounded.Check,
                             contentDescription = "Enabled",
-                            tint = RexColors.EmeraldGlow,
+                            tint = menuAccent,
                             modifier = Modifier.size(18.dp)
                         )
                     }
@@ -830,16 +853,16 @@ private fun LyricsProviderMenuButton(
                 }
             )
             DropdownMenuItem(
-                text = { Text("Refresh Lyrics", color = Color.White) },
-                leadingIcon = { Icon(Icons.Rounded.Refresh, null, tint = RexColors.IceCyan) },
+                text = { Text("Refresh Lyrics", color = menuPrimary) },
+                leadingIcon = { Icon(Icons.Rounded.Refresh, null, tint = menuRefreshTint) },
                 onClick = {
                     expanded = false
                     onRefreshLyrics()
                 }
             )
             DropdownMenuItem(
-                text = { Text("Paste Custom LRC", color = Color.White) },
-                leadingIcon = { Icon(Icons.Rounded.EditNote, null, tint = Color.White.copy(alpha = 0.85f)) },
+                text = { Text("Paste Custom LRC", color = menuPrimary) },
+                leadingIcon = { Icon(Icons.Rounded.EditNote, null, tint = menuIconMuted) },
                 onClick = {
                     expanded = false
                     onOpenPasteLrc()
@@ -851,7 +874,7 @@ private fun LyricsProviderMenuButton(
             Icon(
                 imageVector = Icons.Rounded.MoreVert,
                 contentDescription = "Lyrics provider options",
-                tint = Color.White
+                tint = menuPrimary
             )
         }
         if (env.isLiquidGlass) {
@@ -884,7 +907,7 @@ private fun LyricsProviderMenuButton(
             DropdownMenu(
                 expanded = expanded,
                 onDismissRequest = { expanded = false },
-                containerColor = Color(0xFF151C2C),
+                containerColor = if (isLightSurface) Color(0xFFFCFBF8) else Color(0xFF151C2C),
                 content = menuItems
             )
         }
@@ -1120,6 +1143,11 @@ private fun KaraokeLineItem(
         Modifier
     }
 
+    val env = LocalRexGlassEnv.current
+    val isLightLyrics = (env.isVinylStudio || env.isMaterial3) && env.isLightTheme
+    val lyricInk = resolveFullScreenLyricsInk(isLightMode = isLightLyrics)
+    val dimLyricInk = resolveFullScreenLyricsDimInk(isLightMode = isLightLyrics)
+
     FlowRow(
         modifier = Modifier
             .fillMaxWidth()
@@ -1143,7 +1171,7 @@ private fun KaraokeLineItem(
                     fontSize = fontSize,
                     lineHeight = lineHeight,
                     fontWeight = if (isActiveLine) FontWeight.ExtraBold else FontWeight.Bold,
-                    color = Color.White
+                    color = lyricInk
                 )
             } else {
                 val span = (word.endMs - word.startMs).coerceAtLeast(1L).toFloat()
@@ -1164,23 +1192,32 @@ private fun KaraokeLineItem(
 
                 val sweepStop = rawProgress.coerceIn(0.01f, 0.99f)
                 val wordBrush = when {
-                    isAlreadySung -> Brush.horizontalGradient(listOf(Color.White, Color.White))
-                    rawProgress <= 0.01f -> Brush.horizontalGradient(
-                        listOf(Color.White.copy(alpha = 0.42f), Color.White.copy(alpha = 0.42f))
-                    )
+                    isAlreadySung -> Brush.horizontalGradient(listOf(lyricInk, lyricInk))
+                    rawProgress <= 0.01f -> Brush.horizontalGradient(listOf(dimLyricInk, dimLyricInk))
                     else -> Brush.horizontalGradient(
-                        0.0f to Color.White,
-                        sweepStop to Color.White,
-                        (sweepStop + 0.08f).coerceAtMost(1f) to Color.White.copy(alpha = 0.42f),
-                        1.0f to Color.White.copy(alpha = 0.42f)
+                        0.0f to lyricInk,
+                        sweepStop to lyricInk,
+                        (sweepStop + 0.08f).coerceAtMost(1f) to dimLyricInk,
+                        1.0f to dimLyricInk
                     )
                 }
 
                 val glowShadow = if (isCurrentlyLit || isAlreadySung) {
                     Shadow(
-                        color = Color.White.copy(alpha = if (isCurrentlyLit) 0.82f else 0.38f),
+                        color = lyricInk.copy(
+                            alpha = when {
+                                isLightLyrics && isCurrentlyLit -> 0.24f
+                                isLightLyrics -> 0.10f
+                                isCurrentlyLit -> 0.82f
+                                else -> 0.38f
+                            }
+                        ),
                         offset = Offset.Zero,
-                        blurRadius = if (isCurrentlyLit) 22f else 10f
+                        blurRadius = if (isCurrentlyLit) {
+                            if (isLightLyrics) 10f else 22f
+                        } else {
+                            if (isLightLyrics) 4f else 10f
+                        }
                     )
                 } else Shadow.None
 
@@ -1217,6 +1254,10 @@ private fun CasualUnsyncedLyricsBody(
     largeFont: Boolean,
     reducedMotion: Boolean
 ) {
+    val env = LocalRexGlassEnv.current
+    val isLightLyrics = (env.isVinylStudio || env.isMaterial3) && env.isLightTheme
+    val plainInk = resolveFullScreenLyricsInk(isLightMode = isLightLyrics).copy(alpha = if (isLightLyrics) 0.90f else 0.88f)
+    val noticeInk = if (isLightLyrics) LIGHT_LYRICS_SECONDARY_INK else RexColors.TextSecondary.copy(alpha = 0.80f)
     val lines = remember(plainLyrics) {
         plainLyrics
             .replace("\r\n", "\n")
@@ -1246,7 +1287,7 @@ private fun CasualUnsyncedLyricsBody(
             Text(
                 text = "Unsynced Lyrics • Ambient View",
                 style = MaterialTheme.typography.labelMedium,
-                color = RexColors.TextSecondary.copy(alpha = 0.80f),
+                color = noticeInk,
                 modifier = Modifier.padding(bottom = 4.dp)
             )
         }
@@ -1274,7 +1315,7 @@ private fun CasualUnsyncedLyricsBody(
                     fontSize = if (largeFont) 25.sp else 21.sp,
                     lineHeight = if (largeFont) 35.sp else 30.sp,
                     fontWeight = FontWeight.SemiBold,
-                    color = Color.White.copy(alpha = 0.88f),
+                    color = plainInk,
                     modifier = Modifier.graphicsLayer {
                         translationY = floatOffset
                     }
@@ -1283,3 +1324,15 @@ private fun CasualUnsyncedLyricsBody(
         }
     }
 }
+
+// Comfortable dark stone palette (Tailwind Stone-800 / Stone-600) for light-mode lyrics reading.
+internal val LIGHT_LYRICS_INK = Color(0xFF292524)
+internal val LIGHT_LYRICS_SECONDARY_INK = Color(0xFF57534E)
+internal val LIGHT_LYRICS_BADGE_INK = Color(0xFF1D4ED8)
+internal val LIGHT_LYRICS_SELECTED_INK = Color(0xFF15803D)
+
+internal fun resolveFullScreenLyricsInk(isLightMode: Boolean): Color =
+    if (isLightMode) LIGHT_LYRICS_INK else Color.White
+
+internal fun resolveFullScreenLyricsDimInk(isLightMode: Boolean): Color =
+    if (isLightMode) LIGHT_LYRICS_INK.copy(alpha = 0.36f) else Color.White.copy(alpha = 0.42f)

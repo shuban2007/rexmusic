@@ -12,6 +12,7 @@ import android.widget.RemoteViews
 import com.rexmusic.app.R
 import com.rexmusic.app.domain.model.RepeatMode
 import com.rexmusic.app.domain.source.MusicSourceKind
+import com.rexmusic.app.service.RexNowPlayingSurfaceSync
 
 /**
  * Builds dynamically resizing RemoteViews for the 2 RexMusic home screen widgets:
@@ -245,18 +246,10 @@ object RexWidgetRemoteViewsBuilder {
 
         val isYt = state.sourceKind == MusicSourceKind.YOUTUBE_MUSIC
         if (hasView(kind, bucket, ViewId.LIKE)) {
-            val iconRes = when {
-                isYt && state.isLiked -> R.drawable.ic_notif_thumb_up_on
-                isYt -> R.drawable.ic_notif_thumb_up_off
-                state.isLiked -> R.drawable.ic_notif_like_on
-                else -> R.drawable.ic_notif_like_off
-            }
-            rv.setImageViewResource(R.id.widget_btn_like, iconRes)
+            val likeSpec = RexNowPlayingSurfaceSync.resolveLikeIcon(state.sourceKind, state.isLiked)
+            rv.setImageViewResource(R.id.widget_btn_like, likeSpec.iconRes)
             applyTint(rv, R.id.widget_btn_like, if (state.isLiked) palette.iconActive else palette.iconInactive)
-            rv.setContentDescription(
-                R.id.widget_btn_like,
-                context.getString(if (isYt) R.string.widget_cd_thumb_up else R.string.widget_cd_like)
-            )
+            rv.setContentDescription(R.id.widget_btn_like, likeSpec.label)
             bindClick(
                 rv,
                 R.id.widget_btn_like,
@@ -266,40 +259,54 @@ object RexWidgetRemoteViewsBuilder {
         }
 
         if (hasView(kind, bucket, ViewId.REPEAT_OR_MODE)) {
-            if (isYt) {
-                rv.setViewVisibility(R.id.widget_btn_repeat, View.GONE)
-                rv.setViewVisibility(R.id.widget_btn_mode_cycle, View.VISIBLE)
-                applyTint(rv, R.id.widget_btn_mode_cycle, palette.iconActive)
-                bindClick(
-                    rv,
-                    R.id.widget_btn_mode_cycle,
-                    RexWidgetIntents.actionIntent(context, RexWidgetIntents.ACTION_CYCLE_MODE, rcBase + RC_CYCLE_MODE),
-                    onClickBound
-                )
-            } else {
-                rv.setViewVisibility(R.id.widget_btn_repeat, View.VISIBLE)
-                rv.setViewVisibility(R.id.widget_btn_mode_cycle, View.GONE)
-                val repeatIcon = when (state.repeatMode) {
-                    RepeatMode.ONE -> R.drawable.ic_notif_repeat_one
-                    RepeatMode.ALL -> R.drawable.ic_notif_repeat_all
-                    RepeatMode.OFF -> R.drawable.ic_notif_repeat_off
-                }
-                rv.setImageViewResource(R.id.widget_btn_repeat, repeatIcon)
-                applyTint(
-                    rv,
-                    R.id.widget_btn_repeat,
-                    if (state.repeatMode != RepeatMode.OFF) palette.iconActive else palette.iconInactive
-                )
-                bindClick(
-                    rv,
-                    R.id.widget_btn_repeat,
-                    RexWidgetIntents.actionIntent(context, RexWidgetIntents.ACTION_CYCLE_REPEAT, rcBase + RC_CYCLE_REPEAT),
-                    onClickBound
-                )
-            }
+            // Unified persistent cycle across ALL modes (Off -> Shuffle -> Repeat All -> Repeat One -> Off)
+            // using the exact same icon spec & command as the native media notification player!
+            val cycleSpec = RexNowPlayingSurfaceSync.resolveCycleModeIcon(state.shuffleEnabled, state.repeatMode)
+            rv.setViewVisibility(R.id.widget_btn_repeat, View.GONE)
+            rv.setViewVisibility(R.id.widget_btn_mode_cycle, View.VISIBLE)
+            rv.setImageViewResource(R.id.widget_btn_mode_cycle, cycleSpec.iconRes)
+            applyTint(
+                rv,
+                R.id.widget_btn_mode_cycle,
+                if (cycleSpec.isActive) palette.iconActive else palette.iconInactive
+            )
+            rv.setContentDescription(R.id.widget_btn_mode_cycle, cycleSpec.label)
+            bindClick(
+                rv,
+                R.id.widget_btn_mode_cycle,
+                RexWidgetIntents.actionIntent(context, RexWidgetIntents.ACTION_CYCLE_MODE, rcBase + RC_CYCLE_MODE),
+                onClickBound
+            )
         }
 
         return rv
+    }
+
+    /**
+     * Lightweight (~1 KB) partial progress update for [AppWidgetManager.partiallyUpdateAppWidget]
+     * so timelines stay fresh while playing without re-sending bitmaps or resetting turntable animations.
+     */
+    internal fun buildPartialProgressRemoteViews(
+        context: Context,
+        kind: RexWidgetKind,
+        state: RexWidgetState
+    ): RemoteViews? {
+        if (kind != RexWidgetKind.HERO_PLAYER) return null
+        val progressVal = (state.progressFraction * PROGRESS_MAX).toInt().coerceIn(0, PROGRESS_MAX)
+        val activeId = when (state.sourceKind) {
+            MusicSourceKind.LOCAL -> R.id.widget_progress_local
+            MusicSourceKind.YOUTUBE_MUSIC -> R.id.widget_progress_yt
+            MusicSourceKind.SPOTIFY -> R.id.widget_progress_spotify
+        }
+        val layoutRes = layoutResFor(kind, state.widgetStyle, RexWidgetSizeBucket.WIDE)
+        return RemoteViews(context.packageName, layoutRes).apply {
+            for (id in intArrayOf(R.id.widget_progress_local, R.id.widget_progress_yt, R.id.widget_progress_spotify)) {
+                setViewVisibility(id, if (id == activeId) View.VISIBLE else View.GONE)
+                if (id == activeId) {
+                    setProgressBar(id, PROGRESS_MAX, progressVal, false)
+                }
+            }
+        }
     }
 
     private fun bindVinylTurntable(

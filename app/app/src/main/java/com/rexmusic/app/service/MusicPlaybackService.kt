@@ -480,23 +480,23 @@ class MusicPlaybackService : MediaLibraryService() {
                     val (modeConst, modeRes, modeLabel) = when {
                         shuffleEnabled -> Triple(
                             CommandButton.ICON_SHUFFLE_ON,
-                            R.drawable.ic_notif_shuffle_on,
-                            "Shuffle On"
+                            RexNowPlayingSurfaceSync.resolveCycleModeIcon(true, repeatMode).iconRes,
+                            RexNowPlayingSurfaceSync.resolveCycleModeIcon(true, repeatMode).label
                         )
                         repeatMode == RepeatMode.ONE -> Triple(
                             CommandButton.ICON_REPEAT_ONE,
-                            R.drawable.ic_notif_repeat_one,
-                            "Repeat One"
+                            RexNowPlayingSurfaceSync.resolveCycleModeIcon(false, RepeatMode.ONE).iconRes,
+                            RexNowPlayingSurfaceSync.resolveCycleModeIcon(false, RepeatMode.ONE).label
                         )
                         repeatMode == RepeatMode.ALL -> Triple(
                             CommandButton.ICON_REPEAT_ALL,
-                            R.drawable.ic_notif_repeat_all,
-                            "Repeat All"
+                            RexNowPlayingSurfaceSync.resolveCycleModeIcon(false, RepeatMode.ALL).iconRes,
+                            RexNowPlayingSurfaceSync.resolveCycleModeIcon(false, RepeatMode.ALL).label
                         )
                         else -> Triple(
                             CommandButton.ICON_SHUFFLE_OFF,
-                            R.drawable.ic_notif_shuffle_off,
-                            "Shuffle Off"
+                            RexNowPlayingSurfaceSync.resolveCycleModeIcon(false, RepeatMode.OFF).iconRes,
+                            RexNowPlayingSurfaceSync.resolveCycleModeIcon(false, RepeatMode.OFF).label
                         )
                     }
                     val playbackModeBtn = CommandButton.Builder(modeConst)

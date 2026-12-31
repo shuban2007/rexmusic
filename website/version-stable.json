@@ -1,19 +1,19 @@
 {
-  "versionCode": 73,
-  "versionName": "1.0.56",
+  "versionCode": 74,
+  "versionName": "1.0.57",
   "publishedAt": "2026-12-31",
   "downloadPageUrl": "https://rexmusic.antideploy.app/download",
-  "apkUrl": "https://github.com/shuban2007/rexmusic/releases/download/v1.0.56/RexMusic-1.0.56.apk",
-  "githubReleaseUrl": "https://github.com/shuban2007/rexmusic/releases/tag/v1.0.56",
-  "fileName": "RexMusic-1.0.56.apk",
+  "apkUrl": "https://github.com/shuban2007/rexmusic/releases/download/v1.0.57/RexMusic-1.0.57.apk",
+  "githubReleaseUrl": "https://github.com/shuban2007/rexmusic/releases/tag/v1.0.57",
+  "fileName": "RexMusic-1.0.57.apk",
   "fileSizeLabel": "86.9 MB",
   "minAndroid": "Android 8+",
   "targetSdk": 35,
-  "sha256": "453447d99597b0a8fa3f64dd4b6f9c25d60506086a9e2f4fdda8315e42809be0",
+  "sha256": "e25b9e9eb8d2bbac930655c3152532f3796b0fb767f75269e7fe8cc3e2a7faab",
   "releaseNotes": [
-    "Improved sporadic HTTP 403 playback recovery: immediately switches to alternate healthy InnerTube clients in the bundle, adds unauthenticated TVHTML5_SIMPLY_EMBEDDED_PLAYER fallback with clean native-client headers, and matches DNS address family (IPv6/IPv4) to YouTube's signed stream URL",
-    "Streamlined Home Screen Widgets down to 2 dynamically resizing widgets: Hero / Turntable (4×2 default, scales across 2×2 to 6×4+) and Compact Strip (2×1 default, scales across 2×1 to 6×2+) with zero dead blank space and proportionally scaling buttons, art, and turntable",
-    "Added the 3-layer spinning Vinyl platter + pivoting tonearm to the Compact Strip widget as well, matching Hero / Turntable",
-    "Added smooth one-shot animated tonearm drop (-3.5° → +21.0°) on play and lift (+21.0° → -3.5°) on pause using crisp resolution-independent vectors and RenderThread AnimatedVectorDrawables with zero polling drain"
+    "Switched full-screen lyrics in Vinyl Light and Material 3 Light modes to a comfortable dark-stone palette (Stone-800 #292524 primary / Stone-600 #57534E secondary) across synced karaoke words, dimmed unsung sweep, subtle stone glow, unsynced lyrics, headers, badge, controls, and provider menu (Dark & Liquid Glass remain white)",
+    "Added a unified RexNowPlayingSurfaceSync engine shared by both the native Android media notification and both home screen widgets for canonical metadata, cover-art loading, Like/Thumb-Up parity, and persistent Off → Shuffle → Repeat All → Repeat One → Off cycling across all modes",
+    "Fixed the 4×2 Hero widget freezing on stale cover art, play/pause, or like state (TransactionTooLargeException) by sharing one bounded bitmap reference across every SizeF breakpoint (224×224 ≈ 196 KB Hero, 144×144 ≈ 81 KB Compact) with per-widget error isolation",
+    "Added lightweight ~1 KB partiallyUpdateAppWidget timeline refreshes every 10s while playing with zero bitmap re-upload or turntable animation reset"
   ]
 }

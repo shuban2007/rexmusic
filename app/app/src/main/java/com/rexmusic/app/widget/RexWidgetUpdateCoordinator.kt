@@ -12,6 +12,8 @@ import com.rexmusic.app.core.preferences.UserPreferencesSnapshot
 import com.rexmusic.app.domain.model.PlaybackUiState
 import com.rexmusic.app.domain.model.RexThemeColorMode
 import com.rexmusic.app.domain.source.MusicSourceKind
+import com.rexmusic.app.service.RexBitmapLoader
+import com.rexmusic.app.service.RexNowPlayingSurfaceSync
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -25,19 +27,29 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 /**
- * Observes playback state, loaded artwork, user preferences, and system night-mode changes,
- * persisting lightweight widget snapshots and dispatching [RexWidgetProviders.updateAllWidgets]
- * strictly on meaningful transitions (zero 1 Hz polling timer).
+ * Observes playback state, loaded artwork (via the exact same [RexBitmapLoader] used by
+ * `MusicPlaybackService`), user preferences, and system night-mode changes — syncing widgets
+ * strictly from [RexNowPlayingSurfaceSync] snapshots so notification and widgets always match.
+ *
+ * - Full updates run ONLY on distinct state/artwork/theme/mode transitions (one shared bounded
+ *   bitmap per widget kind — never exceeds Android's 1 MB Binder limit!).
+ * - Timeline progress updates while playing use lightweight `partiallyUpdateAppWidget` (~1 KB)
+ *   every ~10s with zero bitmap re-sent and zero animation reset.
  */
 @Singleton
 class RexWidgetUpdateCoordinator @Inject constructor(
     @ApplicationContext private val appContext: Context,
     private val playbackManager: RexPlaybackManager,
-    private val prefsRepo: UserPreferencesRepository
+    private val prefsRepo: UserPreferencesRepository,
+    private val bitmapLoader: RexBitmapLoader
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val started = AtomicBoolean(false)
     private val nightModeFlow = MutableStateFlow(Configuration.UI_MODE_NIGHT_UNDEFINED)
+
+    @Volatile private var lastFullTransitionKey: RexWidgetTransitionKey? = null
+    @Volatile private var lastFullNightMask: Int = Configuration.UI_MODE_NIGHT_UNDEFINED
+    @Volatile private var lastProgressBucketSent: Long = -1L
 
     private val configCallbacks = object : ComponentCallbacks2 {
         override fun onConfigurationChanged(newConfig: Configuration) {
@@ -50,10 +62,9 @@ class RexWidgetUpdateCoordinator @Inject constructor(
         override fun onTrimMemory(level: Int) = Unit
     }
 
-    private data class WidgetEmission(
+    private data class WidgetRawEmission(
         val state: RexWidgetState,
-        val key: RexWidgetTransitionKey,
-        val artworkBytes: ByteArray?,
+        val emittedArtwork: Pair<Long, ByteArray?>?,
         val effectiveNightModeMask: Int
     )
 
@@ -76,19 +87,9 @@ class RexWidgetUpdateCoordinator @Inject constructor(
                     activeNotificationSource = activeSource,
                     prefs = prefs
                 )
-                val matchingArt = if (state.hasTrack) {
-                    artworkPair
-                        ?.takeIf { it.first == state.trackId }
-                        ?.second
-                        ?: playbackManager.artworkBytesForTrack(state.trackId)
-                } else {
-                    null
-                }
-                val artHash = matchingArt?.contentHashCode() ?: 0
-                WidgetEmission(
+                WidgetRawEmission(
                     state = state,
-                    key = state.toTransitionKey(artworkHash = artHash),
-                    artworkBytes = matchingArt,
+                    emittedArtwork = artworkPair,
                     effectiveNightModeMask = resolveEffectiveNightModeMask(
                         themeColorMode = state.themeColorMode,
                         nightModeMask = nightModeMask
@@ -96,43 +97,94 @@ class RexWidgetUpdateCoordinator @Inject constructor(
                 )
             }
                 .distinctUntilChanged { old, new ->
-                    old.key == new.key &&
-                        old.effectiveNightModeMask == new.effectiveNightModeMask
+                    old.state.trackId == new.state.trackId &&
+                        old.state.hasTrack == new.state.hasTrack &&
+                        old.state.title == new.state.title &&
+                        old.state.artist == new.state.artist &&
+                        old.state.isPlaying == new.state.isPlaying &&
+                        old.state.isBuffering == new.state.isBuffering &&
+                        old.state.isLiked == new.state.isLiked &&
+                        old.state.shuffleEnabled == new.state.shuffleEnabled &&
+                        old.state.repeatMode == new.state.repeatMode &&
+                        old.state.sourceKind == new.state.sourceKind &&
+                        old.state.originBadge == new.state.originBadge &&
+                        old.state.appThemeStyle == new.state.appThemeStyle &&
+                        old.state.themeColorMode == new.state.themeColorMode &&
+                        old.state.widgetStyle == new.state.widgetStyle &&
+                        old.state.amoledPureBlack == new.state.amoledPureBlack &&
+                        old.state.artworkUri == new.state.artworkUri &&
+                        old.emittedArtwork?.first == new.emittedArtwork?.first &&
+                        old.effectiveNightModeMask == new.effectiveNightModeMask &&
+                        progressBucketFor(old.state) == progressBucketFor(new.state)
                 }
                 .collect { emission ->
-                    persistAndDispatch(emission)
+                    handleEmission(emission)
                 }
         }
     }
 
-    private fun persistAndDispatch(emission: WidgetEmission) {
-        val previousIsPlaying = RexWidgetSnapshotStore.load(appContext).isPlaying
-        RexWidgetSnapshotStore.save(appContext, emission.state)
-        val cachedArtBytes = if (emission.state.hasTrack) {
-            if (emission.artworkBytes != null && emission.artworkBytes.isNotEmpty()) {
-                RexWidgetSnapshotStore.saveArtworkCacheFile(
-                    context = appContext,
-                    trackId = emission.state.trackId,
-                    bytes = emission.artworkBytes
-                )
-                emission.artworkBytes
-            } else {
-                RexWidgetSnapshotStore.loadArtworkBytes(appContext, emission.state.trackId)
-            }
+    private suspend fun handleEmission(emission: WidgetRawEmission) {
+        val state = emission.state
+        val resolvedArtBytes = if (state.hasTrack) {
+            RexNowPlayingSurfaceSync.resolveCanonicalArtworkBytes(
+                playbackManager = playbackManager,
+                bitmapLoader = bitmapLoader,
+                trackId = state.trackId,
+                emittedArtwork = emission.emittedArtwork
+            )
         } else {
             null
         }
-        if (hasInstalledWidgets(appContext)) {
-            runCatching {
-                RexWidgetProviders.updateAllWidgets(
-                    context = appContext,
-                    state = emission.state,
-                    artworkBytes = cachedArtBytes,
-                    previousIsPlaying = previousIsPlaying
-                )
-            }.onFailure { Log.w(TAG, "Failed to update widgets", it) }
+        val artHash = resolvedArtBytes?.contentHashCode() ?: 0
+        val transitionKey = state.toTransitionKey(artworkHash = artHash)
+        val isFullChange = transitionKey != lastFullTransitionKey ||
+            emission.effectiveNightModeMask != lastFullNightMask
+
+        if (isFullChange) {
+            val previousIsPlaying = RexWidgetSnapshotStore.load(appContext).isPlaying
+            lastFullTransitionKey = transitionKey
+            lastFullNightMask = emission.effectiveNightModeMask
+            lastProgressBucketSent = progressBucketFor(state)
+
+            RexWidgetSnapshotStore.save(appContext, state)
+            val cachedArt = if (state.hasTrack) {
+                if (resolvedArtBytes != null && resolvedArtBytes.isNotEmpty()) {
+                    RexWidgetSnapshotStore.saveArtworkCacheFile(appContext, state.trackId, resolvedArtBytes)
+                    resolvedArtBytes
+                } else {
+                    RexWidgetSnapshotStore.loadArtworkBytes(appContext, state.trackId)
+                }
+            } else {
+                null
+            }
+            if (hasInstalledWidgets(appContext)) {
+                runCatching {
+                    RexWidgetProviders.updateAllWidgets(
+                        context = appContext,
+                        state = state,
+                        artworkBytes = cachedArt,
+                        previousIsPlaying = previousIsPlaying
+                    )
+                }.onFailure { Log.w(TAG, "Failed to update widgets", it) }
+            }
+        } else if (state.hasTrack && state.isPlaying) {
+            val bucket = progressBucketFor(state)
+            if (bucket != lastProgressBucketSent) {
+                lastProgressBucketSent = bucket
+                RexWidgetSnapshotStore.save(appContext, state)
+                if (hasInstalledWidgets(appContext)) {
+                    RexWidgetProviders.updateProgressOnly(appContext, state)
+                }
+            }
         }
     }
+
+    private fun progressBucketFor(state: RexWidgetState): Long =
+        if (state.isPlaying) {
+            state.positionMs.coerceAtLeast(0L) / PROGRESS_PARTIAL_UPDATE_INTERVAL_MS
+        } else {
+            state.positionMs.coerceAtLeast(0L) / 1000L
+        }
 
     private fun hasInstalledWidgets(context: Context): Boolean = runCatching {
         val manager = AppWidgetManager.getInstance(context) ?: return@runCatching false
@@ -143,6 +195,7 @@ class RexWidgetUpdateCoordinator @Inject constructor(
 
     companion object {
         private const val TAG = "RexWidgetCoordinator"
+        private const val PROGRESS_PARTIAL_UPDATE_INTERVAL_MS = 10_000L
 
         private val PROVIDER_CLASSES: List<Class<*>> = listOf(
             RexCompactBarWidgetProvider::class.java,
@@ -171,19 +224,24 @@ class RexWidgetUpdateCoordinator @Inject constructor(
                 onlineModeEnabled = prefs.onlineModeEnabled,
                 activeOnlineSource = prefs.activeOnlineSource
             )
+            val surface = RexNowPlayingSurfaceSync.captureSnapshot(
+                uiState = playbackState,
+                activeSourceKind = sourceKind,
+                isDisliked = false
+            )
             val originBadge = resolveWidgetOriginBadge(track = track, sourceKind = sourceKind)
             return RexWidgetState(
-                trackId = track?.id ?: 0L,
-                title = track?.title.orEmpty(),
-                artist = track?.artist.orEmpty(),
-                album = track?.album.orEmpty(),
-                durationMs = maxOf(playbackState.durationMs, track?.durationMs ?: 0L).coerceAtLeast(0L),
-                positionMs = playbackState.positionMs.coerceAtLeast(0L),
-                isPlaying = playbackState.isPlaying,
-                isBuffering = playbackState.isBuffering,
-                isLiked = track?.isFavorite == true,
-                shuffleEnabled = playbackState.shuffleEnabled,
-                repeatMode = playbackState.repeatMode,
+                trackId = surface.trackId,
+                title = surface.title,
+                artist = surface.artist,
+                album = surface.album,
+                durationMs = surface.durationMs,
+                positionMs = surface.positionMs,
+                isPlaying = surface.isPlaying,
+                isBuffering = surface.isBuffering,
+                isLiked = surface.isFavorite,
+                shuffleEnabled = surface.shuffleEnabled,
+                repeatMode = surface.repeatMode,
                 sourceKind = sourceKind,
                 originBadge = originBadge,
                 appThemeStyle = prefs.appThemeStyle,
@@ -191,7 +249,7 @@ class RexWidgetUpdateCoordinator @Inject constructor(
                 widgetStyle = prefs.widgetStyle,
                 amoledPureBlack = prefs.amoledPureBlack,
                 hasTrack = hasTrack,
-                artworkUri = track?.artworkUri,
+                artworkUri = surface.artworkUri,
                 updatedAtMs = nowMs
             )
         }

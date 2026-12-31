@@ -289,33 +289,22 @@ object RexWidgetArtworkRenderer {
         }
     }
 
+    /**
+     * Renders ONE shared bounded artwork bitmap per widget kind so `RemoteViews(Map<SizeF, RemoteViews>)`
+     * deduplicates the single object reference across every breakpoint (<= ~196 KB, never TransactionTooLargeException!).
+     */
     fun renderRoundedArtwork(
         context: Context,
         kind: RexWidgetKind,
         state: RexWidgetState,
         artworkBytes: ByteArray?,
         palette: RexWidgetPalette,
-        bucket: RexWidgetSizeBucket
+        @Suppress("UNUSED_PARAMETER") bucket: RexWidgetSizeBucket
     ): Bitmap {
-        val sizePx = when (kind) {
-            RexWidgetKind.HERO_PLAYER -> when (bucket) {
-                RexWidgetSizeBucket.XLARGE -> 384
-                RexWidgetSizeBucket.LARGE -> 320
-                RexWidgetSizeBucket.WIDE -> 256
-                RexWidgetSizeBucket.MEDIUM -> 192
-                else -> 144
-            }
-            RexWidgetKind.COMPACT_BAR -> when (bucket) {
-                RexWidgetSizeBucket.TALL -> 192
-                RexWidgetSizeBucket.WIDE -> 144
-                RexWidgetSizeBucket.MEDIUM -> 120
-                RexWidgetSizeBucket.COMPACT -> 104
-                else -> 96
-            }
-        }.coerceIn(MIN_BITMAP_SIDE_PX, 384)
+        val sizePx = sharedMediaBitmapSizePx(kind)
         val radiusPx = sizePx * 0.20f
         val artHash = computeArtHash(artworkBytes)
-        val cacheKey = buildCacheKey("art", kind, state, palette, bucket, artHash, sizePx)
+        val cacheKey = buildCacheKey("art_shared", kind, state, palette, RexWidgetSizeBucket.WIDE, artHash, sizePx)
         bitmapCache.get(cacheKey)?.let { if (!it.isRecycled) return it }
 
         val src = decodeBoundedArtwork(artworkBytes, sizePx * 2)
@@ -474,11 +463,11 @@ object RexWidgetArtworkRenderer {
         state: RexWidgetState,
         artworkBytes: ByteArray?,
         palette: RexWidgetPalette,
-        bucket: RexWidgetSizeBucket
+        @Suppress("UNUSED_PARAMETER") bucket: RexWidgetSizeBucket
     ): Bitmap {
-        val sizePx = turntableSizePx(kind, bucket)
+        val sizePx = sharedMediaBitmapSizePx(kind)
         val artHash = computeArtHash(artworkBytes)
-        val cacheKey = buildCacheKey("vinyl_platter", kind, state, palette, bucket, artHash, sizePx)
+        val cacheKey = buildCacheKey("vinyl_platter_shared", kind, state, palette, RexWidgetSizeBucket.WIDE, artHash, sizePx)
         bitmapCache.get(cacheKey)?.let { if (!it.isRecycled) return it }
 
         val labelArt = decodeBoundedArtwork(artworkBytes, (sizePx * 0.65f).roundToInt())
@@ -756,24 +745,13 @@ object RexWidgetArtworkRenderer {
         canvas.drawCircle(cx, cy, pinR, pinPaint)
     }
 
-    private fun turntableSizePx(kind: RexWidgetKind, bucket: RexWidgetSizeBucket): Int = when (kind) {
-        RexWidgetKind.COMPACT_BAR -> when (bucket) {
-            RexWidgetSizeBucket.TINY -> 112
-            RexWidgetSizeBucket.COMPACT -> 128
-            RexWidgetSizeBucket.MEDIUM -> 144
-            RexWidgetSizeBucket.WIDE -> 160
-            else -> 200
-        }
-        RexWidgetKind.HERO_PLAYER -> when (bucket) {
-            RexWidgetSizeBucket.TINY,
-            RexWidgetSizeBucket.COMPACT -> 168
-            RexWidgetSizeBucket.MEDIUM -> 200
-            RexWidgetSizeBucket.WIDE,
-            RexWidgetSizeBucket.TALL -> 264
-            RexWidgetSizeBucket.LARGE -> 328
-            RexWidgetSizeBucket.XLARGE -> 384
-        }
-    }.coerceIn(MIN_BITMAP_SIDE_PX, MAX_BITMAP_SIDE_PX)
+    internal fun sharedMediaBitmapSizePx(kind: RexWidgetKind): Int = when (kind) {
+        RexWidgetKind.COMPACT_BAR -> 144
+        RexWidgetKind.HERO_PLAYER -> 224
+    }
+
+    private fun turntableSizePx(kind: RexWidgetKind, @Suppress("UNUSED_PARAMETER") bucket: RexWidgetSizeBucket): Int =
+        sharedMediaBitmapSizePx(kind)
 
     internal fun extractAccentColor(bitmap: Bitmap?, fallback: Int): Int {
         if (bitmap == null || bitmap.isRecycled || bitmap.width == 0 || bitmap.height == 0) return fallback
