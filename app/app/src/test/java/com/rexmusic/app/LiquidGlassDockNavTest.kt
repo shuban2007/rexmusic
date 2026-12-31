@@ -194,9 +194,10 @@ class LiquidGlassDockNavTest {
         val dimensions = listOf(22f, 28f, 34f, 44f, 62f)
         dimensions.forEach { minDim ->
             val maxAllowed = minDim * RexLiquidGlassTokens.MAX_REFRACTION_HEIGHT_RATIO
+            val expectedClamped = minOf(26f, maxAllowed)
             assertEquals(
-                "Expected 26dp raw height to clamp safely at 0.48 * $minDim",
-                maxAllowed,
+                "Expected 26dp raw height to clamp safely at min(26, 0.48 * $minDim)",
+                expectedClamped,
                 clampRefractionHeightPx(rawPx = 26f, minDimensionPx = minDim),
                 0.001f
             )
@@ -260,12 +261,15 @@ class LiquidGlassDockNavTest {
         val amoledHaze = RexLiquidGlassTokens.frostedSurfaceColors(sampleSeed, amoledPureBlack = true, isLightTheme = false, isHazeBacked = true)
         val lightHaze = RexLiquidGlassTokens.frostedSurfaceColors(sampleSeed, amoledPureBlack = false, isLightTheme = true, isHazeBacked = true)
 
-        assertTrue(dark.all { it.alpha >= 0.68f })
-        assertTrue(darkHaze.all { it.alpha >= 0.68f })
-        assertTrue(amoled.all { it.alpha >= 0.78f })
-        assertTrue(amoledHaze.all { it.alpha >= 0.78f })
-        assertTrue(light.all { it.alpha >= 0.82f })
-        assertTrue(lightHaze.all { it.alpha >= 0.82f })
+        // Account for Compose sRGB 8-bit ARGB alpha quantization (e.g. 0.68 -> 173/255 = 0.6784f,
+        // 0.82 -> 209/255 = 0.8196f) while guaranteeing every stop stays at the floor within 1 LSB.
+        val alphaLsb = 1f / 255f
+        assertTrue(dark.all { it.alpha >= 0.68f - alphaLsb })
+        assertTrue(darkHaze.all { it.alpha >= 0.68f - alphaLsb })
+        assertTrue(amoled.all { it.alpha >= 0.78f - alphaLsb })
+        assertTrue(amoledHaze.all { it.alpha >= 0.78f - alphaLsb })
+        assertTrue(light.all { it.alpha >= 0.82f - alphaLsb })
+        assertTrue(lightHaze.all { it.alpha >= 0.82f - alphaLsb })
 
         // Light branch must stay bright frosted white (not dark slate)
         assertTrue(light.all { it.red > 0.80f && it.green > 0.80f && it.blue > 0.85f })
