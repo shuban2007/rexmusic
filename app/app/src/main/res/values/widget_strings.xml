@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="widget_compact_bar_label">RexMusic Compact Bar</string>
+    <string name="widget_compact_bar_desc">Sleek 4×1 playback bar that adapts to your active mode and theme</string>
+
+    <string name="widget_vinyl_label">RexMusic Vinyl Turntable</string>
+    <string name="widget_vinyl_desc">Tactile turntable widget with album-art label and moving chrome tonearm</string>
+
+    <string name="widget_glass_label">RexMusic Liquid Glass</string>
+    <string name="widget_glass_desc">Frosted blurred-art glass card with specular rim and mode glow</string>
+
+    <string name="widget_m3_label">RexMusic Material 3</string>
+    <string name="widget_m3_desc">Expressive Material 3 card with dynamic wallpaper colors</string>
+
+    <string name="widget_quick_hub_label">RexMusic Quick Hub</string>
+    <string name="widget_quick_hub_desc">Mini player paired with mode-smart Search, Liked, Downloads &amp; Library shortcuts</string>
+
+    <string name="widget_idle_title">Nothing playing</string>
+    <string name="widget_idle_subtitle">Tap to open RexMusic</string>
+
+    <string name="widget_mode_local">Local</string>
+    <string name="widget_mode_yt">YT Music</string>
+    <string name="widget_mode_spotify">Spotify</string>
+
+    <string name="widget_shortcut_search">Search</string>
+    <string name="widget_shortcut_yt_search">YT Search</string>
+    <string name="widget_shortcut_liked">Liked</string>
+    <string name="widget_shortcut_yt_liked">YT Liked</string>
+    <string name="widget_shortcut_downloads">Downloads</string>
+    <string name="widget_shortcut_library">Library</string>
+    <string name="widget_shortcut_home">Home</string>
+    <string name="widget_shortcut_lyrics">Lyrics</string>
+
+    <string name="widget_cd_artwork">Album artwork</string>
+    <string name="widget_cd_play_pause">Play or pause</string>
+    <string name="widget_cd_next">Next track</string>
+    <string name="widget_cd_prev">Previous track</string>
+    <string name="widget_cd_like">Like or unlike track</string>
+    <string name="widget_cd_thumb_up">Thumbs up track</string>
+    <string name="widget_cd_shuffle">Toggle shuffle</string>
+    <string name="widget_cd_repeat">Cycle repeat mode</string>
+    <string name="widget_cd_cycle_mode">Cycle playback mode</string>
+    <string name="widget_cd_open_player">Open Now Playing</string>
+    <string name="widget_cd_open_lyrics">Open Lyrics</string>
+    <string name="widget_cd_open_search">Open Search</string>
+</resources>
