@@ -1,20 +1,21 @@
-import { initAcousticStage } from '/js/acoustic-scene.js?v=1.0.52';
+import { initAcousticStage } from '/js/acoustic-scene.js?v=1.0.53';
 
 const DEFAULT_RELEASE = {
-  versionCode: 69,
-  versionName: '1.0.52',
+  versionCode: 70,
+  versionName: '1.0.53',
   publishedAt: '2026-12-31',
   downloadPageUrl: 'https://rexmusic.antideploy.app/download',
-  apkUrl: 'https://github.com/shuban2007/rexmusic/releases/download/v1.0.52/RexMusic-1.0.52.apk',
-  githubReleaseUrl: 'https://github.com/shuban2007/rexmusic/releases/tag/v1.0.52',
-  fileName: 'RexMusic-1.0.52.apk',
-  fileSizeLabel: '87.0 MB',
+  apkUrl: 'https://github.com/shuban2007/rexmusic/releases/download/v1.0.53/RexMusic-1.0.53.apk',
+  githubReleaseUrl: 'https://github.com/shuban2007/rexmusic/releases/tag/v1.0.53',
+  fileName: 'RexMusic-1.0.53.apk',
+  fileSizeLabel: '86.8 MB',
   minAndroid: 'Android 8+',
-  sha256: 'db83391a1d21dd80fec652189f6e79ac922a4e3bb0c5e7fed8988dc812831b17',
+  sha256: 'd04477d4430c75e4e4cd4f9b23f8f81765d542d58591d605c12eb1a44210f625',
   releaseNotes: [
-    "YouTube Music listening history fix: verified and restored authenticated playback and watchtime tracking pings so plays count accurately toward history and Recap while strictly respecting Share Listening Activity",
-    "Streamlined Audio Lab by removing the legacy DJ deck mixer and optional stem-separation pack, keeping seamless Crossfade, Gapless Playback, Auto-Skip Silence, Equalizer, and Per-Device Audio Lab Profiles",
-    "Updated compatibility labeling to Android 8+, refreshed open-source credits to match the app's actual dependencies, and cleaned up stale website and README copy"
+    "5 responsive Home Screen Widgets (Compact Bar, Vinyl Turntable, Liquid Glass Player, Material 3 Card, Mode & Quick Hub) adapting dynamically across Offline, YouTube Music, and Spotify modes",
+    "Full 3-theme & Light/Dark/AMOLED support (Vinyl micro-grooves + tonearm, frosted blurred-art Liquid Glass, Android 12+ Material 3 wallpaper dynamic colors) with phone, foldable & tablet SizeF layouts",
+    "Mode-smart controls & shortcuts (YouTube Music Thumb-Up + mode cycle; Spotify & Local Heart + Shuffle/Repeat; direct Liked Songs, Search, Downloads, Library & Home shortcuts)",
+    "Added verified open-source widget architecture & design-inspiration credits in-app (Settings → About), README.md, and the website"
   ],
 };
 
@@ -426,20 +427,21 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   // Hydrate optional Beta Testing Channel card strictly from /version-beta.json cleanly without touching Stable card metadata
   const DEFAULT_BETA_RELEASE = {
-    versionCode: 69,
-    versionName: '1.0.52',
+    versionCode: 70,
+    versionName: '1.0.53',
     publishedAt: '2026-12-31',
-    apkUrl: 'https://github.com/shuban2007/rexmusic/releases/download/v1.0.52/RexMusic-1.0.52.apk',
-    githubReleaseUrl: 'https://github.com/shuban2007/rexmusic/releases/tag/v1.0.52',
-    fileSizeLabel: '87.0 MB',
+    apkUrl: 'https://github.com/shuban2007/rexmusic/releases/download/v1.0.53/RexMusic-1.0.53.apk',
+    githubReleaseUrl: 'https://github.com/shuban2007/rexmusic/releases/tag/v1.0.53',
+    fileSizeLabel: '86.8 MB',
     minAndroid: 'Android 8+',
-    channelLabel: 'Matches Stable v1.0.52',
-    sha256: 'db83391a1d21dd80fec652189f6e79ac922a4e3bb0c5e7fed8988dc812831b17',
+    channelLabel: 'Matches Stable v1.0.53',
+    sha256: 'd04477d4430c75e4e4cd4f9b23f8f81765d542d58591d605c12eb1a44210f625',
     releaseNotes: [
-      "Note: Current Beta matches Stable v1.0.52 until a newer beta build is uploaded.",
-      "YouTube Music listening history fix: verified and restored authenticated playback and watchtime tracking pings so plays count accurately toward history and Recap while strictly respecting Share Listening Activity",
-      "Streamlined Audio Lab by removing the legacy DJ deck mixer and optional stem-separation pack, keeping seamless Crossfade, Gapless Playback, Auto-Skip Silence, Equalizer, and Per-Device Audio Lab Profiles",
-      "Updated compatibility labeling to Android 8+, refreshed open-source credits to match the app's actual dependencies, and cleaned up stale website and README copy"
+      "Note: Current Beta matches Stable v1.0.53 until a newer beta build is uploaded.",
+      "5 responsive Home Screen Widgets (Compact Bar, Vinyl Turntable, Liquid Glass Player, Material 3 Card, Mode & Quick Hub) adapting dynamically across Offline, YouTube Music, and Spotify modes",
+      "Full 3-theme & Light/Dark/AMOLED support (Vinyl micro-grooves + tonearm, frosted blurred-art Liquid Glass, Android 12+ Material 3 wallpaper dynamic colors) with phone, foldable & tablet SizeF layouts",
+      "Mode-smart controls & shortcuts (YouTube Music Thumb-Up + mode cycle; Spotify & Local Heart + Shuffle/Repeat; direct Liked Songs, Search, Downloads, Library & Home shortcuts)",
+      "Added verified open-source widget architecture & design-inspiration credits in-app (Settings → About), README.md, and the website"
     ],
   };
 
