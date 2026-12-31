@@ -172,6 +172,7 @@ fun VinylPlayerContent(
     onOpenDeviceProfiles: () -> Unit,
     onShowQueue: () -> Unit,
     onArtistClick: (String) -> Unit = {},
+    onOpenAlbum: (Track) -> Unit = {},
     downloadState: TrackDownloadActionState = TrackDownloadActionState.AVAILABLE,
     onDownloadClick: () -> Unit = {}
 ) {
@@ -310,6 +311,7 @@ fun VinylPlayerContent(
                             onOpenDeviceProfiles = onOpenDeviceProfiles,
                             onShowQueue = onShowQueue,
                             onArtistClick = onArtistClick,
+                            onOpenAlbum = onOpenAlbum,
                             downloadState = downloadState,
                             onDownloadClick = onDownloadClick,
                             modifier = Modifier
@@ -386,6 +388,7 @@ fun VinylPlayerContent(
                     onOpenDeviceProfiles = onOpenDeviceProfiles,
                     onShowQueue = onShowQueue,
                     onArtistClick = onArtistClick,
+                    onOpenAlbum = onOpenAlbum,
                     downloadState = downloadState,
                     onDownloadClick = onDownloadClick,
                     modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 4.dp, bottom = 14.dp)
@@ -921,6 +924,7 @@ private fun VinylControlDeckSection(
     onShowQueue: () -> Unit,
     modifier: Modifier = Modifier,
     onArtistClick: (String) -> Unit = {},
+    onOpenAlbum: (Track) -> Unit = {},
     downloadState: TrackDownloadActionState = TrackDownloadActionState.AVAILABLE,
     onDownloadClick: () -> Unit = {}
 ) {
@@ -938,6 +942,8 @@ private fun VinylControlDeckSection(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
+                val titleInteractionSource = remember { MutableInteractionSource() }
+                val canOpenAlbum = track != null && track.album.isNotBlank()
                 Text(
                     text = track?.title ?: "No Track Selected",
                     fontSize = if (compact) 24.sp else 26.sp,
@@ -945,7 +951,19 @@ private fun VinylControlDeckSection(
                     fontWeight = FontWeight.Bold,
                     color = palette.textPrimary,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = if (canOpenAlbum) {
+                        Modifier.clickable(
+                            interactionSource = titleInteractionSource,
+                            indication = null,
+                            onClickLabel = "Open album",
+                            role = Role.Button
+                        ) {
+                            track?.let(onOpenAlbum)
+                        }
+                    } else {
+                        Modifier
+                    }
                 )
                 if (track != null) {
                     ClickableArtistNamesRow(

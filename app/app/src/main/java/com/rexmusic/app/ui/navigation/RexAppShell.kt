@@ -45,14 +45,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithCache
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.TransformOrigin
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.zIndex
@@ -106,6 +101,7 @@ import coil3.request.ImageRequest
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.isRenderEffectSupported
 import com.rexmusic.app.R
+import com.rexmusic.app.domain.library.LibraryMetadataEngine
 import com.rexmusic.app.domain.model.LiquidGlassQuality
 import com.rexmusic.app.domain.model.PendingYouTubeAuthState
 import com.rexmusic.app.domain.model.RexAppThemeStyle
@@ -467,7 +463,6 @@ fun RexAppShell(
         }
         Box(modifier = Modifier.fillMaxSize()) {
             val isLiquidGlass = prefs.appThemeStyle == RexAppThemeStyle.LIQUID_GLASS
-            val isLiquidFullRefraction = isLiquidGlass && prefs.liquidGlassQuality == LiquidGlassQuality.FULL_REFRACTION
             val supportsRenderEffect = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && isRenderEffectSupported()
             val ambientCaptureModifier = if (!isLiquidGlass || !liveGlassReady) {
                 Modifier
@@ -512,13 +507,6 @@ fun RexAppShell(
                         accentColor = dynamicAccent,
                         amoledPureBlack = prefs.amoledPureBlack
                     )
-                    if (isLiquidFullRefraction) {
-                        RexAmbientRefractionField(
-                            accentColor = dynamicAccent,
-                            amoledPureBlack = prefs.amoledPureBlack,
-                            intensityScale = 1.0f
-                        )
-                    }
                 }
 
                 Box(
@@ -661,7 +649,7 @@ fun RexAppShell(
                     ) {
                         composable(RexRoutes.HOME) {
                             Box(opaqueScreenModifier) {
-                                RexShellAmbientLayer(dynamicAccent, prefs.amoledPureBlack)
+                                RexAmbientBackground(accentColor = dynamicAccent, amoledPureBlack = prefs.amoledPureBlack)
                                 HomeScreen(
                                     playbackViewModel = playbackViewModel,
                                     libraryViewModel = libraryViewModel,
@@ -697,7 +685,7 @@ fun RexAppShell(
 
                         composable(RexRoutes.LIBRARY) {
                             Box(opaqueScreenModifier) {
-                                RexShellAmbientLayer(dynamicAccent, prefs.amoledPureBlack)
+                                RexAmbientBackground(accentColor = dynamicAccent, amoledPureBlack = prefs.amoledPureBlack)
                                 LibraryScreen(
                                     playbackViewModel = playbackViewModel,
                                     libraryViewModel = libraryViewModel,
@@ -712,7 +700,7 @@ fun RexAppShell(
 
                         composable(RexRoutes.FOLDERS) {
                             Box(opaqueScreenModifier) {
-                                RexShellAmbientLayer(dynamicAccent, prefs.amoledPureBlack)
+                                RexAmbientBackground(accentColor = dynamicAccent, amoledPureBlack = prefs.amoledPureBlack)
                                 FolderPickerScreen(
                                     libraryViewModel = libraryViewModel,
                                     onBack = { navController.popBackStack() }
@@ -735,6 +723,43 @@ fun RexAppShell(
                                         rawAlbumArtist = rawAlbumArtist,
                                         fallbackArtworkUrl = fallbackArt
                                     )
+                                },
+                                onOpenAlbum = { track ->
+                                    val rawAlbum = track.album.trim()
+                                    if (rawAlbum.isNotBlank()) {
+                                        if (track.isOnlineStream) {
+                                            onlineMusicViewModel.openAlbumForTrack(track)
+                                        } else {
+                                            val allAlbums = warmedAlbums.ifEmpty {
+                                                LibraryMetadataEngine.buildAlbums(warmedTracks)
+                                            }
+                                            val albumKey = LibraryMetadataEngine.normalizeMatchKey(rawAlbum)
+                                            val primaryArtistKey = LibraryMetadataEngine.normalizeMatchKey(
+                                                LibraryMetadataEngine.extractPrimaryArtist(track.artist, track.albumArtist)
+                                            )
+                                            val matched = allAlbums.firstOrNull { alb ->
+                                                LibraryMetadataEngine.normalizeMatchKey(alb.album) == albumKey &&
+                                                    LibraryMetadataEngine.normalizeMatchKey(alb.artist) == primaryArtistKey
+                                            } ?: allAlbums.firstOrNull { alb ->
+                                                alb.album.equals(rawAlbum, ignoreCase = true) &&
+                                                    alb.artist.equals(track.artist.trim(), ignoreCase = true)
+                                            } ?: allAlbums.firstOrNull { alb ->
+                                                LibraryMetadataEngine.normalizeMatchKey(alb.album) == albumKey
+                                            } ?: LibraryMetadataEngine.buildAlbums(warmedTracks).firstOrNull { alb ->
+                                                LibraryMetadataEngine.normalizeMatchKey(alb.album) == albumKey
+                                            }
+                                            if (matched != null) {
+                                                libraryViewModel.openAlbum(matched)
+                                                val poppedExisting = navController.popBackStack(RexRoutes.LIBRARY, inclusive = false)
+                                                if (!poppedExisting) {
+                                                    navController.navigate(RexRoutes.LIBRARY) {
+                                                        popUpTo(RexRoutes.HOME) { saveState = false }
+                                                        launchSingleTop = true
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
                                 }
                             )
                         }
@@ -750,7 +775,7 @@ fun RexAppShell(
 
                         composable(RexRoutes.SEARCH) {
                             Box(opaqueScreenModifier) {
-                                RexShellAmbientLayer(dynamicAccent, prefs.amoledPureBlack)
+                                RexAmbientBackground(accentColor = dynamicAccent, amoledPureBlack = prefs.amoledPureBlack)
                                 SearchScreen(
                                     libraryViewModel = libraryViewModel,
                                     playbackViewModel = playbackViewModel,
@@ -771,7 +796,7 @@ fun RexAppShell(
 
                         composable(RexRoutes.SPOTIFY) {
                             Box(opaqueScreenModifier) {
-                                RexShellAmbientLayer(dynamicAccent, prefs.amoledPureBlack)
+                                RexAmbientBackground(accentColor = dynamicAccent, amoledPureBlack = prefs.amoledPureBlack)
                                 val spotifyVm = rememberActivitySpotifyViewModel()
                                 DownloadsScreen(
                                     viewModel = spotifyVm,
@@ -784,7 +809,7 @@ fun RexAppShell(
 
                         composable(RexRoutes.DOWNLOADS) {
                             Box(opaqueScreenModifier) {
-                                RexShellAmbientLayer(dynamicAccent, prefs.amoledPureBlack)
+                                RexAmbientBackground(accentColor = dynamicAccent, amoledPureBlack = prefs.amoledPureBlack)
                                 val downloadsVm = rememberActivitySpotifyViewModel()
                                 DownloadsScreen(
                                     viewModel = downloadsVm,
@@ -799,7 +824,7 @@ fun RexAppShell(
 
                         composable(RexRoutes.AUDIOLAB) {
                             Box(opaqueScreenModifier) {
-                                RexShellAmbientLayer(dynamicAccent, prefs.amoledPureBlack)
+                                RexAmbientBackground(accentColor = dynamicAccent, amoledPureBlack = prefs.amoledPureBlack)
                                 EqualizerScreen(
                                     audioLabViewModel = audioLabViewModel,
                                     onBack = if (navController.previousBackStackEntry != null) {
@@ -812,7 +837,7 @@ fun RexAppShell(
 
                         composable(RexRoutes.DEVICES) {
                             Box(opaqueScreenModifier) {
-                                RexShellAmbientLayer(dynamicAccent, prefs.amoledPureBlack)
+                                RexAmbientBackground(accentColor = dynamicAccent, amoledPureBlack = prefs.amoledPureBlack)
                                 DeviceProfilesScreen(
                                     audioLabViewModel = audioLabViewModel,
                                     onBack = { navController.popBackStack() }
@@ -822,7 +847,7 @@ fun RexAppShell(
 
                         composable(RexRoutes.PLAYLISTS) {
                             Box(opaqueScreenModifier) {
-                                RexShellAmbientLayer(dynamicAccent, prefs.amoledPureBlack)
+                                RexAmbientBackground(accentColor = dynamicAccent, amoledPureBlack = prefs.amoledPureBlack)
                                 PlaylistsScreen(
                                     libraryViewModel = libraryViewModel,
                                     playbackViewModel = playbackViewModel,
@@ -834,7 +859,7 @@ fun RexAppShell(
 
                         composable(RexRoutes.SETTINGS) {
                             Box(opaqueScreenModifier) {
-                                RexShellAmbientLayer(dynamicAccent, prefs.amoledPureBlack)
+                                RexAmbientBackground(accentColor = dynamicAccent, amoledPureBlack = prefs.amoledPureBlack)
                                 SettingsScreen(
                                     viewModel = settingsViewModel,
                                     onOpenFolders = { navController.navigate(RexRoutes.FOLDERS) },
@@ -847,7 +872,7 @@ fun RexAppShell(
 
                         composable(RexRoutes.ONLINE_ARTIST) {
                             Box(opaqueScreenModifier) {
-                                RexShellAmbientLayer(dynamicAccent, prefs.amoledPureBlack)
+                                RexAmbientBackground(accentColor = dynamicAccent, amoledPureBlack = prefs.amoledPureBlack)
                                 OnlineArtistScreen(
                                     onlineMusicViewModel = onlineMusicViewModel,
                                     playbackViewModel = playbackViewModel,
@@ -1351,180 +1376,4 @@ private fun RexStartupLoadingOverlay(
             )
         }
     }
-}
-
-@Composable
-private fun RexShellAmbientLayer(
-    accentColor: Color,
-    amoledPureBlack: Boolean
-) {
-    val glassEnv = LocalRexGlassEnv.current
-    RexAmbientBackground(accentColor = accentColor, amoledPureBlack = amoledPureBlack)
-    if (glassEnv.isLiquidGlass && glassEnv.quality == LiquidGlassQuality.FULL_REFRACTION) {
-        RexAmbientRefractionField(
-            accentColor = accentColor,
-            amoledPureBlack = amoledPureBlack,
-            intensityScale = 0.78f
-        )
-    }
-}
-
-/**
- * Static cached optical light field drawn strictly behind Liquid Glass `FULL_REFRACTION` surfaces
- * (and inside the acyclic `ambientBackdrop` capture layer) so in-screen cards, pills, buttons,
- * toggles, and sliders refract real luminance edges, chromatic sheen bands, and tonal depth.
- */
-@Composable
-private fun RexAmbientRefractionField(
-    accentColor: Color,
-    amoledPureBlack: Boolean,
-    intensityScale: Float,
-    modifier: Modifier = Modifier
-) {
-    val iceCyan = RexColors.IceCyan
-    val neonViolet = RexColors.NeonViolet
-    val alphaScale = (intensityScale * if (amoledPureBlack) 0.78f else 1.0f).coerceIn(0f, 1f)
-
-    Spacer(
-        modifier = modifier
-            .fillMaxSize()
-            .drawWithCache {
-                val w = size.width
-                val h = size.height
-                val maxDim = size.maxDimension.coerceAtLeast(1f)
-
-                val upperRibbon = Path().apply {
-                    moveTo(-w * 0.08f, h * 0.24f)
-                    cubicTo(w * 0.24f, h * 0.10f, w * 0.62f, h * 0.30f, w * 1.08f, h * 0.14f)
-                    lineTo(w * 1.08f, h * 0.28f)
-                    cubicTo(w * 0.64f, h * 0.43f, w * 0.26f, h * 0.24f, -w * 0.08f, h * 0.37f)
-                    close()
-                }
-                val upperRibbonBrush = Brush.linearGradient(
-                    colors = listOf(
-                        Color.Transparent,
-                        accentColor.copy(alpha = 0.20f * alphaScale),
-                        iceCyan.copy(alpha = 0.16f * alphaScale),
-                        Color.Transparent
-                    ),
-                    start = Offset(0f, h * 0.22f),
-                    end = Offset(w, h * 0.24f)
-                )
-
-                val upperCrest = Path().apply {
-                    moveTo(-w * 0.06f, h * 0.24f)
-                    cubicTo(w * 0.24f, h * 0.10f, w * 0.62f, h * 0.30f, w * 1.06f, h * 0.14f)
-                }
-                val upperCrestBrush = Brush.linearGradient(
-                    colors = listOf(
-                        Color.Transparent,
-                        Color.White.copy(alpha = 0.18f * alphaScale),
-                        iceCyan.copy(alpha = 0.26f * alphaScale),
-                        accentColor.copy(alpha = 0.14f * alphaScale),
-                        Color.Transparent
-                    ),
-                    start = Offset(0f, h * 0.18f),
-                    end = Offset(w, h * 0.20f)
-                )
-
-                val midWave = Path().apply {
-                    moveTo(-w * 0.10f, h * 0.56f)
-                    cubicTo(w * 0.22f, h * 0.40f, w * 0.66f, h * 0.66f, w * 1.10f, h * 0.46f)
-                    lineTo(w * 1.10f, h * 0.62f)
-                    cubicTo(w * 0.66f, h * 0.79f, w * 0.24f, h * 0.54f, -w * 0.10f, h * 0.70f)
-                    close()
-                }
-                val midWaveBrush = Brush.linearGradient(
-                    colors = listOf(
-                        Color.Transparent,
-                        neonViolet.copy(alpha = 0.18f * alphaScale),
-                        accentColor.copy(alpha = 0.15f * alphaScale),
-                        Color.Transparent
-                    ),
-                    start = Offset(0f, h * 0.52f),
-                    end = Offset(w, h * 0.56f)
-                )
-
-                val lowerHorizon = Path().apply {
-                    moveTo(-w * 0.08f, h * 0.80f)
-                    cubicTo(w * 0.28f, h * 0.68f, w * 0.70f, h * 0.90f, w * 1.08f, h * 0.74f)
-                    lineTo(w * 1.08f, h * 0.94f)
-                    cubicTo(w * 0.68f, h * 1.02f, w * 0.28f, h * 0.85f, -w * 0.08f, h * 0.94f)
-                    close()
-                }
-                val lowerHorizonBrush = Brush.linearGradient(
-                    colors = listOf(
-                        Color.Transparent,
-                        iceCyan.copy(alpha = 0.16f * alphaScale),
-                        accentColor.copy(alpha = 0.20f * alphaScale),
-                        neonViolet.copy(alpha = 0.14f * alphaScale),
-                        Color.Transparent
-                    ),
-                    start = Offset(0f, h * 0.84f),
-                    end = Offset(w, h * 0.82f)
-                )
-
-                val lowerCrest = Path().apply {
-                    moveTo(-w * 0.06f, h * 0.80f)
-                    cubicTo(w * 0.28f, h * 0.68f, w * 0.70f, h * 0.90f, w * 1.06f, h * 0.74f)
-                }
-                val lowerCrestBrush = Brush.linearGradient(
-                    colors = listOf(
-                        Color.Transparent,
-                        iceCyan.copy(alpha = 0.22f * alphaScale),
-                        Color.White.copy(alpha = 0.18f * alphaScale),
-                        neonViolet.copy(alpha = 0.16f * alphaScale),
-                        Color.Transparent
-                    ),
-                    start = Offset(0f, h * 0.76f),
-                    end = Offset(w, h * 0.78f)
-                )
-
-                val orbTopLeft = Brush.radialGradient(
-                    colors = listOf(
-                        accentColor.copy(alpha = 0.26f * alphaScale),
-                        accentColor.copy(alpha = 0.09f * alphaScale),
-                        Color.Transparent
-                    ),
-                    center = Offset(w * 0.16f, h * 0.22f),
-                    radius = maxDim * 0.30f
-                )
-                val orbMidRight = Brush.radialGradient(
-                    colors = listOf(
-                        iceCyan.copy(alpha = 0.22f * alphaScale),
-                        iceCyan.copy(alpha = 0.07f * alphaScale),
-                        Color.Transparent
-                    ),
-                    center = Offset(w * 0.86f, h * 0.44f),
-                    radius = maxDim * 0.28f
-                )
-                val orbLowerCenter = Brush.radialGradient(
-                    colors = listOf(
-                        neonViolet.copy(alpha = 0.22f * alphaScale),
-                        neonViolet.copy(alpha = 0.07f * alphaScale),
-                        Color.Transparent
-                    ),
-                    center = Offset(w * 0.30f, h * 0.74f),
-                    radius = maxDim * 0.32f
-                )
-
-                val fineCrestStroke = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round)
-                val haloCrestStroke = Stroke(width = 16.dp.toPx(), cap = StrokeCap.Round)
-
-                onDrawBehind {
-                    drawRect(brush = orbTopLeft)
-                    drawRect(brush = orbMidRight)
-                    drawRect(brush = orbLowerCenter)
-
-                    drawPath(path = upperRibbon, brush = upperRibbonBrush)
-                    drawPath(path = midWave, brush = midWaveBrush)
-                    drawPath(path = lowerHorizon, brush = lowerHorizonBrush)
-
-                    drawPath(path = upperCrest, brush = upperCrestBrush, style = haloCrestStroke, alpha = 0.45f)
-                    drawPath(path = upperCrest, brush = upperCrestBrush, style = fineCrestStroke)
-                    drawPath(path = lowerCrest, brush = lowerCrestBrush, style = haloCrestStroke, alpha = 0.42f)
-                    drawPath(path = lowerCrest, brush = lowerCrestBrush, style = fineCrestStroke)
-                }
-            }
-    )
 }

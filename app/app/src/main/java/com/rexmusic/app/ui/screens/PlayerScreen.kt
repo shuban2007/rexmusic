@@ -126,6 +126,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -176,7 +177,8 @@ fun PlayerScreen(
     onOpenLyrics: () -> Unit,
     onOpenAudioLab: () -> Unit,
     onOpenDeviceProfiles: () -> Unit,
-    onOpenArtist: (rawArtist: String, rawAlbumArtist: String) -> Unit = { _, _ -> }
+    onOpenArtist: (rawArtist: String, rawAlbumArtist: String) -> Unit = { _, _ -> },
+    onOpenAlbum: (com.rexmusic.app.domain.model.Track) -> Unit = {}
 ) {
     val parentEnv = LocalRexGlassEnv.current
     val context = LocalContext.current
@@ -299,6 +301,7 @@ fun PlayerScreen(
                 onOpenDeviceProfiles = onOpenDeviceProfiles,
                 onShowQueue = { showQueueSheet = true },
                 onArtistClick = { clickedArtist -> onOpenArtist(clickedArtist, "") },
+                onOpenAlbum = onOpenAlbum,
                 downloadState = trackDownloadState,
                 onDownloadClick = { playbackViewModel.downloadCurrentTrack() }
             )
@@ -328,6 +331,7 @@ fun PlayerScreen(
                 onOpenDeviceProfiles = onOpenDeviceProfiles,
                 onShowQueue = { showQueueSheet = true },
                 onArtistClick = { clickedArtist -> onOpenArtist(clickedArtist, "") },
+                onOpenAlbum = onOpenAlbum,
                 downloadState = trackDownloadState,
                 onDownloadClick = { playbackViewModel.downloadCurrentTrack() }
             )
@@ -542,6 +546,7 @@ fun PlayerScreen(
                                     onOpenLyrics = onOpenLyrics,
                                     onShowQueue = { showQueueSheet = true },
                                     onArtistClick = { track?.let { onOpenArtist(it.artist, it.albumArtist) } },
+                                    onOpenAlbum = onOpenAlbum,
                                     downloadState = trackDownloadState,
                                     onDownloadClick = { playbackViewModel.downloadCurrentTrack() },
                                     modifier = Modifier.verticalScroll(rememberScrollState())
@@ -674,6 +679,7 @@ fun PlayerScreen(
                                 onOpenLyrics = onOpenLyrics,
                                 onShowQueue = { showQueueSheet = true },
                                 onArtistClick = { track?.let { onOpenArtist(it.artist, it.albumArtist) } },
+                                onOpenAlbum = onOpenAlbum,
                                 downloadState = trackDownloadState,
                                 onDownloadClick = { playbackViewModel.downloadCurrentTrack() }
                             )
@@ -1195,6 +1201,7 @@ private fun PlayerControlConsole(
     onShowQueue: () -> Unit,
     modifier: Modifier = Modifier,
     onArtistClick: (String) -> Unit = {},
+    onOpenAlbum: (com.rexmusic.app.domain.model.Track) -> Unit = {},
     downloadState: com.rexmusic.app.ui.viewmodel.TrackDownloadActionState =
         com.rexmusic.app.ui.viewmodel.TrackDownloadActionState.AVAILABLE,
     onDownloadClick: () -> Unit = {}
@@ -1224,13 +1231,27 @@ private fun PlayerControlConsole(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(modifier = Modifier.weight(1f)) {
+                val titleInteractionSource = remember { MutableInteractionSource() }
+                val canOpenAlbum = track != null && track.album.isNotBlank()
                 Text(
                     text = track?.title ?: "Select a song to play",
                     style = if (compact) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineSmall,
                     fontWeight = FontWeight.Bold,
                     color = Color.White,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = if (canOpenAlbum) {
+                        Modifier.clickable(
+                            interactionSource = titleInteractionSource,
+                            indication = null,
+                            onClickLabel = "Open album",
+                            role = Role.Button
+                        ) {
+                            track?.let(onOpenAlbum)
+                        }
+                    } else {
+                        Modifier
+                    }
                 )
                 if (track != null) {
                     ClickableArtistNamesRow(
