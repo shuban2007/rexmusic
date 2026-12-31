@@ -688,7 +688,7 @@ class YouTubeMusicOnlineRepository @Inject constructor(
     }
 
     /**
-     * Fetches YouTube Music "Up Next" Radio / Watch playlist for endless Auto DJ radio continuation.
+     * Fetches YouTube Music "Up Next" Radio / Watch playlist for online radio continuation.
      */
     suspend fun fetchWatchRadioTracks(
         videoId: String,
