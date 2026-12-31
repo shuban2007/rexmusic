@@ -14,6 +14,7 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.slideInVertically
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -23,6 +24,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
@@ -67,6 +69,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -100,8 +103,13 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
+import com.kyant.backdrop.backdrops.layerBackdrop
+import com.kyant.backdrop.backdrops.rememberLayerBackdrop
+import com.kyant.backdrop.isRenderEffectSupported
+import com.kyant.shapes.Capsule
 import com.rexmusic.app.data.lyrics.LrcParser
 import com.rexmusic.app.data.lyrics.LyricsSyncValidator
+import com.rexmusic.app.domain.model.LiquidGlassQuality
 import com.rexmusic.app.domain.model.LyricLine
 import com.rexmusic.app.domain.model.LyricsProviderPreference
 import com.rexmusic.app.domain.model.LyricsSource
@@ -109,7 +117,11 @@ import com.rexmusic.app.ui.components.RexArtwork
 import com.rexmusic.app.ui.components.RexGlassCard
 import com.rexmusic.app.ui.theme.LocalRexGlassEnv
 import com.rexmusic.app.ui.theme.RexColors
+import com.rexmusic.app.ui.theme.RexLiquidGlassTokens
+import com.rexmusic.app.ui.theme.adaptiveLiquidGlass
 import com.rexmusic.app.ui.viewmodel.PlaybackViewModel
+import dev.chrisbanes.haze.hazeSource
+import dev.chrisbanes.haze.rememberHazeState
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
 import kotlin.math.abs
@@ -376,46 +388,87 @@ fun LyricsScreen(
                 }
             }
         }
-    } else Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(
-                when {
-                    env.isMaterial3 -> MaterialTheme.colorScheme.background
-                    env.amoledPureBlack -> Color.Black
-                    else -> Color(0xFF040710)
-                }
-            )
-    ) {
-        // Apple Music Sing full-screen blurred artwork backdrop (Liquid Glass only; keep Material 3 clean)
-        val artworkUri = track?.artworkUri
-        if (!env.isMaterial3 && !artworkUri.isNullOrBlank()) {
-            AsyncImage(
-                model = ImageRequest.Builder(context)
-                    .data(artworkUri)
-                    .size(360)
-                    .build(),
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .blur(36.dp)
-                    .alpha(0.58f)
-            )
+    } else {
+        val lyricsBackdrop = rememberLayerBackdrop()
+        val lyricsHaze = rememberHazeState()
+        val lyricsEnv = remember(env, lyricsBackdrop, lyricsHaze) {
+            if (env.isLiquidGlass) {
+                env.copy(
+                    ambientBackdrop = lyricsBackdrop,
+                    overlayBackdrop = lyricsBackdrop,
+                    overlayHazeState = lyricsHaze
+                )
+            } else {
+                env
+            }
+        }
+        val supportsRenderEffect = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && isRenderEffectSupported()
+        val lyricsCaptureModifier = if (!env.isLiquidGlass) {
+            Modifier
+        } else {
+            when (env.quality) {
+                LiquidGlassQuality.FULL_REFRACTION -> Modifier.layerBackdrop(lyricsBackdrop)
+                LiquidGlassQuality.FROSTED,
+                LiquidGlassQuality.PERFORMANCE -> if (supportsRenderEffect) Modifier.hazeSource(lyricsHaze) else Modifier
+            }
+        }
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    when {
+                        env.isMaterial3 -> MaterialTheme.colorScheme.background
+                        env.amoledPureBlack -> Color.Black
+                        else -> Color(0xFF040710)
+                    }
+                )
+        ) {
+            // Layer 1 (Captured in Liquid Glass): Apple Music Sing full-screen blurred artwork backdrop
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(
-                        Brush.verticalGradient(
-                            colors = listOf(
-                                Color.Black.copy(alpha = 0.65f),
-                                Color.Black.copy(alpha = 0.38f),
-                                Color.Black.copy(alpha = 0.72f)
-                            )
-                        )
+                    .then(lyricsCaptureModifier)
+            ) {
+                if (env.isLiquidGlass) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(if (env.amoledPureBlack) Color.Black else Color(0xFF040710))
                     )
-            )
-        }
+                }
+                val artworkUri = track?.artworkUri
+                if (!env.isMaterial3 && !artworkUri.isNullOrBlank()) {
+                    AsyncImage(
+                        model = ImageRequest.Builder(context)
+                            .data(artworkUri)
+                            .size(360)
+                            .build(),
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .blur(36.dp)
+                            .alpha(0.58f)
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(
+                                Brush.verticalGradient(
+                                    colors = listOf(
+                                        Color.Black.copy(alpha = 0.65f),
+                                        Color.Black.copy(alpha = 0.38f),
+                                        Color.Black.copy(alpha = 0.72f)
+                                    )
+                                )
+                            )
+                    )
+                }
+            }
+
+            // Layer 2 (Foreground Siblings): Liquid Glass badges/cards sample Layer 1 acyclically
+            CompositionLocalProvider(LocalRexGlassEnv provides lyricsEnv) {
 
         if (isLandscape && track != null) {
         Row(
@@ -449,7 +502,7 @@ fun LyricsScreen(
                         Text(track.artist, style = MaterialTheme.typography.bodyMedium, color = RexColors.TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         if (sourceBadge.isNotEmpty()) {
                             Spacer(Modifier.height(2.dp))
-                            Text(sourceBadge, style = MaterialTheme.typography.labelSmall, color = RexColors.IceCyan, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            LyricsSourceBadgePill(text = sourceBadge)
                         }
                     }
                     Row(
@@ -556,13 +609,8 @@ fun LyricsScreen(
                         overflow = TextOverflow.Ellipsis
                     )
                     if (sourceBadge.isNotEmpty()) {
-                        Text(
-                            text = sourceBadge,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = RexColors.IceCyan,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                        Spacer(Modifier.height(2.dp))
+                        LyricsSourceBadgePill(text = sourceBadge)
                     }
                 }
                 LyricsProviderMenuButton(
@@ -593,13 +641,15 @@ fun LyricsScreen(
                     reducedMotion = env.reducedMotion,
                     onSeekToMs = playbackViewModel::seekTo,
                     onRetryFetch = playbackViewModel::refreshLyrics,
-                onOpenPasteLrc = {
-                    customLrcInput = ""
-                    showEditLrcDialog = true
+                        onOpenPasteLrc = {
+                            customLrcInput = ""
+                            showEditLrcDialog = true
+                        }
+                    )
                 }
-            )
+            }
+            }
         }
-    }
     }
     }
 
@@ -632,6 +682,45 @@ fun LyricsScreen(
 }
 
 @Composable
+private fun LyricsSourceBadgePill(text: String) {
+    val env = LocalRexGlassEnv.current
+    if (!env.isLiquidGlass) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelSmall,
+            color = RexColors.IceCyan,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        return
+    }
+    Box(
+        modifier = Modifier
+            .adaptiveLiquidGlass(
+                shape = Capsule(),
+                tint = Color(0xFF0E1628).copy(alpha = RexLiquidGlassTokens.NOTICE_PILL_TINT_QUALITY_ALPHA),
+                borderAlpha = 0.26f,
+                blurRadius = RexLiquidGlassTokens.OVERLAY_BLUR_DP.dp,
+                refractionHeight = RexLiquidGlassTokens.OVERLAY_REFRACTION_HEIGHT_DP.dp,
+                refractionAmount = RexLiquidGlassTokens.OVERLAY_REFRACTION_AMOUNT_DP.dp,
+                isOverlaySurface = true,
+                chromaticDispersion = true,
+                depthRefraction = true,
+                innerGlowAlpha = RexLiquidGlassTokens.OVERLAY_INNER_SHADOW_ALPHA
+            )
+            .padding(horizontal = 8.dp, vertical = 2.dp)
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelSmall,
+            color = RexColors.IceCyan,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
 private fun LyricsProviderMenuButton(
     selectedProvider: LyricsProviderPreference,
     isYouTubeConnected: Boolean,
@@ -643,20 +732,9 @@ private fun LyricsProviderMenuButton(
     onOpenPasteLrc: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val env = LocalRexGlassEnv.current
     var expanded by remember { mutableStateOf(false) }
-    Box(modifier = modifier) {
-        IconButton(onClick = { expanded = true }) {
-            Icon(
-                imageVector = Icons.Rounded.MoreVert,
-                contentDescription = "Lyrics provider options",
-                tint = Color.White
-            )
-        }
-        DropdownMenu(
-            expanded = expanded,
-            onDismissRequest = { expanded = false },
-            containerColor = Color(0xFF151C2C)
-        ) {
+    val menuItems: @Composable ColumnScope.() -> Unit = {
             Text(
                 text = "LYRICS SOURCE",
                 style = MaterialTheme.typography.labelSmall,
@@ -766,6 +844,48 @@ private fun LyricsProviderMenuButton(
                     expanded = false
                     onOpenPasteLrc()
                 }
+            )
+    }
+    Box(modifier = modifier) {
+        IconButton(onClick = { expanded = true }) {
+            Icon(
+                imageVector = Icons.Rounded.MoreVert,
+                contentDescription = "Lyrics provider options",
+                tint = Color.White
+            )
+        }
+        if (env.isLiquidGlass) {
+            val menuBg = if (env.quality == LiquidGlassQuality.FULL_REFRACTION) {
+                Color(0xFF0B1326).copy(alpha = 0.80f)
+            } else {
+                Color(0xFF0E1629).copy(
+                    alpha = if (env.amoledPureBlack) {
+                        RexLiquidGlassTokens.PERF_AMOLED_BOTTOM_ALPHA
+                    } else {
+                        RexLiquidGlassTokens.PERF_DARK_BOTTOM_ALPHA
+                    }
+                )
+            }
+            DropdownMenu(
+                expanded = expanded,
+                onDismissRequest = { expanded = false },
+                shape = RoundedCornerShape(18.dp),
+                containerColor = menuBg,
+                border = BorderStroke(
+                    RexLiquidGlassTokens.PERF_BORDER_WIDTH_DP.dp,
+                    RexLiquidGlassTokens.frostedBorderBrush(
+                        accentColor = env.accentColor,
+                        isLightTheme = false
+                    )
+                ),
+                content = menuItems
+            )
+        } else {
+            DropdownMenu(
+                expanded = expanded,
+                onDismissRequest = { expanded = false },
+                containerColor = Color(0xFF151C2C),
+                content = menuItems
             )
         }
     }
