@@ -205,6 +205,8 @@ class YouTubeMusicPlaybackHistoryTest {
     fun tearDown() {
         runCatching {
             runBlocking {
+                prefsRepo.clearYouTubeMusicSession()
+                prefsRepo.setOnlineModeEnabled(false)
                 prefsRepo.setShareListeningActivity(true)
                 prefsRepo.setActiveOnlineSource("YOUTUBE_MUSIC")
             }
@@ -405,8 +407,10 @@ class YouTubeMusicPlaybackHistoryTest {
 
     @Test
     fun shareListeningActivityOffEmitsZeroRequestsIncludingMidSongToggle() = runTest {
-        prefsRepo.setShareListeningActivity(false)
-        assertFalse(prefsRepo.preferences.first().shareListeningActivity)
+        runBlocking {
+            prefsRepo.setShareListeningActivity(false)
+            assertFalse(prefsRepo.preferences.first().shareListeningActivity)
+        }
 
         // Direct repository call must also emit ZERO pings
         val directResult = onlineRepo.reportPlaybackHistory("vid_recap_42").getOrThrow()
@@ -438,8 +442,11 @@ class YouTubeMusicPlaybackHistoryTest {
         assertTrue("Expected zero HTTP calls when shareListeningActivity is OFF", recordedRequests.isEmpty())
 
         // Now turn ON, start playback, verify initial ping fires, then turn OFF mid-song and verify zero further pings!
-        prefsRepo.setShareListeningActivity(true)
-        assertTrue(prefsRepo.preferences.first().shareListeningActivity)
+        // Use runBlocking around DataStore disk IO so TestCoroutineScheduler cannot auto-advance virtual time mid-edit.
+        runBlocking {
+            prefsRepo.setShareListeningActivity(true)
+            assertTrue(prefsRepo.preferences.first().shareListeningActivity)
+        }
         livePosMs.set(0L)
         reporter.startSession("vid_recap_42", 210_000L, 0L, isPlaying = true)
         livePosMs.set(3_500L)
@@ -452,8 +459,10 @@ class YouTubeMusicPlaybackHistoryTest {
         val countAfterStart = recordedRequests.size
         assertTrue("Expected player + playback requests after enabling", countAfterStart >= 2)
 
-        prefsRepo.setShareListeningActivity(false)
-        assertFalse(prefsRepo.preferences.first().shareListeningActivity)
+        runBlocking {
+            prefsRepo.setShareListeningActivity(false)
+            assertFalse(prefsRepo.preferences.first().shareListeningActivity)
+        }
         livePosMs.set(25_000L)
         advanceTimeBy(25_000L)
         reporter.finishCurrentSession(25_000L)
