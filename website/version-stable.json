@@ -1,19 +1,19 @@
 {
-  "versionCode": 70,
-  "versionName": "1.0.53",
+  "versionCode": 71,
+  "versionName": "1.0.54",
   "publishedAt": "2026-12-31",
   "downloadPageUrl": "https://rexmusic.antideploy.app/download",
-  "apkUrl": "https://github.com/shuban2007/rexmusic/releases/download/v1.0.53/RexMusic-1.0.53.apk",
-  "githubReleaseUrl": "https://github.com/shuban2007/rexmusic/releases/tag/v1.0.53",
-  "fileName": "RexMusic-1.0.53.apk",
-  "fileSizeLabel": "86.8 MB",
+  "apkUrl": "https://github.com/shuban2007/rexmusic/releases/download/v1.0.54/RexMusic-1.0.54.apk",
+  "githubReleaseUrl": "https://github.com/shuban2007/rexmusic/releases/tag/v1.0.54",
+  "fileName": "RexMusic-1.0.54.apk",
+  "fileSizeLabel": "86.9 MB",
   "minAndroid": "Android 8+",
   "targetSdk": 35,
-  "sha256": "d04477d4430c75e4e4cd4f9b23f8f81765d542d58591d605c12eb1a44210f625",
+  "sha256": "4ffd4d635d58fffb03bc52a4f175ccfa3f43f7557e62f805a87b2087647d9729",
   "releaseNotes": [
-    "5 responsive Home Screen Widgets (Compact Bar, Vinyl Turntable, Liquid Glass Player, Material 3 Card, Mode & Quick Hub) adapting dynamically across Offline, YouTube Music, and Spotify modes",
-    "Full 3-theme & Light/Dark/AMOLED support (Vinyl micro-grooves + tonearm, frosted blurred-art Liquid Glass, Android 12+ Material 3 wallpaper dynamic colors) with phone, foldable & tablet SizeF layouts",
-    "Mode-smart controls & shortcuts (YouTube Music Thumb-Up + mode cycle; Spotify & Local Heart + Shuffle/Repeat; direct Liked Songs, Search, Downloads, Library & Home shortcuts)",
-    "Added verified open-source widget architecture & design-inspiration credits in-app (Settings → About), README.md, and the website"
+    "Proper frosted glassmorphism for the Liquid Glass Performance preset only: real soft Haze blur on Android 12+ overlays, dense dark/AMOLED/light frosted backing floors, 1dp specular rim borders, and frosted slider/toggle thumbs & active pill",
+    "Brought the bottom navigation bar's optical refraction across the full Liquid Glass Quality UI (cards, buttons, icon circles, mini-player, Player deck/queue/notice pill, Lyrics badge/menu, dialogs, sheets, search bar, and filter chips) with safe 0.48× min-dimension lens clamping",
+    "Enriched the acyclic Liquid Glass ambient backdrop with subtle luminous caustic depth ribbons so in-screen cards visibly bend light without flat washes or double-backed overlays",
+    "Preserved Vinyl Turntable, Material 3, all 5 home screen widgets, YouTube Music history reporting, and Spotify rate-limit cooldown untouched"
   ]
 }
