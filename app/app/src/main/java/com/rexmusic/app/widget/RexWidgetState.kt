@@ -14,9 +14,7 @@ import kotlin.math.max
 import kotlin.math.roundToInt
 
 enum class RexWidgetKind {
-    SEARCH_PLAYER,
     COMPACT_BAR,
-    QUICK_HUB,
     HERO_PLAYER
 }
 

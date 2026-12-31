@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<animated-vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:drawable="@drawable/vinyl_tonearm_vector_paused">
+    <target
+        android:name="tonearm_group"
+        android:animation="@animator/vinyl_tonearm_to_play" />
+</animated-vector>

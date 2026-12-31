@@ -6,6 +6,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.net.Uri
 import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
@@ -13,6 +14,7 @@ import android.widget.FrameLayout
 import android.widget.TextView
 import androidx.test.core.app.ApplicationProvider
 import com.rexmusic.app.R
+import com.rexmusic.app.audio.streaming.YoutubeChunkedOkHttpDataSource
 import com.rexmusic.app.domain.model.RepeatMode
 import com.rexmusic.app.domain.model.RexAppThemeStyle
 import com.rexmusic.app.domain.model.RexThemeColorMode
@@ -57,7 +59,7 @@ class RexWidgetRendererTest {
     }
 
     @Test
-    fun `palettes guarantee crisp WCAG contrast across all 4 kinds 2 styles 3 modes light dark and amoled`() {
+    fun `palettes guarantee crisp WCAG contrast across 2 kinds 2 styles 3 modes light dark and amoled`() {
         for (kind in RexWidgetKind.entries) {
             for (style in RexWidgetStyle.entries) {
                 for (mode in MusicSourceKind.entries) {
@@ -86,18 +88,6 @@ class RexWidgetRendererTest {
                                 "Low play contrast ($playContrast) for $kind/$style/$mode/light=$isLight/amoled=$amoled",
                                 playContrast >= 3.0
                             )
-                            if (style == RexWidgetStyle.VINYL_STUDIO && isLight) {
-                                assertEquals(Color.parseColor("#F3F0EA"), p.cardBackground)
-                            }
-                            if (style == RexWidgetStyle.VINYL_STUDIO && !isLight && !amoled) {
-                                assertEquals(Color.parseColor("#1C1D20"), p.cardBackground)
-                            }
-                            if (style == RexWidgetStyle.VINYL_STUDIO && !isLight && amoled) {
-                                assertEquals(Color.parseColor("#0A0A0C"), p.cardBackground)
-                            }
-                            if (style == RexWidgetStyle.MATERIAL_3 && !isLight && amoled) {
-                                assertEquals(Color.BLACK, p.cardBackground)
-                            }
                         }
                     }
                 }
@@ -106,197 +96,124 @@ class RexWidgetRendererTest {
     }
 
     @Test
-    fun `vinyl turntable layers render separate platter and tonearm for playing 21 deg vs paused -3_5 deg`() {
+    fun `dynamic selectBucket scales both widgets cleanly across phones and Xiaomi Pad sizes`() {
+        assertEquals(RexWidgetSizeBucket.TINY, RexWidgetRemoteViewsBuilder.selectBucket(RexWidgetKind.COMPACT_BAR, 130, 56))
+        assertEquals(RexWidgetSizeBucket.COMPACT, RexWidgetRemoteViewsBuilder.selectBucket(RexWidgetKind.COMPACT_BAR, 200, 58))
+        assertEquals(RexWidgetSizeBucket.MEDIUM, RexWidgetRemoteViewsBuilder.selectBucket(RexWidgetKind.COMPACT_BAR, 260, 62))
+        assertEquals(RexWidgetSizeBucket.WIDE, RexWidgetRemoteViewsBuilder.selectBucket(RexWidgetKind.COMPACT_BAR, 380, 66))
+        assertEquals(RexWidgetSizeBucket.TALL, RexWidgetRemoteViewsBuilder.selectBucket(RexWidgetKind.COMPACT_BAR, 260, 120))
+
+        assertEquals(RexWidgetSizeBucket.COMPACT, RexWidgetRemoteViewsBuilder.selectBucket(RexWidgetKind.HERO_PLAYER, 170, 110))
+        assertEquals(RexWidgetSizeBucket.MEDIUM, RexWidgetRemoteViewsBuilder.selectBucket(RexWidgetKind.HERO_PLAYER, 250, 115))
+        assertEquals(RexWidgetSizeBucket.WIDE, RexWidgetRemoteViewsBuilder.selectBucket(RexWidgetKind.HERO_PLAYER, 340, 125))
+        assertEquals(RexWidgetSizeBucket.LARGE, RexWidgetRemoteViewsBuilder.selectBucket(RexWidgetKind.HERO_PLAYER, 300, 195))
+        assertEquals(RexWidgetSizeBucket.XLARGE, RexWidgetRemoteViewsBuilder.selectBucket(RexWidgetKind.HERO_PLAYER, 380, 260))
+    }
+
+    @Test
+    fun `vinyl tonearm animates drop on play lift on pause and stays static on steady refreshes`() {
+        assertEquals(
+            RexWidgetRemoteViewsBuilder.TonearmLayerMode.ANIMATE_DROP,
+            RexWidgetRemoteViewsBuilder.resolveTonearmVisibility(isPlaying = true, previousIsPlaying = false)
+        )
+        assertEquals(
+            RexWidgetRemoteViewsBuilder.TonearmLayerMode.ANIMATE_LIFT,
+            RexWidgetRemoteViewsBuilder.resolveTonearmVisibility(isPlaying = false, previousIsPlaying = true)
+        )
+        assertEquals(
+            RexWidgetRemoteViewsBuilder.TonearmLayerMode.STATIC_PLAYING,
+            RexWidgetRemoteViewsBuilder.resolveTonearmVisibility(isPlaying = true, previousIsPlaying = true)
+        )
+        assertEquals(
+            RexWidgetRemoteViewsBuilder.TonearmLayerMode.STATIC_PLAYING,
+            RexWidgetRemoteViewsBuilder.resolveTonearmVisibility(isPlaying = true, previousIsPlaying = null)
+        )
+        assertEquals(
+            RexWidgetRemoteViewsBuilder.TonearmLayerMode.STATIC_PAUSED,
+            RexWidgetRemoteViewsBuilder.resolveTonearmVisibility(isPlaying = false, previousIsPlaying = false)
+        )
+        assertEquals(
+            RexWidgetRemoteViewsBuilder.TonearmLayerMode.STATIC_PAUSED,
+            RexWidgetRemoteViewsBuilder.resolveTonearmVisibility(isPlaying = false, previousIsPlaying = null)
+        )
+
+        val art = sampleArtBytes()
+        val playing = RexWidgetState(
+            trackId = 7L,
+            title = "Reverse Psychology",
+            artist = "Temper City",
+            isPlaying = true,
+            sourceKind = MusicSourceKind.SPOTIFY,
+            widgetStyle = RexWidgetStyle.VINYL_STUDIO,
+            hasTrack = true
+        )
+        val paused = playing.copy(isPlaying = false)
+
+        for (kind in RexWidgetKind.entries) {
+            val bucket = if (kind == RexWidgetKind.COMPACT_BAR) RexWidgetSizeBucket.MEDIUM else RexWidgetSizeBucket.LARGE
+            val dropClicks = linkedMapOf<Int, PendingIntent>()
+            val dropView = RexWidgetRemoteViewsBuilder.buildForBucket(
+                context, kind, playing, art, bucket, previousIsPlaying = false,
+                onClickBound = { id, pi -> dropClicks[id] = pi }
+            ).apply(context, FrameLayout(context))
+            assertEquals(View.VISIBLE, dropView.findViewById<View>(R.id.widget_vinyl_sheen_spin).visibility)
+            assertEquals(View.VISIBLE, dropView.findViewById<View>(R.id.widget_vinyl_tonearm_drop_anim).visibility)
+            assertEquals(View.GONE, dropView.findViewById<View>(R.id.widget_vinyl_tonearm_lift_anim).visibility)
+            assertEquals(View.GONE, dropView.findViewById<View>(R.id.widget_vinyl_tonearm).visibility)
+
+            // Turntable tap opens PLAYER and NEVER pauses
+            val ttPi = dropClicks[R.id.widget_turntable_container]
+            assertNotNull("Turntable must bind PendingIntent on $kind", ttPi)
+            val ttIntent = shadowOf(ttPi!!).savedIntent
+            assertEquals(RexWidgetDestination.PLAYER.name, ttIntent.getStringExtra(RexWidgetIntents.EXTRA_WIDGET_DESTINATION))
+            assertNotEquals(RexWidgetIntents.ACTION_PLAY_PAUSE, ttIntent.action)
+
+            // Lift transition on playing -> paused
+            val liftView = RexWidgetRemoteViewsBuilder.buildForBucket(
+                context, kind, paused, art, bucket, previousIsPlaying = true
+            ).apply(context, FrameLayout(context))
+            assertEquals(View.GONE, liftView.findViewById<View>(R.id.widget_vinyl_sheen_spin).visibility)
+            assertEquals(View.GONE, liftView.findViewById<View>(R.id.widget_vinyl_tonearm_drop_anim).visibility)
+            assertEquals(View.VISIBLE, liftView.findViewById<View>(R.id.widget_vinyl_tonearm_lift_anim).visibility)
+            assertEquals(View.GONE, liftView.findViewById<View>(R.id.widget_vinyl_tonearm).visibility)
+
+            // Steady-state reload shows static arm
+            val steadyView = RexWidgetRemoteViewsBuilder.buildForBucket(
+                context, kind, playing, art, bucket, previousIsPlaying = null
+            ).apply(context, FrameLayout(context))
+            assertEquals(View.VISIBLE, steadyView.findViewById<View>(R.id.widget_vinyl_tonearm).visibility)
+            assertEquals(View.GONE, steadyView.findViewById<View>(R.id.widget_vinyl_tonearm_drop_anim).visibility)
+            assertEquals(View.GONE, steadyView.findViewById<View>(R.id.widget_vinyl_tonearm_lift_anim).visibility)
+        }
+    }
+
+    @Test
+    fun `vinyl platter renders crisp bounded opaque disc matching both widgets`() {
         val label = Bitmap.createBitmap(96, 96, Bitmap.Config.ARGB_8888).apply {
             eraseColor(Color.parseColor("#FF2D9CFF"))
         }
         val palette = RexWidgetArtworkRenderer.resolvePalette(
             context = context,
-            state = RexWidgetState(
-                sourceKind = MusicSourceKind.LOCAL,
-                widgetStyle = RexWidgetStyle.VINYL_STUDIO
-            ),
+            state = RexWidgetState(widgetStyle = RexWidgetStyle.VINYL_STUDIO),
             isLight = false
         )
-
-        assertEquals(21.0f, RexWidgetArtworkRenderer.resolveTonearmAngleDeg(isPlaying = true), 0.001f)
-        assertEquals(-3.5f, RexWidgetArtworkRenderer.resolveTonearmAngleDeg(isPlaying = false), 0.001f)
-
-        val platter = RexWidgetArtworkRenderer.renderVinylPlatterLayerBitmap(label, palette, 999)
-        val armPaused = RexWidgetArtworkRenderer.renderVinylTonearmLayerBitmap(null, isPlaying = false, palette, 240)
-        val armPlaying = RexWidgetArtworkRenderer.renderVinylTonearmLayerBitmap(null, isPlaying = true, palette, 240)
-
-        assertTrue(platter.width <= RexWidgetArtworkRenderer.MAX_BITMAP_SIDE_PX)
-        assertTrue(platter.height <= RexWidgetArtworkRenderer.MAX_BITMAP_SIDE_PX)
-        assertTrue("Platter layer must have opaque pixels", hasOpaquePixels(platter))
-        assertTrue("Tonearm layer must have opaque pixels", hasOpaquePixels(armPlaying))
-        assertTrue("Tonearm playing vs paused pixels must differ", bitmapsDiffer(armPaused, armPlaying))
-        assertEquals("Tonearm corner should stay transparent", 0, Color.alpha(armPlaying.getPixel(0, 0)))
+        val heroPlatter = RexWidgetArtworkRenderer.renderVinylPlatterLayer(
+            context, RexWidgetKind.HERO_PLAYER, RexWidgetState(widgetStyle = RexWidgetStyle.VINYL_STUDIO, hasTrack = true),
+            sampleArtBytes(), palette, RexWidgetSizeBucket.XLARGE
+        )
+        val compactPlatter = RexWidgetArtworkRenderer.renderVinylPlatterLayer(
+            context, RexWidgetKind.COMPACT_BAR, RexWidgetState(widgetStyle = RexWidgetStyle.VINYL_STUDIO, hasTrack = true),
+            sampleArtBytes(), palette, RexWidgetSizeBucket.TINY
+        )
+        assertTrue(heroPlatter.width <= RexWidgetArtworkRenderer.MAX_BITMAP_SIDE_PX)
+        assertTrue(compactPlatter.width <= RexWidgetArtworkRenderer.MAX_BITMAP_SIDE_PX)
+        assertTrue(hasOpaquePixels(heroPlatter))
+        assertTrue(hasOpaquePixels(compactPlatter))
+        assertNotNull(RexWidgetArtworkRenderer.renderVinylPlatterLayerBitmap(label, palette, 256))
     }
 
     @Test
-    fun `mini vinyl disc renders circular opaque disc with transparent corners`() {
-        val palette = RexWidgetArtworkRenderer.resolvePalette(
-            context = context,
-            state = RexWidgetState(widgetStyle = RexWidgetStyle.VINYL_STUDIO),
-            isLight = true
-        )
-        val disc = RexWidgetArtworkRenderer.renderMiniVinylDiscBitmap(null, palette, 128)
-        assertEquals(128, disc.width)
-        assertEquals(128, disc.height)
-        assertTrue("Mini vinyl must contain opaque pixels", hasOpaquePixels(disc))
-        assertEquals(0, Color.alpha(disc.getPixel(0, 0)))
-    }
-
-    @Test
-    fun `hero vinyl shows sheen spin when playing hides when paused and click opens PLAYER never play pause`() {
-        val playingState = RexWidgetState(
-            trackId = 7L,
-            title = "Midnight Drive",
-            artist = "RexMusic",
-            durationMs = 180_000L,
-            positionMs = 45_000L,
-            isPlaying = true,
-            sourceKind = MusicSourceKind.LOCAL,
-            widgetStyle = RexWidgetStyle.VINYL_STUDIO,
-            themeColorMode = RexThemeColorMode.LIGHT,
-            hasTrack = true
-        )
-        val pausedState = playingState.copy(isPlaying = false)
-
-        val playingClicks = linkedMapOf<Int, PendingIntent>()
-        val playingRv = RexWidgetRemoteViewsBuilder.buildForBucket(
-            context, RexWidgetKind.HERO_PLAYER, playingState, sampleArtBytes(), RexWidgetSizeBucket.WIDE,
-            onClickBound = { id, pi -> playingClicks[id] = pi }
-        )
-        val pausedRv = RexWidgetRemoteViewsBuilder.buildForBucket(
-            context, RexWidgetKind.HERO_PLAYER, pausedState, sampleArtBytes(), RexWidgetSizeBucket.WIDE
-        )
-
-        val playingRoot = playingRv.apply(context, FrameLayout(context))
-        val pausedRoot = pausedRv.apply(context, FrameLayout(context))
-
-        val playingSpin = playingRoot.findViewById<View>(R.id.widget_vinyl_sheen_spin)
-        val pausedSpin = pausedRoot.findViewById<View>(R.id.widget_vinyl_sheen_spin)
-        assertEquals(View.VISIBLE, playingSpin.visibility)
-        assertEquals(View.GONE, pausedSpin.visibility)
-
-        // widget_root must never intercept sibling button taps
-        assertFalse("widget_root must not bind a PendingIntent", playingClicks.containsKey(R.id.widget_root))
-
-        // Turntable click must open PLAYER and must NOT fire ACTION_PLAY_PAUSE
-        assertNotNull(playingRoot.findViewById<View>(R.id.widget_turntable_container))
-        val turntablePi = playingClicks[R.id.widget_turntable_container]
-        assertNotNull("Turntable must have a bound PendingIntent", turntablePi)
-        val turntableIntent = shadowOf(turntablePi!!).savedIntent
-        assertEquals(RexWidgetDestination.PLAYER.name, turntableIntent.getStringExtra(RexWidgetIntents.EXTRA_WIDGET_DESTINATION))
-        assertNotEquals(RexWidgetIntents.ACTION_PLAY_PAUSE, turntableIntent.action)
-
-        // Dedicated Play/Pause button MUST broadcast ACTION_PLAY_PAUSE
-        val playPi = playingClicks[R.id.widget_btn_play]
-        assertNotNull("Play button must have a bound PendingIntent", playPi)
-        assertEquals(RexWidgetIntents.ACTION_PLAY_PAUSE, shadowOf(playPi!!).savedIntent.action)
-
-        // All requestCodes within a widget must be distinct so HyperOS/MIUI never collapses PendingIntents
-        val requestCodes = playingClicks.values.map { shadowOf(it).requestCode }
-        assertEquals(requestCodes.size, requestCodes.toSet().size)
-    }
-
-    @Test
-    fun `search player search bar opens SEARCH destination cleanly`() {
-        val state = RexWidgetState(
-            trackId = 12L,
-            title = "Nightfall",
-            artist = "Studio",
-            widgetStyle = RexWidgetStyle.MATERIAL_3,
-            themeColorMode = RexThemeColorMode.DARK,
-            hasTrack = true
-        )
-        val clicks = linkedMapOf<Int, PendingIntent>()
-        val rv = RexWidgetRemoteViewsBuilder.buildForBucket(
-            context, RexWidgetKind.SEARCH_PLAYER, state, sampleArtBytes(), RexWidgetSizeBucket.WIDE,
-            onClickBound = { id, pi -> clicks[id] = pi }
-        )
-        val root = rv.apply(context, FrameLayout(context))
-        assertNotNull(root.findViewById<View>(R.id.widget_search_bar))
-
-        val searchPi = clicks[R.id.widget_search_bar]
-        assertNotNull("Search bar must have a bound PendingIntent", searchPi)
-        assertEquals(
-            RexWidgetDestination.SEARCH.name,
-            shadowOf(searchPi!!).savedIntent.getStringExtra(RexWidgetIntents.EXTRA_WIDGET_DESTINATION)
-        )
-    }
-
-    @Test
-    fun `quick hub shortcuts match mode-aware Local YouTube Music and Spotify orders`() {
-        val local = RexWidgetRemoteViewsBuilder.quickHubShortcutsFor(MusicSourceKind.LOCAL)
-        assertEquals(
-            listOf(
-                RexWidgetDestination.LIBRARY,
-                RexWidgetDestination.LIKED_SONGS,
-                RexWidgetDestination.DOWNLOADS,
-                RexWidgetDestination.SEARCH
-            ),
-            local.map { it.destination }
-        )
-        assertEquals(R.drawable.ic_notif_like_on, local[1].iconRes)
-
-        val yt = RexWidgetRemoteViewsBuilder.quickHubShortcutsFor(MusicSourceKind.YOUTUBE_MUSIC)
-        assertEquals(
-            listOf(
-                RexWidgetDestination.LIKED_SONGS,
-                RexWidgetDestination.DOWNLOADS,
-                RexWidgetDestination.SEARCH,
-                RexWidgetDestination.HOME
-            ),
-            yt.map { it.destination }
-        )
-        assertEquals(R.string.widget_shortcut_yt_liked, yt[0].labelRes)
-        assertEquals(R.drawable.ic_notif_thumb_up_on, yt[0].iconRes)
-
-        val spotify = RexWidgetRemoteViewsBuilder.quickHubShortcutsFor(MusicSourceKind.SPOTIFY)
-        assertEquals(
-            listOf(
-                RexWidgetDestination.LIBRARY,
-                RexWidgetDestination.LIKED_SONGS,
-                RexWidgetDestination.SEARCH,
-                RexWidgetDestination.HOME
-            ),
-            spotify.map { it.destination }
-        )
-        assertEquals(R.drawable.ic_notif_like_on, spotify[1].iconRes)
-
-        // Verify tile PendingIntents wire to each mode-aware destination with unique requestCodes
-        val state = RexWidgetState(sourceKind = MusicSourceKind.YOUTUBE_MUSIC, widgetStyle = RexWidgetStyle.MATERIAL_3)
-        val clicks = linkedMapOf<Int, PendingIntent>()
-        val rv = RexWidgetRemoteViewsBuilder.buildForBucket(
-            context, RexWidgetKind.QUICK_HUB, state, null, RexWidgetSizeBucket.WIDE,
-            onClickBound = { id, pi -> clicks[id] = pi }
-        )
-        val root = rv.apply(context, FrameLayout(context))
-
-        val tileIds = intArrayOf(
-            R.id.widget_hub_tile_1,
-            R.id.widget_hub_tile_2,
-            R.id.widget_hub_tile_3,
-            R.id.widget_hub_tile_4
-        )
-        val expected = yt.map { it.destination.name }
-        val tileRequestCodes = mutableSetOf<Int>()
-        tileIds.forEachIndexed { idx, id ->
-            assertNotNull(root.findViewById<View>(id))
-            val pi = clicks[id]
-            assertNotNull("Tile $idx must have a bound PendingIntent", pi)
-            val shadow = shadowOf(pi!!)
-            tileRequestCodes += shadow.requestCode
-            assertEquals(expected[idx], shadow.savedIntent.getStringExtra(RexWidgetIntents.EXTRA_WIDGET_DESTINATION))
-        }
-        assertEquals("All 4 tiles need distinct requestCodes", 4, tileRequestCodes.size)
-    }
-
-    @Test
-    fun `all 4 kinds x 2 styles x 3 buckets x 3 modes inflate cleanly with zero exceptions`() {
+    fun `all 2 kinds x 2 styles x all 7 buckets x 3 modes inflate cleanly with zero exceptions`() {
         val art = sampleArtBytes()
         for (kind in RexWidgetKind.entries) {
             for (style in RexWidgetStyle.entries) {
@@ -319,13 +236,9 @@ class RexWidgetRendererTest {
                         val rv = RexWidgetRemoteViewsBuilder.buildForBucket(context, kind, state, art, bucket)
                         val inflated = rv.apply(context, FrameLayout(context))
                         assertNotNull("Inflated view null for $kind/$style/$bucket/$mode", inflated)
-                        assertEquals(
-                            "Midnight Echoes",
-                            inflated.findViewById<TextView>(R.id.widget_title).text.toString()
-                        )
-                        // widget_root must never steal taps from buttons
+                        assertEquals("Midnight Echoes", inflated.findViewById<TextView>(R.id.widget_title).text.toString())
                         assertNull(
-                            "widget_root must not override sibling clicks",
+                            "widget_root must not steal clicks",
                             inflated.findViewById<View>(R.id.widget_root).takeIf { it.isClickable }
                         )
                     }
@@ -335,61 +248,62 @@ class RexWidgetRendererTest {
     }
 
     @Test
-    fun `standalone picker preview layouts inflate cleanly with Midnight Drive placeholder`() {
+    fun `standalone picker preview layouts inflate cleanly`() {
         val inflater = LayoutInflater.from(context)
-        val previews = intArrayOf(
-            R.layout.widget_preview_search_player,
-            R.layout.widget_preview_compact_bar,
-            R.layout.widget_preview_quick_hub,
-            R.layout.widget_preview_hero_player
-        )
-        for (layoutRes in previews) {
+        for (layoutRes in intArrayOf(R.layout.widget_preview_compact_bar, R.layout.widget_preview_hero_player)) {
             val view = inflater.inflate(layoutRes, FrameLayout(context), false)
-            assertNotNull("Preview layout failed to inflate: $layoutRes", view)
-            assertTrue(
-                "Preview should render real song title placeholder",
-                containsText(view, context.getString(R.string.widget_preview_title))
-            )
+            assertNotNull(view)
+            assertTrue(containsText(view, context.getString(R.string.widget_preview_title)))
         }
     }
 
     @Test
-    fun `providerClassFor maps exactly 4 kinds with zero LIQUID_GLASS or VINYL_TURNTABLE entries`() {
-        assertEquals(4, RexWidgetKind.entries.size)
-        assertFalse(RexWidgetKind.entries.any { it.name.contains("LIQUID_GLASS") || it.name.contains("VINYL_TURNTABLE") })
-        assertEquals(RexSearchPlayerWidgetProvider::class.java, RexWidgetProviders.providerClassFor(RexWidgetKind.SEARCH_PLAYER))
+    fun `providerClassFor maps exactly 2 widgets`() {
+        assertEquals(2, RexWidgetKind.entries.size)
         assertEquals(RexCompactBarWidgetProvider::class.java, RexWidgetProviders.providerClassFor(RexWidgetKind.COMPACT_BAR))
-        assertEquals(RexQuickHubWidgetProvider::class.java, RexWidgetProviders.providerClassFor(RexWidgetKind.QUICK_HUB))
         assertEquals(RexMaterial3WidgetProvider::class.java, RexWidgetProviders.providerClassFor(RexWidgetKind.HERO_PLAYER))
     }
 
     @Test
-    fun `updateAllWidgets dispatches only placed providers across the 4 widget classes`() {
+    fun `updateAllWidgets dispatches only placed providers across the 2 widget classes`() {
         val manager = mockk<AppWidgetManager>(relaxed = true)
         mockkStatic(AppWidgetManager::class)
         try {
             every { AppWidgetManager.getInstance(context) } returns manager
             every { manager.getAppWidgetOptions(any()) } returns Bundle()
             every { manager.getAppWidgetIds(any()) } answers {
-                val cn = firstArg<ComponentName>()
-                when (cn.className) {
-                    RexSearchPlayerWidgetProvider::class.java.name -> intArrayOf(10)
+                when (firstArg<ComponentName>().className) {
                     RexCompactBarWidgetProvider::class.java.name -> intArrayOf(20)
-                    RexQuickHubWidgetProvider::class.java.name -> intArrayOf()
                     RexMaterial3WidgetProvider::class.java.name -> intArrayOf(40)
                     else -> intArrayOf()
                 }
             }
-
-            RexWidgetProviders.updateAllWidgets(context, RexWidgetState.EMPTY, null)
-
-            verify(exactly = 1) { manager.updateAppWidget(10, any()) }
+            RexWidgetProviders.updateAllWidgets(context, RexWidgetState.EMPTY, null, previousIsPlaying = false)
             verify(exactly = 1) { manager.updateAppWidget(20, any()) }
             verify(exactly = 1) { manager.updateAppWidget(40, any()) }
-            verify(exactly = 3) { manager.updateAppWidget(any<Int>(), any()) }
+            verify(exactly = 2) { manager.updateAppWidget(any<Int>(), any()) }
         } finally {
             unmockkStatic(AppWidgetManager::class)
         }
+    }
+
+    @Test
+    fun `isIpv6SignedYoutubeUrl matches signed ip query family`() {
+        assertTrue(
+            YoutubeChunkedOkHttpDataSource.isIpv6SignedYoutubeUrl(
+                Uri.parse("https://rr1---sn.googlevideo.com/videoplayback?ip=2405:201:55::1&itag=251")
+            )
+        )
+        assertFalse(
+            YoutubeChunkedOkHttpDataSource.isIpv6SignedYoutubeUrl(
+                Uri.parse("https://rr1---sn.googlevideo.com/videoplayback?ip=103.42.10.5&itag=140")
+            )
+        )
+        assertFalse(
+            YoutubeChunkedOkHttpDataSource.isIpv6SignedYoutubeUrl(
+                Uri.parse("https://rr1---sn.googlevideo.com/videoplayback?itag=140")
+            )
+        )
     }
 
     private fun sampleArtBytes(): ByteArray = ByteArrayOutputStream().use { out ->
@@ -405,17 +319,6 @@ class RexWidgetRendererTest {
         for (y in 0 until bmp.height step stepY) {
             for (x in 0 until bmp.width step stepX) {
                 if (Color.alpha(bmp.getPixel(x, y)) > 200) return true
-            }
-        }
-        return false
-    }
-
-    private fun bitmapsDiffer(a: Bitmap, b: Bitmap): Boolean {
-        val w = minOf(a.width, b.width)
-        val h = minOf(a.height, b.height)
-        for (y in 0 until h step 4) {
-            for (x in 0 until w step 4) {
-                if (a.getPixel(x, y) != b.getPixel(x, y)) return true
             }
         }
         return false

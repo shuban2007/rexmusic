@@ -39,8 +39,8 @@
 
             <FrameLayout
                 android:id="@+id/widget_artwork_container"
-                android:layout_width="68dp"
-                android:layout_height="68dp"
+                android:layout_width="92dp"
+                android:layout_height="92dp"
                 android:clickable="true"
                 android:contentDescription="@string/widget_cd_open_player">
 
@@ -57,7 +57,7 @@
                 android:id="@+id/widget_text_container"
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
-                android:layout_marginStart="12dp"
+                android:layout_marginStart="10dp"
                 android:layout_weight="1"
                 android:clickable="true"
                 android:contentDescription="@string/widget_cd_open_player"
@@ -98,10 +98,10 @@
                     android:id="@+id/widget_title"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="4dp"
+                    android:layout_marginTop="5dp"
                     android:ellipsize="end"
                     android:includeFontPadding="false"
-                    android:maxLines="1"
+                    android:maxLines="2"
                     android:text="@string/widget_idle_title"
                     android:textColor="@color/widget_text_primary_default"
                     android:textSize="15sp"
@@ -155,10 +155,9 @@
                 android:progressDrawable="@drawable/widget_progress_spotify"
                 android:visibility="gone" />
         </FrameLayout>
-
         <LinearLayout
             android:layout_width="match_parent"
-            android:layout_height="46dp"
+            android:layout_height="48dp"
             android:layout_marginTop="4dp"
             android:gravity="center_vertical"
             android:orientation="horizontal">
@@ -166,22 +165,22 @@
             <ImageView
                 android:id="@+id/widget_btn_repeat"
                 android:layout_width="0dp"
-                android:layout_height="44dp"
+                android:layout_height="46dp"
                 android:layout_weight="1"
                 android:clickable="true"
                 android:contentDescription="@string/widget_cd_repeat"
-                android:padding="12dp"
+                android:padding="11dp"
                 android:scaleType="centerInside"
                 android:src="@drawable/ic_notif_repeat_off" />
 
             <ImageView
                 android:id="@+id/widget_btn_mode_cycle"
                 android:layout_width="0dp"
-                android:layout_height="44dp"
+                android:layout_height="46dp"
                 android:layout_weight="1"
                 android:clickable="true"
                 android:contentDescription="@string/widget_cd_cycle_mode"
-                android:padding="12dp"
+                android:padding="11dp"
                 android:scaleType="centerInside"
                 android:src="@drawable/widget_ic_mode_cycle"
                 android:visibility="gone" />
@@ -189,26 +188,26 @@
             <ImageView
                 android:id="@+id/widget_btn_prev"
                 android:layout_width="0dp"
-                android:layout_height="44dp"
+                android:layout_height="46dp"
                 android:layout_weight="1"
                 android:clickable="true"
                 android:contentDescription="@string/widget_cd_prev"
-                android:padding="10dp"
+                android:padding="9dp"
                 android:scaleType="centerInside"
                 android:src="@drawable/widget_ic_prev" />
 
             <FrameLayout
                 android:id="@+id/widget_btn_play"
                 android:layout_width="0dp"
-                android:layout_height="46dp"
-                android:layout_weight="1.25"
+                android:layout_height="48dp"
+                android:layout_weight="1.28"
                 android:clickable="true"
                 android:contentDescription="@string/widget_cd_play_pause">
 
                 <ImageView
                     android:id="@+id/widget_btn_play_bg"
                     android:layout_width="50dp"
-                    android:layout_height="40dp"
+                    android:layout_height="42dp"
                     android:layout_gravity="center"
                     android:importantForAccessibility="no"
                     android:scaleType="fitXY"
@@ -216,8 +215,8 @@
 
                 <ImageView
                     android:id="@+id/widget_btn_play_icon"
-                    android:layout_width="22dp"
-                    android:layout_height="22dp"
+                    android:layout_width="23dp"
+                    android:layout_height="23dp"
                     android:layout_gravity="center"
                     android:importantForAccessibility="no"
                     android:src="@drawable/widget_ic_play" />
@@ -226,22 +225,22 @@
             <ImageView
                 android:id="@+id/widget_btn_next"
                 android:layout_width="0dp"
-                android:layout_height="44dp"
+                android:layout_height="46dp"
                 android:layout_weight="1"
                 android:clickable="true"
                 android:contentDescription="@string/widget_cd_next"
-                android:padding="10dp"
+                android:padding="9dp"
                 android:scaleType="centerInside"
                 android:src="@drawable/widget_ic_next" />
 
             <ImageView
                 android:id="@+id/widget_btn_like"
                 android:layout_width="0dp"
-                android:layout_height="44dp"
+                android:layout_height="46dp"
                 android:layout_weight="1"
                 android:clickable="true"
                 android:contentDescription="@string/widget_cd_like"
-                android:padding="12dp"
+                android:padding="11dp"
                 android:scaleType="centerInside"
                 android:src="@drawable/ic_notif_like_off" />
         </LinearLayout>

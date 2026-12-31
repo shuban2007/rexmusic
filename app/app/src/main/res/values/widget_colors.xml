@@ -34,7 +34,6 @@
     <color name="widget_preview_card_bg">#FFF7F5F2</color>
     <color name="widget_preview_card_border">#FFD7D2C8</color>
     <color name="widget_preview_surface_variant">#FFEAE5DC</color>
-    <color name="widget_preview_search_bg">#FFFFFFFF</color>
     <color name="widget_preview_pill_bg">#FFE5E0D7</color>
     <color name="widget_preview_text_primary">#FF191C20</color>
     <color name="widget_preview_text_secondary">#FF575D67</color>

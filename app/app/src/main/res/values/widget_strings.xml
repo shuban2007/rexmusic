@@ -1,35 +1,19 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- 4 RexMusic widgets (style follows Settings → Widget Style: Material 3 or Vinyl) -->
-    <string name="widget_search_player_label">Search &amp; Player</string>
-    <string name="widget_search_player_desc">Playback controls paired with a quick search bar</string>
+    <!-- 2 RexMusic widgets (style follows Settings → Widget Style: Material 3 or Vinyl) -->
+    <string name="widget_compact_bar_label">Compact Strip (2×1)</string>
+    <string name="widget_compact_bar_desc">Resizable 2×1 playback bar with spinning Vinyl turntable or Material 3 art</string>
 
-    <string name="widget_compact_bar_label">Compact Strip</string>
-    <string name="widget_compact_bar_desc">Sleek 4×1 playback bar with full 5-icon controls</string>
-
-    <string name="widget_quick_hub_label">Player &amp; Quick Grid</string>
-    <string name="widget_quick_hub_desc">Mini player paired with 2×2 mode-aware shortcut tiles</string>
-
-    <string name="widget_hero_player_label">Hero / Turntable</string>
-    <string name="widget_hero_player_desc">Large album card or spinning Vinyl turntable synced to your widget style</string>
+    <string name="widget_hero_player_label">Hero / Turntable (4×2)</string>
+    <string name="widget_hero_player_desc">Resizable 4×2 player card or animated Vinyl turntable synced to your widget style</string>
 
     <!-- Runtime idle & mode strings -->
     <string name="widget_idle_title">Nothing playing</string>
     <string name="widget_idle_subtitle">Tap to open RexMusic</string>
 
-    <string name="widget_search_hint">Search songs, playlists &amp; artists</string>
-
     <string name="widget_mode_local">Local</string>
     <string name="widget_mode_yt">YT Music</string>
     <string name="widget_mode_spotify">Spotify</string>
-
-    <!-- Quick Hub shortcut labels -->
-    <string name="widget_shortcut_search">Search</string>
-    <string name="widget_shortcut_liked">Liked</string>
-    <string name="widget_shortcut_yt_liked">YT Liked</string>
-    <string name="widget_shortcut_downloads">Downloads</string>
-    <string name="widget_shortcut_library">Library</string>
-    <string name="widget_shortcut_home">Home</string>
 
     <!-- Standalone picker preview placeholders -->
     <string name="widget_preview_title">Midnight Drive</string>
@@ -43,9 +27,7 @@
     <string name="widget_cd_prev">Previous track</string>
     <string name="widget_cd_like">Like or unlike track</string>
     <string name="widget_cd_thumb_up">Thumbs up track</string>
-    <string name="widget_cd_shuffle">Toggle shuffle</string>
     <string name="widget_cd_repeat">Cycle repeat mode</string>
     <string name="widget_cd_cycle_mode">Cycle playback mode</string>
     <string name="widget_cd_open_player">Open Now Playing</string>
-    <string name="widget_cd_open_search">Search songs, playlists and artists</string>
 </resources>

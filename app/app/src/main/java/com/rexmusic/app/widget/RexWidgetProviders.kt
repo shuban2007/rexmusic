@@ -7,20 +7,17 @@ import android.content.Context
 import android.os.Bundle
 
 /**
- * Shared dispatch entry point and 4 concrete [AppWidgetProvider] subclasses for RexMusic v1.0.55.
+ * Shared dispatch entry point and the 2 concrete [AppWidgetProvider] subclasses for RexMusic v1.0.56:
+ * - [RexCompactBarWidgetProvider] (`COMPACT_BAR`, 2×1 default, resizable 2×1 → 6×2+)
+ * - [RexMaterial3WidgetProvider] (`HERO_PLAYER`, 4×2 default, resizable 2×2 → 6×4+)
  *
- * - [RexSearchPlayerWidgetProvider] (`SEARCH_PLAYER`, 4×2): Art + controls + full-width Search pill
- * - [RexCompactBarWidgetProvider] (`COMPACT_BAR`, 4×1): Art + stacked metadata & 5-icon strip
- * - [RexQuickHubWidgetProvider] (`QUICK_HUB`, 4×2): Player controls + 2×2 mode-aware shortcut grid
- * - [RexMaterial3WidgetProvider] (`HERO_PLAYER`, 4×2): Reuses class name to preserve placed widgets;
- *   renders Material 3 or spinning Vinyl turntable according to [RexWidgetState.widgetStyle].
+ * Both adapt dynamically to widget width × height, active mode (Local / YT Music / Spotify),
+ * Settings → Appearance (Auto / Light / Dark), and Settings → Widget Style (Material 3 / Vinyl).
  */
 object RexWidgetProviders {
 
     private val providerEntries: List<Pair<RexWidgetKind, Class<out AppWidgetProvider>>> = listOf(
-        RexWidgetKind.SEARCH_PLAYER to RexSearchPlayerWidgetProvider::class.java,
         RexWidgetKind.COMPACT_BAR to RexCompactBarWidgetProvider::class.java,
-        RexWidgetKind.QUICK_HUB to RexQuickHubWidgetProvider::class.java,
         RexWidgetKind.HERO_PLAYER to RexMaterial3WidgetProvider::class.java
     )
 
@@ -37,7 +34,8 @@ object RexWidgetProviders {
     fun updateAllWidgets(
         context: Context,
         state: RexWidgetState,
-        artworkBytes: ByteArray? = null
+        artworkBytes: ByteArray? = null,
+        previousIsPlaying: Boolean? = null
     ) {
         val manager = AppWidgetManager.getInstance(context) ?: return
         val resolvedArt = artworkBytes ?: if (state.hasTrack) {
@@ -48,7 +46,7 @@ object RexWidgetProviders {
         for ((kind, cls) in providerEntries) {
             val ids = manager.getAppWidgetIds(ComponentName(context, cls))
             if (ids.isNotEmpty()) {
-                updateWidgetsForKind(context, manager, kind, ids, state, resolvedArt)
+                updateWidgetsForKind(context, manager, kind, ids, state, resolvedArt, previousIsPlaying)
             }
         }
     }
@@ -59,7 +57,8 @@ object RexWidgetProviders {
         kind: RexWidgetKind,
         appWidgetIds: IntArray,
         state: RexWidgetState,
-        artworkBytes: ByteArray?
+        artworkBytes: ByteArray?,
+        previousIsPlaying: Boolean? = null
     ) {
         for (appWidgetId in appWidgetIds) {
             val options = manager.getAppWidgetOptions(appWidgetId)
@@ -68,7 +67,8 @@ object RexWidgetProviders {
                 kind = kind,
                 state = state,
                 artworkBytes = artworkBytes,
-                options = options
+                options = options,
+                previousIsPlaying = previousIsPlaying
             )
             manager.updateAppWidget(appWidgetId, rv)
         }
@@ -91,7 +91,15 @@ abstract class BaseRexWidgetProvider(
         } else {
             null
         }
-        RexWidgetProviders.updateWidgetsForKind(context, appWidgetManager, kind, appWidgetIds, state, artworkBytes)
+        RexWidgetProviders.updateWidgetsForKind(
+            context = context,
+            manager = appWidgetManager,
+            kind = kind,
+            appWidgetIds = appWidgetIds,
+            state = state,
+            artworkBytes = artworkBytes,
+            previousIsPlaying = null
+        )
     }
 
     override fun onAppWidgetOptionsChanged(
@@ -111,13 +119,12 @@ abstract class BaseRexWidgetProvider(
             kind = kind,
             state = state,
             artworkBytes = artworkBytes,
-            options = newOptions
+            options = newOptions,
+            previousIsPlaying = null
         )
         appWidgetManager.updateAppWidget(appWidgetId, rv)
     }
 }
 
-class RexSearchPlayerWidgetProvider : BaseRexWidgetProvider(RexWidgetKind.SEARCH_PLAYER)
 class RexCompactBarWidgetProvider : BaseRexWidgetProvider(RexWidgetKind.COMPACT_BAR)
-class RexQuickHubWidgetProvider : BaseRexWidgetProvider(RexWidgetKind.QUICK_HUB)
 class RexMaterial3WidgetProvider : BaseRexWidgetProvider(RexWidgetKind.HERO_PLAYER)

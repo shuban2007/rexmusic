@@ -28,7 +28,7 @@
         android:paddingStart="14dp"
         android:paddingTop="12dp"
         android:paddingEnd="14dp"
-        android:paddingBottom="12dp">
+        android:paddingBottom="10dp">
 
         <LinearLayout
             android:layout_width="match_parent"
@@ -38,19 +38,60 @@
             android:orientation="horizontal">
 
             <FrameLayout
-                android:id="@+id/widget_artwork_container"
-                android:layout_width="60dp"
-                android:layout_height="60dp"
+                android:id="@+id/widget_turntable_container"
+                android:layout_width="88dp"
+                android:layout_height="88dp"
                 android:clickable="true"
-                android:contentDescription="@string/widget_cd_open_player">
+                android:contentDescription="@string/widget_cd_turntable">
 
+                <!-- Layer 1: Static pressed platter, micro-grooves, circular art label, spindle, gimbal & rest post -->
                 <ImageView
-                    android:id="@+id/widget_artwork"
+                    android:id="@+id/widget_vinyl_platter"
                     android:layout_width="match_parent"
                     android:layout_height="match_parent"
-                    android:contentDescription="@string/widget_cd_artwork"
-                    android:scaleType="centerCrop"
-                    android:src="@drawable/rex_brand_logo" />
+                    android:importantForAccessibility="no"
+                    android:scaleType="fitXY" />
+
+                <!-- Layer 2: RenderThread sheen spin (VISIBLE when playing, GONE when paused) -->
+                <ProgressBar
+                    android:id="@+id/widget_vinyl_sheen_spin"
+                    android:layout_width="69dp"
+                    android:layout_height="69dp"
+                    android:layout_gravity="center_vertical|start"
+                    android:layout_marginStart="2dp"
+                    android:indeterminate="true"
+                    android:indeterminateDrawable="@drawable/avd_vinyl_sheen_spin"
+                    android:indeterminateOnly="true"
+                    android:visibility="gone" />
+
+                <!-- Layer 3a: Static chrome tonearm (shown on steady-state & cold reload) -->
+                <ImageView
+                    android:id="@+id/widget_vinyl_tonearm"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:importantForAccessibility="no"
+                    android:scaleType="fitXY"
+                    android:src="@drawable/vinyl_tonearm_vector_paused" />
+
+                <!-- Layer 3b: One-shot drop animation (-3.5° -> +21.0°) when transitioning paused -> playing -->
+                <ProgressBar
+                    android:id="@+id/widget_vinyl_tonearm_drop_anim"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:indeterminate="true"
+                    android:indeterminateDrawable="@drawable/avd_vinyl_tonearm_to_play"
+                    android:indeterminateOnly="true"
+                    android:visibility="gone" />
+
+                <!-- Layer 3c: One-shot lift animation (+21.0° -> -3.5°) when transitioning playing -> paused -->
+                <ProgressBar
+                    android:id="@+id/widget_vinyl_tonearm_lift_anim"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:indeterminate="true"
+                    android:indeterminateDrawable="@drawable/avd_vinyl_tonearm_to_pause"
+                    android:indeterminateOnly="true"
+                    android:visibility="gone" />
             </FrameLayout>
 
             <LinearLayout
@@ -58,7 +99,6 @@
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_marginStart="12dp"
-                android:layout_marginEnd="6dp"
                 android:layout_weight="1"
                 android:clickable="true"
                 android:contentDescription="@string/widget_cd_open_player"
@@ -99,13 +139,13 @@
                     android:id="@+id/widget_title"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="4dp"
+                    android:layout_marginTop="5dp"
                     android:ellipsize="end"
                     android:includeFontPadding="false"
-                    android:maxLines="1"
+                    android:maxLines="2"
                     android:text="@string/widget_idle_title"
                     android:textColor="@color/widget_text_primary_default"
-                    android:textSize="15sp"
+                    android:textSize="16sp"
                     android:textStyle="bold" />
 
                 <TextView
@@ -120,38 +160,69 @@
                     android:textColor="@color/widget_text_secondary_default"
                     android:textSize="12sp" />
             </LinearLayout>
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="50dp"
+            android:layout_marginTop="8dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <ImageView
+                android:id="@+id/widget_btn_repeat"
+                android:layout_width="0dp"
+                android:layout_height="46dp"
+                android:layout_weight="1"
+                android:clickable="true"
+                android:contentDescription="@string/widget_cd_repeat"
+                android:padding="11dp"
+                android:scaleType="centerInside"
+                android:src="@drawable/ic_notif_repeat_off" />
+
+            <ImageView
+                android:id="@+id/widget_btn_mode_cycle"
+                android:layout_width="0dp"
+                android:layout_height="46dp"
+                android:layout_weight="1"
+                android:clickable="true"
+                android:contentDescription="@string/widget_cd_cycle_mode"
+                android:padding="11dp"
+                android:scaleType="centerInside"
+                android:src="@drawable/widget_ic_mode_cycle"
+                android:visibility="gone" />
 
             <ImageView
                 android:id="@+id/widget_btn_prev"
-                android:layout_width="44dp"
-                android:layout_height="44dp"
+                android:layout_width="0dp"
+                android:layout_height="46dp"
+                android:layout_weight="1"
                 android:clickable="true"
                 android:contentDescription="@string/widget_cd_prev"
-                android:padding="10dp"
+                android:padding="9dp"
                 android:scaleType="centerInside"
                 android:src="@drawable/widget_ic_prev" />
 
             <FrameLayout
                 android:id="@+id/widget_btn_play"
-                android:layout_width="46dp"
-                android:layout_height="46dp"
-                android:layout_marginStart="2dp"
-                android:layout_marginEnd="2dp"
+                android:layout_width="0dp"
+                android:layout_height="50dp"
+                android:layout_weight="1.28"
                 android:clickable="true"
                 android:contentDescription="@string/widget_cd_play_pause">
 
                 <ImageView
                     android:id="@+id/widget_btn_play_bg"
-                    android:layout_width="44dp"
-                    android:layout_height="44dp"
+                    android:layout_width="46dp"
+                    android:layout_height="46dp"
                     android:layout_gravity="center"
                     android:importantForAccessibility="no"
                     android:src="@drawable/widget_circle_mask" />
 
                 <ImageView
                     android:id="@+id/widget_btn_play_icon"
-                    android:layout_width="22dp"
-                    android:layout_height="22dp"
+                    android:layout_width="24dp"
+                    android:layout_height="24dp"
                     android:layout_gravity="center"
                     android:importantForAccessibility="no"
                     android:src="@drawable/widget_ic_play" />
@@ -159,58 +230,25 @@
 
             <ImageView
                 android:id="@+id/widget_btn_next"
-                android:layout_width="44dp"
-                android:layout_height="44dp"
+                android:layout_width="0dp"
+                android:layout_height="46dp"
+                android:layout_weight="1"
                 android:clickable="true"
                 android:contentDescription="@string/widget_cd_next"
-                android:padding="10dp"
+                android:padding="9dp"
                 android:scaleType="centerInside"
                 android:src="@drawable/widget_ic_next" />
-        </LinearLayout>
-
-        <FrameLayout
-            android:id="@+id/widget_search_bar"
-            android:layout_width="match_parent"
-            android:layout_height="46dp"
-            android:layout_marginTop="10dp"
-            android:clickable="true"
-            android:contentDescription="@string/widget_cd_open_search">
 
             <ImageView
-                android:id="@+id/widget_search_bar_bg"
-                android:layout_width="match_parent"
-                android:layout_height="match_parent"
-                android:importantForAccessibility="no"
-                android:scaleType="fitXY"
-                android:src="@drawable/widget_pill_mask" />
-
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="match_parent"
-                android:gravity="center_vertical"
-                android:orientation="horizontal"
-                android:paddingStart="16dp"
-                android:paddingEnd="16dp">
-
-                <ImageView
-                    android:id="@+id/widget_search_icon"
-                    android:layout_width="18dp"
-                    android:layout_height="18dp"
-                    android:importantForAccessibility="no"
-                    android:src="@drawable/widget_ic_search" />
-
-                <TextView
-                    android:id="@+id/widget_search_hint"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="10dp"
-                    android:layout_weight="1"
-                    android:ellipsize="end"
-                    android:includeFontPadding="false"
-                    android:maxLines="1"
-                    android:text="@string/widget_search_hint"
-                    android:textSize="13sp" />
-            </LinearLayout>
-        </FrameLayout>
+                android:id="@+id/widget_btn_like"
+                android:layout_width="0dp"
+                android:layout_height="46dp"
+                android:layout_weight="1"
+                android:clickable="true"
+                android:contentDescription="@string/widget_cd_like"
+                android:padding="11dp"
+                android:scaleType="centerInside"
+                android:src="@drawable/ic_notif_like_off" />
+        </LinearLayout>
     </LinearLayout>
 </FrameLayout>

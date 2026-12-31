@@ -357,12 +357,10 @@ class RexWidgetCoreTest {
     }
 
     @Test
-    fun widgetKindContract_matchesFourUnifiedWidgets() {
+    fun widgetKindContract_matchesTwoResizableWidgets() {
         assertEquals(
             listOf(
-                RexWidgetKind.SEARCH_PLAYER,
                 RexWidgetKind.COMPACT_BAR,
-                RexWidgetKind.QUICK_HUB,
                 RexWidgetKind.HERO_PLAYER
             ),
             RexWidgetKind.entries

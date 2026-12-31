@@ -10,7 +10,6 @@
     <color name="widget_preview_card_bg">#FF1C1D20</color>
     <color name="widget_preview_card_border">#FF34373E</color>
     <color name="widget_preview_surface_variant">#FF2A2C32</color>
-    <color name="widget_preview_search_bg">#FF282B31</color>
     <color name="widget_preview_pill_bg">#FF2E3138</color>
     <color name="widget_preview_text_primary">#FFF3F4F6</color>
     <color name="widget_preview_text_secondary">#FFA9B0BA</color>

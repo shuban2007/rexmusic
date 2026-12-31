@@ -1,0 +1,68 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="100dp"
+    android:height="100dp"
+    android:viewportWidth="100"
+    android:viewportHeight="100">
+    <group
+        android:name="tonearm_group"
+        android:pivotX="85.07"
+        android:pivotY="27.38"
+        android:rotation="21.0">
+        <!-- Soft drop shadow offset slightly right/down -->
+        <path
+            android:fillColor="@android:color/transparent"
+            android:pathData="M86.2,17.2 L86.2,49.5 C86.2,58.5 81.8,63.2 79.4,70.2"
+            android:strokeAlpha="0.38"
+            android:strokeColor="#FF000000"
+            android:strokeLineCap="round"
+            android:strokeWidth="3.2" />
+        <!-- Rear counterweight cylinder -->
+        <path
+            android:fillColor="#FF2E323A"
+            android:pathData="M80.8,10.5 H89.4 A1.5,1.5 0 0,1 90.9,12.0 V18.6 A1.5,1.5 0 0,1 89.4,20.1 H80.8 A1.5,1.5 0 0,1 79.3,18.6 V12.0 A1.5,1.5 0 0,1 80.8,10.5 Z" />
+        <path
+            android:fillColor="#FF8E95A2"
+            android:pathData="M80.8,13.6 H89.4 V15.1 H80.8 Z" />
+        <!-- Brushed chrome S-arm tube -->
+        <path
+            android:fillColor="@android:color/transparent"
+            android:pathData="M85.07,18.6 L85.07,48.6 C85.07,57.6 80.6,62.3 78.2,69.3"
+            android:strokeColor="#FFCFD5E0"
+            android:strokeLineCap="round"
+            android:strokeWidth="2.8" />
+        <path
+            android:fillColor="@android:color/transparent"
+            android:pathData="M84.45,19.0 L84.45,48.2 C84.45,57.0 80.0,61.8 77.6,68.8"
+            android:strokeColor="#FFF7F9FC"
+            android:strokeLineCap="round"
+            android:strokeWidth="0.9" />
+        <!-- Gimbal collar & pivot cap -->
+        <path
+            android:fillColor="#FF3D424D"
+            android:pathData="M85.07,21.5 A5.9,5.9 0 1,1 85.06,21.5 Z" />
+        <path
+            android:fillColor="#FFE2E7F0"
+            android:pathData="M85.07,24.1 A3.3,3.3 0 1,1 85.06,24.1 Z" />
+        <path
+            android:fillColor="#FF1B1E24"
+            android:pathData="M85.07,25.9 A1.5,1.5 0 1,1 85.06,25.9 Z" />
+        <!-- Carbon headshell & cartridge body -->
+        <path
+            android:fillColor="#FF1A1C22"
+            android:pathData="M74.4,67.8 L81.8,70.2 L78.8,79.8 L71.4,77.4 Z"
+            android:strokeColor="#FF525866"
+            android:strokeWidth="0.6" />
+        <!-- Headshell finger lift tab -->
+        <path
+            android:fillColor="@android:color/transparent"
+            android:pathData="M80.8,72.4 L84.6,73.5"
+            android:strokeColor="#FFD6DCE6"
+            android:strokeLineCap="round"
+            android:strokeWidth="1.2" />
+        <!-- Subtle stylus tip glint -->
+        <path
+            android:fillColor="#FFF1F5F9"
+            android:pathData="M74.8,78.6 A1.1,1.1 0 1,1 74.79,78.6 Z" />
+    </group>
+</vector>

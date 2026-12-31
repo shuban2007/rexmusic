@@ -25,20 +25,19 @@
         android:layout_height="match_parent"
         android:gravity="center_vertical"
         android:orientation="horizontal"
-        android:paddingStart="10dp"
+        android:paddingStart="12dp"
         android:paddingTop="10dp"
-        android:paddingEnd="14dp"
+        android:paddingEnd="16dp"
         android:paddingBottom="10dp">
 
-        <!-- 3-layer proprietary RexMusic Vinyl Turntable (tapping opens PLAYER, never pauses) -->
         <FrameLayout
             android:id="@+id/widget_turntable_container"
-            android:layout_width="120dp"
-            android:layout_height="120dp"
+            android:layout_width="124dp"
+            android:layout_height="124dp"
             android:clickable="true"
             android:contentDescription="@string/widget_cd_turntable">
 
-            <!-- Layer 1: Static pressed vinyl disc, micro-grooves, circular art label, spindle, gimbal & rest post -->
+            <!-- Layer 1: Static pressed platter, micro-grooves, circular art label, spindle, gimbal & rest post -->
             <ImageView
                 android:id="@+id/widget_vinyl_platter"
                 android:layout_width="match_parent"
@@ -46,11 +45,11 @@
                 android:importantForAccessibility="no"
                 android:scaleType="fitXY" />
 
-            <!-- Layer 2: RenderThread-accelerated AVD sheen spin (VISIBLE when playing, GONE when paused) -->
+            <!-- Layer 2: RenderThread sheen spin (VISIBLE when playing, GONE when paused) -->
             <ProgressBar
                 android:id="@+id/widget_vinyl_sheen_spin"
-                android:layout_width="94dp"
-                android:layout_height="94dp"
+                android:layout_width="97dp"
+                android:layout_height="97dp"
                 android:layout_gravity="center_vertical|start"
                 android:layout_marginStart="2dp"
                 android:indeterminate="true"
@@ -58,19 +57,40 @@
                 android:indeterminateOnly="true"
                 android:visibility="gone" />
 
-            <!-- Layer 3: Static chrome S-tonearm overlay at 21.0° (playing) or -3.5° (paused) -->
+            <!-- Layer 3a: Static chrome tonearm (shown on steady-state & cold reload) -->
             <ImageView
                 android:id="@+id/widget_vinyl_tonearm"
                 android:layout_width="match_parent"
                 android:layout_height="match_parent"
                 android:importantForAccessibility="no"
-                android:scaleType="fitXY" />
+                android:scaleType="fitXY"
+                android:src="@drawable/vinyl_tonearm_vector_paused" />
+
+            <!-- Layer 3b: One-shot drop animation (-3.5° -> +21.0°) when transitioning paused -> playing -->
+            <ProgressBar
+                android:id="@+id/widget_vinyl_tonearm_drop_anim"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:indeterminate="true"
+                android:indeterminateDrawable="@drawable/avd_vinyl_tonearm_to_play"
+                android:indeterminateOnly="true"
+                android:visibility="gone" />
+
+            <!-- Layer 3c: One-shot lift animation (+21.0° -> -3.5°) when transitioning playing -> paused -->
+            <ProgressBar
+                android:id="@+id/widget_vinyl_tonearm_lift_anim"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:indeterminate="true"
+                android:indeterminateDrawable="@drawable/avd_vinyl_tonearm_to_pause"
+                android:indeterminateOnly="true"
+                android:visibility="gone" />
         </FrameLayout>
 
         <LinearLayout
             android:layout_width="0dp"
             android:layout_height="match_parent"
-            android:layout_marginStart="10dp"
+            android:layout_marginStart="12dp"
             android:layout_weight="1"
             android:gravity="center_vertical"
             android:orientation="vertical">
@@ -90,9 +110,9 @@
                     android:background="@drawable/widget_mode_pill_dark"
                     android:gravity="center_vertical"
                     android:orientation="horizontal"
-                    android:paddingStart="8dp"
+                    android:paddingStart="7dp"
                     android:paddingTop="2dp"
-                    android:paddingEnd="8dp"
+                    android:paddingEnd="7dp"
                     android:paddingBottom="2dp">
 
                     <ImageView
@@ -118,13 +138,13 @@
                     android:id="@+id/widget_title"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="5dp"
+                    android:layout_marginTop="6dp"
                     android:ellipsize="end"
                     android:includeFontPadding="false"
                     android:maxLines="1"
                     android:text="@string/widget_idle_title"
                     android:textColor="@color/widget_text_primary_default"
-                    android:textSize="16sp"
+                    android:textSize="17sp"
                     android:textStyle="bold" />
 
                 <TextView
@@ -137,13 +157,13 @@
                     android:maxLines="1"
                     android:text="@string/widget_idle_subtitle"
                     android:textColor="@color/widget_text_secondary_default"
-                    android:textSize="12sp" />
+                    android:textSize="13sp" />
             </LinearLayout>
 
             <FrameLayout
                 android:layout_width="match_parent"
                 android:layout_height="3dp"
-                android:layout_marginTop="8dp">
+                android:layout_marginTop="10dp">
 
                 <ProgressBar
                     android:id="@+id/widget_progress_local"
@@ -174,10 +194,9 @@
                     android:progressDrawable="@drawable/widget_progress_spotify"
                     android:visibility="gone" />
             </FrameLayout>
-
             <LinearLayout
                 android:layout_width="match_parent"
-                android:layout_height="46dp"
+                android:layout_height="52dp"
                 android:layout_marginTop="8dp"
                 android:gravity="center_vertical"
                 android:orientation="horizontal">
@@ -185,7 +204,7 @@
                 <ImageView
                     android:id="@+id/widget_btn_repeat"
                     android:layout_width="0dp"
-                    android:layout_height="44dp"
+                    android:layout_height="48dp"
                     android:layout_weight="1"
                     android:clickable="true"
                     android:contentDescription="@string/widget_cd_repeat"
@@ -196,7 +215,7 @@
                 <ImageView
                     android:id="@+id/widget_btn_mode_cycle"
                     android:layout_width="0dp"
-                    android:layout_height="44dp"
+                    android:layout_height="48dp"
                     android:layout_weight="1"
                     android:clickable="true"
                     android:contentDescription="@string/widget_cd_cycle_mode"
@@ -208,7 +227,7 @@
                 <ImageView
                     android:id="@+id/widget_btn_prev"
                     android:layout_width="0dp"
-                    android:layout_height="44dp"
+                    android:layout_height="48dp"
                     android:layout_weight="1"
                     android:clickable="true"
                     android:contentDescription="@string/widget_cd_prev"
@@ -219,23 +238,23 @@
                 <FrameLayout
                     android:id="@+id/widget_btn_play"
                     android:layout_width="0dp"
-                    android:layout_height="46dp"
-                    android:layout_weight="1.25"
+                    android:layout_height="52dp"
+                    android:layout_weight="1.28"
                     android:clickable="true"
                     android:contentDescription="@string/widget_cd_play_pause">
 
                     <ImageView
                         android:id="@+id/widget_btn_play_bg"
-                        android:layout_width="44dp"
-                        android:layout_height="44dp"
+                        android:layout_width="48dp"
+                        android:layout_height="48dp"
                         android:layout_gravity="center"
                         android:importantForAccessibility="no"
                         android:src="@drawable/widget_circle_mask" />
 
                     <ImageView
                         android:id="@+id/widget_btn_play_icon"
-                        android:layout_width="22dp"
-                        android:layout_height="22dp"
+                        android:layout_width="24dp"
+                        android:layout_height="24dp"
                         android:layout_gravity="center"
                         android:importantForAccessibility="no"
                         android:src="@drawable/widget_ic_play" />
@@ -244,7 +263,7 @@
                 <ImageView
                     android:id="@+id/widget_btn_next"
                     android:layout_width="0dp"
-                    android:layout_height="44dp"
+                    android:layout_height="48dp"
                     android:layout_weight="1"
                     android:clickable="true"
                     android:contentDescription="@string/widget_cd_next"
@@ -255,7 +274,7 @@
                 <ImageView
                     android:id="@+id/widget_btn_like"
                     android:layout_width="0dp"
-                    android:layout_height="44dp"
+                    android:layout_height="48dp"
                     android:layout_weight="1"
                     android:clickable="true"
                     android:contentDescription="@string/widget_cd_like"

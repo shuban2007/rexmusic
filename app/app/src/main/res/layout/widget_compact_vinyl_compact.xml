@@ -26,24 +26,65 @@
         android:gravity="center_vertical"
         android:orientation="horizontal"
         android:paddingStart="8dp"
-        android:paddingTop="6dp"
-        android:paddingEnd="6dp"
-        android:paddingBottom="6dp">
+        android:paddingTop="5dp"
+        android:paddingEnd="8dp"
+        android:paddingBottom="5dp">
 
         <FrameLayout
-            android:id="@+id/widget_artwork_container"
-            android:layout_width="46dp"
-            android:layout_height="46dp"
+            android:id="@+id/widget_turntable_container"
+            android:layout_width="50dp"
+            android:layout_height="50dp"
             android:clickable="true"
-            android:contentDescription="@string/widget_cd_open_player">
+            android:contentDescription="@string/widget_cd_turntable">
 
+            <!-- Layer 1: Static pressed platter, micro-grooves, circular art label, spindle, gimbal & rest post -->
             <ImageView
-                android:id="@+id/widget_artwork"
+                android:id="@+id/widget_vinyl_platter"
                 android:layout_width="match_parent"
                 android:layout_height="match_parent"
-                android:contentDescription="@string/widget_cd_artwork"
-                android:scaleType="centerCrop"
-                android:src="@drawable/rex_brand_logo" />
+                android:importantForAccessibility="no"
+                android:scaleType="fitXY" />
+
+            <!-- Layer 2: RenderThread sheen spin (VISIBLE when playing, GONE when paused) -->
+            <ProgressBar
+                android:id="@+id/widget_vinyl_sheen_spin"
+                android:layout_width="39dp"
+                android:layout_height="39dp"
+                android:layout_gravity="center_vertical|start"
+                android:layout_marginStart="1dp"
+                android:indeterminate="true"
+                android:indeterminateDrawable="@drawable/avd_vinyl_sheen_spin"
+                android:indeterminateOnly="true"
+                android:visibility="gone" />
+
+            <!-- Layer 3a: Static chrome tonearm (shown on steady-state & cold reload) -->
+            <ImageView
+                android:id="@+id/widget_vinyl_tonearm"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:importantForAccessibility="no"
+                android:scaleType="fitXY"
+                android:src="@drawable/vinyl_tonearm_vector_paused" />
+
+            <!-- Layer 3b: One-shot drop animation (-3.5° -> +21.0°) when transitioning paused -> playing -->
+            <ProgressBar
+                android:id="@+id/widget_vinyl_tonearm_drop_anim"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:indeterminate="true"
+                android:indeterminateDrawable="@drawable/avd_vinyl_tonearm_to_play"
+                android:indeterminateOnly="true"
+                android:visibility="gone" />
+
+            <!-- Layer 3c: One-shot lift animation (+21.0° -> -3.5°) when transitioning playing -> paused -->
+            <ProgressBar
+                android:id="@+id/widget_vinyl_tonearm_lift_anim"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:indeterminate="true"
+                android:indeterminateDrawable="@drawable/avd_vinyl_tonearm_to_pause"
+                android:indeterminateOnly="true"
+                android:visibility="gone" />
         </FrameLayout>
 
         <LinearLayout
@@ -60,20 +101,18 @@
                 android:layout_height="wrap_content"
                 android:clickable="true"
                 android:contentDescription="@string/widget_cd_open_player"
-                android:orientation="horizontal"
-                android:paddingEnd="4dp">
+                android:orientation="horizontal">
 
                 <TextView
                     android:id="@+id/widget_title"
-                    android:layout_width="0dp"
+                    android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_weight="1"
                     android:ellipsize="end"
                     android:includeFontPadding="false"
                     android:maxLines="1"
                     android:text="@string/widget_idle_title"
                     android:textColor="@color/widget_text_primary_default"
-                    android:textSize="12sp"
+                    android:textSize="13sp"
                     android:textStyle="bold" />
             </LinearLayout>
 
@@ -98,7 +137,7 @@
                     android:id="@+id/widget_btn_play"
                     android:layout_width="0dp"
                     android:layout_height="38dp"
-                    android:layout_weight="1"
+                    android:layout_weight="1.15"
                     android:clickable="true"
                     android:contentDescription="@string/widget_cd_play_pause">
 

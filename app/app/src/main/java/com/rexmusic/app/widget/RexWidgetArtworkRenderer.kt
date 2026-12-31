@@ -29,9 +29,13 @@ import kotlin.math.pow
 import kotlin.math.roundToInt
 
 enum class RexWidgetSizeBucket {
+    TINY,
     COMPACT,
     MEDIUM,
-    WIDE
+    WIDE,
+    TALL,
+    LARGE,
+    XLARGE
 }
 
 data class RexWidgetPalette(
@@ -293,13 +297,22 @@ object RexWidgetArtworkRenderer {
         palette: RexWidgetPalette,
         bucket: RexWidgetSizeBucket
     ): Bitmap {
-        val sizePx = when {
-            kind == RexWidgetKind.HERO_PLAYER && bucket == RexWidgetSizeBucket.WIDE -> 192
-            kind == RexWidgetKind.HERO_PLAYER -> 136
-            bucket == RexWidgetSizeBucket.COMPACT -> 88
-            bucket == RexWidgetSizeBucket.MEDIUM -> 112
-            else -> 128
-        }.coerceIn(MIN_BITMAP_SIDE_PX, 256)
+        val sizePx = when (kind) {
+            RexWidgetKind.HERO_PLAYER -> when (bucket) {
+                RexWidgetSizeBucket.XLARGE -> 384
+                RexWidgetSizeBucket.LARGE -> 320
+                RexWidgetSizeBucket.WIDE -> 256
+                RexWidgetSizeBucket.MEDIUM -> 192
+                else -> 144
+            }
+            RexWidgetKind.COMPACT_BAR -> when (bucket) {
+                RexWidgetSizeBucket.TALL -> 192
+                RexWidgetSizeBucket.WIDE -> 144
+                RexWidgetSizeBucket.MEDIUM -> 120
+                RexWidgetSizeBucket.COMPACT -> 104
+                else -> 96
+            }
+        }.coerceIn(MIN_BITMAP_SIDE_PX, 384)
         val radiusPx = sizePx * 0.20f
         val artHash = computeArtHash(artworkBytes)
         val cacheKey = buildCacheKey("art", kind, state, palette, bucket, artHash, sizePx)
@@ -321,9 +334,13 @@ object RexWidgetArtworkRenderer {
         bucket: RexWidgetSizeBucket
     ): Bitmap {
         val sizePx = when (bucket) {
-            RexWidgetSizeBucket.COMPACT -> 96
+            RexWidgetSizeBucket.TINY -> 96
+            RexWidgetSizeBucket.COMPACT -> 104
             RexWidgetSizeBucket.MEDIUM -> 120
             RexWidgetSizeBucket.WIDE -> 144
+            RexWidgetSizeBucket.TALL,
+            RexWidgetSizeBucket.LARGE,
+            RexWidgetSizeBucket.XLARGE -> 192
         }.coerceIn(MIN_BITMAP_SIDE_PX, 224)
         val artHash = computeArtHash(artworkBytes)
         val cacheKey = buildCacheKey("minivinyl", kind, state, palette, bucket, artHash, sizePx)
@@ -448,19 +465,20 @@ object RexWidgetArtworkRenderer {
     }
 
     /**
-     * Layer 1 of the proprietary 3-layer Vinyl Turntable (`HERO_PLAYER` + `VINYL_STUDIO`).
-     * Does NOT include the tonearm so Layer 2 (AVD sheen spin) rotates underneath Layer 3.
+     * Layer 1 of the proprietary 3-layer Vinyl Turntable (used on BOTH `HERO_PLAYER` & `COMPACT_BAR`).
+     * Does NOT include the tonearm so Layer 2 (AVD sheen spin) rotates underneath Layer 3 (vector arm + drop/lift AVDs).
      */
     fun renderVinylPlatterLayer(
         context: Context,
+        kind: RexWidgetKind,
         state: RexWidgetState,
         artworkBytes: ByteArray?,
         palette: RexWidgetPalette,
         bucket: RexWidgetSizeBucket
     ): Bitmap {
-        val sizePx = turntableSizePx(bucket)
+        val sizePx = turntableSizePx(kind, bucket)
         val artHash = computeArtHash(artworkBytes)
-        val cacheKey = buildCacheKey("vinyl_platter", RexWidgetKind.HERO_PLAYER, state, palette, bucket, artHash, sizePx)
+        val cacheKey = buildCacheKey("vinyl_platter", kind, state, palette, bucket, artHash, sizePx)
         bitmapCache.get(cacheKey)?.let { if (!it.isRecycled) return it }
 
         val labelArt = decodeBoundedArtwork(artworkBytes, (sizePx * 0.65f).roundToInt())
@@ -600,7 +618,7 @@ object RexWidgetArtworkRenderer {
         palette: RexWidgetPalette,
         bucket: RexWidgetSizeBucket
     ): Bitmap {
-        val sizePx = turntableSizePx(bucket)
+        val sizePx = turntableSizePx(RexWidgetKind.HERO_PLAYER, bucket)
         val cacheKey = buildCacheKey("vinyl_arm", RexWidgetKind.HERO_PLAYER, state, palette, bucket, 0L, sizePx)
         bitmapCache.get(cacheKey)?.let { if (!it.isRecycled) return it }
 
@@ -738,10 +756,23 @@ object RexWidgetArtworkRenderer {
         canvas.drawCircle(cx, cy, pinR, pinPaint)
     }
 
-    private fun turntableSizePx(bucket: RexWidgetSizeBucket): Int = when (bucket) {
-        RexWidgetSizeBucket.COMPACT -> 160
-        RexWidgetSizeBucket.MEDIUM -> 184
-        RexWidgetSizeBucket.WIDE -> 256
+    private fun turntableSizePx(kind: RexWidgetKind, bucket: RexWidgetSizeBucket): Int = when (kind) {
+        RexWidgetKind.COMPACT_BAR -> when (bucket) {
+            RexWidgetSizeBucket.TINY -> 112
+            RexWidgetSizeBucket.COMPACT -> 128
+            RexWidgetSizeBucket.MEDIUM -> 144
+            RexWidgetSizeBucket.WIDE -> 160
+            else -> 200
+        }
+        RexWidgetKind.HERO_PLAYER -> when (bucket) {
+            RexWidgetSizeBucket.TINY,
+            RexWidgetSizeBucket.COMPACT -> 168
+            RexWidgetSizeBucket.MEDIUM -> 200
+            RexWidgetSizeBucket.WIDE,
+            RexWidgetSizeBucket.TALL -> 264
+            RexWidgetSizeBucket.LARGE -> 328
+            RexWidgetSizeBucket.XLARGE -> 384
+        }
     }.coerceIn(MIN_BITMAP_SIDE_PX, MAX_BITMAP_SIDE_PX)
 
     internal fun extractAccentColor(bitmap: Bitmap?, fallback: Int): Int {

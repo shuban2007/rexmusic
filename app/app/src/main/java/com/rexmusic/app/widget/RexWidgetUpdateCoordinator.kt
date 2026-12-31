@@ -106,6 +106,7 @@ class RexWidgetUpdateCoordinator @Inject constructor(
     }
 
     private fun persistAndDispatch(emission: WidgetEmission) {
+        val previousIsPlaying = RexWidgetSnapshotStore.load(appContext).isPlaying
         RexWidgetSnapshotStore.save(appContext, emission.state)
         val cachedArtBytes = if (emission.state.hasTrack) {
             if (emission.artworkBytes != null && emission.artworkBytes.isNotEmpty()) {
@@ -126,7 +127,8 @@ class RexWidgetUpdateCoordinator @Inject constructor(
                 RexWidgetProviders.updateAllWidgets(
                     context = appContext,
                     state = emission.state,
-                    artworkBytes = cachedArtBytes
+                    artworkBytes = cachedArtBytes,
+                    previousIsPlaying = previousIsPlaying
                 )
             }.onFailure { Log.w(TAG, "Failed to update widgets", it) }
         }
@@ -143,9 +145,7 @@ class RexWidgetUpdateCoordinator @Inject constructor(
         private const val TAG = "RexWidgetCoordinator"
 
         private val PROVIDER_CLASSES: List<Class<*>> = listOf(
-            RexSearchPlayerWidgetProvider::class.java,
             RexCompactBarWidgetProvider::class.java,
-            RexQuickHubWidgetProvider::class.java,
             RexMaterial3WidgetProvider::class.java
         )
 

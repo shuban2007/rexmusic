@@ -76,18 +76,6 @@
             android:stopWithTask="false" />
 
         <receiver
-            android:name=".widget.RexSearchPlayerWidgetProvider"
-            android:exported="true"
-            android:label="@string/widget_search_player_label">
-            <intent-filter>
-                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
-            </intent-filter>
-            <meta-data
-                android:name="android.appwidget.provider"
-                android:resource="@xml/widget_search_player_info" />
-        </receiver>
-
-        <receiver
             android:name=".widget.RexCompactBarWidgetProvider"
             android:exported="true"
             android:label="@string/widget_compact_bar_label">
@@ -97,18 +85,6 @@
             <meta-data
                 android:name="android.appwidget.provider"
                 android:resource="@xml/widget_compact_bar_info" />
-        </receiver>
-
-        <receiver
-            android:name=".widget.RexQuickHubWidgetProvider"
-            android:exported="true"
-            android:label="@string/widget_quick_hub_label">
-            <intent-filter>
-                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
-            </intent-filter>
-            <meta-data
-                android:name="android.appwidget.provider"
-                android:resource="@xml/widget_quick_hub_info" />
         </receiver>
 
         <receiver

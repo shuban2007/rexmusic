@@ -6,12 +6,12 @@
 
 **Offline-first audiophile Android music player built for IEMs, USB-C DACs, and clean local libraries.**
 
-[![Release v1.0.55](https://img.shields.io/badge/Release-v1.0.55-10b981?style=for-the-badge&logo=android&logoColor=white)](https://github.com/shuban2007/rexmusic/releases/tag/v1.0.55)
-[![Android 8+](https://img.shields.io/badge/Android-8%2B-047857?style=for-the-badge)](https://github.com/shuban2007/rexmusic/releases/download/v1.0.55/RexMusic-1.0.55.apk)
+[![Release v1.0.56](https://img.shields.io/badge/Release-v1.0.56-10b981?style=for-the-badge&logo=android&logoColor=white)](https://github.com/shuban2007/rexmusic/releases/tag/v1.0.56)
+[![Android 8+](https://img.shields.io/badge/Android-8%2B-047857?style=for-the-badge)](https://github.com/shuban2007/rexmusic/releases/download/v1.0.56/RexMusic-1.0.56.apk)
 [![Kotlin & Jetpack Compose](https://img.shields.io/badge/Kotlin-Jetpack%20Compose-7F52FF?style=for-the-badge&logo=kotlin&logoColor=white)](https://github.com/shuban2007/rexmusic)
 [![Website Live](https://img.shields.io/badge/Website-rexmusic.antideploy.app-18181b?style=for-the-badge&logo=googlechrome&logoColor=white)](https://rexmusic.antideploy.app)
 
-[**🌐 Official Website**](https://rexmusic.antideploy.app) • [**⬇️ Download APK (v1.0.55)**](https://github.com/shuban2007/rexmusic/releases/download/v1.0.55/RexMusic-1.0.55.apk) • [**📖 Install Guide**](https://rexmusic.antideploy.app/download) • [**📦 Releases**](https://github.com/shuban2007/rexmusic/releases)
+[**🌐 Official Website**](https://rexmusic.antideploy.app) • [**⬇️ Download APK (v1.0.56)**](https://github.com/shuban2007/rexmusic/releases/download/v1.0.56/RexMusic-1.0.56.apk) • [**📖 Install Guide**](https://rexmusic.antideploy.app/download) • [**📦 Releases**](https://github.com/shuban2007/rexmusic/releases)
 
 <br />
 
@@ -127,12 +127,10 @@ If you listen with wired **In-Ear Monitors (IEMs)**, balanced **USB-C DAC dongle
 
 ### Home Screen Widgets
 
-**4 Adaptive Home Screen Widgets** built with native `RemoteViews` — inspired by Xiaomi Music's clean card ergonomics, styled in **Material 3** or **Vinyl** (no Liquid Glass widget) with auto-synced **Light / Dark / Auto** Appearance from Settings, GPU-animated 3-layer turntable spin, and clean standalone picker previews:
+**2 Resizable Home Screen Widgets** built with native `RemoteViews` — inspired by Xiaomi Music's clean card ergonomics, styled in **Material 3** or **Vinyl** with auto-synced **Light / Dark / Auto** Appearance from Settings, dynamic resizing across phones and tablets with zero dead blank space, and smooth one-shot vector tonearm animations:
 
-- **Search & Player** (`4×2`) — Top rounded artwork, track metadata, and Prev / Play-Pause / Next controls paired with a full-width quick Search pill.
-- **Compact Strip** (`4×1`) — Slim playback bar with artwork, title/artist, and a 5-icon transport strip (Shuffle/Repeat, Prev, Play-Pause, Next, Like).
-- **Player & Quick Grid** (`4×2`) — Now-playing controls beside a 2×2 rounded-square shortcut grid tailored to Offline, YouTube Music, or Spotify mode.
-- **Hero / Turntable Player** (`4×2`) — Large rounded cover art (Material 3) or a GPU-animated 3-layer spinning Vinyl platter with pivoting tonearm (tapping the turntable opens the player; only buttons pause/play).
+- **Compact Strip** (`2×1` default, resizable `2×1` → `6×2+`) — Rounded cover art (Material 3) or a spinning 3-layer Vinyl turntable with animated tonearm and scaling transport controls.
+- **Hero / Turntable Player** (`4×2` default, resizable `2×2` → `6×4+`) — Flips smoothly from horizontal (`4×2`) to stacked vertical hero (`3×3` / `4×3` / `4×4`) with larger art/turntable, animated drop/lift tonearm, and bigger buttons (tapping the turntable opens the player; only buttons pause/play).
 
 ---
 
@@ -142,14 +140,14 @@ If you listen with wired **In-Ear Monitors (IEMs)**, balanced **USB-C DAC dongle
 |---|---|---|
 | **Official Website** | [rexmusic.antideploy.app](https://rexmusic.antideploy.app) | Full showcase, live feature walkthrough & changelog |
 | **Download Portal** | [rexmusic.antideploy.app/download](https://rexmusic.antideploy.app/download) | Guided install instructions & checksum verification |
-| **Latest Stable (`v1.0.55`)** | [**RexMusic-1.0.55.apk**](https://github.com/shuban2007/rexmusic/releases/download/v1.0.55/RexMusic-1.0.55.apk) | Android 8+ • `86.9 MB` • [Release Notes](https://github.com/shuban2007/rexmusic/releases/tag/v1.0.55) |
+| **Latest Stable (`v1.0.56`)** | [**RexMusic-1.0.56.apk**](https://github.com/shuban2007/rexmusic/releases/download/v1.0.56/RexMusic-1.0.56.apk) | Android 8+ • `86.9 MB` • [Release Notes](https://github.com/shuban2007/rexmusic/releases/tag/v1.0.56) |
 | **Archived Offline-Only (`v1.0.22`)** | [**RexMusic-1.0.22.apk**](https://github.com/shuban2007/rexmusic/releases/download/v1.0.22/RexMusic-1.0.22.apk) | Android 8+ • `134.0 MB` • [Release Notes](https://github.com/shuban2007/rexmusic/releases/tag/v1.0.22) |
 
-> **APK SHA-256 (`v1.0.55`):** `e58dd5c1e82777640a9d5a7a655ea256bdae9e10c0be7a287d43f2fbeb52bc35`  
+> **APK SHA-256 (`v1.0.56`):** `453447d99597b0a8fa3f64dd4b6f9c25d60506086a9e2f4fdda8315e42809be0`  
 > **Archived APK SHA-256 (`v1.0.22`):** `7ed03d20117ce65a0cacfdb7e643490b46ec56928dbfc8b5572379720d86d588`
 
 ### Quick 3-Step Setup on Android
-1. Download **[RexMusic-1.0.55.apk](https://github.com/shuban2007/rexmusic/releases/download/v1.0.55/RexMusic-1.0.55.apk)** on your phone.
+1. Download **[RexMusic-1.0.56.apk](https://github.com/shuban2007/rexmusic/releases/download/v1.0.56/RexMusic-1.0.56.apk)** on your phone.
 2. Open the APK and allow **Install unknown apps** for your browser or Files app once prompted.
 3. Launch RexMusic, open **Library -> Folders**, select your music folders, and press play.
 
@@ -203,7 +201,7 @@ All 4 widgets are clean-room native `RemoteViews` + offscreen `Canvas` implement
 | [**OuterTune / OuterTune**](https://github.com/OuterTune/OuterTune) | `GPL-3.0` (Ref.) | Clean-room pattern reference for Material 3 media widget layout ergonomics & Media3 session playback integration. Zero GPL code copied. |
 | [**anandnet / Harmony-Music**](https://github.com/anandnet/Harmony-Music) | `GPL-3.0` (Ref.) | Clean-room pattern reference for adaptive music widget styling & Android playback control integration. Zero GPL code copied. |
 
-> RexMusic's continuous crossfade engine, 12-stage DSP pipeline, and 4 home screen widgets are original clean-room Kotlin/SDK implementations inspired by audio engineering research and the reference projects above. See [`app/docs/LICENSES_AND_ATTRIBUTION.md`](app/docs/LICENSES_AND_ATTRIBUTION.md) for the full dependency and license audit.
+> RexMusic's continuous crossfade engine, 12-stage DSP pipeline, and 2 resizable home screen widgets are original clean-room Kotlin/SDK implementations inspired by audio engineering research and the reference projects above. See [`app/docs/LICENSES_AND_ATTRIBUTION.md`](app/docs/LICENSES_AND_ATTRIBUTION.md) for the full dependency and license audit.
 
 ---
 

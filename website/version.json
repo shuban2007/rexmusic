@@ -1,20 +1,20 @@
 {
-  "versionCode": 72,
-  "versionName": "1.0.55",
+  "versionCode": 73,
+  "versionName": "1.0.56",
   "publishedAt": "2026-12-31",
   "downloadPageUrl": "https://rexmusic.antideploy.app/download",
-  "apkUrl": "https://github.com/shuban2007/rexmusic/releases/download/v1.0.55/RexMusic-1.0.55.apk",
-  "githubReleaseUrl": "https://github.com/shuban2007/rexmusic/releases/tag/v1.0.55",
-  "fileName": "RexMusic-1.0.55.apk",
+  "apkUrl": "https://github.com/shuban2007/rexmusic/releases/download/v1.0.56/RexMusic-1.0.56.apk",
+  "githubReleaseUrl": "https://github.com/shuban2007/rexmusic/releases/tag/v1.0.56",
+  "fileName": "RexMusic-1.0.56.apk",
   "fileSizeLabel": "86.9 MB",
   "minAndroid": "Android 8+",
   "targetSdk": 35,
-  "sha256": "e58dd5c1e82777640a9d5a7a655ea256bdae9e10c0be7a287d43f2fbeb52bc35",
+  "sha256": "453447d99597b0a8fa3f64dd4b6f9c25d60506086a9e2f4fdda8315e42809be0",
   "releaseNotes": [
-    "Restored the clean album-art-gradient background in Liquid Glass Quality by removing the wavy ribbon layer — keeping all optical refraction, buttons, cards, mini-player, and nav bar untouched",
-    "Rewrote Home Screen Widgets into 4 Xiaomi Music-inspired layouts (Search & Player, Compact Strip, Player & Quick Grid, Hero / Turntable Player) in Material 3 and Vinyl styles, removing the Liquid Glass widget and adding a dedicated Widget Style selector + always-visible Auto/Light/Dark Appearance sync",
-    "Fixed dead widget playback controls by running Media3 MediaController commands on the main thread with reliable transport fallback, enlarging hit boxes, starting widget sync on app launch, and adding realistic standalone picker previews + GPU-animated 3-layer Vinyl turntable platter (tapping turntable opens player; only buttons pause/play)",
-    "Added Spotify-style tap-song-title-to-open-album across all 3 player UIs (Vinyl, Material 3, and Liquid Glass) for Local, YouTube Music, and Spotify tracks"
+    "Improved sporadic HTTP 403 playback recovery: immediately switches to alternate healthy InnerTube clients in the bundle, adds unauthenticated TVHTML5_SIMPLY_EMBEDDED_PLAYER fallback with clean native-client headers, and matches DNS address family (IPv6/IPv4) to YouTube's signed stream URL",
+    "Streamlined Home Screen Widgets down to 2 dynamically resizing widgets: Hero / Turntable (4×2 default, scales across 2×2 to 6×4+) and Compact Strip (2×1 default, scales across 2×1 to 6×2+) with zero dead blank space and proportionally scaling buttons, art, and turntable",
+    "Added the 3-layer spinning Vinyl platter + pivoting tonearm to the Compact Strip widget as well, matching Hero / Turntable",
+    "Added smooth one-shot animated tonearm drop (-3.5° → +21.0°) on play and lift (+21.0° → -3.5°) on pause using crisp resolution-independent vectors and RenderThread AnimatedVectorDrawables with zero polling drain"
   ],
   "archived": [
     {
@@ -30,24 +30,24 @@
     }
   ],
   "beta": {
-    "versionCode": 72,
-    "versionName": "1.0.55",
+    "versionCode": 73,
+    "versionName": "1.0.56",
     "publishedAt": "2026-12-31",
     "downloadPageUrl": "https://rexmusic.antideploy.app/download#beta-release",
-    "apkUrl": "https://github.com/shuban2007/rexmusic/releases/download/v1.0.55/RexMusic-1.0.55.apk",
-    "githubReleaseUrl": "https://github.com/shuban2007/rexmusic/releases/tag/v1.0.55",
-    "fileName": "RexMusic-1.0.55.apk",
+    "apkUrl": "https://github.com/shuban2007/rexmusic/releases/download/v1.0.56/RexMusic-1.0.56.apk",
+    "githubReleaseUrl": "https://github.com/shuban2007/rexmusic/releases/tag/v1.0.56",
+    "fileName": "RexMusic-1.0.56.apk",
     "fileSizeLabel": "86.9 MB",
-    "channelLabel": "Matches Stable v1.0.55",
+    "channelLabel": "Matches Stable v1.0.56",
     "minAndroid": "Android 8+",
     "targetSdk": 35,
-    "sha256": "e58dd5c1e82777640a9d5a7a655ea256bdae9e10c0be7a287d43f2fbeb52bc35",
+    "sha256": "453447d99597b0a8fa3f64dd4b6f9c25d60506086a9e2f4fdda8315e42809be0",
     "releaseNotes": [
-      "Note: Current Beta matches Stable v1.0.55 until a newer beta build is uploaded.",
-      "Restored the clean album-art-gradient background in Liquid Glass Quality by removing the wavy ribbon layer — keeping all optical refraction, buttons, cards, mini-player, and nav bar untouched",
-      "Rewrote Home Screen Widgets into 4 Xiaomi Music-inspired layouts (Search & Player, Compact Strip, Player & Quick Grid, Hero / Turntable Player) in Material 3 and Vinyl styles, removing the Liquid Glass widget and adding a dedicated Widget Style selector + always-visible Auto/Light/Dark Appearance sync",
-      "Fixed dead widget playback controls by running Media3 MediaController commands on the main thread with reliable transport fallback, enlarging hit boxes, starting widget sync on app launch, and adding realistic standalone picker previews + GPU-animated 3-layer Vinyl turntable platter (tapping turntable opens player; only buttons pause/play)",
-      "Added Spotify-style tap-song-title-to-open-album across all 3 player UIs (Vinyl, Material 3, and Liquid Glass) for Local, YouTube Music, and Spotify tracks"
+      "Note: Current Beta matches Stable v1.0.56 until a newer beta build is uploaded.",
+      "Improved sporadic HTTP 403 playback recovery: immediately switches to alternate healthy InnerTube clients in the bundle, adds unauthenticated TVHTML5_SIMPLY_EMBEDDED_PLAYER fallback with clean native-client headers, and matches DNS address family (IPv6/IPv4) to YouTube's signed stream URL",
+      "Streamlined Home Screen Widgets down to 2 dynamically resizing widgets: Hero / Turntable (4×2 default, scales across 2×2 to 6×4+) and Compact Strip (2×1 default, scales across 2×1 to 6×2+) with zero dead blank space and proportionally scaling buttons, art, and turntable",
+      "Added the 3-layer spinning Vinyl platter + pivoting tonearm to the Compact Strip widget as well, matching Hero / Turntable",
+      "Added smooth one-shot animated tonearm drop (-3.5° → +21.0°) on play and lift (+21.0° → -3.5°) on pause using crisp resolution-independent vectors and RenderThread AnimatedVectorDrawables with zero polling drain"
     ]
   }
 }
