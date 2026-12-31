@@ -48,6 +48,8 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ConcurrentLinkedQueue
 import javax.inject.Inject
 
 sealed interface OnlineDetailModalState {
@@ -202,6 +204,8 @@ class OnlineMusicViewModel @Inject constructor(
 
     private var detailLoadJob: kotlinx.coroutines.Job? = null
     private var artistLoadJob: kotlinx.coroutines.Job? = null
+    private val trackAlbumBrowseIdCache = ConcurrentHashMap<String, String>()
+    private val trackAlbumCacheOrder = ConcurrentLinkedQueue<String>()
     private val _detailModal = MutableStateFlow<OnlineDetailModalState?>(null)
     val detailModal: StateFlow<OnlineDetailModalState?> = _detailModal.asStateFlow()
 
@@ -646,6 +650,8 @@ class OnlineMusicViewModel @Inject constructor(
             onlineRepo.searchOnline(query, effectiveFilter)
         }
         res.onSuccess { bundle ->
+            bundle.songs.forEach { cacheTrackAlbumBrowseId(it) }
+            bundle.videos.forEach { cacheTrackAlbumBrowseId(it) }
             _searchBundle.value = bundle
         }.onFailure { err ->
             _searchError.value = err.message ?: "Search failed"
@@ -655,6 +661,7 @@ class OnlineMusicViewModel @Inject constructor(
 
     fun playCatalogTracks(tracks: List<OnlineCatalogTrack>, startIndex: Int = 0) {
         if (tracks.isEmpty()) return
+        tracks.forEach { cacheTrackAlbumBrowseId(it) }
         // Strict Online/Local isolation: online playlists, mixes, search & artist rows always play online.
         val playable = tracks.map { t ->
             val cachedArt = if (t.videoId.startsWith("sp:") && t.artworkUrl.isNullOrBlank()) {
@@ -683,16 +690,19 @@ class OnlineMusicViewModel @Inject constructor(
     }
 
     fun playNextUnifiedTrack(track: OnlineCatalogTrack) {
+        cacheTrackAlbumBrowseId(track)
         playbackManager.playNext(track.toPlayableStreamTrack())
         _statusMessage.value = "\"${track.title}\" queued next"
     }
 
     fun addToQueueUnifiedTrack(track: OnlineCatalogTrack) {
+        cacheTrackAlbumBrowseId(track)
         playbackManager.addToQueue(track.toPlayableStreamTrack())
         _statusMessage.value = "Added \"${track.title}\" to queue"
     }
 
     fun playSingleTrackWithRadio(track: OnlineCatalogTrack) {
+        cacheTrackAlbumBrowseId(track)
         val playable = track.toPlayableStreamTrack()
         playbackManager.playTracks(listOf(playable), 0)
         if (track.videoId.startsWith("sp:")) {
@@ -703,6 +713,7 @@ class OnlineMusicViewModel @Inject constructor(
                     if (nextTracks.isNotEmpty() &&
                         playbackManager.uiState.value.currentTrack?.resolvedSpotifyTrackId == playable.resolvedSpotifyTrackId
                     ) {
+                        nextTracks.forEach { cacheTrackAlbumBrowseId(it) }
                         playbackManager.addAllToQueue(
                             nextTracks.take(15).map { it.toPlayableStreamTrack() },
                             markAsPriority = false
@@ -720,6 +731,7 @@ class OnlineMusicViewModel @Inject constructor(
                 if (nextTracks.isNotEmpty() &&
                     playbackManager.uiState.value.currentTrack?.resolvedYoutubeVideoId == track.videoId
                 ) {
+                    nextTracks.forEach { cacheTrackAlbumBrowseId(it) }
                     playbackManager.addAllToQueue(
                         nextTracks.take(15).map { it.toPlayableStreamTrack() },
                         markAsPriority = false
@@ -890,12 +902,14 @@ class OnlineMusicViewModel @Inject constructor(
                 } ?: Result.failure(IllegalStateException("Album details timed out — please retry."))
                 res.onSuccess { detail ->
                     val resolvedArt = detail.artworkUrl ?: fallbackArtworkUrl
+                    val repairedTracks = detail.tracks.map { tr ->
+                        if (tr.artworkUrl.isNullOrBlank()) tr.copy(artworkUrl = resolvedArt) else tr
+                    }
+                    repairedTracks.forEach { cacheTrackAlbumBrowseId(it, fallbackBrowseId = browseId) }
                     _detailModal.value = OnlineDetailModalState.Album(
                         detail.copy(
                             artworkUrl = resolvedArt,
-                            tracks = detail.tracks.map { tr ->
-                                if (tr.artworkUrl.isNullOrBlank()) tr.copy(artworkUrl = resolvedArt) else tr
-                            }
+                            tracks = repairedTracks
                         )
                     )
                 }.onFailure { err ->
@@ -920,12 +934,14 @@ class OnlineMusicViewModel @Inject constructor(
                             title = c.title,
                             artist = c.artist,
                             album = c.album.ifBlank { col.collectionName },
+                            albumBrowseId = browseId,
                             durationMs = c.durationMs,
                             artworkUrl = c.artworkUrl ?: resolvedArt,
                             isrc = c.isrc,
                             matchedLocalTrackId = c.matchedLocalTrackId
                         )
                     }
+                    tracks.forEach { cacheTrackAlbumBrowseId(it, fallbackBrowseId = browseId) }
                     _detailModal.value = OnlineDetailModalState.Album(
                         OnlineAlbumDetail(
                             browseId = browseId,
@@ -951,19 +967,217 @@ class OnlineMusicViewModel @Inject constructor(
             } ?: Result.failure(IllegalStateException("Request timed out — please try again."))
             res.onSuccess { detail ->
                 val resolvedArt = detail.artworkUrl ?: fallbackArtworkUrl
+                val repairedTracks = detail.tracks.map { tr ->
+                    if (tr.artworkUrl.isNullOrBlank() && !resolvedArt.isNullOrBlank()) {
+                        tr.copy(artworkUrl = resolvedArt)
+                    } else tr
+                }
+                repairedTracks.forEach { cacheTrackAlbumBrowseId(it, fallbackBrowseId = browseId) }
                 val repaired = detail.copy(
                     artworkUrl = resolvedArt,
-                    tracks = detail.tracks.map { tr ->
-                        if (tr.artworkUrl.isNullOrBlank() && !resolvedArt.isNullOrBlank()) {
-                            tr.copy(artworkUrl = resolvedArt)
-                        } else tr
-                    }
+                    tracks = repairedTracks
                 )
                 _detailModal.value = OnlineDetailModalState.Album(repaired)
             }.onFailure { err ->
                 _statusMessage.value = err.message ?: "Failed to load album"
             }
             _isLoadingDetail.value = false
+        }
+    }
+
+    internal fun cacheTrackAlbumBrowseId(track: OnlineCatalogTrack, fallbackBrowseId: String? = null) {
+        val albumId = track.albumBrowseId?.trim()?.takeIf { it.isNotBlank() }
+            ?: fallbackBrowseId?.trim()?.takeIf { it.isNotBlank() }
+            ?: return
+        val rawVideoId = track.videoId.trim()
+        if (rawVideoId.startsWith("sp:")) {
+            val spId = rawVideoId.removePrefix("sp:").trim()
+            if (spId.isNotBlank()) putCachedAlbumBrowseId("sp:$spId", albumId)
+        } else if (rawVideoId.isNotBlank() && !rawVideoId.startsWith("sp_ep:")) {
+            putCachedAlbumBrowseId("yt:$rawVideoId", albumId)
+        }
+        normalizedTrackAlbumCacheKey(
+            artist = track.artist,
+            title = track.title,
+            album = track.album
+        )?.let { putCachedAlbumBrowseId(it, albumId) }
+    }
+
+    internal fun lookupCachedAlbumBrowseId(track: Track): String? {
+        val candidateKeys = buildList {
+            if (track.isSpotifyStream) {
+                track.resolvedSpotifyTrackId?.takeIf { it.isNotBlank() }?.let { add("sp:$it") }
+            } else {
+                track.resolvedYoutubeVideoId?.takeIf { it.isNotBlank() }?.let { add("yt:$it") }
+            }
+            normalizedTrackAlbumCacheKey(
+                artist = track.artist,
+                title = track.title,
+                album = track.album
+            )?.let { add(it) }
+            if (track.albumArtist.isNotBlank() && track.albumArtist != track.artist) {
+                normalizedTrackAlbumCacheKey(
+                    artist = track.albumArtist,
+                    title = track.title,
+                    album = track.album
+                )?.let { add(it) }
+            }
+        }
+        return candidateKeys.firstNotNullOfOrNull { key ->
+            val cached = trackAlbumBrowseIdCache[key] ?: return@firstNotNullOfOrNull null
+            val validForSource = if (track.isSpotifyStream) {
+                cached.startsWith("spotify:")
+            } else {
+                !cached.startsWith("spotify:")
+            }
+            cached.takeIf { validForSource }
+        }
+    }
+
+    internal fun cacheResolvedAlbumBrowseIdForTrack(track: Track, albumBrowseId: String) {
+        val cleanId = albumBrowseId.trim()
+        if (cleanId.isBlank()) return
+        if (track.isSpotifyStream) {
+            track.resolvedSpotifyTrackId?.takeIf { it.isNotBlank() }?.let {
+                putCachedAlbumBrowseId("sp:$it", cleanId)
+            }
+        } else {
+            track.resolvedYoutubeVideoId?.takeIf { it.isNotBlank() }?.let {
+                putCachedAlbumBrowseId("yt:$it", cleanId)
+            }
+        }
+        normalizedTrackAlbumCacheKey(
+            artist = track.artist,
+            title = track.title,
+            album = track.album
+        )?.let { putCachedAlbumBrowseId(it, cleanId) }
+    }
+
+    private fun putCachedAlbumBrowseId(key: String, browseId: String) {
+        if (key.isBlank() || browseId.isBlank()) return
+        val previous = trackAlbumBrowseIdCache.put(key, browseId)
+        if (previous == null) {
+            trackAlbumCacheOrder.offer(key)
+            while (trackAlbumBrowseIdCache.size > MAX_TRACK_ALBUM_CACHE_SIZE) {
+                val evicted = trackAlbumCacheOrder.poll() ?: break
+                trackAlbumBrowseIdCache.remove(evicted)
+            }
+        }
+    }
+
+    private fun normalizedTrackAlbumCacheKey(artist: String, title: String, album: String): String? {
+        val normArtist = LibraryMetadataEngine.normalizeMatchKey(
+            LibraryMetadataEngine.extractPrimaryArtist(artist)
+        )
+        val normTitle = LibraryMetadataEngine.normalizeMatchKey(title)
+        val normAlbum = LibraryMetadataEngine.normalizeMatchKey(album)
+        if (normTitle.isBlank() || normAlbum.isBlank()) return null
+        return "meta:$normArtist|$normTitle|$normAlbum"
+    }
+
+    internal fun selectBestAlbumMatch(
+        albums: List<OnlineCatalogCard>,
+        targetAlbum: String,
+        targetArtist: String,
+        isSpotify: Boolean
+    ): OnlineCatalogCard? {
+        val eligible = albums.filter { card ->
+            val id = card.browseId?.trim().orEmpty()
+            if (id.isBlank()) return@filter false
+            if (isSpotify) id.startsWith("spotify:") else id.startsWith("MPRE")
+        }
+        if (eligible.isEmpty()) return null
+
+        val normAlbum = LibraryMetadataEngine.normalizeMatchKey(targetAlbum)
+        val normArtist = LibraryMetadataEngine.normalizeMatchKey(targetArtist)
+
+        fun score(card: OnlineCatalogCard): Int {
+            val cardTitle = LibraryMetadataEngine.normalizeMatchKey(card.title)
+            val cardSubtitle = LibraryMetadataEngine.normalizeMatchKey(card.subtitle)
+            val titleScore = when {
+                normAlbum.isNotBlank() && cardTitle == normAlbum -> 100
+                normAlbum.isNotBlank() && cardTitle.startsWith(normAlbum) -> 75
+                normAlbum.isNotBlank() && normAlbum.startsWith(cardTitle) && cardTitle.isNotBlank() -> 65
+                normAlbum.isNotBlank() && (cardTitle.contains(normAlbum) || normAlbum.contains(cardTitle)) -> 50
+                else -> 0
+            }
+            val artistScore = when {
+                normArtist.isBlank() -> 0
+                cardSubtitle.contains(normArtist) -> 30
+                else -> 0
+            }
+            return titleScore + artistScore
+        }
+
+        val best = eligible.maxByOrNull { score(it) } ?: return null
+        return best.takeIf { score(it) >= 50 }
+    }
+
+    fun openAlbumForTrack(track: Track) {
+        val albumName = track.album.trim()
+        if (albumName.isBlank() || !track.isOnlineStream) return
+
+        val cachedBrowseId = lookupCachedAlbumBrowseId(track)
+        if (!cachedBrowseId.isNullOrBlank()) {
+            openAlbumDetail(cachedBrowseId, track.artworkUri)
+            return
+        }
+
+        val isSpotify = track.isSpotifyStream
+        if (isSpotify) {
+            val activeCdSec = com.rexmusic.app.data.spotify.SpotifyRateLimitInterceptor.activeCooldownSeconds()
+            if (activeCdSec > 0) {
+                _statusMessage.value = com.rexmusic.app.core.error.RexErrorTranslator
+                    .spotifyCooldownNotice(activeCdSec).message
+                return
+            }
+        }
+
+        val primaryArtist = LibraryMetadataEngine.extractPrimaryArtist(track.artist, track.albumArtist)
+            .takeUnless { it.equals("Unknown Artist", ignoreCase = true) }
+            .orEmpty()
+        val query = listOf(albumName, primaryArtist).filter { it.isNotBlank() }.joinToString(" ")
+
+        detailLoadJob?.cancel()
+        detailLoadJob = viewModelScope.launch {
+            _isLoadingDetail.value = true
+            val searchResult = try {
+                if (isSpotify) {
+                    spotifySource.search(query, OnlineSearchFilter.ALBUMS)
+                } else {
+                    onlineRepo.searchOnline(query, OnlineSearchFilter.ALBUMS)
+                }
+            } catch (ce: kotlinx.coroutines.CancellationException) {
+                throw ce
+            } catch (err: Throwable) {
+                Result.failure(err)
+            }
+
+            val matchedId = searchResult.getOrNull()?.let { bundle ->
+                selectBestAlbumMatch(
+                    albums = bundle.albums,
+                    targetAlbum = albumName,
+                    targetArtist = primaryArtist,
+                    isSpotify = isSpotify
+                )?.browseId?.trim()
+            }
+
+            if (!matchedId.isNullOrBlank()) {
+                cacheResolvedAlbumBrowseIdForTrack(track, matchedId)
+                openAlbumDetail(matchedId, track.artworkUri)
+                return@launch
+            }
+
+            _isLoadingDetail.value = false
+            val err = searchResult.exceptionOrNull()
+            _statusMessage.value = when {
+                isSpotify && err != null -> err.message?.takeIf { it.isNotBlank() }
+                    ?: "Couldn't open \"$albumName\" on Spotify right now."
+                isSpotify -> "Couldn't find \"$albumName\" on Spotify right now."
+                err != null -> err.message?.takeIf { it.isNotBlank() }
+                    ?: "Couldn't find \"$albumName\" on YouTube Music."
+                else -> "Album \"$albumName\" wasn't found on YouTube Music."
+            }
         }
     }
 
@@ -1272,12 +1486,14 @@ class OnlineMusicViewModel @Inject constructor(
         val radioPl = detail.radioPlaylistId?.takeIf { it.isNotBlank() }
         val seed = detail.topSongs.firstOrNull()
         if (seed != null && radioPl != null) {
+            cacheTrackAlbumBrowseId(seed)
             playbackManager.playTracks(listOf(seed.toPlayableStreamTrack()), 0)
             viewModelScope.launch {
                 onlineRepo.fetchWatchRadioTracks(seed.videoId, playlistId = radioPl).onSuccess { nextTracks ->
                     if (nextTracks.isNotEmpty() &&
                         playbackManager.uiState.value.currentTrack?.resolvedYoutubeVideoId == seed.videoId
                     ) {
+                        nextTracks.forEach { cacheTrackAlbumBrowseId(it) }
                         playbackManager.addAllToQueue(nextTracks.take(20).map { it.toPlayableStreamTrack() })
                     }
                 }
@@ -1563,11 +1779,13 @@ class OnlineMusicViewModel @Inject constructor(
     }
 
     fun enqueueNext(track: OnlineCatalogTrack) {
+        cacheTrackAlbumBrowseId(track)
         playbackManager.playNext(track.toPlayableStreamTrack())
         _statusMessage.value = "\"${track.title}\" queued next"
     }
 
     fun addToQueue(track: OnlineCatalogTrack) {
+        cacheTrackAlbumBrowseId(track)
         playbackManager.addToQueue(track.toPlayableStreamTrack())
         _statusMessage.value = "Added \"${track.title}\" to queue"
     }
@@ -2008,5 +2226,9 @@ class OnlineMusicViewModel @Inject constructor(
 
     fun clearStatusMessage() {
         _statusMessage.value = null
+    }
+
+    companion object {
+        private const val MAX_TRACK_ALBUM_CACHE_SIZE = 512
     }
 }

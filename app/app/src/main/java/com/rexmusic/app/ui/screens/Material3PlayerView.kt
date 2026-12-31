@@ -4,6 +4,7 @@ import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -66,6 +67,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -108,7 +110,8 @@ fun Material3PlayerContent(
     onShowQueue: () -> Unit,
     onArtistClick: (String) -> Unit,
     downloadState: TrackDownloadActionState,
-    onDownloadClick: () -> Unit
+    onDownloadClick: () -> Unit,
+    onOpenAlbum: (Track) -> Unit = {}
 ) {
     val bgColor = when {
         isLightTheme -> Color(0xFFF7F9FC)
@@ -187,6 +190,7 @@ fun Material3PlayerContent(
                             isLightTheme = isLightTheme,
                             downloadState = downloadState,
                             onArtistClick = onArtistClick,
+                            onOpenAlbum = onOpenAlbum,
                             onToggleLike = { playbackViewModel.toggleCurrentFavorite() },
                             onDownloadClick = onDownloadClick
                         )
@@ -276,6 +280,7 @@ fun Material3PlayerContent(
                         isLightTheme = isLightTheme,
                         downloadState = downloadState,
                         onArtistClick = onArtistClick,
+                        onOpenAlbum = onOpenAlbum,
                         onToggleLike = { playbackViewModel.toggleCurrentFavorite() },
                         onDownloadClick = onDownloadClick
                     )
@@ -356,7 +361,8 @@ private fun Material3TrackAndActions(
     downloadState: TrackDownloadActionState,
     onArtistClick: (String) -> Unit,
     onToggleLike: () -> Unit,
-    onDownloadClick: () -> Unit
+    onDownloadClick: () -> Unit,
+    onOpenAlbum: (Track) -> Unit = {}
 ) {
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -364,13 +370,27 @@ private fun Material3TrackAndActions(
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Column(modifier = Modifier.weight(1f)) {
+            val titleInteractionSource = remember { MutableInteractionSource() }
+            val canOpenAlbum = track != null && track.album.isNotBlank()
             Text(
                 text = track?.title ?: "Nothing Playing",
                 style = MaterialTheme.typography.headlineSmall,
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onBackground,
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                overflow = TextOverflow.Ellipsis,
+                modifier = if (canOpenAlbum) {
+                    Modifier.clickable(
+                        interactionSource = titleInteractionSource,
+                        indication = null,
+                        onClickLabel = "Open album",
+                        role = Role.Button
+                    ) {
+                        track?.let(onOpenAlbum)
+                    }
+                } else {
+                    Modifier
+                }
             )
             ClickableArtistNamesRow(
                 rawArtist = track?.artist ?: "Pick a track to start",
