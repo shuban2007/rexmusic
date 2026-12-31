@@ -1,0 +1,186 @@
+package com.rexmusic.app
+
+import com.rexmusic.app.ui.components.DockTabAction
+import com.rexmusic.app.ui.components.RexLiquidDockRefraction
+import com.rexmusic.app.ui.components.computeNextDockDragTarget
+import com.rexmusic.app.ui.components.resolveDockTabAction
+import com.rexmusic.app.ui.components.shouldDispatchDockDragSelection
+import com.rexmusic.app.ui.navigation.RexRoutes
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import kotlin.math.roundToInt
+
+class LiquidGlassDockNavTest {
+
+    @Test
+    fun slideBackToHomeFromEveryOtherTabNavigatesToHome() {
+        val otherTabRoutes = listOf(
+            RexRoutes.LIBRARY,
+            RexRoutes.DOWNLOADS,
+            RexRoutes.AUDIOLAB,
+            RexRoutes.SETTINGS
+        )
+        otherTabRoutes.forEachIndexed { offset, route ->
+            val fromIndex = offset + 1
+            val tabWidthPx = 80f
+            val dragBackToHome = -(fromIndex * tabWidthPx)
+            val nextTarget = computeNextDockDragTarget(
+                currentTarget = fromIndex.toFloat(),
+                dragAmountPx = dragBackToHome,
+                tabWidthPx = tabWidthPx,
+                tabsCount = 5,
+                isLtr = true
+            )
+            val targetIdx = nextTarget.roundToInt().coerceIn(0, 4)
+            assertEquals("Expected drag from $route to land on Home index 0", 0, targetIdx)
+            assertTrue(
+                "Expected drag from index $fromIndex to Home to dispatch selection",
+                shouldDispatchDockDragSelection(
+                    targetIndex = targetIdx,
+                    previousIndex = fromIndex,
+                    selectedIndex = fromIndex
+                )
+            )
+            assertEquals(
+                "Expected sliding back to Home from $route to navigate home, not scroll-to-top",
+                DockTabAction.NAVIGATE_HOME,
+                resolveDockTabAction(currentRoute = route, targetRoute = RexRoutes.HOME, homeRoute = RexRoutes.HOME)
+            )
+        }
+    }
+
+    @Test
+    fun tapHomeWhenAlreadyOnHomeScrollsToTop() {
+        assertEquals(
+            DockTabAction.SCROLL_HOME_TO_TOP,
+            resolveDockTabAction(
+                currentRoute = RexRoutes.HOME,
+                targetRoute = RexRoutes.HOME,
+                homeRoute = RexRoutes.HOME
+            )
+        )
+    }
+
+    @Test
+    fun dragAndBackOntoHomeDoesNotTriggerScrollToTop() {
+        val partialRight = computeNextDockDragTarget(
+            currentTarget = 0f,
+            dragAmountPx = 20f,
+            tabWidthPx = 100f,
+            tabsCount = 5,
+            isLtr = true
+        )
+        val backToHome = computeNextDockDragTarget(
+            currentTarget = partialRight,
+            dragAmountPx = -20f,
+            tabWidthPx = 100f,
+            tabsCount = 5,
+            isLtr = true
+        )
+        assertEquals(0, backToHome.roundToInt())
+        assertFalse(
+            shouldDispatchDockDragSelection(
+                targetIndex = 0,
+                previousIndex = 0,
+                selectedIndex = 0
+            )
+        )
+    }
+
+    @Test
+    fun dragFromNestedRouteBackToHomeNavigatesHome() {
+        val nestedRoutes = listOf(
+            RexRoutes.FOLDERS,
+            RexRoutes.PLAYLISTS,
+            RexRoutes.SEARCH,
+            RexRoutes.ONLINE_ARTIST,
+            RexRoutes.SPOTIFY,
+            RexRoutes.DEVICES
+        )
+        nestedRoutes.forEach { route ->
+            assertEquals(
+                DockTabAction.NAVIGATE_HOME,
+                resolveDockTabAction(currentRoute = route, targetRoute = RexRoutes.HOME, homeRoute = RexRoutes.HOME)
+            )
+        }
+    }
+
+    @Test
+    fun slideBetweenTabsAndRtlClampingWorkCleanly() {
+        // LTR Home -> Settings overscroll clamps at 4
+        assertEquals(
+            4f,
+            computeNextDockDragTarget(
+                currentTarget = 0f,
+                dragAmountPx = 999f,
+                tabWidthPx = 80f,
+                tabsCount = 5,
+                isLtr = true
+            ),
+            0.001f
+        )
+        // RTL Library (1) dragging right returns to Home (0)
+        assertEquals(
+            0f,
+            computeNextDockDragTarget(
+                currentTarget = 1f,
+                dragAmountPx = 80f,
+                tabWidthPx = 80f,
+                tabsCount = 5,
+                isLtr = false
+            ),
+            0.001f
+        )
+        // Transition race: currentIndex still 0 while selectedIndex already moved to 1 -> dragging to 0 dispatches
+        assertTrue(
+            shouldDispatchDockDragSelection(
+                targetIndex = 0,
+                previousIndex = 0,
+                selectedIndex = 1
+            )
+        )
+        // Tab switching vs same non-Home tab
+        assertEquals(
+            DockTabAction.NAVIGATE_TAB,
+            resolveDockTabAction(currentRoute = RexRoutes.HOME, targetRoute = RexRoutes.LIBRARY, homeRoute = RexRoutes.HOME)
+        )
+        assertEquals(
+            DockTabAction.NO_OP,
+            resolveDockTabAction(currentRoute = RexRoutes.LIBRARY, targetRoute = RexRoutes.LIBRARY, homeRoute = RexRoutes.HOME)
+        )
+        // Zero/invalid width guard never produces NaN
+        val guarded = computeNextDockDragTarget(
+            currentTarget = 2f,
+            dragAmountPx = -100f,
+            tabWidthPx = 0f,
+            tabsCount = 5,
+            isLtr = true
+        )
+        assertEquals(2f, guarded, 0.001f)
+    }
+
+    @Test
+    fun qualityRefractionParametersAreStrongerAndKeepReadability() {
+        // Outer bar: stronger than previous (18dp height / 26dp amount / 20dp blur / 0.64f tint)
+        assertTrue(RexLiquidDockRefraction.BAR_REFRACTION_HEIGHT_DP > 18f)
+        assertTrue(RexLiquidDockRefraction.BAR_REFRACTION_AMOUNT_DP > 26f)
+        assertTrue(RexLiquidDockRefraction.BAR_BLUR_DP < 20f)
+        assertTrue(RexLiquidDockRefraction.BAR_TINT_ALPHA in 0.30f..0.52f)
+
+        // Selector pill: stronger at rest (was 10dp/16dp/18dp blur) and pressed (was 18dp/28dp/14dp blur)
+        assertTrue(RexLiquidDockRefraction.PILL_REFRACTION_HEIGHT_REST_DP > 10f)
+        assertTrue(RexLiquidDockRefraction.PILL_REFRACTION_AMOUNT_REST_DP > 16f)
+        val pressedHeight = RexLiquidDockRefraction.PILL_REFRACTION_HEIGHT_REST_DP +
+            RexLiquidDockRefraction.PILL_REFRACTION_HEIGHT_PRESS_DELTA_DP
+        val pressedAmount = RexLiquidDockRefraction.PILL_REFRACTION_AMOUNT_REST_DP +
+            RexLiquidDockRefraction.PILL_REFRACTION_AMOUNT_PRESS_DELTA_DP
+        val pressedBlur = RexLiquidDockRefraction.PILL_BLUR_REST_DP -
+            RexLiquidDockRefraction.PILL_BLUR_PRESS_DELTA_DP
+        assertTrue(pressedHeight > 18f)
+        assertTrue(pressedAmount > 28f)
+        assertTrue(pressedBlur >= 1f && pressedBlur < 14f)
+        assertTrue(RexLiquidDockRefraction.PILL_CENTER_REST_ALPHA in 0.30f..0.48f)
+    }
+}

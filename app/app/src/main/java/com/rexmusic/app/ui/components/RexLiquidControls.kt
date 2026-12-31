@@ -54,6 +54,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.staticCompositionLocalOf
@@ -1138,6 +1139,74 @@ data class RexDockTabItem(
     val icon: ImageVector
 )
 
+internal enum class DockTabAction {
+    SCROLL_HOME_TO_TOP,
+    NAVIGATE_HOME,
+    NAVIGATE_TAB,
+    NO_OP
+}
+
+internal fun resolveDockTabAction(
+    currentRoute: String?,
+    targetRoute: String,
+    homeRoute: String = "home"
+): DockTabAction = when {
+    targetRoute == homeRoute && currentRoute == homeRoute -> DockTabAction.SCROLL_HOME_TO_TOP
+    targetRoute == homeRoute -> DockTabAction.NAVIGATE_HOME
+    currentRoute != targetRoute -> DockTabAction.NAVIGATE_TAB
+    else -> DockTabAction.NO_OP
+}
+
+internal fun computeNextDockDragTarget(
+    currentTarget: Float,
+    dragAmountPx: Float,
+    tabWidthPx: Float,
+    tabsCount: Int,
+    isLtr: Boolean
+): Float {
+    val maxIndex = (tabsCount - 1).coerceAtLeast(0).toFloat()
+    val safeWidth = tabWidthPx.takeIf { it > 0f && it.isFinite() } ?: return currentTarget.fastCoerceIn(0f, maxIndex)
+    val direction = if (isLtr) 1f else -1f
+    return (currentTarget + (dragAmountPx / safeWidth) * direction).fastCoerceIn(0f, maxIndex)
+}
+
+internal fun shouldDispatchDockDragSelection(
+    targetIndex: Int,
+    previousIndex: Int,
+    selectedIndex: Int
+): Boolean = targetIndex != previousIndex || targetIndex != selectedIndex
+
+internal object RexLiquidDockRefraction {
+    const val BAR_BLUR_DP = 8f
+    const val BAR_REFRACTION_HEIGHT_DP = 26f
+    const val BAR_REFRACTION_AMOUNT_DP = 44f
+    const val BAR_HIGHLIGHT_ALPHA = 0.94f
+    const val BAR_INNER_SHADOW_RADIUS_DP = 5f
+    const val BAR_INNER_SHADOW_ALPHA = 0.26f
+    const val BAR_TINT_ALPHA = 0.44f
+    const val BAR_TOP_SHEEN_ALPHA = 0.14f
+    const val BAR_BOTTOM_ANCHOR_ALPHA = 0.42f
+
+    const val TABS_LAYER_BLUR_REST_DP = 6f
+    const val TABS_LAYER_BLUR_PRESS_DELTA_DP = 3f
+    const val TABS_LAYER_REFRACTION_HEIGHT_DP = 24f
+    const val TABS_LAYER_REFRACTION_AMOUNT_DP = 38f
+    const val TABS_LAYER_TINT_ALPHA = 0.32f
+
+    const val PILL_BLUR_REST_DP = 6f
+    const val PILL_BLUR_PRESS_DELTA_DP = 4.5f
+    const val PILL_REFRACTION_HEIGHT_REST_DP = 18f
+    const val PILL_REFRACTION_HEIGHT_PRESS_DELTA_DP = 7f
+    const val PILL_REFRACTION_AMOUNT_REST_DP = 32f
+    const val PILL_REFRACTION_AMOUNT_PRESS_DELTA_DP = 16f
+    const val PILL_HIGHLIGHT_REST_ALPHA = 0.86f
+    const val PILL_HIGHLIGHT_PRESS_DELTA_ALPHA = 0.14f
+    const val PILL_INNER_SHADOW_REST_ALPHA = 0.50f
+    const val PILL_INNER_SHADOW_PRESS_DELTA_ALPHA = 0.42f
+    const val PILL_CENTER_REST_ALPHA = 0.40f
+    const val PILL_CENTER_PRESS_DELTA_ALPHA = 0.20f
+}
+
 private val LocalRexDockTabScale = staticCompositionLocalOf { { 1f } }
 
 @Composable
@@ -1271,6 +1340,7 @@ fun RexLiquidBottomDock(
 
     val tabsCount = tabs.size.coerceAtLeast(1)
     val containerTint = Color(0xFF0C1428).copy(alpha = 0.64f)
+    val qualityBarTint = Color(0xFF0B1324).copy(alpha = RexLiquidDockRefraction.BAR_TINT_ALPHA)
     val dockShape = remember { Capsule() }
 
     val dockHeight = 62.dp
@@ -1300,6 +1370,8 @@ fun RexLiquidBottomDock(
 
         val isLtr = LocalLayoutDirection.current == LayoutDirection.Ltr
         val animationScope = rememberCoroutineScope()
+        val latestSelectedIndex by rememberUpdatedState(selectedIndex.coerceIn(0, tabsCount - 1))
+        val latestOnTabSelected by rememberUpdatedState(onTabSelected)
         var currentIndex by remember { mutableIntStateOf(selectedIndex.coerceIn(0, tabsCount - 1)) }
 
         val dampedDragAnimation = remember(animationScope, tabsCount, tabWidthPx) {
@@ -1313,9 +1385,10 @@ fun RexLiquidBottomDock(
                 onDragStarted = {},
                 onDragStopped = {
                     val targetIdx = targetValue.fastRoundToInt().fastCoerceIn(0, tabsCount - 1)
-                    if (currentIndex != targetIdx) {
-                        currentIndex = targetIdx
-                        onTabSelected(targetIdx)
+                    val previousIdx = currentIndex
+                    currentIndex = targetIdx
+                    if (shouldDispatchDockDragSelection(targetIdx, previousIdx, latestSelectedIndex)) {
+                        latestOnTabSelected(targetIdx)
                     }
                     animateToValue(targetIdx.toFloat())
                     animationScope.launch {
@@ -1323,8 +1396,13 @@ fun RexLiquidBottomDock(
                     }
                 },
                 onDrag = { _, dragAmount ->
-                    val nextTarget = (targetValue + (dragAmount.x / tabWidthPx) * (if (isLtr) 1f else -1f))
-                        .fastCoerceIn(0f, (tabsCount - 1).toFloat())
+                    val nextTarget = computeNextDockDragTarget(
+                        currentTarget = targetValue,
+                        dragAmountPx = dragAmount.x,
+                        tabWidthPx = tabWidthPx,
+                        tabsCount = tabsCount,
+                        isLtr = isLtr
+                    )
                     updateValue(nextTarget)
                     animationScope.launch {
                         offsetAnimation.snapTo(offsetAnimation.value + dragAmount.x)
@@ -1357,7 +1435,7 @@ fun RexLiquidBottomDock(
             )
         }
 
-        // Layer 1: Primary Outer Floating Liquid Glass Bar (frosted blur + refraction over underlying page)
+        // Layer 1: Primary Outer Floating Liquid Glass Bar (enhanced optical refraction in Quality mode)
         val panelGlassModifier = if (activeOverlayBackdrop != null) {
             Modifier
                 .graphicsLayer { translationX = panelOffset }
@@ -1366,18 +1444,26 @@ fun RexLiquidBottomDock(
                     shape = { dockShape },
                     effects = {
                         vibrancy()
-                        blur(20f.dp.toPx())
+                        blur(RexLiquidDockRefraction.BAR_BLUR_DP.dp.toPx())
                         if (size.width > 4f && size.height > 4f) {
                             lens(
-                                refractionHeight = 18f.dp.toPx(),
-                                refractionAmount = 26f.dp.toPx(),
+                                refractionHeight = RexLiquidDockRefraction.BAR_REFRACTION_HEIGHT_DP.dp.toPx()
+                                    .fastCoerceAtMost(size.minDimension * 0.48f),
+                                refractionAmount = RexLiquidDockRefraction.BAR_REFRACTION_AMOUNT_DP.dp.toPx(),
                                 depthEffect = true,
                                 chromaticAberration = true
                             )
                         }
                     },
-                    highlight = { Highlight.Default.copy(alpha = 0.84f) },
-                    shadow = { Shadow(radius = 16.dp, color = Color.Black.copy(alpha = 0.46f)) },
+                    highlight = { Highlight.Default.copy(alpha = RexLiquidDockRefraction.BAR_HIGHLIGHT_ALPHA) },
+                    shadow = { Shadow(radius = 18.dp, color = Color.Black.copy(alpha = 0.48f)) },
+                    innerShadow = {
+                        InnerShadow(
+                            radius = RexLiquidDockRefraction.BAR_INNER_SHADOW_RADIUS_DP.dp,
+                            color = Color.White,
+                            alpha = RexLiquidDockRefraction.BAR_INNER_SHADOW_ALPHA
+                        )
+                    },
                     layerBlock = {
                         val p = dampedDragAnimation.pressProgress
                         val s = lerp(1f, 1f + 10f.dp.toPx() / size.width.coerceAtLeast(1f), p)
@@ -1388,9 +1474,9 @@ fun RexLiquidBottomDock(
                         drawRect(
                             Brush.verticalGradient(
                                 colors = listOf(
-                                    Color.White.copy(alpha = 0.16f),
-                                    containerTint,
-                                    Color(0xFF060B16).copy(alpha = 0.42f)
+                                    Color.White.copy(alpha = RexLiquidDockRefraction.BAR_TOP_SHEEN_ALPHA),
+                                    qualityBarTint,
+                                    Color(0xFF040812).copy(alpha = RexLiquidDockRefraction.BAR_BOTTOM_ANCHOR_ALPHA)
                                 )
                             )
                         )
@@ -1407,14 +1493,19 @@ fun RexLiquidBottomDock(
         }
 
         val swipeModifier = Modifier.pointerInput(tabsCount, tabWidthPx, isLtr) {
+            var dragTargetValue = currentIndex.toFloat()
             detectHorizontalDragGestures(
                 onDragStart = { _ ->
+                    dragTargetValue = dampedDragAnimation.targetValue
                     dampedDragAnimation.press()
                 },
                 onDragEnd = {
-                    val targetIdx = dampedDragAnimation.targetValue.fastRoundToInt().fastCoerceIn(0, tabsCount - 1)
+                    val targetIdx = dragTargetValue.fastRoundToInt().fastCoerceIn(0, tabsCount - 1)
+                    val previousIdx = currentIndex
                     currentIndex = targetIdx
-                    onTabSelected(targetIdx)
+                    if (shouldDispatchDockDragSelection(targetIdx, previousIdx, latestSelectedIndex)) {
+                        latestOnTabSelected(targetIdx)
+                    }
                     dampedDragAnimation.animateToValue(targetIdx.toFloat())
                     dampedDragAnimation.release()
                     animationScope.launch {
@@ -1423,6 +1514,7 @@ fun RexLiquidBottomDock(
                 },
                 onDragCancel = {
                     val targetIdx = currentIndex.fastCoerceIn(0, tabsCount - 1)
+                    dragTargetValue = targetIdx.toFloat()
                     dampedDragAnimation.animateToValue(targetIdx.toFloat())
                     dampedDragAnimation.release()
                     animationScope.launch {
@@ -1430,9 +1522,14 @@ fun RexLiquidBottomDock(
                     }
                 },
                 onHorizontalDrag = { _, dragAmount ->
-                    val nextTarget = (dampedDragAnimation.targetValue + (dragAmount / tabWidthPx) * (if (isLtr) 1f else -1f))
-                        .fastCoerceIn(0f, (tabsCount - 1).toFloat())
-                    dampedDragAnimation.updateValue(nextTarget)
+                    dragTargetValue = computeNextDockDragTarget(
+                        currentTarget = dragTargetValue,
+                        dragAmountPx = dragAmount,
+                        tabWidthPx = tabWidthPx,
+                        tabsCount = tabsCount,
+                        isLtr = isLtr
+                    )
+                    dampedDragAnimation.updateValue(dragTargetValue)
                     animationScope.launch {
                         offsetAnimation.snapTo(offsetAnimation.value + dragAmount)
                     }
@@ -1464,18 +1561,26 @@ fun RexLiquidBottomDock(
                             effects = {
                                 val p = dampedDragAnimation.pressProgress
                                 vibrancy()
-                                blur(10f.dp.toPx())
-                                if (size.width > 4f && size.height > 4f) {
+                                blur(
+                                    (RexLiquidDockRefraction.TABS_LAYER_BLUR_REST_DP -
+                                        RexLiquidDockRefraction.TABS_LAYER_BLUR_PRESS_DELTA_DP * p).dp.toPx()
+                                )
+                                if (p > 0.01f && size.width > 4f && size.height > 4f) {
                                     lens(
-                                        refractionHeight = 20f.dp.toPx() * p,
-                                        refractionAmount = 24f.dp.toPx() * p
+                                        refractionHeight = (RexLiquidDockRefraction.TABS_LAYER_REFRACTION_HEIGHT_DP * p).dp.toPx()
+                                            .fastCoerceAtMost(size.minDimension * 0.48f),
+                                        refractionAmount = (RexLiquidDockRefraction.TABS_LAYER_REFRACTION_AMOUNT_DP * p).dp.toPx(),
+                                        depthEffect = true,
+                                        chromaticAberration = true
                                     )
                                 }
                             },
                             highlight = {
                                 Highlight.Default.copy(alpha = dampedDragAnimation.pressProgress)
                             },
-                            onDrawSurface = { drawRect(containerTint) }
+                            onDrawSurface = {
+                                drawRect(containerTint.copy(alpha = RexLiquidDockRefraction.TABS_LAYER_TINT_ALPHA))
+                            }
                         )
                         .height(dockHeight)
                         .fillMaxWidth()
@@ -1508,11 +1613,17 @@ fun RexLiquidBottomDock(
                             effects = {
                                 val p = dampedDragAnimation.pressProgress
                                 vibrancy()
-                                blur((18f - 4f * p).dp.toPx())
+                                blur(
+                                    (RexLiquidDockRefraction.PILL_BLUR_REST_DP -
+                                        RexLiquidDockRefraction.PILL_BLUR_PRESS_DELTA_DP * p).dp.toPx()
+                                )
                                 if (size.width > 4f && size.height > 4f) {
                                     lens(
-                                        refractionHeight = (10f + 8f * p).dp.toPx(),
-                                        refractionAmount = (16f + 12f * p).dp.toPx(),
+                                        refractionHeight = (RexLiquidDockRefraction.PILL_REFRACTION_HEIGHT_REST_DP +
+                                            RexLiquidDockRefraction.PILL_REFRACTION_HEIGHT_PRESS_DELTA_DP * p).dp.toPx()
+                                            .fastCoerceAtMost(size.minDimension * 0.48f),
+                                        refractionAmount = (RexLiquidDockRefraction.PILL_REFRACTION_AMOUNT_REST_DP +
+                                            RexLiquidDockRefraction.PILL_REFRACTION_AMOUNT_PRESS_DELTA_DP * p).dp.toPx(),
                                         depthEffect = true,
                                         chromaticAberration = true
                                     )
@@ -1520,7 +1631,10 @@ fun RexLiquidBottomDock(
                             },
                             highlight = {
                                 val p = dampedDragAnimation.pressProgress
-                                Highlight.Default.copy(alpha = (0.64f + p * 0.36f).coerceIn(0f, 1f))
+                                Highlight.Default.copy(
+                                    alpha = (RexLiquidDockRefraction.PILL_HIGHLIGHT_REST_ALPHA +
+                                        p * RexLiquidDockRefraction.PILL_HIGHLIGHT_PRESS_DELTA_ALPHA).coerceIn(0f, 1f)
+                                )
                             },
                             shadow = {
                                 val p = dampedDragAnimation.pressProgress
@@ -1531,7 +1645,8 @@ fun RexLiquidBottomDock(
                                 InnerShadow(
                                     radius = 3.dp + 5.dp * p,
                                     color = Color.White,
-                                    alpha = (0.40f + 0.44f * p).coerceIn(0f, 0.90f)
+                                    alpha = (RexLiquidDockRefraction.PILL_INNER_SHADOW_REST_ALPHA +
+                                        RexLiquidDockRefraction.PILL_INNER_SHADOW_PRESS_DELTA_ALPHA * p).coerceIn(0f, 0.92f)
                                 )
                             },
                             layerBlock = {
@@ -1546,9 +1661,13 @@ fun RexLiquidBottomDock(
                                 drawRect(
                                     Brush.verticalGradient(
                                         colors = listOf(
-                                            Color.White.copy(alpha = (0.26f - p * 0.08f).coerceAtLeast(0.10f)),
-                                            Color(0xFF121C34).copy(alpha = (0.52f - p * 0.18f).coerceAtLeast(0.28f)),
-                                            accentColor.copy(alpha = (0.30f - p * 0.10f).coerceAtLeast(0.12f))
+                                            Color.White.copy(alpha = (0.24f - p * 0.10f).coerceAtLeast(0.10f)),
+                                            Color(0xFF0B1324).copy(
+                                                alpha = (RexLiquidDockRefraction.PILL_CENTER_REST_ALPHA -
+                                                    p * RexLiquidDockRefraction.PILL_CENTER_PRESS_DELTA_ALPHA)
+                                                    .coerceAtLeast(0.16f)
+                                            ),
+                                            accentColor.copy(alpha = (0.28f - p * 0.10f).coerceAtLeast(0.12f))
                                         )
                                     )
                                 )
@@ -1626,7 +1745,7 @@ fun RexLiquidBottomDock(
                         onClick = {
                             currentIndex = idx
                             dampedDragAnimation.animateToValue(idx.toFloat())
-                            onTabSelected(idx)
+                            latestOnTabSelected(idx)
                         }
                     )
                 }
