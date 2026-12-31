@@ -104,6 +104,7 @@ import com.rexmusic.app.domain.model.PendingYouTubeAuthState
 import com.rexmusic.app.domain.model.RexAppThemeStyle
 import com.rexmusic.app.ui.theme.LocalRexGlassEnv
 import com.rexmusic.app.ui.theme.RexColors
+import com.rexmusic.app.ui.components.DockTabAction
 import com.rexmusic.app.ui.components.FloatingMiniPlayer
 import com.rexmusic.app.ui.components.LocalRexBottomChromeInset
 import com.rexmusic.app.ui.components.OnlineDetailModalDialog
@@ -111,6 +112,7 @@ import com.rexmusic.app.ui.components.RexAmbientBackground
 import com.rexmusic.app.ui.components.RexDockTabItem
 import com.rexmusic.app.ui.components.RexLiquidBottomDock
 import com.rexmusic.app.ui.components.rememberDynamicArtworkAccent
+import com.rexmusic.app.ui.components.resolveDockTabAction
 import com.rexmusic.app.ui.screens.DeviceProfilesScreen
 import com.rexmusic.app.ui.screens.DownloadsScreen
 import com.rexmusic.app.ui.screens.EqualizerScreen
@@ -796,13 +798,14 @@ fun RexAppShell(
                 val activeIdx = remember(mappedRoute) {
                     TOP_LEVEL_TABS.indexOfFirst { it.route == mappedRoute }.coerceAtLeast(0)
                 }
+                val latestCurrentRoute by rememberUpdatedState(currentRoute)
                 val onDockTabSelected: (Int) -> Unit = { idx ->
                     val targetRoute = TOP_LEVEL_TABS.getOrNull(idx)?.route
                     if (targetRoute != null) {
-                        if (targetRoute == RexRoutes.HOME) {
-                            if (currentRoute == RexRoutes.HOME) {
-                                homeScrollToTopNonce++
-                            } else {
+                        val activeRoute = navController.currentDestination?.route ?: latestCurrentRoute
+                        when (resolveDockTabAction(activeRoute, targetRoute, RexRoutes.HOME)) {
+                            DockTabAction.SCROLL_HOME_TO_TOP -> homeScrollToTopNonce++
+                            DockTabAction.NAVIGATE_HOME -> {
                                 val popped = navController.popBackStack(RexRoutes.HOME, inclusive = false)
                                 if (!popped) {
                                     navController.navigate(RexRoutes.HOME) {
@@ -811,14 +814,16 @@ fun RexAppShell(
                                     }
                                 }
                             }
-                        } else if (currentRoute != targetRoute) {
-                            val poppedExisting = navController.popBackStack(targetRoute, inclusive = false)
-                            if (!poppedExisting) {
-                                navController.navigate(targetRoute) {
-                                    popUpTo(RexRoutes.HOME) { saveState = false }
-                                    launchSingleTop = true
+                            DockTabAction.NAVIGATE_TAB -> {
+                                val poppedExisting = navController.popBackStack(targetRoute, inclusive = false)
+                                if (!poppedExisting) {
+                                    navController.navigate(targetRoute) {
+                                        popUpTo(RexRoutes.HOME) { saveState = false }
+                                        launchSingleTop = true
+                                    }
                                 }
                             }
+                            DockTabAction.NO_OP -> Unit
                         }
                     }
                 }
