@@ -39,3 +39,20 @@ Per RexMusic engineering & compliance guidelines, reference repositories were au
 To preserve license cleanliness and full compatibility with Android 8+ non-rooted devices while delivering every requested audiophile feature:
 - RexMusic's **Dual-Deck PCM Crossfade Engine** (`com.rexmusic.app.audio.engine`, `com.rexmusic.app.audio.crossfade`, `com.rexmusic.app.audio.silence`) and **12-Stage Float32 DSP Pipeline** (`com.rexmusic.app.audio.dsp`) are **clean-room original Kotlin implementations** using standard Android SDK APIs (`MediaExtractor`, `MediaCodec`, `AudioTrack`, `DynamicsProcessing`) and textbook DSP math (Bristow-Johnson biquad filters, Cooley-Tukey Radix-2 FFT, Schroeder reverb, Bauer BS2B crossfeed, equal-power crossfade curves).
 - No GPL-2.0 or GPL-3.0 source files were copied into RexMusic.
+
+---
+
+## Home Screen Widgets — Architecture & Design Inspiration
+
+RexMusic's 5 adaptive Home Screen Widgets (Compact Bar, Vinyl Turntable, Liquid Glass Player, Material 3 Card, and Mode Quick Hub) are **clean-room native `RemoteViews` + offscreen `Canvas` implementations**. No `androidx.glance` dependency is bundled, and zero GPL source code was copied.
+
+| Repository | Verified URL | License | Credit / Clean-Room Note |
+|---|---|---|---|
+| `androidx/androidx` (`glance-appwidget` ref.) | https://github.com/androidx/androidx | `Apache-2.0` | Reference for modern Jetpack AppWidget responsive sizing & Material You dynamic color architecture (no Glance dependency bundled). |
+| `android/platform-samples` | https://github.com/android/platform-samples | `Apache-2.0` | Reference for Android AppWidget `SizeF` responsive layouts & launcher configuration patterns. |
+| `RetroMusicPlayer/RetroMusicPlayer` | https://github.com/RetroMusicPlayer/RetroMusicPlayer | `GPL-3.0` (Ref.) | Design inspiration for multi-style music player widgets (classic, card, compact). Clean-room implementation; zero GPL code copied. |
+| `OxygenCobalt/Auxio` | https://github.com/OxygenCobalt/Auxio | `GPL-3.0` (Ref.) | Design inspiration for single-source-of-truth adaptive widget scaling & system Light/Dark integration. Clean-room implementation; zero GPL code copied. |
+| `PixelPlayerHQ/PixelPlayer` *(formerly `theovilardo/PixelPlayer`)* | https://github.com/PixelPlayerHQ/PixelPlayer | `GPL-3.0` (Ref.) | Design inspiration for Material 3 player card / mini-pill widget & cold-start media service action lesson. Clean-room implementation; zero GPL code copied. |
+| `FoedusProgramme/Gramophone` *(formerly `AkaneTan/Gramophone`)* | https://github.com/FoedusProgramme/Gramophone | `GPL-3.0` (Ref.) | Design inspiration for translucent & Material 3 expressive media widget layouts. Clean-room implementation; zero GPL code copied. |
+| `Kyant0/AndroidLiquidGlass` *(already dep & credited)* | https://github.com/Kyant0/AndroidLiquidGlass | `Apache-2.0` | Optical liquid glass aesthetic & specular rim/refraction language inspiring the Liquid Glass widget. |
+| `chrisbanes/haze` *(already dep & credited)* | https://github.com/chrisbanes/haze | `Apache-2.0` | Cross-version frosted glass aesthetic inspiration across Android 8+. |

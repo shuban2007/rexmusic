@@ -1543,7 +1543,14 @@ fun SettingsScreen(
                                                     "• TeamNewPipe NewPipeExtractor (v0.27.1): GPL-3.0-or-later\n" +
                                                     "• sigma67 ytmusicapi reference & InnerTube catalog schema: MIT\n" +
                                                     "• youtubedl-android & yt-dlp + FFmpeg (on-device acquisition): GPL-3.0 / LGPL\n" +
-                                                    "• Architectural References: YumaPlayer (GPL-3.0) and JamesDSPManager (GPL-2.0). RexMusic's DSP & Dual-Deck Crossfade engines are clean-room original implementations avoiding GPL-2.0/GPL-3.0 conflicts.",
+                                                    "• Architectural References: YumaPlayer (GPL-3.0) and JamesDSPManager (GPL-2.0). RexMusic's DSP & Dual-Deck Crossfade engines are clean-room original implementations avoiding GPL-2.0/GPL-3.0 conflicts.\n\n" +
+                                                    "Home Screen Widget References (clean-room native RemoteViews; no Glance dep bundled, zero GPL code copied):\n" +
+                                                    "• androidx/androidx (glance-appwidget ref.) & android/platform-samples: Apache-2.0\n" +
+                                                    "• RetroMusicPlayer/RetroMusicPlayer: GPL-3.0 (design inspiration)\n" +
+                                                    "• OxygenCobalt/Auxio: GPL-3.0 (design inspiration)\n" +
+                                                    "• PixelPlayerHQ/PixelPlayer: GPL-3.0 (design inspiration)\n" +
+                                                    "• FoedusProgramme/Gramophone: GPL-3.0 (design inspiration)\n" +
+                                                    "• Liquid Glass widget aesthetic also inspired by Kyant0/AndroidLiquidGlass & chrisbanes/haze: Apache-2.0",
                                                 style = MaterialTheme.typography.bodyMedium,
                                                 color = RexColors.TextSecondary
                                             )

@@ -125,6 +125,16 @@ If you listen with wired **In-Ear Monitors (IEMs)**, balanced **USB-C DAC dongle
 - **Isolated Online Mode & On-Device Downloads** — Keep Offline Local folders, **YouTube Music** (with authenticated listening history reporting that respects Share Listening Activity), and **Spotify** (OAuth 2.0 PKCE with your free Client ID and honest rate-limit cooldown) strictly separate, or paste any playlist/album/track link to download in **Lossless FLAC** or **320 kbps MP3** straight on your device.
 - **System Media & In-App Updates** — Reliable notification, lock-screen, Bluetooth, and Android Auto controls with resilient cover-art recovery plus lightweight update checks from our site.
 
+### Home Screen Widgets
+
+5 responsive native `RemoteViews` widgets built for phones and tablets — automatically syncing with all **3 themes** (*Vinyl Turntable*, *Material 3*, *Liquid Glass* + Light, Dark & pure-black AMOLED) and all **3 modes** (*Offline*, *YouTube Music*, *Spotify*):
+
+- **Compact Bar** (`4×1`) — Follows your active theme with mode badge, artwork, transport controls, and quick like on wider layouts.
+- **Vinyl Turntable** (`4×2`) — Offscreen micro-grooved platter, circular album label, and pivoting tonearm reacting to play/pause state.
+- **Liquid Glass Player** (`4×2`) — Blurred-artwork backdrop, frosted specular rim, progress snapshot, and wide-screen shortcuts.
+- **Material 3 Card** (`4×2`) — Android 12+ wallpaper dynamic colors with rounded artwork, pill Play button, and Light/Dark/AMOLED fallbacks.
+- **Mode Quick Hub** (`4×2`) — Active track header paired with 4 mode-smart shortcuts tailored to Offline, YouTube Music, or Spotify.
+
 ---
 
 ## Download & Install
@@ -151,9 +161,9 @@ If you listen with wired **In-Ear Monitors (IEMs)**, balanced **USB-C DAC dongle
 RexMusic would not exist without the incredible open-source projects, audio researchers, and Android libraries that power or inspired parts of this stack. Huge thanks to their maintainers and communities:
 
 ### UI, Blur & Motion
-- [**Kyant0 / AndroidLiquidGlass**](https://github.com/Kyant0/AndroidLiquidGlass) (`Apache-2.0`) — Real-time liquid glass shaders (`backdrop-android`), light refraction, and smooth capsule shapes (`shapes-android`).
+- [**Kyant0 / AndroidLiquidGlass**](https://github.com/Kyant0/AndroidLiquidGlass) (`Apache-2.0`) — Real-time liquid glass shaders (`backdrop-android`), light refraction, and smooth capsule shapes (`shapes-android`). Also inspires the Liquid Glass home screen widget aesthetic.
 - [**miller198 / ComposeCircleAudioVisualizer**](https://github.com/miller198/ComposeCircleAudioVisualizer) (`Apache-2.0`) — Catmull-Rom spline wave rings and radial pulse bars inspiring our zero-permission 32-band circular visualizers.
-- [**chrisbanes / Haze**](https://github.com/chrisbanes/haze) (`Apache-2.0`) — Cross-version frosted glass fallback for Android 8+ compatibility.
+- [**chrisbanes / Haze**](https://github.com/chrisbanes/haze) (`Apache-2.0`) — Cross-version frosted glass fallback for Android 8+ compatibility. Also inspires the frosted Liquid Glass home screen widget aesthetic.
 - [**Calvin-LL / Reorderable**](https://github.com/Calvin-LL/Reorderable) (`Apache-2.0`) — Tactile drag-and-drop queue sorting.
 - [**coil-kt / Coil 3**](https://github.com/coil-kt/coil) (`Apache-2.0`) — Fast asynchronous artwork loading paired with AndroidX Palette color extraction.
 - [**mrdoob / three.js**](https://github.com/mrdoob/three.js) (`MIT`) — Interactive WebGL frequency wave scene on the RexMusic website.
@@ -178,7 +188,22 @@ RexMusic would not exist without the incredible open-source projects, audio rese
 - [**Android Jetpack (`Compose`, `Navigation`, `Lifecycle`, `Room`, `DataStore`, `WorkManager`, `Palette`, `DocumentFile`, `Browser`)**](https://developer.android.com/jetpack) & [**Material Design Icons**](https://github.com/google/material-design-icons) (`Apache-2.0`) — Modern reactive UI, local persistence, folder access, and open-source icons.
 - [**Figtree & JetBrains Mono**](https://fonts.google.com) (`SIL OFL 1.1`) — Self-hosted typography used on the RexMusic website.
 
-> RexMusic's continuous crossfade engine and 12-stage DSP pipeline are original clean-room Kotlin/SDK implementations inspired by audio engineering research and the reference projects above. See [`app/docs/LICENSES_AND_ATTRIBUTION.md`](app/docs/LICENSES_AND_ATTRIBUTION.md) for the full dependency and license audit.
+### Home Screen Widgets (Architecture & Design Inspiration)
+
+All 5 widgets are clean-room native `RemoteViews` + offscreen `Canvas` implementations — no `androidx.glance` dependency is bundled and zero GPL code was copied.
+
+| Repository | License | Role / Attribution |
+|---|---|---|
+| [**androidx / androidx**](https://github.com/androidx/androidx) (`glance-appwidget` ref.) | `Apache-2.0` | Reference for modern Jetpack AppWidget responsive sizing & Material You dynamic color architecture (no Glance dependency bundled). |
+| [**android / platform-samples**](https://github.com/android/platform-samples) | `Apache-2.0` | Reference for Android AppWidget `SizeF` responsive layouts & launcher configuration patterns. |
+| [**RetroMusicPlayer / RetroMusicPlayer**](https://github.com/RetroMusicPlayer/RetroMusicPlayer) | `GPL-3.0` (Ref.) | Design inspiration for multi-style music player widgets (classic, card, compact). Clean-room implementation; zero GPL code copied. |
+| [**OxygenCobalt / Auxio**](https://github.com/OxygenCobalt/Auxio) | `GPL-3.0` (Ref.) | Design inspiration for single-source-of-truth adaptive widget scaling & system Light/Dark integration. Clean-room implementation; zero GPL code copied. |
+| [**PixelPlayerHQ / PixelPlayer**](https://github.com/PixelPlayerHQ/PixelPlayer) *(formerly `theovilardo/PixelPlayer`)* | `GPL-3.0` (Ref.) | Design inspiration for Material 3 player card / mini-pill widget & cold-start media service action lesson. Clean-room implementation; zero GPL code copied. |
+| [**FoedusProgramme / Gramophone**](https://github.com/FoedusProgramme/Gramophone) *(formerly `AkaneTan/Gramophone`)* | `GPL-3.0` (Ref.) | Design inspiration for translucent & Material 3 expressive media widget layouts. Clean-room implementation; zero GPL code copied. |
+| [**Kyant0 / AndroidLiquidGlass**](https://github.com/Kyant0/AndroidLiquidGlass) *(already credited above)* | `Apache-2.0` | Optical liquid glass aesthetic & specular rim/refraction language inspiring the Liquid Glass widget. |
+| [**chrisbanes / haze**](https://github.com/chrisbanes/haze) *(already credited above)* | `Apache-2.0` | Cross-version frosted glass aesthetic inspiration across Android 8+. |
+
+> RexMusic's continuous crossfade engine, 12-stage DSP pipeline, and 5 home screen widgets are original clean-room Kotlin/SDK implementations inspired by audio engineering research and the reference projects above. See [`app/docs/LICENSES_AND_ATTRIBUTION.md`](app/docs/LICENSES_AND_ATTRIBUTION.md) for the full dependency and license audit.
 
 ---
 
