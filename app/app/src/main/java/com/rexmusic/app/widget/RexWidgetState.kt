@@ -14,11 +14,26 @@ import kotlin.math.max
 import kotlin.math.roundToInt
 
 enum class RexWidgetKind {
+    SEARCH_PLAYER,
     COMPACT_BAR,
-    VINYL_TURNTABLE,
-    LIQUID_GLASS,
+    QUICK_HUB,
+    HERO_PLAYER
+}
+
+enum class RexWidgetStyle {
     MATERIAL_3,
-    QUICK_HUB
+    VINYL_STUDIO;
+
+    companion object {
+        fun defaultForAppTheme(appThemeStyle: RexAppThemeStyle): RexWidgetStyle =
+            if (appThemeStyle == RexAppThemeStyle.VINYL_STUDIO) VINYL_STUDIO else MATERIAL_3
+
+        fun fromRaw(raw: String?): RexWidgetStyle? {
+            val normalized = raw?.trim()?.uppercase() ?: return null
+            if (normalized.isEmpty()) return null
+            return entries.firstOrNull { it.name == normalized }
+        }
+    }
 }
 
 enum class RexWidgetDestination {
@@ -55,6 +70,7 @@ data class RexWidgetState(
     val originBadge: String = "",
     val appThemeStyle: RexAppThemeStyle = RexAppThemeStyle.VINYL_STUDIO,
     val themeColorMode: RexThemeColorMode = RexThemeColorMode.SYSTEM,
+    val widgetStyle: RexWidgetStyle = RexWidgetStyle.MATERIAL_3,
     val amoledPureBlack: Boolean = true,
     val hasTrack: Boolean = false,
     val artworkUri: String? = null,
@@ -89,6 +105,7 @@ data class RexWidgetTransitionKey(
     val originBadge: String,
     val appThemeStyle: RexAppThemeStyle,
     val themeColorMode: RexThemeColorMode,
+    val widgetStyle: RexWidgetStyle,
     val amoledPureBlack: Boolean,
     val artworkUri: String?,
     val artworkHash: Int,
@@ -112,6 +129,7 @@ fun RexWidgetState.toTransitionKey(artworkHash: Int = 0): RexWidgetTransitionKey
         originBadge = originBadge,
         appThemeStyle = appThemeStyle,
         themeColorMode = themeColorMode,
+        widgetStyle = widgetStyle,
         amoledPureBlack = amoledPureBlack,
         artworkUri = artworkUri,
         artworkHash = artworkHash,
@@ -167,6 +185,7 @@ object RexWidgetSnapshotStore {
     private const val KEY_ORIGIN_BADGE = "origin_badge"
     private const val KEY_APP_THEME_STYLE = "app_theme_style"
     private const val KEY_THEME_COLOR_MODE = "theme_color_mode"
+    private const val KEY_WIDGET_STYLE = "widget_style"
     private const val KEY_AMOLED_PURE_BLACK = "amoled_pure_black"
     private const val KEY_HAS_TRACK = "has_track"
     private const val KEY_ARTWORK_URI = "artwork_uri"
@@ -195,6 +214,7 @@ object RexWidgetSnapshotStore {
             .putString(KEY_ORIGIN_BADGE, state.originBadge)
             .putString(KEY_APP_THEME_STYLE, state.appThemeStyle.name)
             .putString(KEY_THEME_COLOR_MODE, state.themeColorMode.name)
+            .putString(KEY_WIDGET_STYLE, state.widgetStyle.name)
             .putBoolean(KEY_AMOLED_PURE_BLACK, state.amoledPureBlack)
             .putBoolean(KEY_HAS_TRACK, state.hasTrack)
             .putString(KEY_ARTWORK_URI, state.artworkUri)
@@ -216,6 +236,9 @@ object RexWidgetSnapshotStore {
         val colorMode = prefs.getString(KEY_THEME_COLOR_MODE, null)
             ?.let { raw -> RexThemeColorMode.entries.firstOrNull { it.name == raw } }
             ?: RexThemeColorMode.SYSTEM
+        val widgetStyle = prefs.getString(KEY_WIDGET_STYLE, null)
+            ?.let { raw -> RexWidgetStyle.fromRaw(raw) }
+            ?: RexWidgetStyle.MATERIAL_3
 
         return RexWidgetState(
             trackId = prefs.getLong(KEY_TRACK_ID, 0L),
@@ -233,6 +256,7 @@ object RexWidgetSnapshotStore {
             originBadge = prefs.getString(KEY_ORIGIN_BADGE, "").orEmpty(),
             appThemeStyle = themeStyle,
             themeColorMode = colorMode,
+            widgetStyle = widgetStyle,
             amoledPureBlack = prefs.getBoolean(KEY_AMOLED_PURE_BLACK, true),
             hasTrack = prefs.getBoolean(KEY_HAS_TRACK, false),
             artworkUri = prefs.getString(KEY_ARTWORK_URI, null),

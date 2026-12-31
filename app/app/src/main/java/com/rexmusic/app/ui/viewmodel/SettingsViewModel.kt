@@ -30,6 +30,7 @@ import com.rexmusic.app.domain.model.YouTubeMusicAccountSession
 import com.rexmusic.app.domain.model.YouTubePlaylist
 import com.rexmusic.app.service.YouTubeAuthKeepAliveService
 import com.rexmusic.app.ui.components.YouTubeBrowserCapturePayload
+import com.rexmusic.app.widget.RexWidgetStyle
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -256,6 +257,10 @@ class SettingsViewModel @Inject constructor(
 
     fun setThemeColorMode(mode: RexThemeColorMode) {
         viewModelScope.launch { prefsRepo.setThemeColorMode(mode) }
+    }
+
+    fun setWidgetStyle(style: RexWidgetStyle) {
+        viewModelScope.launch { prefsRepo.setWidgetStyle(style) }
     }
 
     fun setAlbumVisualizerStyle(style: AlbumVisualizerStyle) {

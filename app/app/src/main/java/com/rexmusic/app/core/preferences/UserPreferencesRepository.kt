@@ -32,6 +32,7 @@ import com.rexmusic.app.domain.model.PendingYouTubeAuthState
 import com.rexmusic.app.domain.model.SavedOnlineCollection
 import com.rexmusic.app.domain.model.YouTubeMusicAccountSession
 import com.rexmusic.app.domain.model.YouTubeMusicCredentials
+import com.rexmusic.app.widget.RexWidgetStyle
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
@@ -112,7 +113,8 @@ data class UserPreferencesSnapshot(
     val favoriteAlbumKeys: Set<String> = emptySet(),
     val favoritePlaylistKeys: Set<String> = emptySet(),
     val subscribedArtists: Set<String> = emptySet(),
-    val savedOnlineCollections: List<SavedOnlineCollection> = emptyList()
+    val savedOnlineCollections: List<SavedOnlineCollection> = emptyList(),
+    val widgetStyle: RexWidgetStyle = RexWidgetStyle.defaultForAppTheme(appThemeStyle)
 )
 
 data class SpotifyTokens(
@@ -136,6 +138,7 @@ class UserPreferencesRepository @Inject constructor(
         val SORT_ORDER = stringPreferencesKey("sort_order")
         val APP_THEME_STYLE = stringPreferencesKey("app_theme_style")
         val THEME_COLOR_MODE = stringPreferencesKey("theme_color_mode")
+        val WIDGET_STYLE = stringPreferencesKey("widget_style")
         val LIQUID_GLASS_QUALITY = stringPreferencesKey("liquid_glass_quality")
         val ALBUM_VISUALIZER_STYLE = stringPreferencesKey("album_visualizer_style")
         val VISUALIZER_INTENSITY = floatPreferencesKey("visualizer_intensity")
@@ -264,6 +267,13 @@ class UserPreferencesRepository @Inject constructor(
             runCatching { json.decodeFromString<DspSettings>(raw) }.getOrNull()
         } ?: DspSettings()
 
+        val resolvedAppThemeStyle = prefs.safeString(Keys.APP_THEME_STYLE)?.let {
+            runCatching { RexAppThemeStyle.valueOf(it) }.getOrNull()
+        } ?: RexAppThemeStyle.VINYL_STUDIO
+        val resolvedWidgetStyle = prefs.safeString(Keys.WIDGET_STYLE)?.let {
+            RexWidgetStyle.fromRaw(it)
+        } ?: RexWidgetStyle.defaultForAppTheme(resolvedAppThemeStyle)
+
         UserPreferencesSnapshot(
             scanMode = prefs.safeString(Keys.SCAN_MODE)?.let {
                 runCatching { LibraryScanMode.valueOf(it) }.getOrNull()
@@ -272,9 +282,7 @@ class UserPreferencesRepository @Inject constructor(
             sortOrder = prefs.safeString(Keys.SORT_ORDER)?.let {
                 runCatching { TrackSortOrder.valueOf(it) }.getOrNull()
             } ?: TrackSortOrder.TITLE_ASC,
-            appThemeStyle = prefs.safeString(Keys.APP_THEME_STYLE)?.let {
-                runCatching { RexAppThemeStyle.valueOf(it) }.getOrNull()
-            } ?: RexAppThemeStyle.VINYL_STUDIO,
+            appThemeStyle = resolvedAppThemeStyle,
             themeColorMode = prefs.safeString(Keys.THEME_COLOR_MODE)?.let {
                 runCatching { RexThemeColorMode.valueOf(it) }.getOrNull()
             } ?: RexThemeColorMode.SYSTEM,
@@ -395,7 +403,8 @@ class UserPreferencesRepository @Inject constructor(
             favoriteAlbumKeys = prefs.safeStringSet(Keys.FAVORITE_ALBUM_KEYS) ?: emptySet(),
             favoritePlaylistKeys = prefs.safeStringSet(Keys.FAVORITE_PLAYLIST_KEYS) ?: emptySet(),
             subscribedArtists = prefs.safeStringSet(Keys.SUBSCRIBED_ARTISTS) ?: emptySet(),
-            savedOnlineCollections = decodeSavedOnlineCollections(prefs.safeString(Keys.SAVED_ONLINE_COLLECTIONS_JSON))
+            savedOnlineCollections = decodeSavedOnlineCollections(prefs.safeString(Keys.SAVED_ONLINE_COLLECTIONS_JSON)),
+            widgetStyle = resolvedWidgetStyle
         )
     }
 
@@ -439,6 +448,10 @@ class UserPreferencesRepository @Inject constructor(
 
     suspend fun setThemeColorMode(mode: RexThemeColorMode) {
         context.rexDataStore.edit { it[Keys.THEME_COLOR_MODE] = mode.name }
+    }
+
+    suspend fun setWidgetStyle(style: RexWidgetStyle) {
+        context.rexDataStore.edit { it[Keys.WIDGET_STYLE] = style.name }
     }
 
     suspend fun setLiquidGlassQuality(quality: LiquidGlassQuality) {

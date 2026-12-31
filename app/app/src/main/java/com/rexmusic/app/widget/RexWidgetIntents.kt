@@ -36,6 +36,7 @@ object RexWidgetIntents {
         Intent(context.applicationContext, RexWidgetActionReceiver::class.java).apply {
             this.action = action
             `package` = context.packageName
+            addFlags(Intent.FLAG_RECEIVER_FOREGROUND)
         }
 
     fun actionIntent(context: Context, action: String, requestCode: Int): PendingIntent =

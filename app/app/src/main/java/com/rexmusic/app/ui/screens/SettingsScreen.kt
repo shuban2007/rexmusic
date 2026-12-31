@@ -118,6 +118,7 @@ import com.rexmusic.app.ui.components.RexLiquidSlider
 import com.rexmusic.app.ui.components.SpotifyConnectCard
 import com.rexmusic.app.ui.components.YouTubeMusicLoginDialog
 import com.rexmusic.app.ui.components.rexChromeBottomPadding
+import com.rexmusic.app.widget.RexWidgetStyle
 import com.rexmusic.app.ui.theme.LocalRexGlassEnv
 import com.rexmusic.app.ui.theme.RexColors
 import com.rexmusic.app.ui.theme.RexGlassEnvironment
@@ -803,51 +804,53 @@ fun SettingsScreen(
                                                 }
                                             }
 
-                                            if (prefs.appThemeStyle == RexAppThemeStyle.VINYL_STUDIO ||
-                                                prefs.appThemeStyle == RexAppThemeStyle.MATERIAL_3
-                                            ) {
-                                                Text(
-                                                    if (prefs.appThemeStyle == RexAppThemeStyle.MATERIAL_3) {
-                                                        "Material 3 Appearance"
-                                                    } else {
-                                                        "Vinyl Theme Appearance"
-                                                    },
-                                                    style = MaterialTheme.typography.titleMedium,
-                                                    color = RexColors.TextPrimary
-                                                )
-                                                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                                                    RexThemeColorMode.entries.forEachIndexed { idx, mode ->
-                                                        SegmentedButton(
-                                                            selected = prefs.themeColorMode == mode,
-                                                            onClick = { viewModel.setThemeColorMode(mode) },
-                                                            shape = SegmentedButtonDefaults.itemShape(
-                                                                index = idx,
-                                                                count = RexThemeColorMode.entries.size
-                                                            ),
-                                                            icon = {
-                                                                Icon(
-                                                                    imageVector = when (mode) {
-                                                                        RexThemeColorMode.SYSTEM -> Icons.Rounded.BrightnessAuto
-                                                                        RexThemeColorMode.LIGHT -> Icons.Rounded.LightMode
-                                                                        RexThemeColorMode.DARK -> Icons.Rounded.DarkMode
-                                                                    },
-                                                                    contentDescription = null,
-                                                                    modifier = Modifier.size(16.dp)
-                                                                )
-                                                            }
-                                                        ) {
-                                                            Text(
-                                                                when (mode) {
-                                                                    RexThemeColorMode.SYSTEM -> "Auto"
-                                                                    RexThemeColorMode.LIGHT -> "Light"
-                                                                    RexThemeColorMode.DARK -> "Dark"
+                                            Text(
+                                                text = when (prefs.appThemeStyle) {
+                                                    RexAppThemeStyle.MATERIAL_3 -> "Material 3 Appearance"
+                                                    RexAppThemeStyle.VINYL_STUDIO -> "Vinyl Theme Appearance"
+                                                    RexAppThemeStyle.LIQUID_GLASS -> "Appearance"
+                                                },
+                                                style = MaterialTheme.typography.titleMedium,
+                                                color = RexColors.TextPrimary
+                                            )
+                                            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                                                RexThemeColorMode.entries.forEachIndexed { idx, mode ->
+                                                    SegmentedButton(
+                                                        selected = prefs.themeColorMode == mode,
+                                                        onClick = { viewModel.setThemeColorMode(mode) },
+                                                        shape = SegmentedButtonDefaults.itemShape(
+                                                            index = idx,
+                                                            count = RexThemeColorMode.entries.size
+                                                        ),
+                                                        icon = {
+                                                            Icon(
+                                                                imageVector = when (mode) {
+                                                                    RexThemeColorMode.SYSTEM -> Icons.Rounded.BrightnessAuto
+                                                                    RexThemeColorMode.LIGHT -> Icons.Rounded.LightMode
+                                                                    RexThemeColorMode.DARK -> Icons.Rounded.DarkMode
                                                                 },
-                                                                maxLines = 1
+                                                                contentDescription = null,
+                                                                modifier = Modifier.size(16.dp)
                                                             )
                                                         }
+                                                    ) {
+                                                        Text(
+                                                            when (mode) {
+                                                                RexThemeColorMode.SYSTEM -> "Auto"
+                                                                RexThemeColorMode.LIGHT -> "Light"
+                                                                RexThemeColorMode.DARK -> "Dark"
+                                                            },
+                                                            maxLines = 1
+                                                        )
                                                     }
                                                 }
-                                            } else {
+                                            }
+                                            if (prefs.appThemeStyle == RexAppThemeStyle.LIQUID_GLASS) {
+                                                Text(
+                                                    text = "Controls Light/Dark on Vinyl, Material 3 & Home Screen Widgets (Liquid Glass stays dark)",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = RexColors.TextSecondary
+                                                )
                                                 Text(
                                                     "Liquid Glass Mode",
                                                     style = MaterialTheme.typography.titleMedium,
@@ -876,6 +879,42 @@ fun SettingsScreen(
                                                             Text(quality.label, style = MaterialTheme.typography.titleMedium, color = RexColors.TextPrimary)
                                                             Text(quality.description, style = MaterialTheme.typography.bodyMedium, color = RexColors.TextSecondary)
                                                         }
+                                                    }
+                                                }
+                                            }
+
+                                            Text(
+                                                "Widget Style",
+                                                style = MaterialTheme.typography.titleMedium,
+                                                color = RexColors.TextPrimary
+                                            )
+                                            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                                                RexWidgetStyle.entries.forEachIndexed { idx, style ->
+                                                    SegmentedButton(
+                                                        selected = prefs.widgetStyle == style,
+                                                        onClick = { viewModel.setWidgetStyle(style) },
+                                                        shape = SegmentedButtonDefaults.itemShape(
+                                                            index = idx,
+                                                            count = RexWidgetStyle.entries.size
+                                                        ),
+                                                        icon = {
+                                                            Icon(
+                                                                imageVector = when (style) {
+                                                                    RexWidgetStyle.MATERIAL_3 -> Icons.Rounded.Palette
+                                                                    RexWidgetStyle.VINYL_STUDIO -> Icons.Rounded.Album
+                                                                },
+                                                                contentDescription = null,
+                                                                modifier = Modifier.size(16.dp)
+                                                            )
+                                                        }
+                                                    ) {
+                                                        Text(
+                                                            when (style) {
+                                                                RexWidgetStyle.MATERIAL_3 -> "Material 3"
+                                                                RexWidgetStyle.VINYL_STUDIO -> "Vinyl"
+                                                            },
+                                                            maxLines = 1
+                                                        )
                                                     }
                                                 }
                                             }
