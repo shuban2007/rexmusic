@@ -59,6 +59,7 @@ open class RexWidgetActionReceiver : BroadcastReceiver() {
                 } catch (err: Throwable) {
                     Log.w(TAG, "Widget action '$action' failed", err)
                 } finally {
+                    RexWidgetUpdateCoordinator.requestImmediateSync(forceFull = false)
                     finishOnce?.invoke()
                 }
             }

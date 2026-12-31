@@ -1,19 +1,19 @@
 {
-  "versionCode": 75,
-  "versionName": "1.0.58",
+  "versionCode": 76,
+  "versionName": "1.0.59",
   "publishedAt": "2026-12-31",
   "downloadPageUrl": "https://rexmusic.antideploy.app/download",
-  "apkUrl": "https://github.com/shuban2007/rexmusic/releases/download/v1.0.58/RexMusic-1.0.58.apk",
-  "githubReleaseUrl": "https://github.com/shuban2007/rexmusic/releases/tag/v1.0.58",
-  "fileName": "RexMusic-1.0.58.apk",
+  "apkUrl": "https://github.com/shuban2007/rexmusic/releases/download/v1.0.59/RexMusic-1.0.59.apk",
+  "githubReleaseUrl": "https://github.com/shuban2007/rexmusic/releases/tag/v1.0.59",
+  "fileName": "RexMusic-1.0.59.apk",
   "fileSizeLabel": "86.9 MB",
   "minAndroid": "Android 8+",
   "targetSdk": 35,
-  "sha256": "b9f593893be9daecb175aad4f40701ddee62f2fd27f257c479538e016def6b69",
+  "sha256": "22cc35196d661146b3062a75f778a5134672160d027c87d17cd5b0d9f1a9b783",
   "releaseNotes": [
-    "Reverted the v1.0.56 HTTP 403 / Dns.SYSTEM / TVHTML5_SIMPLY_EMBEDDED_PLAYER playback changes back to the fast, stable v1.0.55 streaming stack (OnlineExoPlayerController, YoutubeChunkedOkHttpDataSource, YouTubeMusicOnlineRepository) to fix continuous buffering across songs",
-    "Removed all 9 recreated cartoonish widget vinyl/tonearm vectors, AVDs, and animators and rebuilt both Vinyl widgets directly from the real player page components (VinylPlayerView.kt platter math + photographic @drawable/vinyl_tonearm PNG)",
-    "Matched VinylPlayerView.kt turntable geometry pixel-for-pixel: 56 concentric micro-grooves with 3 band gaps, deadwax ring, stationary two-lobed SweepGradient lacquer sheen, recessed gimbal plinth, and rotated tonearm drop shadow",
-    "Added smooth damped-spring tonearm drop/lift animations (dampingRatio 0.72, stiffness 125) using the real @drawable/vinyl_tonearm PNG and real circular center album-art label + chrome spindle rotation at 22°/sec (preserving angle on pause and stopping automatically on pause, idle, or screen-off)"
+    "Added RexWidgetSyncEngine — a validation, sanitization, and monotonic generation-guarded engine making Material 3 ↔ Vinyl widget style switches atomic and glitch-free (cancels/joins spin loops, clears stale caches, lands in steady state, and falls back to single-bucket RemoteViews on OEM launcher hiccups)",
+    "Fixed frozen widget timelines and stale metadata by observing the live ticking playbackManager.positionMs flow alongside uiState, currentArtwork, preferences, and system night mode — keeping controls, cover art, and progress continuously synced without waiting for a button tap",
+    "Added a lightweight 1 Hz local widget heartbeat (zero network/API calls, zero rate-limit impact) that smoothly updates timelines every second while playing and automatically recovers the Vinyl spin loop if paused by the OS",
+    "Upgraded the Vinyl center-label rotation loop to render fresh immutable 64×64 / 96×96 bitmaps at 22°/sec (160ms step) inside a mutex- and generation-guarded loop so GPU texture caching never freezes the spinning label"
   ]
 }

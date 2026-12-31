@@ -56,18 +56,21 @@ object RexWidgetProviders {
     fun updateVinylLabelRotationOnly(
         context: Context,
         compactLabelBitmap: android.graphics.Bitmap?,
-        heroLabelBitmap: android.graphics.Bitmap?
+        heroLabelBitmap: android.graphics.Bitmap?,
+        expectedGeneration: Long = RexWidgetSyncEngine.currentGeneration()
     ) {
+        if (!RexWidgetSyncEngine.isGenerationCurrent(expectedGeneration)) return
         val manager = AppWidgetManager.getInstance(context) ?: return
         if (compactLabelBitmap != null) {
             val ids = manager.getAppWidgetIds(ComponentName(context, RexCompactBarWidgetProvider::class.java))
-            if (ids.isNotEmpty()) {
+            if (ids.isNotEmpty() && RexWidgetSyncEngine.isGenerationCurrent(expectedGeneration)) {
                 val rv = RexWidgetRemoteViewsBuilder.buildPartialVinylLabelRemoteViews(
                     context = context,
                     kind = RexWidgetKind.COMPACT_BAR,
                     rotatedLabelBitmap = compactLabelBitmap
                 )
                 for (appWidgetId in ids) {
+                    if (!RexWidgetSyncEngine.isGenerationCurrent(expectedGeneration)) return
                     runCatching { manager.partiallyUpdateAppWidget(appWidgetId, rv) }
                         .onFailure { Log.w("RexWidgetProviders", "Failed partial vinyl spin for compact $appWidgetId", it) }
                 }
@@ -75,13 +78,14 @@ object RexWidgetProviders {
         }
         if (heroLabelBitmap != null) {
             val ids = manager.getAppWidgetIds(ComponentName(context, RexMaterial3WidgetProvider::class.java))
-            if (ids.isNotEmpty()) {
+            if (ids.isNotEmpty() && RexWidgetSyncEngine.isGenerationCurrent(expectedGeneration)) {
                 val rv = RexWidgetRemoteViewsBuilder.buildPartialVinylLabelRemoteViews(
                     context = context,
                     kind = RexWidgetKind.HERO_PLAYER,
                     rotatedLabelBitmap = heroLabelBitmap
                 )
                 for (appWidgetId in ids) {
+                    if (!RexWidgetSyncEngine.isGenerationCurrent(expectedGeneration)) return
                     runCatching { manager.partiallyUpdateAppWidget(appWidgetId, rv) }
                         .onFailure { Log.w("RexWidgetProviders", "Failed partial vinyl spin for hero $appWidgetId", it) }
                 }
@@ -89,7 +93,12 @@ object RexWidgetProviders {
         }
     }
 
-    fun updateProgressOnly(context: Context, state: RexWidgetState) {
+    fun updateProgressOnly(
+        context: Context,
+        state: RexWidgetState,
+        expectedGeneration: Long = RexWidgetSyncEngine.currentGeneration()
+    ) {
+        if (!RexWidgetSyncEngine.isGenerationCurrent(expectedGeneration)) return
         val manager = AppWidgetManager.getInstance(context) ?: return
         val ids = manager.getAppWidgetIds(ComponentName(context, RexMaterial3WidgetProvider::class.java))
         if (ids.isEmpty()) return
@@ -99,6 +108,7 @@ object RexWidgetProviders {
             state = state
         ) ?: return
         for (appWidgetId in ids) {
+            if (!RexWidgetSyncEngine.isGenerationCurrent(expectedGeneration)) return
             runCatching {
                 manager.partiallyUpdateAppWidget(appWidgetId, partial)
             }.onFailure {
@@ -117,13 +127,14 @@ object RexWidgetProviders {
         previousIsPlaying: Boolean? = null,
         turntableAngleDeg: Float = 0f
     ) {
+        val sanitized = RexWidgetSyncEngine.sanitizeState(state)
         for (appWidgetId in appWidgetIds) {
-            runCatching {
-                val options = manager.getAppWidgetOptions(appWidgetId)
+            val options = runCatching { manager.getAppWidgetOptions(appWidgetId) }.getOrNull()
+            val primaryOk = runCatching {
                 val rv = RexWidgetRemoteViewsBuilder.buildResponsiveRemoteViews(
                     context = context,
                     kind = kind,
-                    state = state,
+                    state = sanitized,
                     artworkBytes = artworkBytes,
                     options = options,
                     previousIsPlaying = previousIsPlaying,
@@ -131,7 +142,27 @@ object RexWidgetProviders {
                 )
                 manager.updateAppWidget(appWidgetId, rv)
             }.onFailure {
-                Log.w("RexWidgetProviders", "Failed update for $kind widget $appWidgetId", it)
+                Log.w("RexWidgetProviders", "Primary responsive update failed for $kind widget $appWidgetId; retrying single-bucket", it)
+            }.isSuccess
+
+            if (!primaryOk) {
+                runCatching {
+                    val minW = options?.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 0) ?: 0
+                    val minH = options?.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 0) ?: 0
+                    val bucket = RexWidgetRemoteViewsBuilder.selectBucket(kind, minW, minH)
+                    val fallbackRv = RexWidgetRemoteViewsBuilder.buildForBucket(
+                        context = context,
+                        kind = kind,
+                        state = sanitized,
+                        artworkBytes = artworkBytes,
+                        bucket = bucket,
+                        previousIsPlaying = null,
+                        turntableAngleDeg = turntableAngleDeg
+                    )
+                    manager.updateAppWidget(appWidgetId, fallbackRv)
+                }.onFailure {
+                    Log.w("RexWidgetProviders", "Fallback single-bucket update failed for $kind widget $appWidgetId", it)
+                }
             }
         }
     }
@@ -140,6 +171,11 @@ object RexWidgetProviders {
 abstract class BaseRexWidgetProvider(
     private val kind: RexWidgetKind
 ) : AppWidgetProvider() {
+
+    override fun onEnabled(context: Context) {
+        super.onEnabled(context)
+        RexWidgetUpdateCoordinator.requestImmediateSync(forceFull = true)
+    }
 
     override fun onUpdate(
         context: Context,
@@ -162,6 +198,7 @@ abstract class BaseRexWidgetProvider(
             artworkBytes = artworkBytes,
             previousIsPlaying = null
         )
+        RexWidgetUpdateCoordinator.requestImmediateSync(forceFull = true)
     }
 
     override fun onAppWidgetOptionsChanged(
@@ -184,7 +221,8 @@ abstract class BaseRexWidgetProvider(
             options = newOptions,
             previousIsPlaying = null
         )
-        appWidgetManager.updateAppWidget(appWidgetId, rv)
+        runCatching { appWidgetManager.updateAppWidget(appWidgetId, rv) }
+        RexWidgetUpdateCoordinator.requestImmediateSync(forceFull = true)
     }
 }
 

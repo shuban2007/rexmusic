@@ -398,6 +398,99 @@ class RexWidgetRendererTest {
         assertEquals(500, inflated.findViewById<android.widget.ProgressBar>(R.id.widget_progress_spotify).progress)
     }
 
+    @Test
+    fun `RexWidgetSyncEngine cleanly isolates style switches live position ticks and generation guards`() {
+        val base = RexWidgetState(
+            trackId = 12L,
+            title = "Song",
+            artist = "Artist",
+            durationMs = 200_000L,
+            positionMs = 15_000L,
+            isPlaying = true,
+            widgetStyle = RexWidgetStyle.MATERIAL_3,
+            hasTrack = true
+        )
+        val initial = RexWidgetSyncEngine.planUpdate(
+            previousState = null,
+            previousTransitionKey = null,
+            previousNightMask = RexWidgetSyncEngine.UNKNOWN_NIGHT_MASK,
+            previousProgressBucket = -1L,
+            rawNextState = base,
+            artworkHash = 11,
+            nextNightMask = 0
+        )
+        assertEquals(RexWidgetSyncEngine.UpdateAction.FULL_STYLE_SWITCH, initial.action)
+        assertNull(initial.previousIsPlayingForAnimation)
+
+        // 1s live position advance triggers PARTIAL_PROGRESS_ONLY (never NO_OP and never full redraw)
+        val tick = RexWidgetSyncEngine.planUpdate(
+            previousState = initial.sanitizedState,
+            previousTransitionKey = initial.transitionKey,
+            previousNightMask = initial.effectiveNightModeMask,
+            previousProgressBucket = RexWidgetSyncEngine.progressBucketMs(initial.sanitizedState),
+            rawNextState = base.copy(positionMs = 16_200L),
+            artworkHash = 11,
+            nextNightMask = 0
+        )
+        assertEquals(RexWidgetSyncEngine.UpdateAction.PARTIAL_PROGRESS_ONLY, tick.action)
+
+        // Switching Material 3 -> Vinyl forces FULL_STYLE_SWITCH with steady-state arm (previousIsPlaying = null)
+        val styleSwitch = RexWidgetSyncEngine.planUpdate(
+            previousState = tick.sanitizedState,
+            previousTransitionKey = tick.transitionKey,
+            previousNightMask = tick.effectiveNightModeMask,
+            previousProgressBucket = RexWidgetSyncEngine.progressBucketMs(tick.sanitizedState),
+            rawNextState = tick.sanitizedState.copy(widgetStyle = RexWidgetStyle.VINYL_STUDIO),
+            artworkHash = 11,
+            nextNightMask = 0
+        )
+        assertEquals(RexWidgetSyncEngine.UpdateAction.FULL_STYLE_SWITCH, styleSwitch.action)
+        assertNull("Style switch must land cleanly in steady state", styleSwitch.previousIsPlayingForAnimation)
+
+        // Generation guard rejects stale partial updates from before a style switch
+        val oldGen = RexWidgetSyncEngine.currentGeneration()
+        val newGen = RexWidgetSyncEngine.nextGeneration()
+        assertFalse(RexWidgetSyncEngine.isGenerationCurrent(oldGen))
+        assertTrue(RexWidgetSyncEngine.isGenerationCurrent(newGen))
+
+        // Out-of-bounds position gets safely clamped to durationMs
+        val clamped = RexWidgetSyncEngine.sanitizeState(base.copy(positionMs = 999_999L))
+        assertEquals(200_000L, clamped.positionMs)
+
+        // Fresh immutable bitmap returned per rotation call so HyperOS GPU texture cache never aliases
+        val palette = RexWidgetArtworkRenderer.resolvePalette(context, base.copy(widgetStyle = RexWidgetStyle.VINYL_STUDIO), isLight = false)
+        val labelBase = RexWidgetArtworkRenderer.renderVinylLabelBase(context, RexWidgetKind.HERO_PLAYER, base, sampleArtBytes(), palette)
+        val frame1 = RexWidgetArtworkRenderer.renderRotatedVinylLabel(labelBase, 10f)
+        val frame2 = RexWidgetArtworkRenderer.renderRotatedVinylLabel(labelBase, 22f)
+        assertTrue(frame1 !== frame2)
+    }
+
+    @Test
+    fun `buildRexWidgetState reads live positionMs instead of stale uiState positionMs`() {
+        val track = com.rexmusic.app.domain.model.Track(
+            id = 42L,
+            contentUri = "https://example.com/track",
+            title = "Live Track",
+            artist = "Artist",
+            album = "Album",
+            durationMs = 180_000L
+        )
+        val staleUi = com.rexmusic.app.domain.model.PlaybackUiState(
+            currentTrack = track,
+            isPlaying = true,
+            durationMs = 180_000L,
+            positionMs = 0L
+        )
+        val state = RexWidgetUpdateCoordinator.buildRexWidgetState(
+            playbackState = staleUi,
+            livePositionMs = 74_500L,
+            activeNotificationSource = com.rexmusic.app.domain.source.MusicSourceKind.SPOTIFY,
+            prefs = com.rexmusic.app.core.preferences.UserPreferencesSnapshot()
+        )
+        assertEquals(74_500L, state.positionMs)
+        assertEquals(74_500f / 180_000f, state.progressFraction, 0.001f)
+    }
+
     private fun sampleArtBytes(): ByteArray = ByteArrayOutputStream().use { out ->
         Bitmap.createBitmap(48, 48, Bitmap.Config.ARGB_8888).apply {
             eraseColor(Color.parseColor("#FF2D9CFF"))
