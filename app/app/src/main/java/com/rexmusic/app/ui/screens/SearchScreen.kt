@@ -1,5 +1,6 @@
 package com.rexmusic.app.ui.screens
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -16,6 +17,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -33,21 +35,27 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.SuggestionChip
+import androidx.compose.material3.SuggestionChipDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
@@ -56,6 +64,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.rexmusic.app.domain.model.AlbumSummary
 import com.rexmusic.app.domain.model.ArtistSummary
+import com.rexmusic.app.domain.model.LiquidGlassQuality
 import com.rexmusic.app.domain.model.OnlineItemType
 import com.rexmusic.app.domain.model.OnlineSearchFilter
 import com.rexmusic.app.domain.model.Playlist
@@ -69,6 +78,9 @@ import com.rexmusic.app.ui.components.formatDurationMs
 import com.rexmusic.app.ui.components.rexChromeBottomPadding
 import com.rexmusic.app.ui.theme.LocalRexGlassEnv
 import com.rexmusic.app.ui.theme.RexColors
+import com.rexmusic.app.ui.theme.RexGlassEnvironment
+import com.rexmusic.app.ui.theme.RexLiquidGlassTokens
+import com.rexmusic.app.ui.theme.adaptiveLiquidGlass
 import com.rexmusic.app.ui.viewmodel.LibraryViewModel
 import com.rexmusic.app.ui.viewmodel.OnlineMusicViewModel
 import com.rexmusic.app.ui.viewmodel.PlaybackViewModel
@@ -137,6 +149,23 @@ fun SearchScreen(
             IconButton(onClick = onBack) {
                 Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back", tint = RexColors.TextPrimary)
             }
+            val searchShape = remember { RoundedCornerShape(18.dp) }
+            val searchFieldModifier = if (env.isLiquidGlass) {
+                val base = if (env.amoledPureBlack) Color(0xFF070B14) else Color(0xFF0E162A)
+                val tintAlpha = if (env.quality == LiquidGlassQuality.FULL_REFRACTION) 0.42f else 0.74f
+                Modifier
+                    .weight(1f)
+                    .adaptiveLiquidGlass(
+                        shape = searchShape,
+                        tint = base.copy(alpha = tintAlpha),
+                        blurRadius = RexLiquidGlassTokens.CARD_BLUR_DP.dp,
+                        refractionHeight = RexLiquidGlassTokens.CARD_REFRACTION_HEIGHT_DP.dp,
+                        refractionAmount = RexLiquidGlassTokens.CARD_REFRACTION_AMOUNT_DP.dp,
+                        isOverlaySurface = false
+                    )
+            } else {
+                Modifier.weight(1f)
+            }
             OutlinedTextField(
                 value = query,
                 onValueChange = { libraryViewModel.updateSearchQuery(it) },
@@ -150,8 +179,9 @@ fun SearchScreen(
                     }
                 },
                 singleLine = true,
-                shape = RoundedCornerShape(18.dp),
-                modifier = Modifier.weight(1f)
+                shape = searchShape,
+                colors = searchFieldColors(env),
+                modifier = searchFieldModifier
             )
         }
 
@@ -172,20 +202,28 @@ fun SearchScreen(
                 } else {
                     filter.label
                 }
+                val selected = activeFilter == filter
                 FilterChip(
-                    selected = activeFilter == filter,
+                    selected = selected,
                     onClick = { activeFilter = filter },
-                    label = { Text(label) }
+                    label = { Text(label) },
+                    shape = if (env.isLiquidGlass) CircleShape else FilterChipDefaults.shape,
+                    colors = searchFilterChipColors(env),
+                    border = searchFilterChipBorder(env, selected)
                 )
             }
         }
 
         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             items(com.rexmusic.app.domain.library.TrackVibeTag.entries) { vibe ->
+                val selected = selectedVibe == vibe
                 FilterChip(
-                    selected = selectedVibe == vibe,
+                    selected = selected,
                     onClick = { selectedVibe = vibe },
-                    label = { Text(vibe.label) }
+                    label = { Text(vibe.label) },
+                    shape = if (env.isLiquidGlass) CircleShape else FilterChipDefaults.shape,
+                    colors = searchFilterChipColors(env),
+                    border = searchFilterChipBorder(env, selected)
                 )
             }
         }
@@ -197,7 +235,7 @@ fun SearchScreen(
         ) {
             if (!hasAnyVisibleResults) {
                 item {
-                    RexGlassCard(tint = env.accentColor.copy(alpha = 0.12f)) {
+                    RexGlassCard(tint = searchCardTint(env, env.accentColor, legacyAlpha = 0.12f, glassWeight = 0.14f)) {
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text(
                                 text = if (query.isBlank()) "Nothing in your library yet" else "No matches found",
@@ -377,8 +415,9 @@ private fun SearchArtistCard(
     LaunchedEffect(artist.artist) {
         onEnsurePortrait()
     }
+    val env = LocalRexGlassEnv.current
     RexGlassCard(
-        tint = accentColor.copy(alpha = 0.14f),
+        tint = searchCardTint(env, accentColor, legacyAlpha = 0.14f, glassWeight = 0.18f),
         contentPadding = PaddingValues(12.dp),
         onClick = onClick,
         modifier = Modifier.width(126.dp)
@@ -424,8 +463,9 @@ private fun SearchArtistRow(
     LaunchedEffect(artist.artist) {
         onEnsurePortrait()
     }
+    val env = LocalRexGlassEnv.current
     RexGlassCard(
-        tint = accentColor.copy(alpha = 0.12f),
+        tint = searchCardTint(env, accentColor, legacyAlpha = 0.12f, glassWeight = 0.14f),
         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
         onClick = onClick,
         modifier = Modifier.fillMaxWidth()
@@ -464,8 +504,9 @@ private fun SearchAlbumCard(
     accentColor: androidx.compose.ui.graphics.Color,
     onClick: () -> Unit
 ) {
+    val env = LocalRexGlassEnv.current
     RexGlassCard(
-        tint = accentColor.copy(alpha = 0.14f),
+        tint = searchCardTint(env, accentColor, legacyAlpha = 0.14f, glassWeight = 0.18f),
         contentPadding = PaddingValues(10.dp),
         onClick = onClick,
         modifier = Modifier.width(142.dp)
@@ -501,8 +542,9 @@ private fun SearchAlbumRow(
     accentColor: androidx.compose.ui.graphics.Color,
     onClick: () -> Unit
 ) {
+    val env = LocalRexGlassEnv.current
     RexGlassCard(
-        tint = accentColor.copy(alpha = 0.12f),
+        tint = searchCardTint(env, accentColor, legacyAlpha = 0.12f, glassWeight = 0.14f),
         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
         onClick = onClick,
         modifier = Modifier.fillMaxWidth()
@@ -544,8 +586,9 @@ private fun SearchPlaylistRow(
     accentColor: androidx.compose.ui.graphics.Color,
     onClick: () -> Unit
 ) {
+    val env = LocalRexGlassEnv.current
     RexGlassCard(
-        tint = accentColor.copy(alpha = 0.12f),
+        tint = searchCardTint(env, accentColor, legacyAlpha = 0.12f, glassWeight = 0.14f),
         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
         onClick = onClick,
         modifier = Modifier.fillMaxWidth()
@@ -617,6 +660,23 @@ private fun OnlineSearchContent(
             IconButton(onClick = onBack) {
                 Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back", tint = RexColors.TextPrimary)
             }
+            val searchShape = remember { RoundedCornerShape(18.dp) }
+            val searchFieldModifier = if (env.isLiquidGlass) {
+                val base = if (env.amoledPureBlack) Color(0xFF070B14) else Color(0xFF0E162A)
+                val tintAlpha = if (env.quality == LiquidGlassQuality.FULL_REFRACTION) 0.42f else 0.74f
+                Modifier
+                    .weight(1f)
+                    .adaptiveLiquidGlass(
+                        shape = searchShape,
+                        tint = base.copy(alpha = tintAlpha),
+                        blurRadius = RexLiquidGlassTokens.CARD_BLUR_DP.dp,
+                        refractionHeight = RexLiquidGlassTokens.CARD_REFRACTION_HEIGHT_DP.dp,
+                        refractionAmount = RexLiquidGlassTokens.CARD_REFRACTION_AMOUNT_DP.dp,
+                        isOverlaySurface = false
+                    )
+            } else {
+                Modifier.weight(1f)
+            }
             OutlinedTextField(
                 value = query,
                 onValueChange = { onlineMusicViewModel.updateSearchQuery(it) },
@@ -640,8 +700,9 @@ private fun OnlineSearchContent(
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 keyboardActions = KeyboardActions(onSearch = { onlineMusicViewModel.submitSearchNow() }),
-                shape = RoundedCornerShape(18.dp),
-                modifier = Modifier.weight(1f)
+                shape = searchShape,
+                colors = searchFieldColors(env),
+                modifier = searchFieldModifier
             )
         }
 
@@ -651,10 +712,14 @@ private fun OnlineSearchContent(
         }
         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             items(availableFilters) { filter ->
+                val selected = activeFilter == filter
                 FilterChip(
-                    selected = activeFilter == filter,
+                    selected = selected,
                     onClick = { onlineMusicViewModel.updateSearchFilter(filter) },
-                    label = { Text(filter.label) }
+                    label = { Text(filter.label) },
+                    shape = if (env.isLiquidGlass) CircleShape else FilterChipDefaults.shape,
+                    colors = searchFilterChipColors(env),
+                    border = searchFilterChipBorder(env, selected)
                 )
             }
         }
@@ -664,8 +729,9 @@ private fun OnlineSearchContent(
         if (showVibeChips) {
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(com.rexmusic.app.domain.library.TrackVibeTag.entries) { vibe ->
+                    val selected = selectedVibe == vibe
                     FilterChip(
-                        selected = selectedVibe == vibe,
+                        selected = selected,
                         onClick = {
                             selectedVibe = vibe
                             if (query.isBlank() && vibe != com.rexmusic.app.domain.library.TrackVibeTag.ALL) {
@@ -673,7 +739,10 @@ private fun OnlineSearchContent(
                                 onlineMusicViewModel.submitSearchNow()
                             }
                         },
-                        label = { Text(vibe.label) }
+                        label = { Text(vibe.label) },
+                        shape = if (env.isLiquidGlass) CircleShape else FilterChipDefaults.shape,
+                        colors = searchFilterChipColors(env),
+                        border = searchFilterChipBorder(env, selected)
                     )
                 }
             }
@@ -696,12 +765,28 @@ private fun OnlineSearchContent(
         if (suggestions.isNotEmpty() && query.isNotBlank()) {
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 itemsIndexed(suggestions, key = { idx, sug -> "sug_${idx}_$sug" }) { _, suggestion ->
+                    val isQuality = env.quality == LiquidGlassQuality.FULL_REFRACTION
+                    val chipBase = if (env.amoledPureBlack) Color(0xFF070B14) else Color(0xFF0E162A)
                     SuggestionChip(
                         onClick = {
                             onlineMusicViewModel.updateSearchQuery(suggestion)
                             onlineMusicViewModel.submitSearchNow()
                         },
-                        label = { Text(suggestion) }
+                        label = { Text(suggestion) },
+                        shape = if (env.isLiquidGlass) CircleShape else SuggestionChipDefaults.shape,
+                        colors = if (env.isLiquidGlass) {
+                            SuggestionChipDefaults.suggestionChipColors(
+                                containerColor = chipBase.copy(alpha = if (isQuality) 0.40f else 0.72f),
+                                labelColor = RexColors.TextPrimary
+                            )
+                        } else {
+                            SuggestionChipDefaults.suggestionChipColors()
+                        },
+                        border = if (env.isLiquidGlass) {
+                            BorderStroke(0.9.dp, Color.White.copy(alpha = if (isQuality) 0.30f else 0.20f))
+                        } else {
+                            SuggestionChipDefaults.suggestionChipBorder(enabled = true)
+                        }
                     )
                 }
             }
@@ -724,7 +809,7 @@ private fun OnlineSearchContent(
         ) {
             if (!searchError.isNullOrBlank()) {
                 item(key = "online_search_err") {
-                    RexGlassCard(tint = RexColors.CrimsonRose.copy(alpha = 0.16f)) {
+                    RexGlassCard(tint = searchCardTint(env, RexColors.CrimsonRose, legacyAlpha = 0.16f, glassWeight = 0.22f)) {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text("Online search issue", style = MaterialTheme.typography.titleMedium, color = RexColors.TextPrimary)
                             Text(searchError.orEmpty(), style = MaterialTheme.typography.bodySmall, color = RexColors.TextSecondary)
@@ -747,7 +832,7 @@ private fun OnlineSearchContent(
                             SearchSectionHeader("Top Result", Icons.Rounded.Search)
                             Spacer(Modifier.height(6.dp))
                             RexGlassCard(
-                                tint = env.accentColor.copy(alpha = 0.16f),
+                                tint = searchCardTint(env, env.accentColor, legacyAlpha = 0.16f, glassWeight = 0.20f),
                                 contentPadding = androidx.compose.foundation.layout.PaddingValues(12.dp),
                                 onClick = { onlineMusicViewModel.openCatalogCard(top) }
                             ) {
@@ -961,7 +1046,7 @@ private fun OnlineSearchContent(
             val hasNothing = bundle.isCatalogEmpty && (!showDeviceOnly || bundle.localFolderTracks.isEmpty())
             if (hasNothing && !isSearching && searchError == null) {
                 item(key = "os_empty") {
-                    RexGlassCard(tint = env.accentColor.copy(alpha = 0.12f)) {
+                    RexGlassCard(tint = searchCardTint(env, env.accentColor, legacyAlpha = 0.12f, glassWeight = 0.14f)) {
                         Text(
                             text = if (query.isBlank() && !showDeviceOnly) {
                                 if (activeOnlineSource == "SPOTIFY") {
@@ -980,4 +1065,67 @@ private fun OnlineSearchContent(
             }
         }
     }
+}
+
+private fun searchCardTint(
+    env: RexGlassEnvironment,
+    accent: Color,
+    legacyAlpha: Float,
+    glassWeight: Float
+): Color = if (env.isLiquidGlass) {
+    val base = if (env.amoledPureBlack) Color(0xFF080D18) else Color(0xFF0E1628)
+    accent.copy(alpha = glassWeight).compositeOver(base).copy(alpha = 0.56f)
+} else {
+    accent.copy(alpha = legacyAlpha)
+}
+
+@Composable
+private fun searchFieldColors(env: RexGlassEnvironment) = if (env.isLiquidGlass) {
+    OutlinedTextFieldDefaults.colors(
+        focusedContainerColor = Color.Transparent,
+        unfocusedContainerColor = Color.Transparent,
+        focusedBorderColor = env.accentColor.copy(alpha = 0.85f),
+        unfocusedBorderColor = Color.Transparent,
+        focusedTextColor = RexColors.TextPrimary,
+        unfocusedTextColor = RexColors.TextPrimary,
+        focusedPlaceholderColor = RexColors.TextSecondary,
+        unfocusedPlaceholderColor = RexColors.TextSecondary,
+        focusedLeadingIconColor = env.accentColor,
+        unfocusedLeadingIconColor = RexColors.TextSecondary,
+        focusedTrailingIconColor = RexColors.TextPrimary,
+        unfocusedTrailingIconColor = RexColors.TextSecondary,
+        cursorColor = env.accentColor
+    )
+} else {
+    OutlinedTextFieldDefaults.colors()
+}
+
+@Composable
+private fun searchFilterChipColors(env: RexGlassEnvironment) = if (env.isLiquidGlass) {
+    val base = if (env.amoledPureBlack) Color(0xFF070B14) else Color(0xFF0E162A)
+    val isQuality = env.quality == LiquidGlassQuality.FULL_REFRACTION
+    FilterChipDefaults.filterChipColors(
+        containerColor = base.copy(alpha = if (isQuality) 0.40f else 0.72f),
+        labelColor = RexColors.TextPrimary,
+        iconColor = RexColors.TextPrimary,
+        selectedContainerColor = env.accentColor.copy(alpha = if (isQuality) 0.28f else 0.26f)
+            .compositeOver(base)
+            .copy(alpha = if (isQuality) 0.54f else 0.82f),
+        selectedLabelColor = Color.White,
+        selectedLeadingIconColor = Color.White
+    )
+} else {
+    FilterChipDefaults.filterChipColors()
+}
+
+@Composable
+private fun searchFilterChipBorder(env: RexGlassEnvironment, selected: Boolean): BorderStroke? = if (env.isLiquidGlass) {
+    val isQuality = env.quality == LiquidGlassQuality.FULL_REFRACTION
+    if (selected) {
+        BorderStroke(1.dp, env.accentColor.copy(alpha = if (isQuality) 0.82f else 0.72f))
+    } else {
+        BorderStroke(0.9.dp, Color.White.copy(alpha = if (isQuality) 0.30f else 0.20f))
+    }
+} else {
+    FilterChipDefaults.filterChipBorder(enabled = true, selected = selected)
 }

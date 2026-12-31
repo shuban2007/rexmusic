@@ -74,6 +74,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -93,6 +94,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -108,6 +110,7 @@ import com.rexmusic.app.domain.library.TrackVibeTag
 import com.rexmusic.app.domain.model.AlbumSummary
 import com.rexmusic.app.domain.model.ArtistSummary
 import com.rexmusic.app.domain.model.GenreTrackSortMode
+import com.rexmusic.app.domain.model.LiquidGlassQuality
 import com.rexmusic.app.domain.model.MusicFolder
 import com.rexmusic.app.domain.model.OnlineCatalogCard
 import com.rexmusic.app.domain.model.OnlineCatalogTrack
@@ -128,6 +131,8 @@ import com.rexmusic.app.ui.components.formatDurationMs
 import com.rexmusic.app.ui.components.rexChromeBottomPadding
 import com.rexmusic.app.ui.theme.LocalRexGlassEnv
 import com.rexmusic.app.ui.theme.RexColors
+import com.rexmusic.app.ui.theme.RexGlassEnvironment
+import com.rexmusic.app.ui.theme.RexLiquidGlassTokens
 import com.rexmusic.app.ui.theme.adaptiveLiquidGlass
 import com.rexmusic.app.ui.viewmodel.LibraryPendingNavigation
 import com.rexmusic.app.ui.viewmodel.LibraryViewModel
@@ -146,6 +151,48 @@ enum class LibraryTab(val label: String) {
     FOLDERS("Folders"),
     GENRES("Genres"),
     FAVORITES("Favorites")
+}
+
+private fun libraryCardTint(
+    env: RexGlassEnvironment,
+    accent: Color,
+    legacyAlpha: Float,
+    glassWeight: Float
+): Color = if (env.isLiquidGlass) {
+    val base = if (env.amoledPureBlack) Color(0xFF080D18) else Color(0xFF0E1628)
+    accent.copy(alpha = glassWeight).compositeOver(base).copy(alpha = 0.56f)
+} else {
+    accent.copy(alpha = legacyAlpha)
+}
+
+@Composable
+private fun libraryFilterChipColors(env: RexGlassEnvironment) = if (env.isLiquidGlass) {
+    val base = if (env.amoledPureBlack) Color(0xFF070B14) else Color(0xFF0E162A)
+    val isQuality = env.quality == LiquidGlassQuality.FULL_REFRACTION
+    FilterChipDefaults.filterChipColors(
+        containerColor = base.copy(alpha = if (isQuality) 0.40f else 0.72f),
+        labelColor = RexColors.TextPrimary,
+        iconColor = RexColors.TextPrimary,
+        selectedContainerColor = env.accentColor.copy(alpha = if (isQuality) 0.28f else 0.26f)
+            .compositeOver(base)
+            .copy(alpha = if (isQuality) 0.54f else 0.82f),
+        selectedLabelColor = Color.White,
+        selectedLeadingIconColor = Color.White
+    )
+} else {
+    FilterChipDefaults.filterChipColors()
+}
+
+@Composable
+private fun libraryFilterChipBorder(env: RexGlassEnvironment, selected: Boolean): BorderStroke? = if (env.isLiquidGlass) {
+    val isQuality = env.quality == LiquidGlassQuality.FULL_REFRACTION
+    if (selected) {
+        BorderStroke(1.dp, env.accentColor.copy(alpha = if (isQuality) 0.82f else 0.72f))
+    } else {
+        BorderStroke(0.9.dp, Color.White.copy(alpha = if (isQuality) 0.30f else 0.20f))
+    }
+} else {
+    FilterChipDefaults.filterChipBorder(enabled = true, selected = selected)
 }
 
 private enum class LibrarySortOption(val label: String) {
@@ -1218,7 +1265,7 @@ fun LibraryScreen(
                         ytImportProgress.statusText.ifBlank { "Syncing YouTube Music playlists..." }
                     }
                     Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
-                        RexGlassCard(tint = accent.copy(alpha = 0.14f), contentPadding = PaddingValues(12.dp)) {
+                        RexGlassCard(tint = libraryCardTint(env, accent, legacyAlpha = 0.14f, glassWeight = 0.20f), contentPadding = PaddingValues(12.dp)) {
                             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                                     Text(
@@ -1241,7 +1288,7 @@ fun LibraryScreen(
                     }
                 } else if (isSpotifyActive && isSpotifySignedIn && !spotifyImportProgress.lastError.isNullOrBlank()) {
                     Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
-                        RexGlassCard(tint = RexColors.WarmAmber.copy(alpha = 0.14f), contentPadding = PaddingValues(12.dp)) {
+                        RexGlassCard(tint = libraryCardTint(env, RexColors.WarmAmber, legacyAlpha = 0.14f, glassWeight = 0.20f), contentPadding = PaddingValues(12.dp)) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -1286,7 +1333,12 @@ fun LibraryScreen(
                                     if (onlineModeEnabled && !isActiveOnlineSignedIn) {
                                         item(span = { GridItemSpan(gridColumns) }) {
                                             RexGlassCard(
-                                                tint = (if (isSpotifyActive) RexColors.EmeraldGlow else RexColors.IceCyan).copy(alpha = 0.14f),
+                                                tint = libraryCardTint(
+                                                    env = env,
+                                                    accent = if (isSpotifyActive) RexColors.EmeraldGlow else RexColors.IceCyan,
+                                                    legacyAlpha = 0.14f,
+                                                    glassWeight = 0.20f
+                                                ),
                                                 onClick = onOpenSettings
                                             ) {
                                                 Text(
@@ -1565,7 +1617,7 @@ fun LibraryScreen(
                                         )
                                     }
                                     item(span = { GridItemSpan(gridColumns) }) {
-                                        RexGlassCard(tint = env.accentColor.copy(alpha = 0.14f), onClick = onOpenPlaylists) {
+                                        RexGlassCard(tint = libraryCardTint(env, env.accentColor, legacyAlpha = 0.14f, glassWeight = 0.20f), onClick = onOpenPlaylists) {
                                             Row(verticalAlignment = Alignment.CenterVertically) {
                                                 Icon(Icons.AutoMirrored.Rounded.PlaylistPlay, null, tint = env.accentColor)
                                                 Spacer(Modifier.width(10.dp))
@@ -2040,7 +2092,7 @@ fun LibraryScreen(
                                 verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 item {
-                                    RexGlassCard(tint = env.accentColor.copy(alpha = 0.16f), onClick = onOpenFolders) {
+                                    RexGlassCard(tint = libraryCardTint(env, env.accentColor, legacyAlpha = 0.16f, glassWeight = 0.20f), onClick = onOpenFolders) {
                                         Row(verticalAlignment = Alignment.CenterVertically) {
                                             Icon(Icons.Rounded.FolderOpen, null, tint = env.accentColor)
                                             Spacer(Modifier.width(12.dp))
@@ -2076,7 +2128,7 @@ fun LibraryScreen(
                                     // Selected Genres strip with explicit 'X' cross beside each to deselect + Multi-Genre Sorting
                                     item(key = "selected_genres_header") {
                                         RexGlassCard(
-                                            tint = env.accentColor.copy(alpha = 0.14f),
+                                            tint = libraryCardTint(env, env.accentColor, legacyAlpha = 0.14f, glassWeight = 0.20f),
                                             contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp)
                                         ) {
                                             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -2140,10 +2192,14 @@ fun LibraryScreen(
                                                 )
                                                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                                     items(GenreTrackSortMode.entries) { mode ->
+                                                        val selected = genreSortMode == mode
                                                         FilterChip(
-                                                            selected = genreSortMode == mode,
+                                                            selected = selected,
                                                             onClick = { libraryViewModel.setGenreSortMode(mode) },
-                                                            label = { Text(mode.label) }
+                                                            label = { Text(mode.label) },
+                                                            shape = if (env.isLiquidGlass) CircleShape else FilterChipDefaults.shape,
+                                                            colors = libraryFilterChipColors(env),
+                                                            border = libraryFilterChipBorder(env, selected)
                                                         )
                                                     }
                                                 }
@@ -2164,7 +2220,10 @@ fun LibraryScreen(
                                                                 leadingIcon = if (picked) {
                                                                     { Icon(Icons.Rounded.Check, null, modifier = Modifier.size(16.dp)) }
                                                                 } else null,
-                                                                label = { Text("${genre.genre} (${genre.trackCount})") }
+                                                                label = { Text("${genre.genre} (${genre.trackCount})") },
+                                                                shape = if (env.isLiquidGlass) CircleShape else FilterChipDefaults.shape,
+                                                                colors = libraryFilterChipColors(env),
+                                                                border = libraryFilterChipBorder(env, picked)
                                                             )
                                                         }
                                                     }
@@ -2367,7 +2426,7 @@ fun LibraryScreen(
                                 verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 item(key = "fav_hint") {
-                                    RexGlassCard(tint = env.accentColor.copy(alpha = 0.12f)) {
+                                    RexGlassCard(tint = libraryCardTint(env, env.accentColor, legacyAlpha = 0.12f, glassWeight = 0.14f)) {
                                         Text(
                                             "Saved playlists, albums & liked songs appear here. Long-press any item to pin or manage Favorites.",
                                             style = MaterialTheme.typography.bodySmall,
@@ -2473,10 +2532,16 @@ fun LibraryScreen(
                                 .fillMaxWidth()
                                 .adaptiveLiquidGlass(
                                     shape = sheetShape,
-                                    tint = Color(0xFF0E162A).copy(alpha = 0.84f),
-                                    blurRadius = 16.dp,
-                                    refractionHeight = 10.dp,
-                                    refractionAmount = 16.dp,
+                                    tint = Color(0xFF0E162A).copy(
+                                        alpha = if (env.quality == LiquidGlassQuality.FULL_REFRACTION) {
+                                            RexLiquidGlassTokens.SHEET_TINT_QUALITY_ALPHA
+                                        } else {
+                                            RexLiquidGlassTokens.SHEET_TINT_PERFORMANCE_ALPHA
+                                        }
+                                    ),
+                                    blurRadius = RexLiquidGlassTokens.CARD_BLUR_DP.dp,
+                                    refractionHeight = RexLiquidGlassTokens.CARD_REFRACTION_HEIGHT_DP.dp,
+                                    refractionAmount = RexLiquidGlassTokens.CARD_REFRACTION_AMOUNT_DP.dp,
                                     elevatedShadow = true,
                                     isOverlaySurface = false
                                 )
@@ -2573,10 +2638,16 @@ fun LibraryScreen(
                                     .fillMaxWidth()
                                     .adaptiveLiquidGlass(
                                         shape = sheetShape,
-                                        tint = Color(0xFF0E162A).copy(alpha = 0.86f),
-                                        blurRadius = 16.dp,
-                                        refractionHeight = 10.dp,
-                                        refractionAmount = 16.dp,
+                                        tint = Color(0xFF0E162A).copy(
+                                            alpha = if (env.quality == LiquidGlassQuality.FULL_REFRACTION) {
+                                                RexLiquidGlassTokens.SHEET_TINT_QUALITY_ALPHA
+                                            } else {
+                                                RexLiquidGlassTokens.SHEET_TINT_PERFORMANCE_ALPHA
+                                            }
+                                        ),
+                                        blurRadius = RexLiquidGlassTokens.CARD_BLUR_DP.dp,
+                                        refractionHeight = RexLiquidGlassTokens.CARD_REFRACTION_HEIGHT_DP.dp,
+                                        refractionAmount = RexLiquidGlassTokens.CARD_REFRACTION_AMOUNT_DP.dp,
                                         elevatedShadow = true,
                                         isOverlaySurface = false
                                     )
@@ -3910,8 +3981,8 @@ private fun LibraryDetailContainer(
         item {
             RexGlassCard(
                 tint = when (detailView) {
-                    is LibraryDetailView.LikedSongs -> Color(0xFF5D46F6).copy(alpha = 0.24f)
-                    else -> env.accentColor.copy(alpha = 0.16f)
+                    is LibraryDetailView.LikedSongs -> libraryCardTint(env, Color(0xFF5D46F6), legacyAlpha = 0.24f, glassWeight = 0.26f)
+                    else -> libraryCardTint(env, env.accentColor, legacyAlpha = 0.16f, glassWeight = 0.20f)
                 }
             ) {
                 val heroArtSize = if (isLandscape) 66.dp else 86.dp
@@ -4224,10 +4295,14 @@ private fun LibraryDetailContainer(
                             modifier = Modifier.padding(vertical = 2.dp)
                         ) {
                             items(TrackVibeTag.entries) { vibe ->
+                                val selected = selectedLikedVibe == vibe
                                 FilterChip(
-                                    selected = selectedLikedVibe == vibe,
+                                    selected = selected,
                                     onClick = { selectedLikedVibe = vibe },
-                                    label = { Text(vibe.label) }
+                                    label = { Text(vibe.label) },
+                                    shape = if (env.isLiquidGlass) CircleShape else FilterChipDefaults.shape,
+                                    colors = libraryFilterChipColors(env),
+                                    border = libraryFilterChipBorder(env, selected)
                                 )
                             }
                         }

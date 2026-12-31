@@ -6,6 +6,7 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -55,6 +56,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -77,6 +79,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -87,6 +90,7 @@ import com.rexmusic.app.data.spotify.SpotifyImportRepository
 import com.rexmusic.app.data.youtube.YouTubeMusicRepository
 import com.rexmusic.app.domain.model.DownloadAudioQuality
 import com.rexmusic.app.domain.model.DownloadJobStatus
+import com.rexmusic.app.domain.model.LiquidGlassQuality
 import com.rexmusic.app.domain.model.MatchStatus
 import com.rexmusic.app.domain.model.PendingYouTubeAuthState
 import com.rexmusic.app.ui.components.RexArtwork
@@ -99,6 +103,7 @@ import com.rexmusic.app.ui.components.formatDurationMs
 import com.rexmusic.app.ui.components.rexChromeBottomPadding
 import com.rexmusic.app.ui.theme.LocalRexGlassEnv
 import com.rexmusic.app.ui.theme.RexColors
+import com.rexmusic.app.ui.theme.RexGlassEnvironment
 import com.rexmusic.app.ui.viewmodel.SpotifyAndDownloadsViewModel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -387,9 +392,9 @@ fun DownloadsScreen(
                     "rejected" in lower || "timed out" in lower
                 val isSuccessBanner = "download started" in lower || "downloading" in lower || "connected" in lower
                 val bannerTint = when {
-                    isErrorBanner -> RexColors.CrimsonRose.copy(alpha = 0.24f)
-                    isSuccessBanner -> RexColors.EmeraldGlow.copy(alpha = 0.22f)
-                    else -> env.accentColor.copy(alpha = 0.20f)
+                    isErrorBanner -> downloadsCardTint(env, RexColors.CrimsonRose, legacyAlpha = 0.24f, glassWeight = 0.26f)
+                    isSuccessBanner -> downloadsCardTint(env, RexColors.EmeraldGlow, legacyAlpha = 0.22f, glassWeight = 0.24f)
+                    else -> downloadsCardTint(env, env.accentColor, legacyAlpha = 0.20f, glassWeight = 0.22f)
                 }
                 RexGlassCard(tint = bannerTint, contentPadding = PaddingValues(12.dp)) {
                     Row(
@@ -434,7 +439,10 @@ fun DownloadsScreen(
                         selected = selectedMode == 0,
                         onClick = { selectedMode = 0 },
                         label = { Text("Paste Link") },
-                        leadingIcon = { Icon(Icons.Rounded.Link, null, modifier = Modifier.size(16.dp)) }
+                        leadingIcon = { Icon(Icons.Rounded.Link, null, modifier = Modifier.size(16.dp)) },
+                        shape = if (env.isLiquidGlass) CircleShape else FilterChipDefaults.shape,
+                        colors = downloadsFilterChipColors(env),
+                        border = downloadsFilterChipBorder(env, selectedMode == 0)
                     )
                 }
                 item {
@@ -449,7 +457,10 @@ fun DownloadsScreen(
                             }
                             Text(label)
                         },
-                        leadingIcon = { Icon(Icons.Rounded.AccountCircle, null, modifier = Modifier.size(16.dp)) }
+                        leadingIcon = { Icon(Icons.Rounded.AccountCircle, null, modifier = Modifier.size(16.dp)) },
+                        shape = if (env.isLiquidGlass) CircleShape else FilterChipDefaults.shape,
+                        colors = downloadsFilterChipColors(env),
+                        border = downloadsFilterChipBorder(env, selectedMode == 1)
                     )
                 }
                 item {
@@ -464,7 +475,10 @@ fun DownloadsScreen(
                             }
                             Text(label)
                         },
-                        leadingIcon = { Icon(Icons.Rounded.LibraryMusic, null, modifier = Modifier.size(16.dp)) }
+                        leadingIcon = { Icon(Icons.Rounded.LibraryMusic, null, modifier = Modifier.size(16.dp)) },
+                        shape = if (env.isLiquidGlass) CircleShape else FilterChipDefaults.shape,
+                        colors = downloadsFilterChipColors(env),
+                        border = downloadsFilterChipBorder(env, selectedMode == 2)
                     )
                 }
             }
@@ -473,7 +487,7 @@ fun DownloadsScreen(
         when (selectedMode) {
             0 -> {
                 item {
-                    RexGlassCard(tint = RexColors.EmeraldGlow.copy(alpha = 0.14f)) {
+                    RexGlassCard(tint = downloadsCardTint(env, RexColors.EmeraldGlow, legacyAlpha = 0.14f, glassWeight = 0.20f)) {
                         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                             Text(
                                 "Link Downloader",
@@ -640,7 +654,7 @@ fun DownloadsScreen(
 
             2 -> {
                 item {
-                    RexGlassCard(tint = RexColors.CrimsonRose.copy(alpha = 0.14f)) {
+                    RexGlassCard(tint = downloadsCardTint(env, RexColors.CrimsonRose, legacyAlpha = 0.14f, glassWeight = 0.20f)) {
                         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                             Text(
                                 "YouTube Login",
@@ -812,7 +826,11 @@ fun DownloadsScreen(
                     item {
                         val hasError = ytImportProgress.lastError != null
                         RexGlassCard(
-                            tint = if (hasError) RexColors.CrimsonRose.copy(alpha = 0.16f) else env.accentColor.copy(alpha = 0.10f),
+                            tint = if (hasError) {
+                                downloadsCardTint(env, RexColors.CrimsonRose, legacyAlpha = 0.16f, glassWeight = 0.22f)
+                            } else {
+                                downloadsCardTint(env, env.accentColor, legacyAlpha = 0.10f, glassWeight = 0.14f)
+                            },
                             contentPadding = PaddingValues(14.dp)
                         ) {
                             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -881,7 +899,7 @@ fun DownloadsScreen(
 
                 if (!ytImportProgress.isSyncing && (ytPlaylists.isNotEmpty() || ytCandidates.isNotEmpty())) {
                     item {
-                        RexGlassCard(tint = RexColors.IceCyan.copy(alpha = 0.08f)) {
+                        RexGlassCard(tint = downloadsCardTint(env, RexColors.IceCyan, legacyAlpha = 0.08f, glassWeight = 0.14f)) {
                             DownloadFormatAndQualitySelector(
                                 selectedFormat = selectedFormat,
                                 selectedQuality = selectedQuality,
@@ -922,7 +940,7 @@ fun DownloadsScreen(
                                 targetValue = if (ytPlaylistsExpanded) 180f else 0f,
                                 label = "ytPlaylistsArrow"
                             )
-                            RexGlassCard(tint = RexColors.EmeraldGlow.copy(alpha = 0.12f)) {
+                            RexGlassCard(tint = downloadsCardTint(env, RexColors.EmeraldGlow, legacyAlpha = 0.12f, glassWeight = 0.16f)) {
                                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                     Row(
                                         modifier = Modifier
@@ -1112,7 +1130,7 @@ fun DownloadsScreen(
                             val activePlName = ytFilterPlaylistId?.let { id ->
                                 ytPlaylists.firstOrNull { it.youtubePlaylistId == id }?.title
                             }
-                            RexGlassCard(tint = env.accentColor.copy(alpha = 0.10f)) {
+                            RexGlassCard(tint = downloadsCardTint(env, env.accentColor, legacyAlpha = 0.10f, glassWeight = 0.14f)) {
                                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                     Row(
                                         modifier = Modifier
@@ -1301,7 +1319,11 @@ fun DownloadsScreen(
                     item {
                         val hasError = importProgress.lastError != null
                         RexGlassCard(
-                            tint = if (hasError) RexColors.CrimsonRose.copy(alpha = 0.16f) else env.accentColor.copy(alpha = 0.10f),
+                            tint = if (hasError) {
+                                downloadsCardTint(env, RexColors.CrimsonRose, legacyAlpha = 0.16f, glassWeight = 0.22f)
+                            } else {
+                                downloadsCardTint(env, env.accentColor, legacyAlpha = 0.10f, glassWeight = 0.14f)
+                            },
                             contentPadding = PaddingValues(14.dp)
                         ) {
                             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1370,7 +1392,11 @@ fun DownloadsScreen(
                         )
                         RexGlassCard(
                             shape = RoundedCornerShape(28.dp),
-                            tint = if (playlistsExpanded) RexColors.EmeraldGlow.copy(alpha = 0.14f) else Color(0xFF0E1628).copy(alpha = 0.54f),
+                            tint = if (playlistsExpanded) {
+                                downloadsCardTint(env, RexColors.EmeraldGlow, legacyAlpha = 0.14f, glassWeight = 0.20f)
+                            } else {
+                                Color(0xFF0E1628).copy(alpha = 0.54f)
+                            },
                             contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp)
                         ) {
                             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1611,7 +1637,11 @@ fun DownloadsScreen(
                         }
                         RexGlassCard(
                             shape = RoundedCornerShape(28.dp),
-                            tint = if (songsExpanded) env.accentColor.copy(alpha = 0.16f) else Color(0xFF0E1628).copy(alpha = 0.54f),
+                            tint = if (songsExpanded) {
+                                downloadsCardTint(env, env.accentColor, legacyAlpha = 0.16f, glassWeight = 0.20f)
+                            } else {
+                                Color(0xFF0E1628).copy(alpha = 0.54f)
+                            },
                             contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp)
                         ) {
                             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1845,7 +1875,7 @@ fun DownloadsScreen(
                     item(key = "spotify_download_action") {
                         RexGlassCard(
                             shape = RoundedCornerShape(26.dp),
-                            tint = RexColors.EmeraldGlow.copy(alpha = 0.14f),
+                            tint = downloadsCardTint(env, RexColors.EmeraldGlow, legacyAlpha = 0.14f, glassWeight = 0.20f),
                             contentPadding = PaddingValues(14.dp)
                         ) {
                             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -2209,14 +2239,19 @@ private fun DownloadFormatAndQualitySelector(
     onSelectFormat: (String) -> Unit,
     onSelectQuality: (DownloadAudioQuality) -> Unit
 ) {
+    val env = LocalRexGlassEnv.current
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("Music Quality", style = MaterialTheme.typography.labelLarge, color = RexColors.TextSecondary)
         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             items(DownloadAudioQuality.entries) { qual ->
+                val selected = selectedQuality == qual
                 FilterChip(
-                    selected = selectedQuality == qual,
+                    selected = selected,
                     onClick = { onSelectQuality(qual) },
-                    label = { Text(qual.label) }
+                    label = { Text(qual.label) },
+                    shape = if (env.isLiquidGlass) CircleShape else FilterChipDefaults.shape,
+                    colors = downloadsFilterChipColors(env),
+                    border = downloadsFilterChipBorder(env, selected)
                 )
             }
         }
@@ -2250,10 +2285,55 @@ private fun DownloadFormatAndQualitySelector(
                                 if (fmt == "mp3" && selectedQuality == DownloadAudioQuality.LOW) "MP3 (128k)"
                                 else fmt.uppercase()
                             )
-                        }
+                        },
+                        shape = if (env.isLiquidGlass) CircleShape else FilterChipDefaults.shape,
+                        colors = downloadsFilterChipColors(env),
+                        border = downloadsFilterChipBorder(env, effectiveSelected)
                     )
                 }
             }
         }
     }
+}
+
+private fun downloadsCardTint(
+    env: RexGlassEnvironment,
+    accent: Color,
+    legacyAlpha: Float,
+    glassWeight: Float
+): Color = if (env.isLiquidGlass) {
+    val base = if (env.amoledPureBlack) Color(0xFF080D18) else Color(0xFF0E1628)
+    accent.copy(alpha = glassWeight).compositeOver(base).copy(alpha = 0.56f)
+} else {
+    accent.copy(alpha = legacyAlpha)
+}
+
+@Composable
+private fun downloadsFilterChipColors(env: RexGlassEnvironment) = if (env.isLiquidGlass) {
+    val base = if (env.amoledPureBlack) Color(0xFF070B14) else Color(0xFF0E162A)
+    val isQuality = env.quality == LiquidGlassQuality.FULL_REFRACTION
+    FilterChipDefaults.filterChipColors(
+        containerColor = base.copy(alpha = if (isQuality) 0.40f else 0.72f),
+        labelColor = RexColors.TextPrimary,
+        iconColor = RexColors.TextPrimary,
+        selectedContainerColor = env.accentColor.copy(alpha = if (isQuality) 0.28f else 0.26f)
+            .compositeOver(base)
+            .copy(alpha = if (isQuality) 0.54f else 0.82f),
+        selectedLabelColor = Color.White,
+        selectedLeadingIconColor = Color.White
+    )
+} else {
+    FilterChipDefaults.filterChipColors()
+}
+
+@Composable
+private fun downloadsFilterChipBorder(env: RexGlassEnvironment, selected: Boolean): BorderStroke? = if (env.isLiquidGlass) {
+    val isQuality = env.quality == LiquidGlassQuality.FULL_REFRACTION
+    if (selected) {
+        BorderStroke(1.dp, env.accentColor.copy(alpha = if (isQuality) 0.82f else 0.72f))
+    } else {
+        BorderStroke(0.9.dp, Color.White.copy(alpha = if (isQuality) 0.30f else 0.20f))
+    }
+} else {
+    FilterChipDefaults.filterChipBorder(enabled = true, selected = selected)
 }

@@ -59,6 +59,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -318,12 +319,9 @@ fun HomeScreen(
             }
             if (needsSourceSignIn) {
                 item(key = "online_home_signin_banner") {
+                    val signInAccent = if (activeOnlineSource == "SPOTIFY") RexColors.EmeraldGlow else RexColors.IceCyan
                     RexGlassCard(
-                        tint = if (activeOnlineSource == "SPOTIFY") {
-                            RexColors.EmeraldGlow.copy(alpha = 0.14f)
-                        } else {
-                            RexColors.IceCyan.copy(alpha = 0.14f)
-                        },
+                        tint = homeCardTint(env, signInAccent, legacyAlpha = 0.14f, glassWeight = 0.20f),
                         contentPadding = PaddingValues(14.dp),
                         onClick = onOpenSettings
                     ) {
@@ -358,7 +356,7 @@ fun HomeScreen(
             if (uniqueAllTracks.isNotEmpty()) {
                 item(key = "online_home_pinned_device_folder") {
                     RexGlassCard(
-                        tint = RexColors.ElectricBlue.copy(alpha = 0.14f),
+                        tint = homeCardTint(env, RexColors.ElectricBlue, legacyAlpha = 0.14f, glassWeight = 0.20f),
                         contentPadding = PaddingValues(12.dp),
                         onClick = onOpenDeviceFolderPlaylist
                     ) {
@@ -423,7 +421,7 @@ fun HomeScreen(
                         else -> "Fetching Listen Again, mixes & new releases"
                     }
                     RexGlassCard(
-                        tint = accent.copy(alpha = 0.14f),
+                        tint = homeCardTint(env, accent, legacyAlpha = 0.14f, glassWeight = 0.20f),
                         contentPadding = PaddingValues(16.dp)
                     ) {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -468,7 +466,7 @@ fun HomeScreen(
 
             if (activeOnlineSource == "SPOTIFY" && spotifySession.isConnected && !spotifyImportProgress.isImporting && !isLoadingOnlineHome && onlineFeed.shelves.isEmpty() && onlineFeed.historyTracks.isEmpty() && onlineHomeError.isNullOrBlank()) {
                 item(key = "spotify_empty_sync_cta") {
-                    RexGlassCard(tint = RexColors.EmeraldGlow.copy(alpha = 0.14f)) {
+                    RexGlassCard(tint = homeCardTint(env, RexColors.EmeraldGlow, legacyAlpha = 0.14f, glassWeight = 0.20f)) {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text("Your Spotify feed is ready to sync", style = MaterialTheme.typography.titleMedium, color = RexColors.TextPrimary)
                             Text(
@@ -490,7 +488,7 @@ fun HomeScreen(
             if (activeOnlineSource == "SPOTIFY" && spotifyCooldownSec > 0) {
                 item(key = "spotify_cooldown_banner") {
                     val waitLabel = com.rexmusic.app.data.spotify.SpotifyRateLimitInterceptor.formatDuration(spotifyCooldownSec)
-                    RexGlassCard(tint = RexColors.WarmAmber.copy(alpha = 0.16f)) {
+                    RexGlassCard(tint = homeCardTint(env, RexColors.WarmAmber, legacyAlpha = 0.16f, glassWeight = 0.20f)) {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text(
                                 "Spotify API Limit • Wait $waitLabel",
@@ -516,7 +514,7 @@ fun HomeScreen(
 
             if (!onlineHomeError.isNullOrBlank() && !(activeOnlineSource == "SPOTIFY" && spotifyCooldownSec > 0)) {
                 item(key = "online_home_error") {
-                    RexGlassCard(tint = RexColors.CrimsonRose.copy(alpha = 0.16f)) {
+                    RexGlassCard(tint = homeCardTint(env, RexColors.CrimsonRose, legacyAlpha = 0.16f, glassWeight = 0.22f)) {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text("Unable to load Online Home", style = MaterialTheme.typography.titleMedium, color = RexColors.TextPrimary)
                             Text(onlineHomeError.orEmpty(), style = MaterialTheme.typography.bodySmall, color = RexColors.TextSecondary)
@@ -605,7 +603,7 @@ fun HomeScreen(
         if (selectedGenres.isNotEmpty()) {
             item(key = "home_active_genre_sort") {
                 RexGlassCard(
-                    tint = RexColors.EmeraldGlow.copy(alpha = 0.14f),
+                    tint = homeCardTint(env, RexColors.EmeraldGlow, legacyAlpha = 0.14f, glassWeight = 0.20f),
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)
                 ) {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -736,6 +734,18 @@ fun HomeScreen(
     }
 }
 
+private fun homeCardTint(
+    env: com.rexmusic.app.ui.theme.RexGlassEnvironment,
+    accent: Color,
+    legacyAlpha: Float,
+    glassWeight: Float
+): Color = if (env.isLiquidGlass) {
+    val base = if (env.amoledPureBlack) Color(0xFF080D18) else Color(0xFF0E1628)
+    accent.copy(alpha = glassWeight).compositeOver(base).copy(alpha = 0.56f)
+} else {
+    accent.copy(alpha = legacyAlpha)
+}
+
 @Composable
 private fun HomeQuickPill(
     title: String,
@@ -745,10 +755,11 @@ private fun HomeQuickPill(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val env = LocalRexGlassEnv.current
     RexGlassCard(
         modifier = modifier,
         shape = Capsule(),
-        tint = accent.copy(alpha = 0.16f),
+        tint = homeCardTint(env, accent, legacyAlpha = 0.16f, glassWeight = 0.20f),
         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
         onClick = onClick
     ) {
@@ -812,10 +823,11 @@ private fun TrackCarouselCard(track: Track, onClick: () -> Unit) {
 
 @Composable
 private fun SpotifyPlaylistTile(playlist: Playlist, onClick: () -> Unit) {
+    val env = LocalRexGlassEnv.current
     RexGlassCard(
         modifier = Modifier.width(148.dp),
         shape = RoundedCornerShape(20.dp),
-        tint = RexColors.EmeraldGlow.copy(alpha = 0.14f),
+        tint = homeCardTint(env, RexColors.EmeraldGlow, legacyAlpha = 0.14f, glassWeight = 0.20f),
         contentPadding = PaddingValues(10.dp),
         onClick = onClick
     ) {
