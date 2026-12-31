@@ -439,6 +439,7 @@ class YouTubeMusicPlaybackHistoryTest {
 
         // Now turn ON, start playback, verify initial ping fires, then turn OFF mid-song and verify zero further pings!
         prefsRepo.setShareListeningActivity(true)
+        assertTrue(prefsRepo.preferences.first().shareListeningActivity)
         livePosMs.set(0L)
         reporter.startSession("vid_recap_42", 210_000L, 0L, isPlaying = true)
         livePosMs.set(3_500L)
@@ -452,6 +453,7 @@ class YouTubeMusicPlaybackHistoryTest {
         assertTrue("Expected player + playback requests after enabling", countAfterStart >= 2)
 
         prefsRepo.setShareListeningActivity(false)
+        assertFalse(prefsRepo.preferences.first().shareListeningActivity)
         livePosMs.set(25_000L)
         advanceTimeBy(25_000L)
         reporter.finishCurrentSession(25_000L)
@@ -460,7 +462,7 @@ class YouTubeMusicPlaybackHistoryTest {
         runCurrent()
 
         assertEquals(
-            "Expected zero additional pings after turning shareListeningActivity OFF mid-song",
+            "Expected zero additional pings after turning shareListeningActivity OFF mid-song; captured=${recordedRequests.map { "${it.method} ${it.path}?${it.query}" }}",
             countAfterStart,
             recordedRequests.size
         )

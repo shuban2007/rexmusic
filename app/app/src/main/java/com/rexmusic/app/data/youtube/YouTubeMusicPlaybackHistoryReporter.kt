@@ -1,9 +1,11 @@
 package com.rexmusic.app.data.youtube
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -490,7 +492,7 @@ class YouTubeMusicPlaybackHistoryReporter(
 
     private suspend fun runSessionLoop(sessionId: Long) {
         val tickMs = heartbeatTickMs.coerceAtLeast(100L)
-        while (scope.isActive) {
+        while (currentCoroutineContext().isActive) {
             delay(tickMs)
 
             var shouldTriggerPlayback = false
@@ -540,18 +542,15 @@ class YouTubeMusicPlaybackHistoryReporter(
     }
 
     private suspend fun handleInitialPlaybackQualification(sessionId: Long, videoId: String) {
-        val allowed = runCatching { isReportingAllowed() }.getOrDefault(false)
+        val allowed = isAllowedSafely()
         if (!allowed) {
             synchronized(lock) {
-                val s = activeSession
-                if (s != null && s.sessionId == sessionId) {
-                    s.fetchingTracking = false
-                }
+                resetSessionOnDisabledLocked(sessionId)
             }
             return
         }
 
-        val tracking = runCatching { fetchTracking(videoId).getOrNull() }.getOrNull()
+        val tracking = runSuspendSafely { fetchTracking(videoId).getOrNull() }.getOrNull()
         if (tracking == null) {
             // Retry only after a backoff interval instead of hammering /player every second.
             synchronized(lock) {
@@ -579,16 +578,15 @@ class YouTubeMusicPlaybackHistoryReporter(
         }
 
         if (pingParams == null) return
-        if (!runCatching { isReportingAllowed() }.getOrDefault(false)) {
+        if (!isAllowedSafely()) {
             synchronized(lock) {
-                val s = activeSession
-                if (s != null && s.sessionId == sessionId) s.fetchingTracking = false
+                resetSessionOnDisabledLocked(sessionId)
             }
             return
         }
 
         val pingSucceeded = if (!tracking.videostatsPlaybackUrl.isNullOrBlank()) {
-            runCatching { sendPlaybackPing(tracking, pingParams).getOrDefault(false) }.getOrDefault(false)
+            runSuspendSafely { sendPlaybackPing(tracking, pingParams).getOrDefault(false) }.getOrDefault(false)
         } else {
             // Still allow watchtime pings if only videostatsWatchtimeUrl was returned.
             !tracking.videostatsWatchtimeUrl.isNullOrBlank()
@@ -621,6 +619,27 @@ class YouTubeMusicPlaybackHistoryReporter(
         immediatePauseFlush?.let { sendWatchtimeIfAllowed(it) }
     }
 
+    private fun resetSessionOnDisabledLocked(sessionId: Long) {
+        val s = activeSession ?: return
+        if (s.sessionId != sessionId) return
+        s.fetchingTracking = false
+        s.playbackPingSent = false
+        s.trackingInfo = null
+        s.flushIndex = 0
+        s.nextPlaybackAttemptActiveMs = s.activePlayAccumulatedMs + DISABLED_RECHECK_BACKOFF_MS
+    }
+
+    private suspend fun isAllowedSafely(): Boolean =
+        runSuspendSafely { isReportingAllowed() }.getOrDefault(false)
+
+    private suspend fun <T> runSuspendSafely(block: suspend () -> T): Result<T> = try {
+        Result.success(block())
+    } catch (ce: CancellationException) {
+        throw ce
+    } catch (t: Throwable) {
+        Result.failure(t)
+    }
+
     private fun computeNextThresholdMs(session: ActiveSession): Long {
         val tracking = session.trackingInfo
         val scheduled = tracking?.scheduledFlushWalltimeSeconds
@@ -646,8 +665,13 @@ class YouTubeMusicPlaybackHistoryReporter(
     }
 
     private suspend fun sendWatchtimeIfAllowed(dispatch: PendingWatchtimeDispatch) {
-        if (!runCatching { isReportingAllowed() }.getOrDefault(false)) return
-        runCatching {
+        if (!isAllowedSafely()) {
+            synchronized(lock) {
+                resetSessionOnDisabledLocked(dispatch.sessionId)
+            }
+            return
+        }
+        runSuspendSafely {
             sendWatchtimePing(dispatch.tracking, dispatch.params)
         }
     }
@@ -657,5 +681,6 @@ class YouTubeMusicPlaybackHistoryReporter(
         const val DEFAULT_HEARTBEAT_TICK_MS: Long = 1_000L
         private const val MIN_NON_FINAL_SEGMENT_MS: Long = 500L
         private const val FAILED_FETCH_RETRY_BACKOFF_MS: Long = 15_000L
+        private const val DISABLED_RECHECK_BACKOFF_MS: Long = 10_000L
     }
 }
