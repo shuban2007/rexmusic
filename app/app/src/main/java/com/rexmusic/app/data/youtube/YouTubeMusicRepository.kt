@@ -11,6 +11,7 @@ import com.rexmusic.app.data.repository.LibraryRepository
 import com.rexmusic.app.data.spotify.SpotifyTrackMatcher
 import com.rexmusic.app.domain.model.MatchStatus
 import com.rexmusic.app.domain.model.SpotifyTrackCandidate
+import com.rexmusic.app.domain.model.YouTubeAccountLimitException
 import com.rexmusic.app.domain.model.YouTubeImportProgress
 import com.rexmusic.app.domain.model.YouTubeMusicAccountSession
 import com.rexmusic.app.domain.model.YouTubeMusicCredentials
@@ -67,6 +68,7 @@ class YouTubeMusicRepository @Inject constructor(
     val sessionEpoch: StateFlow<Long> = _sessionEpoch.asStateFlow()
 
     private val autoSyncMutex = Mutex()
+    private val accountSwitchMutex = Mutex()
     @Volatile
     private var lastAutoSyncAtMs: Long = 0L
 
@@ -122,41 +124,148 @@ class YouTubeMusicRepository @Inject constructor(
             return@withContext Result.failure(err)
         }
 
-        val prevSnapshot = prefsRepo.preferences.first()
-        val prevSession = prevSnapshot.youtubeMusicSession
-        val prevCreds = prefsRepo.youtubeCredentials.first()
-        val isSwitchingOrNewAccount = !prevSession.isConnected ||
-            prevCreds.sapisid != creds.sapisid ||
-            prevSession.handleOrEmail != accountInfo.handleOrEmail ||
-            prevSession.displayName != accountInfo.displayName ||
-            prevCreds.pageId != creds.pageId
-
-        if (isSwitchingOrNewAccount) {
-            // Wipe all previous account playlists, track candidates, synced local YT playlists, and online caches
-            // BEFORE persisting the new account so metadata from an older session never mixes into the new one.
-            youtubeDao.deleteAllYouTubeData()
-            libraryRepository.removeYouTubeSyncedPlaylists()
-            _importProgress.value = YouTubeImportProgress()
-        }
-
-        val session = YouTubeMusicAccountSession(
-            isConnected = true,
-            isVerified = true,
-            needsReauth = false,
-            displayName = accountInfo.displayName,
-            handleOrEmail = accountInfo.handleOrEmail,
-            avatarUrl = accountInfo.avatarUrl,
-            authUserIndex = creds.authUserIndex,
-            pageId = creds.pageId,
-            lastSyncedAtMs = System.currentTimeMillis()
+        val candidateAccountId = YouTubeAccountVaultEngine.computeAccountId(
+            session = YouTubeMusicAccountSession(
+                displayName = accountInfo.displayName,
+                handleOrEmail = accountInfo.handleOrEmail,
+                authUserIndex = creds.authUserIndex,
+                pageId = creds.pageId
+            ),
+            credentials = creds
         )
-        prefsRepo.saveYouTubeMusicSession(creds, session)
-        lastAutoSyncAtMs = 0L
-        if (isSwitchingOrNewAccount) {
-            _sessionEpoch.value += 1L
+
+        accountSwitchMutex.withLock {
+            val currentVault = prefsRepo.getYouTubeVaultState()
+            val limitDecision = YouTubeAccountVaultEngine.validateAddOrUpdate(
+                existingAccounts = currentVault.accounts,
+                candidateAccountId = candidateAccountId
+            )
+            if (limitDecision is YouTubeAccountVaultEngine.AccountLimitDecision.LimitReached) {
+                return@withLock Result.failure(YouTubeAccountLimitException(limitDecision.message))
+            }
+
+            val isSwitchingOrNewAccount = currentVault.activeAccountId != candidateAccountId
+            val session = YouTubeMusicAccountSession(
+                accountId = candidateAccountId,
+                isConnected = true,
+                isVerified = true,
+                needsReauth = false,
+                displayName = accountInfo.displayName,
+                handleOrEmail = accountInfo.handleOrEmail,
+                avatarUrl = accountInfo.avatarUrl,
+                authUserIndex = creds.authUserIndex,
+                pageId = creds.pageId,
+                lastSyncedAtMs = System.currentTimeMillis()
+            )
+            val saveRes = prefsRepo.upsertYouTubeVaultAccount(
+                credentials = creds,
+                account = session,
+                activate = true
+            )
+            if (saveRes.isFailure) {
+                return@withLock Result.failure(
+                    saveRes.exceptionOrNull() ?: IllegalStateException("Failed to save Google account.")
+                )
+            }
+
+            if (isSwitchingOrNewAccount) {
+                // Wipe all previous account playlists, track candidates, synced local YT playlists, and online caches
+                // so metadata from an older account never mixes into the newly activated session.
+                youtubeDao.deleteAllYouTubeData()
+                libraryRepository.removeYouTubeSyncedPlaylists()
+                _importProgress.value = YouTubeImportProgress()
+            }
+            lastAutoSyncAtMs = 0L
+            if (isSwitchingOrNewAccount) {
+                _sessionEpoch.value += 1L
+            }
+            Result.success(session)
         }
-        Result.success(session)
     }
+
+    suspend fun canAddAnotherAccount(): Boolean = withContext(Dispatchers.IO) {
+        YouTubeAccountVaultEngine.canAddAnotherAccount(prefsRepo.getYouTubeVaultState().accounts)
+    }
+
+    /**
+     * Switches cleanly and atomically to a previously saved Google account slot (`accountId`),
+     * wiping the previous account's Room playlists, synced local YT playlists, WebView cookies,
+     * and online caches via `sessionEpoch` before verifying and auto-syncing the selected account.
+     */
+    suspend fun switchToAccount(accountId: String): Result<YouTubeMusicAccountSession> =
+        withContext(Dispatchers.IO) {
+            accountSwitchMutex.withLock {
+                val vault = prefsRepo.getYouTubeVaultState()
+                val target = vault.accounts.firstOrNull { it.accountId == accountId }
+                    ?: return@withLock Result.failure(
+                        IllegalStateException("Selected Google account is no longer saved. Please sign in again.")
+                    )
+                val validCreds = YouTubeAccountVaultEngine.validateCredentials(target.toCredentials())
+                    .getOrElse { err ->
+                        prefsRepo.updateYouTubeAccountHealth(accountId, isVerified = false, needsReauth = true)
+                        return@withLock Result.failure(err)
+                    }
+
+                val wasDifferent = vault.activeAccountId != accountId
+                if (wasDifferent) {
+                    youtubeDao.deleteAllYouTubeData()
+                    libraryRepository.removeYouTubeSyncedPlaylists()
+                    _importProgress.value = YouTubeImportProgress()
+                    clearWebViewCookiesBestEffort()
+                }
+                val activated = prefsRepo.activateYouTubeVaultAccount(accountId)
+                    ?: return@withLock Result.failure(IllegalStateException("Failed switching Google account."))
+                lastAutoSyncAtMs = 0L
+                if (wasDifferent) {
+                    _sessionEpoch.value += 1L
+                }
+
+                // Verify live session health without wiping other accounts or crashing when offline
+                val verifyRes = verifyAccountSession(validCreds)
+                verifyRes.onSuccess { info ->
+                    val updatedSession = activated.toSession().copy(
+                        accountId = accountId,
+                        isConnected = true,
+                        isVerified = true,
+                        needsReauth = false,
+                        displayName = info.displayName.ifBlank { activated.displayName },
+                        handleOrEmail = info.handleOrEmail.ifBlank { activated.handleOrEmail },
+                        avatarUrl = info.avatarUrl ?: activated.avatarUrl
+                    )
+                    prefsRepo.upsertYouTubeVaultAccount(validCreds, updatedSession, activate = true)
+                    return@withLock Result.success(updatedSession)
+                }.onFailure { err ->
+                    if (isAuthFailureMessage(err.message)) {
+                        prefsRepo.updateYouTubeAccountHealth(accountId, isVerified = false, needsReauth = true)
+                        return@withLock Result.success(
+                            activated.toSession().copy(isVerified = false, needsReauth = true)
+                        )
+                    }
+                }
+                Result.success(activated.toSession())
+            }
+        }
+
+    /**
+     * Signs out a single saved Google account (`accountId`). If it was the active account, wipes
+     * its synced YouTube tables/caches and automatically activates the most recently used remaining
+     * account (if any), keeping every account strictly isolated.
+     */
+    suspend fun signOutAccount(accountId: String): Result<YouTubeMusicAccountSession?> =
+        withContext(Dispatchers.IO) {
+            accountSwitchMutex.withLock {
+                val removal = prefsRepo.removeYouTubeVaultAccount(accountId)
+                if (removal.removedWasActive) {
+                    lastAutoSyncAtMs = 0L
+                    youtubeDao.deleteAllYouTubeData()
+                    libraryRepository.removeYouTubeSyncedPlaylists()
+                    _importProgress.value = YouTubeImportProgress()
+                    clearWebViewCookiesBestEffort()
+                    _sessionEpoch.value += 1L
+                }
+                Result.success(removal.nextActiveAccount?.toSession())
+            }
+        }
 
     /**
      * Automatically verifies that a saved YouTube Music Google account is genuinely logged in
@@ -225,13 +334,15 @@ class YouTubeMusicRepository @Inject constructor(
         }
 
     suspend fun disconnect() = withContext(Dispatchers.IO) {
-        lastAutoSyncAtMs = 0L
-        prefsRepo.clearYouTubeMusicSession()
-        youtubeDao.deleteAllYouTubeData()
-        libraryRepository.removeYouTubeSyncedPlaylists()
-        _importProgress.value = YouTubeImportProgress()
-        clearWebViewCookiesBestEffort()
-        _sessionEpoch.value += 1L
+        accountSwitchMutex.withLock {
+            lastAutoSyncAtMs = 0L
+            prefsRepo.clearYouTubeMusicSession()
+            youtubeDao.deleteAllYouTubeData()
+            libraryRepository.removeYouTubeSyncedPlaylists()
+            _importProgress.value = YouTubeImportProgress()
+            clearWebViewCookiesBestEffort()
+            _sessionEpoch.value += 1L
+        }
     }
 
     private fun clearWebViewCookiesBestEffort() {

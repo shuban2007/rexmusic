@@ -1,19 +1,20 @@
 {
-  "versionCode": 78,
-  "versionName": "1.0.61",
+  "versionCode": 79,
+  "versionName": "1.0.62",
   "publishedAt": "2026-12-31",
   "downloadPageUrl": "https://rexmusic.antideploy.app/download",
-  "apkUrl": "https://github.com/shuban2007/rexmusic/releases/download/v1.0.61/RexMusic-1.0.61.apk",
-  "githubReleaseUrl": "https://github.com/shuban2007/rexmusic/releases/tag/v1.0.61",
-  "fileName": "RexMusic-1.0.61.apk",
-  "fileSizeLabel": "86.9 MB",
+  "apkUrl": "https://github.com/shuban2007/rexmusic/releases/download/v1.0.62/RexMusic-1.0.62.apk",
+  "githubReleaseUrl": "https://github.com/shuban2007/rexmusic/releases/tag/v1.0.62",
+  "fileName": "RexMusic-1.0.62.apk",
+  "fileSizeLabel": "87.4 MB",
   "minAndroid": "Android 8+",
   "targetSdk": 35,
-  "sha256": "76698e4d62847bc971683b8436d800a17810ebca28c2492cf0761e62266293d3",
+  "sha256": "ebdfec3319827feec9a55e7a2af5e19b720a828edd6f6758d72ed066cd5823a8",
   "releaseNotes": [
-    "Made widget Play/Pause and Like controls instantaneous (<50ms) with lightweight optimistic updates sent right before MediaController binds, plus in-memory artwork caching in RexWidgetUpdateCoordinator to skip redundant disk I/O",
-    "Added a refined 60fps RenderThread circular vinyl groove-spin animation on both Vinyl widgets (strictly outside the center album-art label at exact 22°/sec player speed, zero IPC flood, visible only while playing)",
-    "Upgraded the 4×2 Hero widget timeline with live elapsed/total timestamps (e.g. 0:42 / 3:18) flanking a crisp 4dp progress bar at 10× finer granularity (max=10000); tapping opens the player for full scrubbing",
-    "Added widget Play autoplay when no song is selected: automatically queues and starts the first available tracks from your active Home feed (Spotify or YouTube Music), falling back to local tracks in Offline mode"
+    "Added Multi Google Account support inside the Google & YouTube Account card: tapping Switch opens an inline Saved Google Accounts dropdown holding up to 5 isolated YouTube Music sessions",
+    "Added YouTubeAccountVaultEngine to enforce the 5-account limit, advise signing out a saved account before adding a 6th, distinguish Brand Accounts by handle + pageId, and repair corrupted or duplicate vault entries",
+    "Added a dedicated Sign Out button on every saved account row in the Switch dropdown so any account can be removed independently with automatic fallback to the most recently used session",
+    "Enforced strict per-account session isolation across Room tables, synced playlists, WebView cookies, stream caches, and Home/Search/Detail state via sessionEpoch, with seamless migration from previous single-account logins",
+    "Updated fresh account sign-in to use Google's account chooser (prompt=select_account) so adding another Google account stays clean and error-free while re-authenticating an existing slot updates it in place"
   ]
 }

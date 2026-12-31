@@ -6,10 +6,12 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
@@ -49,14 +51,18 @@ import androidx.compose.material.icons.rounded.Cloud
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.LightMode
+import androidx.compose.material.icons.rounded.Logout
 import androidx.compose.material.icons.rounded.Lyrics
 import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.PersonAdd
 import androidx.compose.material.icons.rounded.PowerSettingsNew
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Shield
@@ -168,6 +174,8 @@ fun SettingsScreen(
     val ytAuthInFlight by viewModel.youtubeAuthInFlight.collectAsStateWithLifecycle()
     val ytAuthError by viewModel.youtubeAuthError.collectAsStateWithLifecycle()
     val ytBanner by viewModel.youtubeStatusBanner.collectAsStateWithLifecycle()
+    val ytSwitchingAccountId by viewModel.youtubeSwitchingAccountId.collectAsStateWithLifecycle()
+    val ytLimitNotice by viewModel.youtubeAccountLimitNotice.collectAsStateWithLifecycle()
     val pendingYtAuth by viewModel.pendingYouTubeAuth.collectAsStateWithLifecycle()
     val spotifyRelogin by viewModel.spotifyReloginNotice.collectAsStateWithLifecycle()
     val spotifyPlaylists by viewModel.spotifyPlaylists.collectAsStateWithLifecycle()
@@ -175,6 +183,7 @@ fun SettingsScreen(
     val spotifyBanner by viewModel.spotifyBanner.collectAsStateWithLifecycle()
     var showYtLoginDialog by rememberSaveable { mutableStateOf(false) }
     var ytClearCookiesOnLogin by rememberSaveable { mutableStateOf(false) }
+    var showYtAccountSwitcher by rememberSaveable { mutableStateOf(false) }
     var activePearlName by rememberSaveable { mutableStateOf<String?>(null) }
     val activePearl = activePearlName?.let { n -> SettingsPearlCategory.entries.firstOrNull { it.name == n } }
 
@@ -1286,6 +1295,11 @@ fun SettingsScreen(
                                         }
 
                                         SettingsPearlCategory.YOUTUBE_LOGIN -> {
+                                            val savedAccounts = prefs.youtubeSavedAccounts
+                                            val activeAccountId = prefs.youtubeActiveAccountId
+                                            val maxAccounts = com.rexmusic.app.data.youtube.YouTubeAccountVaultEngine.MAX_ACCOUNTS
+                                            val isAtAccountLimit = savedAccounts.size >= maxAccounts
+
                                             RexGlassCard(
                                                 tint = if (ytSession.isConnected) {
                                                     settingsCardTint(env, RexColors.EmeraldGlow, legacyAlpha = 0.14f, glassWeight = 0.20f)
@@ -1303,7 +1317,7 @@ fun SettingsScreen(
                                                             color = RexColors.TextPrimary
                                                         )
                                                         Text(
-                                                            "Sign in through a browser Google session to save your account here and fetch your YouTube Music Liked Songs and playlists directly into Downloads -> YouTube Music.",
+                                                            "Sign in through a browser Google session to save up to 5 isolated accounts and fetch your YouTube Music Liked Songs and playlists directly into Downloads -> YouTube Music.",
                                                             style = MaterialTheme.typography.bodySmall,
                                                             color = RexColors.TextSecondary
                                                         )
@@ -1377,7 +1391,7 @@ fun SettingsScreen(
                                                                 text = when {
                                                                     needsAttention -> "Session expired — reconnect"
                                                                     ytImportProgress.isSyncing -> "Auto-syncing library..."
-                                                                    else -> "Account verified • Auto-synced"
+                                                                    else -> "Verified • ${savedAccounts.size.coerceAtLeast(1)}/$maxAccounts accounts"
                                                                 },
                                                                 style = MaterialTheme.typography.labelMedium,
                                                                 fontWeight = FontWeight.SemiBold,
@@ -1401,17 +1415,229 @@ fun SettingsScreen(
                                                             }
                                                             OutlinedButton(
                                                                 onClick = {
-                                                                    ytClearCookiesOnLogin = true
-                                                                    viewModel.startYouTubeAuthSession(clearCookies = true)
-                                                                    showYtLoginDialog = true
-                                                                }
+                                                                    viewModel.clearYouTubeAccountLimitNotice()
+                                                                    showYtAccountSwitcher = !showYtAccountSwitcher
+                                                                },
+                                                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
                                                             ) {
                                                                 Text("Switch", maxLines = 1)
+                                                                Spacer(Modifier.width(4.dp))
+                                                                Icon(
+                                                                    imageVector = if (showYtAccountSwitcher) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                                                    contentDescription = null,
+                                                                    modifier = Modifier.size(16.dp)
+                                                                )
                                                             }
-                                                            OutlinedButton(onClick = { viewModel.disconnectYouTubeAccount() }) {
+                                                            OutlinedButton(
+                                                                onClick = {
+                                                                    showYtAccountSwitcher = false
+                                                                    viewModel.disconnectYouTubeAccount()
+                                                                },
+                                                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                                                            ) {
                                                                 Text("Sign Out", color = RexColors.CrimsonRose, maxLines = 1)
                                                             }
                                                         }
+                                                    }
+                                                }
+                                            }
+
+                                            // Expandable Multi-Account Switcher Card (up to 5 isolated Google accounts)
+                                            AnimatedVisibility(
+                                                visible = ytSession.isConnected && showYtAccountSwitcher,
+                                                enter = expandVertically(animationSpec = tween(220)) + fadeIn(animationSpec = tween(180)),
+                                                exit = shrinkVertically(animationSpec = tween(180)) + fadeOut(animationSpec = tween(140))
+                                            ) {
+                                                RexGlassCard(
+                                                    tint = settingsCardTint(
+                                                        env,
+                                                        if (isAtAccountLimit) RexColors.WarmAmber else RexColors.IceCyan,
+                                                        legacyAlpha = 0.12f,
+                                                        glassWeight = 0.18f
+                                                    ),
+                                                    contentPadding = PaddingValues(14.dp)
+                                                ) {
+                                                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                                        Row(
+                                                            modifier = Modifier.fillMaxWidth(),
+                                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                                            verticalAlignment = Alignment.CenterVertically
+                                                        ) {
+                                                            Text(
+                                                                "Saved Google Accounts",
+                                                                style = MaterialTheme.typography.titleSmall,
+                                                                fontWeight = FontWeight.SemiBold,
+                                                                color = RexColors.TextPrimary
+                                                            )
+                                                            val countTint = if (isAtAccountLimit) RexColors.WarmAmber else RexColors.EmeraldGlow
+                                                            Box(
+                                                                modifier = Modifier
+                                                                    .clip(RoundedCornerShape(999.dp))
+                                                                    .background(countTint.copy(alpha = 0.18f))
+                                                                    .padding(horizontal = 10.dp, vertical = 3.dp)
+                                                            ) {
+                                                                Text(
+                                                                    text = "${savedAccounts.size} / $maxAccounts",
+                                                                    style = MaterialTheme.typography.labelSmall,
+                                                                    fontWeight = FontWeight.Bold,
+                                                                    color = countTint
+                                                                )
+                                                            }
+                                                        }
+
+                                                        savedAccounts.forEach { summary ->
+                                                            val acct = summary.session
+                                                            val isActiveAcct = summary.accountId == activeAccountId
+                                                            val isBusyAcct = ytSwitchingAccountId == summary.accountId
+                                                            val acctNeedsAuth = acct.needsReauth || !acct.isVerified
+                                                            val avatarTint = when {
+                                                                acctNeedsAuth -> RexColors.WarmAmber
+                                                                isActiveAcct -> RexColors.EmeraldGlow
+                                                                else -> RexColors.TextSecondary
+                                                            }
+
+                                                            Row(
+                                                                modifier = Modifier
+                                                                    .fillMaxWidth()
+                                                                    .clip(RoundedCornerShape(14.dp))
+                                                                    .background(
+                                                                        if (isActiveAcct) RexColors.EmeraldGlow.copy(alpha = 0.12f)
+                                                                        else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.40f)
+                                                                    )
+                                                                    .clickable(enabled = !isActiveAcct && ytSwitchingAccountId == null) {
+                                                                        viewModel.switchYouTubeAccount(summary.accountId) {
+                                                                            showYtAccountSwitcher = false
+                                                                        }
+                                                                    }
+                                                                    .padding(horizontal = 10.dp, vertical = 9.dp),
+                                                                verticalAlignment = Alignment.CenterVertically,
+                                                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                                            ) {
+                                                                Box(
+                                                                    modifier = Modifier
+                                                                        .size(34.dp)
+                                                                        .clip(CircleShape)
+                                                                        .background(avatarTint.copy(alpha = 0.20f)),
+                                                                    contentAlignment = Alignment.Center
+                                                                ) {
+                                                                    Text(
+                                                                        text = acct.displayName.take(1).uppercase().ifBlank { "G" },
+                                                                        style = MaterialTheme.typography.labelLarge,
+                                                                        fontWeight = FontWeight.Bold,
+                                                                        color = avatarTint
+                                                                    )
+                                                                }
+                                                                Column(modifier = Modifier.weight(1f)) {
+                                                                    Text(
+                                                                        text = acct.displayName.ifBlank { "Google Account" },
+                                                                        style = MaterialTheme.typography.bodyMedium,
+                                                                        fontWeight = if (isActiveAcct) FontWeight.SemiBold else FontWeight.Medium,
+                                                                        color = RexColors.TextPrimary,
+                                                                        maxLines = 1,
+                                                                        overflow = TextOverflow.Ellipsis
+                                                                    )
+                                                                    Text(
+                                                                        text = when {
+                                                                            acctNeedsAuth -> "Expired • Reconnect needed"
+                                                                            isActiveAcct -> acct.handleOrEmail.ifBlank { "Active session" } + " • Active"
+                                                                            else -> acct.handleOrEmail.ifBlank { "Saved session" }
+                                                                        },
+                                                                        style = MaterialTheme.typography.bodySmall,
+                                                                        color = if (acctNeedsAuth) RexColors.WarmAmber else RexColors.TextSecondary,
+                                                                        maxLines = 1,
+                                                                        overflow = TextOverflow.Ellipsis
+                                                                    )
+                                                                }
+                                                                if (isBusyAcct) {
+                                                                    androidx.compose.material3.CircularProgressIndicator(
+                                                                        modifier = Modifier.size(18.dp),
+                                                                        strokeWidth = 2.dp
+                                                                    )
+                                                                } else if (isActiveAcct) {
+                                                                    Icon(
+                                                                        imageVector = Icons.Rounded.CheckCircle,
+                                                                        contentDescription = "Active",
+                                                                        tint = RexColors.EmeraldGlow,
+                                                                        modifier = Modifier.size(18.dp)
+                                                                    )
+                                                                } else {
+                                                                    TextButton(
+                                                                        onClick = {
+                                                                            viewModel.switchYouTubeAccount(summary.accountId) {
+                                                                                showYtAccountSwitcher = false
+                                                                            }
+                                                                        },
+                                                                        enabled = ytSwitchingAccountId == null,
+                                                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                                                                    ) {
+                                                                        Text("Use", maxLines = 1)
+                                                                    }
+                                                                }
+                                                                OutlinedButton(
+                                                                    onClick = { viewModel.signOutYouTubeAccount(summary.accountId) },
+                                                                    enabled = ytSwitchingAccountId == null,
+                                                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                                                                ) {
+                                                                    Icon(
+                                                                        imageVector = Icons.Rounded.Logout,
+                                                                        contentDescription = "Sign out account",
+                                                                        tint = RexColors.CrimsonRose,
+                                                                        modifier = Modifier.size(14.dp)
+                                                                    )
+                                                                    Spacer(Modifier.width(4.dp))
+                                                                    Text(
+                                                                        "Sign Out",
+                                                                        color = RexColors.CrimsonRose,
+                                                                        style = MaterialTheme.typography.labelSmall,
+                                                                        maxLines = 1
+                                                                    )
+                                                                }
+                                                            }
+                                                        }
+
+                                                        if (isAtAccountLimit || !ytLimitNotice.isNullOrBlank()) {
+                                                            Text(
+                                                                text = ytLimitNotice
+                                                                    ?: com.rexmusic.app.data.youtube.YouTubeAccountVaultEngine.LIMIT_REACHED_MESSAGE,
+                                                                style = MaterialTheme.typography.bodySmall,
+                                                                color = RexColors.WarmAmber
+                                                            )
+                                                        }
+
+                                                        RexLiquidButton(
+                                                            onClick = {
+                                                                if (isAtAccountLimit) {
+                                                                    viewModel.startYouTubeAuthSession(
+                                                                        clearCookies = true,
+                                                                        isAddingNewAccount = true
+                                                                    )
+                                                                } else {
+                                                                    ytClearCookiesOnLogin = true
+                                                                    viewModel.startYouTubeAuthSession(
+                                                                        clearCookies = true,
+                                                                        isAddingNewAccount = true
+                                                                    )
+                                                                    showYtLoginDialog = true
+                                                                }
+                                                            },
+                                                            tint = if (isAtAccountLimit) RexColors.WarmAmber else RexColors.EmeraldGlow,
+                                                            modifier = Modifier.fillMaxWidth()
+                                                        ) {
+                                                            Icon(Icons.Rounded.PersonAdd, null, tint = Color.White, modifier = Modifier.size(18.dp))
+                                                            Spacer(Modifier.width(8.dp))
+                                                            Text(
+                                                                text = if (isAtAccountLimit) "Limit Reached (5/5)" else "Add Another Google Account",
+                                                                color = Color.White,
+                                                                fontWeight = FontWeight.SemiBold,
+                                                                maxLines = 1
+                                                            )
+                                                        }
+
+                                                        Text(
+                                                            "Each account runs in its own isolated YouTube Music session. Switching automatically clears the previous account's playlists, feed, and stream cache.",
+                                                            style = MaterialTheme.typography.bodySmall,
+                                                            color = RexColors.TextSecondary
+                                                        )
                                                     }
                                                 }
                                             }

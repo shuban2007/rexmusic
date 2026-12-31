@@ -419,6 +419,12 @@ class SettingsViewModel @Inject constructor(
     private val _youtubeStatusBanner = MutableStateFlow<String?>(null)
     val youtubeStatusBanner: StateFlow<String?> = _youtubeStatusBanner.asStateFlow()
 
+    private val _youtubeSwitchingAccountId = MutableStateFlow<String?>(null)
+    val youtubeSwitchingAccountId: StateFlow<String?> = _youtubeSwitchingAccountId.asStateFlow()
+
+    private val _youtubeAccountLimitNotice = MutableStateFlow<String?>(null)
+    val youtubeAccountLimitNotice: StateFlow<String?> = _youtubeAccountLimitNotice.asStateFlow()
+
     fun clearYouTubeStatusBanner() {
         _youtubeStatusBanner.value = null
     }
@@ -427,14 +433,81 @@ class SettingsViewModel @Inject constructor(
         _youtubeAuthError.value = null
     }
 
-    fun startYouTubeAuthSession(clearCookies: Boolean = false) {
+    fun clearYouTubeAccountLimitNotice() {
+        _youtubeAccountLimitNotice.value = null
+    }
+
+    fun startYouTubeAuthSession(clearCookies: Boolean = false, isAddingNewAccount: Boolean = false) {
         _youtubeAuthError.value = null
+        _youtubeAccountLimitNotice.value = null
+        if (isAddingNewAccount) {
+            val count = preferences.value.youtubeSavedAccounts.size
+            if (count >= com.rexmusic.app.data.youtube.YouTubeAccountVaultEngine.MAX_ACCOUNTS) {
+                _youtubeAccountLimitNotice.value =
+                    com.rexmusic.app.data.youtube.YouTubeAccountVaultEngine.LIMIT_REACHED_MESSAGE
+                return
+            }
+        }
         YouTubeAuthKeepAliveService.start(context)
         viewModelScope.launch {
             prefsRepo.startPendingYouTubeAuth(
                 sourceScreen = PendingYouTubeAuthState.SOURCE_SETTINGS,
                 clearCookies = clearCookies
             )
+        }
+    }
+
+    fun switchYouTubeAccount(accountId: String, onSwitched: () -> Unit = {}) {
+        if (_youtubeSwitchingAccountId.value != null) return
+        viewModelScope.launch {
+            _youtubeSwitchingAccountId.value = accountId
+            _youtubeAccountLimitNotice.value = null
+            _youtubeAuthError.value = null
+            try {
+                val res = youtubeRepo.switchToAccount(accountId)
+                res.onSuccess { session ->
+                    if (session.needsReauth || !session.isVerified) {
+                        _youtubeStatusBanner.value = "Switched to ${session.displayName.ifBlank { "account" }} — session expired, tap Reconnect"
+                    } else {
+                        _youtubeStatusBanner.value = "Switched to ${session.displayName.ifBlank { "YouTube Music" }} • Syncing library..."
+                        onSwitched()
+                        val syncRes = youtubeRepo.ensureVerifiedAndAutoSync(forceRefresh = true)
+                        _youtubeStatusBanner.value = syncRes.fold(
+                            onSuccess = { count -> "Switched to ${session.displayName} • $count tracks synced" },
+                            onFailure = { err -> err.message ?: "Switched account, sync pending" }
+                        )
+                    }
+                }.onFailure { err ->
+                    _youtubeStatusBanner.value = err.message ?: "Could not switch Google account."
+                }
+            } finally {
+                _youtubeSwitchingAccountId.value = null
+            }
+        }
+    }
+
+    fun signOutYouTubeAccount(accountId: String) {
+        if (_youtubeSwitchingAccountId.value != null) return
+        viewModelScope.launch {
+            _youtubeSwitchingAccountId.value = accountId
+            _youtubeAccountLimitNotice.value = null
+            try {
+                val removed = preferences.value.youtubeSavedAccounts.firstOrNull { it.accountId == accountId }
+                val removedName = removed?.session?.displayName?.ifBlank { removed.session.handleOrEmail } ?: "account"
+                val res = youtubeRepo.signOutAccount(accountId)
+                res.onSuccess { nextActive ->
+                    if (nextActive != null && nextActive.isConnected) {
+                        _youtubeStatusBanner.value = "Signed out $removedName • Active: ${nextActive.displayName.ifBlank { "YouTube Music" }}"
+                        youtubeRepo.ensureVerifiedAndAutoSync(forceRefresh = false)
+                    } else {
+                        _youtubeStatusBanner.value = "Signed out of YouTube Music"
+                    }
+                }.onFailure { err ->
+                    _youtubeStatusBanner.value = err.message ?: "Failed to sign out account."
+                }
+            } finally {
+                _youtubeSwitchingAccountId.value = null
+            }
         }
     }
 
@@ -483,6 +556,7 @@ class SettingsViewModel @Inject constructor(
                 )
                 if (res.isSuccess) {
                     _youtubeAuthError.value = null
+                    _youtubeAccountLimitNotice.value = null
                     YouTubeAuthKeepAliveService.stop(context)
                     val session = res.getOrNull()
                     _youtubeStatusBanner.value = "Verified & saved: ${session?.displayName ?: "YouTube Music"} • Syncing library..."
@@ -492,6 +566,9 @@ class SettingsViewModel @Inject constructor(
                         onSuccess = { count -> "Auto-synced $count tracks from YouTube Music" },
                         onFailure = { "Signed in, awaiting next sync" }
                     )
+                } else if (res.exceptionOrNull() is com.rexmusic.app.domain.model.YouTubeAccountLimitException) {
+                    _youtubeAccountLimitNotice.value = res.exceptionOrNull()?.message
+                    _youtubeAuthError.value = res.exceptionOrNull()?.message
                 }
             } finally {
                 youtubeAutoProbeInFlight = false
@@ -521,6 +598,9 @@ class SettingsViewModel @Inject constructor(
                 onAuthenticated()
                 youtubeRepo.ensureVerifiedAndAutoSync(forceRefresh = true)
             }.onFailure { err ->
+                if (err is com.rexmusic.app.domain.model.YouTubeAccountLimitException) {
+                    _youtubeAccountLimitNotice.value = err.message
+                }
                 _youtubeAuthError.value = err.message ?: "Google verification failed. Please retry."
             }
         }

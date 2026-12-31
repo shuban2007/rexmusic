@@ -3,6 +3,7 @@ package com.rexmusic.app.domain.model
 import java.util.UUID
 
 data class YouTubeMusicAccountSession(
+    val accountId: String = "",
     val isConnected: Boolean = false,
     val isVerified: Boolean = true,
     val needsReauth: Boolean = false,
@@ -13,6 +14,19 @@ data class YouTubeMusicAccountSession(
     val pageId: String = "",
     val lastSyncedAtMs: Long = 0L
 )
+
+/**
+ * UI-safe summary of a saved Google / YouTube Music account slot.
+ * Intentionally omits raw cookies and SAPISID signing secrets.
+ */
+data class YouTubeAccountSummary(
+    val accountId: String,
+    val session: YouTubeMusicAccountSession,
+    val addedAtMs: Long = 0L,
+    val lastUsedAtMs: Long = 0L
+)
+
+class YouTubeAccountLimitException(message: String) : IllegalStateException(message)
 
 data class YouTubeMusicCredentials(
     val cookieHeader: String = "",

@@ -30,6 +30,8 @@ import com.rexmusic.app.domain.model.SpotifyUserSession
 import com.rexmusic.app.domain.model.TrackSortOrder
 import com.rexmusic.app.domain.model.PendingYouTubeAuthState
 import com.rexmusic.app.domain.model.SavedOnlineCollection
+import com.rexmusic.app.data.youtube.YouTubeAccountVaultEngine
+import com.rexmusic.app.domain.model.YouTubeAccountSummary
 import com.rexmusic.app.domain.model.YouTubeMusicAccountSession
 import com.rexmusic.app.domain.model.YouTubeMusicCredentials
 import com.rexmusic.app.widget.RexWidgetStyle
@@ -89,6 +91,8 @@ data class UserPreferencesSnapshot(
     val spotifyRateLimitedUntilMs: Long = 0L,
     val spotifySession: SpotifyUserSession = SpotifyUserSession(),
     val youtubeMusicSession: YouTubeMusicAccountSession = YouTubeMusicAccountSession(),
+    val youtubeSavedAccounts: List<YouTubeAccountSummary> = emptyList(),
+    val youtubeActiveAccountId: String = "",
     val pendingYouTubeAuth: PendingYouTubeAuthState = PendingYouTubeAuthState(),
     val downloaderConfig: DownloaderServerConfig = DownloaderServerConfig(),
     val fallbackDspSettings: DspSettings = DspSettings(),
@@ -201,6 +205,8 @@ class UserPreferencesRepository @Inject constructor(
         val YTM_LAST_SYNC = longPreferencesKey("ytm_last_sync")
         val YTM_VERIFIED = booleanPreferencesKey("ytm_verified")
         val YTM_NEEDS_REAUTH = booleanPreferencesKey("ytm_needs_reauth")
+        val YTM_SAVED_ACCOUNTS_JSON = stringPreferencesKey("ytm_saved_accounts_json")
+        val YTM_ACTIVE_ACCOUNT_ID = stringPreferencesKey("ytm_active_account_id")
 
         val YTM_PENDING_ACTIVE = booleanPreferencesKey("ytm_pending_auth_active")
         val YTM_PENDING_SOURCE = stringPreferencesKey("ytm_pending_auth_source")
@@ -348,18 +354,29 @@ class UserPreferencesRepository @Inject constructor(
                 grantedScopes = prefs.safeString(Keys.SPOTIFY_GRANTED_SCOPES) ?: "",
                 requiresScopeUpgrade = prefs.safeBoolean(Keys.SPOTIFY_REQUIRES_SCOPE_UPGRADE) ?: false
             ),
-            youtubeMusicSession = YouTubeMusicAccountSession(
-                isConnected = !prefs.safeString(Keys.YTM_COOKIE_HEADER).isNullOrBlank() &&
-                    !prefs.safeString(Keys.YTM_SAPISID).isNullOrBlank(),
-                isVerified = prefs.safeBoolean(Keys.YTM_VERIFIED) ?: true,
-                needsReauth = prefs.safeBoolean(Keys.YTM_NEEDS_REAUTH) ?: false,
-                displayName = prefs.safeString(Keys.YTM_DISPLAY_NAME) ?: "",
-                handleOrEmail = prefs.safeString(Keys.YTM_HANDLE) ?: "",
-                avatarUrl = prefs.safeString(Keys.YTM_AVATAR_URL)?.takeIf { it.isNotBlank() },
-                authUserIndex = prefs.safeString(Keys.YTM_AUTH_USER) ?: "0",
-                pageId = prefs.safeString(Keys.YTM_PAGE_ID) ?: "",
-                lastSyncedAtMs = prefs.safeLong(Keys.YTM_LAST_SYNC) ?: 0L
-            ),
+            youtubeMusicSession = run {
+                val vault = readYouTubeVault(prefs)
+                val active = vault.activeAccount
+                if (active != null) {
+                    active.toSession()
+                } else {
+                    val cookie = prefs.safeString(Keys.YTM_COOKIE_HEADER).orEmpty()
+                    val sapisid = prefs.safeString(Keys.YTM_SAPISID).orEmpty()
+                    YouTubeMusicAccountSession(
+                        isConnected = cookie.isNotBlank() && sapisid.isNotBlank(),
+                        isVerified = prefs.safeBoolean(Keys.YTM_VERIFIED) ?: true,
+                        needsReauth = prefs.safeBoolean(Keys.YTM_NEEDS_REAUTH) ?: false,
+                        displayName = prefs.safeString(Keys.YTM_DISPLAY_NAME).orEmpty(),
+                        handleOrEmail = prefs.safeString(Keys.YTM_HANDLE).orEmpty(),
+                        avatarUrl = prefs.safeString(Keys.YTM_AVATAR_URL)?.takeIf { it.isNotBlank() },
+                        authUserIndex = prefs.safeString(Keys.YTM_AUTH_USER) ?: "0",
+                        pageId = prefs.safeString(Keys.YTM_PAGE_ID).orEmpty(),
+                        lastSyncedAtMs = prefs.safeLong(Keys.YTM_LAST_SYNC) ?: 0L
+                    )
+                }
+            },
+            youtubeSavedAccounts = readYouTubeVault(prefs).toSummaries(),
+            youtubeActiveAccountId = readYouTubeVault(prefs).activeAccountId,
             pendingYouTubeAuth = run {
                 val activeRaw = prefs.safeBoolean(Keys.YTM_PENDING_ACTIVE) ?: false
                 val updatedAt = prefs.safeLong(Keys.YTM_PENDING_AT) ?: 0L
@@ -668,71 +685,229 @@ class UserPreferencesRepository @Inject constructor(
         }
     }
 
+    private fun readYouTubeVault(prefs: Preferences): YouTubeAccountVaultEngine.VaultState {
+        val rawAccounts = YouTubeAccountVaultEngine.decodeVault(prefs.safeString(Keys.YTM_SAVED_ACCOUNTS_JSON))
+        val activeId = prefs.safeString(Keys.YTM_ACTIVE_ACCOUNT_ID).orEmpty()
+        if (rawAccounts.isNotEmpty()) {
+            return YouTubeAccountVaultEngine.sanitizeAndDeduplicate(rawAccounts, activeId)
+        }
+        // Seamless one-time migration from legacy single-account v1.0.61 storage
+        val legacyCookie = prefs.safeString(Keys.YTM_COOKIE_HEADER).orEmpty()
+        val legacySapisid = prefs.safeString(Keys.YTM_SAPISID).orEmpty()
+        if (legacyCookie.isBlank() || legacySapisid.isBlank()) {
+            return YouTubeAccountVaultEngine.VaultState(emptyList(), "")
+        }
+        val legacyCreds = YouTubeMusicCredentials(
+            cookieHeader = legacyCookie,
+            sapisid = legacySapisid,
+            visitorData = prefs.safeString(Keys.YTM_VISITOR_DATA).orEmpty(),
+            clientVersion = prefs.safeString(Keys.YTM_CLIENT_VERSION).orEmpty(),
+            dataSyncId = prefs.safeString(Keys.YTM_DATA_SYNC_ID).orEmpty(),
+            pageId = prefs.safeString(Keys.YTM_PAGE_ID).orEmpty(),
+            authUserIndex = prefs.safeString(Keys.YTM_AUTH_USER) ?: "0"
+        )
+        val legacySession = YouTubeMusicAccountSession(
+            isConnected = true,
+            isVerified = prefs.safeBoolean(Keys.YTM_VERIFIED) ?: true,
+            needsReauth = prefs.safeBoolean(Keys.YTM_NEEDS_REAUTH) ?: false,
+            displayName = prefs.safeString(Keys.YTM_DISPLAY_NAME).orEmpty(),
+            handleOrEmail = prefs.safeString(Keys.YTM_HANDLE).orEmpty(),
+            avatarUrl = prefs.safeString(Keys.YTM_AVATAR_URL)?.takeIf { it.isNotBlank() },
+            authUserIndex = legacyCreds.authUserIndex,
+            pageId = legacyCreds.pageId,
+            lastSyncedAtMs = prefs.safeLong(Keys.YTM_LAST_SYNC) ?: 0L
+        )
+        val migratedId = YouTubeAccountVaultEngine.computeAccountId(legacySession, legacyCreds)
+        val stored = YouTubeAccountVaultEngine.StoredYouTubeAccount(
+            accountId = migratedId,
+            displayName = legacySession.displayName,
+            handleOrEmail = legacySession.handleOrEmail,
+            avatarUrl = legacySession.avatarUrl,
+            authUserIndex = legacyCreds.authUserIndex,
+            pageId = legacyCreds.pageId,
+            lastSyncedAtMs = legacySession.lastSyncedAtMs,
+            isVerified = legacySession.isVerified,
+            needsReauth = legacySession.needsReauth,
+            cookieHeader = legacyCreds.cookieHeader,
+            sapisid = legacyCreds.sapisid,
+            visitorData = legacyCreds.visitorData,
+            clientVersion = legacyCreds.clientVersion,
+            dataSyncId = legacyCreds.dataSyncId,
+            addedAtMs = legacySession.lastSyncedAtMs.takeIf { it > 0L } ?: 1L,
+            lastUsedAtMs = legacySession.lastSyncedAtMs.takeIf { it > 0L } ?: 1L
+        )
+        return YouTubeAccountVaultEngine.VaultState(listOf(stored), migratedId)
+    }
+
+    private fun writeActiveYouTubeAccountKeys(
+        prefs: androidx.datastore.preferences.core.MutablePreferences,
+        active: YouTubeAccountVaultEngine.StoredYouTubeAccount?
+    ) {
+        if (active == null) {
+            prefs.remove(Keys.YTM_COOKIE_HEADER)
+            prefs.remove(Keys.YTM_SAPISID)
+            prefs.remove(Keys.YTM_VISITOR_DATA)
+            prefs.remove(Keys.YTM_CLIENT_VERSION)
+            prefs.remove(Keys.YTM_DATA_SYNC_ID)
+            prefs.remove(Keys.YTM_PAGE_ID)
+            prefs.remove(Keys.YTM_AUTH_USER)
+            prefs.remove(Keys.YTM_DISPLAY_NAME)
+            prefs.remove(Keys.YTM_HANDLE)
+            prefs.remove(Keys.YTM_AVATAR_URL)
+            prefs.remove(Keys.YTM_LAST_SYNC)
+            prefs.remove(Keys.YTM_VERIFIED)
+            prefs.remove(Keys.YTM_NEEDS_REAUTH)
+            prefs.remove(Keys.YTM_ACTIVE_ACCOUNT_ID)
+            return
+        }
+        prefs[Keys.YTM_ACTIVE_ACCOUNT_ID] = active.accountId
+        prefs[Keys.YTM_COOKIE_HEADER] = active.cookieHeader
+        prefs[Keys.YTM_SAPISID] = active.sapisid
+        prefs[Keys.YTM_VISITOR_DATA] = active.visitorData
+        prefs[Keys.YTM_CLIENT_VERSION] = active.clientVersion
+        prefs[Keys.YTM_DATA_SYNC_ID] = active.dataSyncId
+        prefs[Keys.YTM_PAGE_ID] = active.pageId
+        prefs[Keys.YTM_AUTH_USER] = active.authUserIndex.ifBlank { "0" }
+        prefs[Keys.YTM_DISPLAY_NAME] = active.displayName
+        prefs[Keys.YTM_HANDLE] = active.handleOrEmail
+        if (!active.avatarUrl.isNullOrBlank()) {
+            prefs[Keys.YTM_AVATAR_URL] = active.avatarUrl
+        } else {
+            prefs.remove(Keys.YTM_AVATAR_URL)
+        }
+        if (active.lastSyncedAtMs > 0L) {
+            prefs[Keys.YTM_LAST_SYNC] = active.lastSyncedAtMs
+        } else {
+            prefs.remove(Keys.YTM_LAST_SYNC)
+        }
+        prefs[Keys.YTM_VERIFIED] = active.isVerified
+        prefs[Keys.YTM_NEEDS_REAUTH] = active.needsReauth
+    }
+
+    suspend fun getYouTubeVaultState(): YouTubeAccountVaultEngine.VaultState =
+        readYouTubeVault(safePrefsData.first())
+
     suspend fun saveYouTubeMusicSession(
         credentials: YouTubeMusicCredentials,
         account: YouTubeMusicAccountSession
     ) {
-        context.rexDataStore.edit {
-            it[Keys.YTM_COOKIE_HEADER] = credentials.cookieHeader
-            it[Keys.YTM_SAPISID] = credentials.sapisid
-            it[Keys.YTM_VISITOR_DATA] = credentials.visitorData
-            it[Keys.YTM_CLIENT_VERSION] = credentials.clientVersion
-            it[Keys.YTM_DATA_SYNC_ID] = credentials.dataSyncId
-            it[Keys.YTM_PAGE_ID] = credentials.pageId.ifBlank { account.pageId }
-            it[Keys.YTM_AUTH_USER] = credentials.authUserIndex.ifBlank { account.authUserIndex }
-            it[Keys.YTM_DISPLAY_NAME] = account.displayName
-            it[Keys.YTM_HANDLE] = account.handleOrEmail
-            if (!account.avatarUrl.isNullOrBlank()) {
-                it[Keys.YTM_AVATAR_URL] = account.avatarUrl
-            } else {
-                it.remove(Keys.YTM_AVATAR_URL)
+        upsertYouTubeVaultAccount(credentials, account, activate = true).getOrThrow()
+    }
+
+    suspend fun upsertYouTubeVaultAccount(
+        credentials: YouTubeMusicCredentials,
+        account: YouTubeMusicAccountSession,
+        activate: Boolean = true
+    ): Result<YouTubeAccountVaultEngine.StoredYouTubeAccount> {
+        var result: Result<YouTubeAccountVaultEngine.StoredYouTubeAccount>? = null
+        context.rexDataStore.edit { prefs ->
+            val vault = readYouTubeVault(prefs)
+            val upserted = YouTubeAccountVaultEngine.upsertAccount(
+                current = vault,
+                session = account,
+                credentials = credentials,
+                activate = activate
+            )
+            upserted.onSuccess { (nextVault, stored) ->
+                prefs[Keys.YTM_SAVED_ACCOUNTS_JSON] = YouTubeAccountVaultEngine.encodeVault(nextVault.accounts)
+                writeActiveYouTubeAccountKeys(prefs, nextVault.activeAccount)
+                prefs.remove(Keys.YTM_PENDING_ACTIVE)
+                prefs.remove(Keys.YTM_PENDING_URL)
+                prefs.remove(Keys.YTM_PENDING_CLEAR)
+                prefs.remove(Keys.YTM_PENDING_AT)
+                result = Result.success(stored)
+            }.onFailure { err ->
+                result = Result.failure(err)
             }
-            if (account.lastSyncedAtMs > 0L) {
-                it[Keys.YTM_LAST_SYNC] = account.lastSyncedAtMs
-            }
-            it[Keys.YTM_VERIFIED] = account.isVerified
-            it[Keys.YTM_NEEDS_REAUTH] = account.needsReauth
-            it.remove(Keys.YTM_PENDING_ACTIVE)
-            it.remove(Keys.YTM_PENDING_URL)
-            it.remove(Keys.YTM_PENDING_CLEAR)
-            it.remove(Keys.YTM_PENDING_AT)
         }
+        return result ?: Result.failure(IllegalStateException("Failed saving YouTube Music account."))
+    }
+
+    suspend fun activateYouTubeVaultAccount(accountId: String): YouTubeAccountVaultEngine.StoredYouTubeAccount? {
+        var activated: YouTubeAccountVaultEngine.StoredYouTubeAccount? = null
+        context.rexDataStore.edit { prefs ->
+            val vault = readYouTubeVault(prefs)
+            val pair = YouTubeAccountVaultEngine.activateAccount(vault, accountId) ?: return@edit
+            val (nextVault, target) = pair
+            prefs[Keys.YTM_SAVED_ACCOUNTS_JSON] = YouTubeAccountVaultEngine.encodeVault(nextVault.accounts)
+            writeActiveYouTubeAccountKeys(prefs, nextVault.activeAccount)
+            activated = target
+        }
+        return activated
+    }
+
+    suspend fun removeYouTubeVaultAccount(accountId: String): YouTubeAccountVaultEngine.RemovalResult {
+        var removal = YouTubeAccountVaultEngine.RemovalResult(
+            updatedVault = YouTubeAccountVaultEngine.VaultState(emptyList(), ""),
+            removedWasActive = false,
+            nextActiveAccount = null
+        )
+        context.rexDataStore.edit { prefs ->
+            val vault = readYouTubeVault(prefs)
+            removal = YouTubeAccountVaultEngine.removeAccount(vault, accountId)
+            if (removal.updatedVault.accounts.isEmpty()) {
+                prefs.remove(Keys.YTM_SAVED_ACCOUNTS_JSON)
+            } else {
+                prefs[Keys.YTM_SAVED_ACCOUNTS_JSON] = YouTubeAccountVaultEngine.encodeVault(removal.updatedVault.accounts)
+            }
+            writeActiveYouTubeAccountKeys(prefs, removal.updatedVault.activeAccount)
+            if (removal.removedWasActive) {
+                prefs.remove(Keys.YTM_PENDING_ACTIVE)
+                prefs.remove(Keys.YTM_PENDING_URL)
+                prefs.remove(Keys.YTM_PENDING_CLEAR)
+                prefs.remove(Keys.YTM_PENDING_AT)
+            }
+        }
+        return removal
     }
 
     suspend fun markYouTubeSessionHealth(isVerified: Boolean, needsReauth: Boolean) {
-        context.rexDataStore.edit {
-            it[Keys.YTM_VERIFIED] = isVerified
-            it[Keys.YTM_NEEDS_REAUTH] = needsReauth
+        context.rexDataStore.edit { prefs ->
+            val vault = readYouTubeVault(prefs)
+            val activeId = vault.activeAccountId
+            if (activeId.isNotBlank()) {
+                val nextVault = YouTubeAccountVaultEngine.updateAccountHealth(vault, activeId, isVerified, needsReauth)
+                prefs[Keys.YTM_SAVED_ACCOUNTS_JSON] = YouTubeAccountVaultEngine.encodeVault(nextVault.accounts)
+            }
+            prefs[Keys.YTM_VERIFIED] = isVerified
+            prefs[Keys.YTM_NEEDS_REAUTH] = needsReauth
+        }
+    }
+
+    suspend fun updateYouTubeAccountHealth(accountId: String, isVerified: Boolean, needsReauth: Boolean) {
+        context.rexDataStore.edit { prefs ->
+            val vault = readYouTubeVault(prefs)
+            val nextVault = YouTubeAccountVaultEngine.updateAccountHealth(vault, accountId, isVerified, needsReauth)
+            prefs[Keys.YTM_SAVED_ACCOUNTS_JSON] = YouTubeAccountVaultEngine.encodeVault(nextVault.accounts)
+            if (nextVault.activeAccountId == accountId) {
+                prefs[Keys.YTM_VERIFIED] = isVerified
+                prefs[Keys.YTM_NEEDS_REAUTH] = needsReauth
+            }
         }
     }
 
     suspend fun updateYouTubeSyncTimestamp(timestampMs: Long) {
-        context.rexDataStore.edit {
-            it[Keys.YTM_LAST_SYNC] = timestampMs
-            it[Keys.YTM_VERIFIED] = true
-            it[Keys.YTM_NEEDS_REAUTH] = false
+        context.rexDataStore.edit { prefs ->
+            val vault = readYouTubeVault(prefs)
+            val activeId = vault.activeAccountId
+            if (activeId.isNotBlank()) {
+                val nextVault = YouTubeAccountVaultEngine.updateAccountSyncTimestamp(vault, activeId, timestampMs)
+                prefs[Keys.YTM_SAVED_ACCOUNTS_JSON] = YouTubeAccountVaultEngine.encodeVault(nextVault.accounts)
+            }
+            prefs[Keys.YTM_LAST_SYNC] = timestampMs
+            prefs[Keys.YTM_VERIFIED] = true
+            prefs[Keys.YTM_NEEDS_REAUTH] = false
         }
     }
 
     suspend fun clearYouTubeMusicSession() {
-        context.rexDataStore.edit {
-            it.remove(Keys.YTM_COOKIE_HEADER)
-            it.remove(Keys.YTM_SAPISID)
-            it.remove(Keys.YTM_VISITOR_DATA)
-            it.remove(Keys.YTM_CLIENT_VERSION)
-            it.remove(Keys.YTM_DATA_SYNC_ID)
-            it.remove(Keys.YTM_PAGE_ID)
-            it.remove(Keys.YTM_AUTH_USER)
-            it.remove(Keys.YTM_DISPLAY_NAME)
-            it.remove(Keys.YTM_HANDLE)
-            it.remove(Keys.YTM_AVATAR_URL)
-            it.remove(Keys.YTM_LAST_SYNC)
-            it.remove(Keys.YTM_VERIFIED)
-            it.remove(Keys.YTM_NEEDS_REAUTH)
-            it.remove(Keys.YTM_PENDING_ACTIVE)
-            it.remove(Keys.YTM_PENDING_URL)
-            it.remove(Keys.YTM_PENDING_CLEAR)
-            it.remove(Keys.YTM_PENDING_AT)
+        context.rexDataStore.edit { prefs ->
+            prefs.remove(Keys.YTM_SAVED_ACCOUNTS_JSON)
+            writeActiveYouTubeAccountKeys(prefs, null)
+            prefs.remove(Keys.YTM_PENDING_ACTIVE)
+            prefs.remove(Keys.YTM_PENDING_URL)
+            prefs.remove(Keys.YTM_PENDING_CLEAR)
+            prefs.remove(Keys.YTM_PENDING_AT)
         }
     }
 

@@ -88,6 +88,9 @@ import kotlinx.serialization.json.jsonPrimitive
 private const val YTM_SIGN_IN_URL =
     "https://accounts.google.com/ServiceLogin?ltmpl=music&service=youtube&passive=true&continue=https%3A%2F%2Fwww.youtube.com%2Fsignin%3Faction_handle_signin%3Dtrue%26next%3Dhttps%253A%252F%252Fmusic.youtube.com%252F"
 
+private const val YTM_ADD_ACCOUNT_URL =
+    "https://accounts.google.com/ServiceLogin?ltmpl=music&service=youtube&passive=false&prompt=select_account&continue=https%3A%2F%2Fwww.youtube.com%2Fsignin%3Faction_handle_signin%3Dtrue%26next%3Dhttps%253A%252F%252Fmusic.youtube.com%252F"
+
 private val ALLOWED_GOOGLE_HOSTS = listOf(
     "youtube.com",
     "google.com",
@@ -123,9 +126,10 @@ fun YouTubeMusicLoginDialog(
     val lifecycleOwner = LocalLifecycleOwner.current
     val clipboard = LocalClipboardManager.current
 
+    val startUrl = if (clearSessionCookiesOnStart) YTM_ADD_ACCOUNT_URL else YTM_SIGN_IN_URL
     var currentUrl by rememberSaveable {
         mutableStateOf(
-            initialSavedUrl.takeIf { it.startsWith("https://") } ?: YTM_SIGN_IN_URL
+            initialSavedUrl.takeIf { it.startsWith("https://") } ?: startUrl
         )
     }
     var loadProgress by remember { mutableIntStateOf(15) }
