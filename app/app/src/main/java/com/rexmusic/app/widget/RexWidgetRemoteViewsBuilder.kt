@@ -24,9 +24,10 @@ import com.rexmusic.app.service.RexNowPlayingSurfaceSync
  *    the turntable, album art, typography, and buttons proportionally.
  *
  * Tonearm animation (API 26–37, zero timers/CPU wakeups):
- * - `paused → playing`: reveals one-shot `avd_vinyl_tonearm_to_play` (`-3.5° → +21.0°`, 420ms).
- * - `playing → paused`: reveals one-shot `avd_vinyl_tonearm_to_pause` (`+21.0° → -3.5°`, 380ms).
- * - Steady state / cold reload / resize: displays static vector arm matching exact geometry.
+ * - Reuses the exact player page `@drawable/vinyl_tonearm` PNG + silhouette drop shadow.
+ * - `paused → playing`: reveals one-shot `vinyl_tonearm_drop_anim` (`-3.5° → +21.0°`, damped spring matching `VinylPlayerView.kt`).
+ * - `playing → paused`: reveals one-shot `vinyl_tonearm_lift_anim` (`+21.0° → -3.5°`, damped spring matching `VinylPlayerView.kt`).
+ * - Steady state / cold reload / resize: displays static `@drawable/vinyl_tonearm_photo_{playing,paused}` matching exact geometry.
  */
 object RexWidgetRemoteViewsBuilder {
 
@@ -48,7 +49,8 @@ object RexWidgetRemoteViewsBuilder {
         state: RexWidgetState,
         artworkBytes: ByteArray?,
         options: Bundle?,
-        previousIsPlaying: Boolean? = null
+        previousIsPlaying: Boolean? = null,
+        turntableAngleDeg: Float = 0f
     ): RemoteViews {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             val map = linkedMapOf<SizeF, RemoteViews>()
@@ -59,7 +61,8 @@ object RexWidgetRemoteViewsBuilder {
                     state = state,
                     artworkBytes = artworkBytes,
                     bucket = bucket,
-                    previousIsPlaying = previousIsPlaying
+                    previousIsPlaying = previousIsPlaying,
+                    turntableAngleDeg = turntableAngleDeg
                 )
             }
             RemoteViews(map)
@@ -73,7 +76,8 @@ object RexWidgetRemoteViewsBuilder {
                 state = state,
                 artworkBytes = artworkBytes,
                 bucket = bucket,
-                previousIsPlaying = previousIsPlaying
+                previousIsPlaying = previousIsPlaying,
+                turntableAngleDeg = turntableAngleDeg
             )
         }
     }
@@ -117,6 +121,7 @@ object RexWidgetRemoteViewsBuilder {
         artworkBytes: ByteArray?,
         bucket: RexWidgetSizeBucket,
         previousIsPlaying: Boolean? = null,
+        turntableAngleDeg: Float = 0f,
         onClickBound: ((viewId: Int, pendingIntent: PendingIntent) -> Unit)? = null
     ): RemoteViews {
         val isLight = RexWidgetArtworkRenderer.resolveIsLight(context, state.themeColorMode)
@@ -180,6 +185,7 @@ object RexWidgetRemoteViewsBuilder {
                 palette = palette,
                 bucket = bucket,
                 previousIsPlaying = previousIsPlaying,
+                turntableAngleDeg = turntableAngleDeg,
                 rcBase = rcBase,
                 onClickBound = onClickBound
             )
@@ -309,6 +315,22 @@ object RexWidgetRemoteViewsBuilder {
         }
     }
 
+    /**
+     * Lightweight partial update updating ONLY the rotating center album-art label bitmap
+     * (`R.id.widget_vinyl_label`) so the turntable spins smoothly at 22°/sec without touching
+     * the platter, text, controls, or tonearm animation.
+     */
+    internal fun buildPartialVinylLabelRemoteViews(
+        context: Context,
+        kind: RexWidgetKind,
+        rotatedLabelBitmap: android.graphics.Bitmap
+    ): RemoteViews {
+        val layoutRes = layoutResFor(kind, RexWidgetStyle.VINYL_STUDIO, RexWidgetSizeBucket.WIDE)
+        return RemoteViews(context.packageName, layoutRes).apply {
+            setImageViewBitmap(R.id.widget_vinyl_label, rotatedLabelBitmap)
+        }
+    }
+
     private fun bindVinylTurntable(
         context: Context,
         rv: RemoteViews,
@@ -318,17 +340,24 @@ object RexWidgetRemoteViewsBuilder {
         palette: RexWidgetPalette,
         bucket: RexWidgetSizeBucket,
         previousIsPlaying: Boolean?,
+        turntableAngleDeg: Float,
         rcBase: Int,
         onClickBound: ((viewId: Int, pendingIntent: PendingIntent) -> Unit)?
     ) {
-        // Layer 1: Static pressed platter, grooves, circular art center label, spindle, gimbal & rest post
+        // Layer 1: Stationary exact VinylPlayerView.kt platter, 56 micro-grooves, sweep sheen, gimbal & rest post
         val platter = RexWidgetArtworkRenderer.renderVinylPlatterLayer(context, kind, state, artworkBytes, palette, bucket)
         rv.setImageViewBitmap(R.id.widget_vinyl_platter, platter)
 
-        // Layer 2: RenderThread AVD sheen spin (VISIBLE when playing, GONE when paused — zero CPU wakeup)
-        rv.setViewVisibility(R.id.widget_vinyl_sheen_spin, if (state.isPlaying) View.VISIBLE else View.GONE)
+        // Layer 2: Rotating circular center album-art label + chrome spindle preserving exact angle
+        val labelBase = RexWidgetArtworkRenderer.renderVinylLabelBase(context, kind, state, artworkBytes, palette)
+        val labelRotated = if (turntableAngleDeg % 360f == 0f) {
+            labelBase
+        } else {
+            RexWidgetArtworkRenderer.renderRotatedVinylLabel(labelBase, turntableAngleDeg)
+        }
+        rv.setImageViewBitmap(R.id.widget_vinyl_label, labelRotated)
 
-        // Layer 3: Vector tonearm matching exact gimbal geometry — smooth one-shot AVD on Play/Pause transitions
+        // Layer 3: Real photographic @drawable/vinyl_tonearm PNG matching exact VinylPlayerView.kt spring physics
         when (resolveTonearmVisibility(state.isPlaying, previousIsPlaying)) {
             TonearmLayerMode.ANIMATE_DROP -> {
                 rv.setViewVisibility(R.id.widget_vinyl_tonearm, View.GONE)
@@ -343,13 +372,13 @@ object RexWidgetRemoteViewsBuilder {
             TonearmLayerMode.STATIC_PLAYING -> {
                 rv.setViewVisibility(R.id.widget_vinyl_tonearm_drop_anim, View.GONE)
                 rv.setViewVisibility(R.id.widget_vinyl_tonearm_lift_anim, View.GONE)
-                rv.setImageViewResource(R.id.widget_vinyl_tonearm, R.drawable.vinyl_tonearm_vector_playing)
+                rv.setImageViewResource(R.id.widget_vinyl_tonearm, R.drawable.vinyl_tonearm_photo_playing)
                 rv.setViewVisibility(R.id.widget_vinyl_tonearm, View.VISIBLE)
             }
             TonearmLayerMode.STATIC_PAUSED -> {
                 rv.setViewVisibility(R.id.widget_vinyl_tonearm_drop_anim, View.GONE)
                 rv.setViewVisibility(R.id.widget_vinyl_tonearm_lift_anim, View.GONE)
-                rv.setImageViewResource(R.id.widget_vinyl_tonearm, R.drawable.vinyl_tonearm_vector_paused)
+                rv.setImageViewResource(R.id.widget_vinyl_tonearm, R.drawable.vinyl_tonearm_photo_paused)
                 rv.setViewVisibility(R.id.widget_vinyl_tonearm, View.VISIBLE)
             }
         }

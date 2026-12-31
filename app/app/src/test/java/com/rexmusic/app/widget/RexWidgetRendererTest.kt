@@ -14,7 +14,6 @@ import android.widget.FrameLayout
 import android.widget.TextView
 import androidx.test.core.app.ApplicationProvider
 import com.rexmusic.app.R
-import com.rexmusic.app.audio.streaming.YoutubeChunkedOkHttpDataSource
 import com.rexmusic.app.domain.model.RepeatMode
 import com.rexmusic.app.domain.model.RexAppThemeStyle
 import com.rexmusic.app.domain.model.RexThemeColorMode
@@ -156,7 +155,7 @@ class RexWidgetRendererTest {
                 context, kind, playing, art, bucket, previousIsPlaying = false,
                 onClickBound = { id, pi -> dropClicks[id] = pi }
             ).apply(context, FrameLayout(context))
-            assertEquals(View.VISIBLE, dropView.findViewById<View>(R.id.widget_vinyl_sheen_spin).visibility)
+            assertEquals(View.VISIBLE, dropView.findViewById<View>(R.id.widget_vinyl_label).visibility)
             assertEquals(View.VISIBLE, dropView.findViewById<View>(R.id.widget_vinyl_tonearm_drop_anim).visibility)
             assertEquals(View.GONE, dropView.findViewById<View>(R.id.widget_vinyl_tonearm_lift_anim).visibility)
             assertEquals(View.GONE, dropView.findViewById<View>(R.id.widget_vinyl_tonearm).visibility)
@@ -172,12 +171,12 @@ class RexWidgetRendererTest {
             val liftView = RexWidgetRemoteViewsBuilder.buildForBucket(
                 context, kind, paused, art, bucket, previousIsPlaying = true
             ).apply(context, FrameLayout(context))
-            assertEquals(View.GONE, liftView.findViewById<View>(R.id.widget_vinyl_sheen_spin).visibility)
+            assertEquals(View.VISIBLE, liftView.findViewById<View>(R.id.widget_vinyl_label).visibility)
             assertEquals(View.GONE, liftView.findViewById<View>(R.id.widget_vinyl_tonearm_drop_anim).visibility)
             assertEquals(View.VISIBLE, liftView.findViewById<View>(R.id.widget_vinyl_tonearm_lift_anim).visibility)
             assertEquals(View.GONE, liftView.findViewById<View>(R.id.widget_vinyl_tonearm).visibility)
 
-            // Steady-state reload shows static arm
+            // Steady-state reload shows static photographic arm
             val steadyView = RexWidgetRemoteViewsBuilder.buildForBucket(
                 context, kind, playing, art, bucket, previousIsPlaying = null
             ).apply(context, FrameLayout(context))
@@ -185,6 +184,39 @@ class RexWidgetRendererTest {
             assertEquals(View.GONE, steadyView.findViewById<View>(R.id.widget_vinyl_tonearm_drop_anim).visibility)
             assertEquals(View.GONE, steadyView.findViewById<View>(R.id.widget_vinyl_tonearm_lift_anim).visibility)
         }
+    }
+
+    @Test
+    fun `real photographic vinyl_tonearm drawables inflate and render non-empty pixels on API 26 and 35`() {
+        for (resId in intArrayOf(
+            R.drawable.vinyl_tonearm_photo_paused,
+            R.drawable.vinyl_tonearm_photo_playing,
+            R.drawable.vinyl_tonearm_drop_anim,
+            R.drawable.vinyl_tonearm_lift_anim
+        )) {
+            val drawable = androidx.core.content.ContextCompat.getDrawable(context, resId)
+            assertNotNull("Drawable $resId must inflate cleanly", drawable)
+            val bmp = Bitmap.createBitmap(200, 200, Bitmap.Config.ARGB_8888)
+            val canvas = android.graphics.Canvas(bmp)
+            drawable!!.setBounds(0, 0, 200, 200)
+            drawable.draw(canvas)
+            assertTrue("Drawable $resId must draw non-transparent pixels from real vinyl_tonearm.png", hasOpaquePixels(bmp))
+        }
+    }
+
+    @Test
+    fun `partial vinyl label rotation updates widget_vinyl_label bitmap cleanly without recreating platter`() {
+        val art = sampleArtBytes()
+        val state = RexWidgetState(trackId = 7L, widgetStyle = RexWidgetStyle.VINYL_STUDIO, hasTrack = true)
+        val palette = RexWidgetArtworkRenderer.resolvePalette(context, state, isLight = false)
+        val base = RexWidgetArtworkRenderer.renderVinylLabelBase(context, RexWidgetKind.HERO_PLAYER, state, art, palette)
+        assertEquals(96, base.width)
+        val rotated = RexWidgetArtworkRenderer.renderRotatedVinylLabel(base, 44.0f)
+        assertEquals(96, rotated.width)
+        assertTrue(hasOpaquePixels(rotated))
+        val rv = RexWidgetRemoteViewsBuilder.buildPartialVinylLabelRemoteViews(context, RexWidgetKind.HERO_PLAYER, rotated)
+        val inflated = rv.apply(context, FrameLayout(context))
+        assertNotNull(inflated.findViewById<android.widget.ImageView>(R.id.widget_vinyl_label).drawable)
     }
 
     @Test
@@ -285,25 +317,6 @@ class RexWidgetRendererTest {
         } finally {
             unmockkStatic(AppWidgetManager::class)
         }
-    }
-
-    @Test
-    fun `isIpv6SignedYoutubeUrl matches signed ip query family`() {
-        assertTrue(
-            YoutubeChunkedOkHttpDataSource.isIpv6SignedYoutubeUrl(
-                Uri.parse("https://rr1---sn.googlevideo.com/videoplayback?ip=2405:201:55::1&itag=251")
-            )
-        )
-        assertFalse(
-            YoutubeChunkedOkHttpDataSource.isIpv6SignedYoutubeUrl(
-                Uri.parse("https://rr1---sn.googlevideo.com/videoplayback?ip=103.42.10.5&itag=140")
-            )
-        )
-        assertFalse(
-            YoutubeChunkedOkHttpDataSource.isIpv6SignedYoutubeUrl(
-                Uri.parse("https://rr1---sn.googlevideo.com/videoplayback?itag=140")
-            )
-        )
     }
 
     @Test

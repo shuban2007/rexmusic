@@ -994,19 +994,6 @@ class YouTubeMusicOnlineRepository @Inject constructor(
                             visitorDataOverride = fallbackVisitor
                         )
                     )
-                }
-                add(
-                    ClientProfile(
-                        endpointOrigin = "https://www.youtube.com",
-                        clientName = "TVHTML5_SIMPLY_EMBEDDED_PLAYER",
-                        clientVersion = "2.0",
-                        headerClientId = "85",
-                        userAgent = "Mozilla/5.0 (ChromiumStylePlatform) Cobalt/Version",
-                        includeAuthCookies = false,
-                        visitorDataOverride = publicVisitor.ifBlank { fallbackVisitor }
-                    )
-                )
-                if (isAuth) {
                     add(
                         ClientProfile(
                             endpointOrigin = "https://www.youtube.com",
@@ -1084,27 +1071,14 @@ class YouTubeMusicOnlineRepository @Inject constructor(
                             put("videoId", cleanId)
                             put("contentCheckOk", true)
                             put("racyCheckOk", true)
-                            if (profile.clientName == "TVHTML5_SIMPLY_EMBEDDED_PLAYER") {
-                                put(
-                                    "thirdParty",
-                                    buildJsonObject {
-                                        put("embedUrl", "https://www.youtube.com")
-                                    }
-                                )
-                            }
                         }
 
-                        val isNativeMobileProfile = profile.clientName == "ANDROID_VR" ||
-                            profile.clientName == "ANDROID_MUSIC" ||
-                            profile.clientName == "IOS"
                         val reqBuilder = Request.Builder()
                             .url("${profile.endpointOrigin}/youtubei/v1/player?prettyPrint=false")
                             .post(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
                             .header("User-Agent", profile.userAgent)
+                            .header("Origin", profile.endpointOrigin)
                             .header("Accept", "application/json")
-                        if (!isNativeMobileProfile) {
-                            reqBuilder.header("Origin", profile.endpointOrigin)
-                        }
                         if (!profile.headerClientId.isNullOrBlank()) {
                             reqBuilder.header("X-Youtube-Client-Name", profile.headerClientId)
                             reqBuilder.header("X-Youtube-Client-Version", profile.clientVersion)

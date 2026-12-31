@@ -36,7 +36,8 @@ object RexWidgetProviders {
         context: Context,
         state: RexWidgetState,
         artworkBytes: ByteArray? = null,
-        previousIsPlaying: Boolean? = null
+        previousIsPlaying: Boolean? = null,
+        turntableAngleDeg: Float = 0f
     ) {
         val manager = AppWidgetManager.getInstance(context) ?: return
         val resolvedArt = artworkBytes ?: if (state.hasTrack) {
@@ -47,7 +48,43 @@ object RexWidgetProviders {
         for ((kind, cls) in providerEntries) {
             val ids = manager.getAppWidgetIds(ComponentName(context, cls))
             if (ids.isNotEmpty()) {
-                updateWidgetsForKind(context, manager, kind, ids, state, resolvedArt, previousIsPlaying)
+                updateWidgetsForKind(context, manager, kind, ids, state, resolvedArt, previousIsPlaying, turntableAngleDeg)
+            }
+        }
+    }
+
+    fun updateVinylLabelRotationOnly(
+        context: Context,
+        compactLabelBitmap: android.graphics.Bitmap?,
+        heroLabelBitmap: android.graphics.Bitmap?
+    ) {
+        val manager = AppWidgetManager.getInstance(context) ?: return
+        if (compactLabelBitmap != null) {
+            val ids = manager.getAppWidgetIds(ComponentName(context, RexCompactBarWidgetProvider::class.java))
+            if (ids.isNotEmpty()) {
+                val rv = RexWidgetRemoteViewsBuilder.buildPartialVinylLabelRemoteViews(
+                    context = context,
+                    kind = RexWidgetKind.COMPACT_BAR,
+                    rotatedLabelBitmap = compactLabelBitmap
+                )
+                for (appWidgetId in ids) {
+                    runCatching { manager.partiallyUpdateAppWidget(appWidgetId, rv) }
+                        .onFailure { Log.w("RexWidgetProviders", "Failed partial vinyl spin for compact $appWidgetId", it) }
+                }
+            }
+        }
+        if (heroLabelBitmap != null) {
+            val ids = manager.getAppWidgetIds(ComponentName(context, RexMaterial3WidgetProvider::class.java))
+            if (ids.isNotEmpty()) {
+                val rv = RexWidgetRemoteViewsBuilder.buildPartialVinylLabelRemoteViews(
+                    context = context,
+                    kind = RexWidgetKind.HERO_PLAYER,
+                    rotatedLabelBitmap = heroLabelBitmap
+                )
+                for (appWidgetId in ids) {
+                    runCatching { manager.partiallyUpdateAppWidget(appWidgetId, rv) }
+                        .onFailure { Log.w("RexWidgetProviders", "Failed partial vinyl spin for hero $appWidgetId", it) }
+                }
             }
         }
     }
@@ -77,7 +114,8 @@ object RexWidgetProviders {
         appWidgetIds: IntArray,
         state: RexWidgetState,
         artworkBytes: ByteArray?,
-        previousIsPlaying: Boolean? = null
+        previousIsPlaying: Boolean? = null,
+        turntableAngleDeg: Float = 0f
     ) {
         for (appWidgetId in appWidgetIds) {
             runCatching {
@@ -88,7 +126,8 @@ object RexWidgetProviders {
                     state = state,
                     artworkBytes = artworkBytes,
                     options = options,
-                    previousIsPlaying = previousIsPlaying
+                    previousIsPlaying = previousIsPlaying,
+                    turntableAngleDeg = turntableAngleDeg
                 )
                 manager.updateAppWidget(appWidgetId, rv)
             }.onFailure {

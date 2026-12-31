@@ -11,12 +11,24 @@
         android:gravity="center_vertical"
         android:orientation="horizontal">
 
-        <ImageView
+        <FrameLayout
             android:layout_width="108dp"
-            android:layout_height="108dp"
-            android:importantForAccessibility="no"
-            android:scaleType="fitCenter"
-            android:src="@drawable/widget_vinyl_preview_art" />
+            android:layout_height="108dp">
+
+            <ImageView
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:importantForAccessibility="no"
+                android:scaleType="fitXY"
+                android:src="@drawable/widget_vinyl_preview_art" />
+
+            <ImageView
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:importantForAccessibility="no"
+                android:scaleType="fitXY"
+                android:src="@drawable/vinyl_tonearm_photo_playing" />
+        </FrameLayout>
 
         <LinearLayout
             android:layout_width="0dp"

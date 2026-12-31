@@ -16,6 +16,7 @@ import android.graphics.RadialGradient
 import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Shader
+import android.graphics.SweepGradient
 import android.os.Build
 import android.util.LruCache
 import androidx.core.content.ContextCompat
@@ -74,11 +75,12 @@ object RexWidgetArtworkRenderer {
     private const val MIN_BITMAP_SIDE_PX = 48
     private const val CACHE_MAX_BYTES = 8 * 1024 * 1024
 
-    // Coupled turntable geometry aligned with widget_hero_vinyl_*.xml
+    // Coupled turntable geometry matching VinylPlayerView.kt & widget_*_vinyl_*.xml
     internal const val TURNTABLE_CX_FRAC = 0.41f
     internal const val TURNTABLE_CY_FRAC = 0.50f
     internal const val TURNTABLE_RADIUS_FRAC = 0.39f
-    private const val LABEL_TO_PLATTER_RATIO = 0.465f
+    internal const val LABEL_TO_PLATTER_RATIO = 0.465f
+    internal const val TURNTABLE_DEG_PER_SEC = 22.0f
 
     // Calibrated from VinylPlayerView.kt & vinyl_tonearm.png (360x2099)
     private const val TONEARM_ASPECT = 0.1715f
@@ -86,6 +88,9 @@ object RexWidgetArtworkRenderer {
     private const val TONEARM_PIVOT_Y = 0.2377f
     internal const val TONEARM_ANGLE_PLAYING_DEG = 21.0f
     internal const val TONEARM_ANGLE_PAUSED_DEG = -3.5f
+
+    private val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    private val labelMatrix = Matrix()
 
     private val bitmapCache = object : LruCache<String, Bitmap>(CACHE_MAX_BYTES) {
         override fun sizeOf(key: String, value: Bitmap): Int = max(1, value.byteCount)
@@ -454,31 +459,36 @@ object RexWidgetArtworkRenderer {
     }
 
     /**
-     * Layer 1 of the proprietary 3-layer Vinyl Turntable (used on BOTH `HERO_PLAYER` & `COMPACT_BAR`).
-     * Does NOT include the tonearm so Layer 2 (AVD sheen spin) rotates underneath Layer 3 (vector arm + drop/lift AVDs).
+     * Layer 1 of the exact `VinylPlayerView.kt` turntable (used on BOTH `HERO_PLAYER` & `COMPACT_BAR`).
+     * Draws ONLY the stationary pressed vinyl record, 56 micro-grooves + 3 band gaps, deadwax ring,
+     * two-lobed SweepGradient lacquer sheen, gimbal plinth, and rest post.
+     * The rotating circular center album-art label + chrome spindle sits on Layer 2 (`widget_vinyl_label`),
+     * and the real photographic `@drawable/vinyl_tonearm` sits on Layer 3.
      */
     fun renderVinylPlatterLayer(
-        context: Context,
+        @Suppress("UNUSED_PARAMETER") context: Context,
         kind: RexWidgetKind,
         state: RexWidgetState,
-        artworkBytes: ByteArray?,
+        @Suppress("UNUSED_PARAMETER") artworkBytes: ByteArray?,
         palette: RexWidgetPalette,
         @Suppress("UNUSED_PARAMETER") bucket: RexWidgetSizeBucket
     ): Bitmap {
         val sizePx = sharedMediaBitmapSizePx(kind)
-        val artHash = computeArtHash(artworkBytes)
-        val cacheKey = buildCacheKey("vinyl_platter_shared", kind, state, palette, RexWidgetSizeBucket.WIDE, artHash, sizePx)
+        val cacheKey = buildString(64) {
+            append("vinyl_platter_v2|")
+            append(kind.name).append('|')
+            append(if (palette.isLight) 'L' else 'D').append('|')
+            append(if (palette.isAmoled) 'A' else 'N').append('|')
+            append(sizePx)
+        }
         bitmapCache.get(cacheKey)?.let { if (!it.isRecycled) return it }
 
-        val labelArt = decodeBoundedArtwork(artworkBytes, (sizePx * 0.65f).roundToInt())
-            ?: decodeBrandLogo(context, (sizePx * 0.65f).roundToInt())
-        val out = renderVinylPlatterLayerBitmap(labelArt, palette, sizePx)
+        val out = renderVinylPlatterLayerBitmap(palette, sizePx)
         bitmapCache.put(cacheKey, out)
         return out
     }
 
     internal fun renderVinylPlatterLayerBitmap(
-        labelBitmap: Bitmap?,
         palette: RexWidgetPalette,
         sizePx: Int
     ): Bitmap {
@@ -490,39 +500,41 @@ object RexWidgetArtworkRenderer {
         val cx = sf * TURNTABLE_CX_FRAC
         val cy = sf * TURNTABLE_CY_FRAC
         val r = sf * TURNTABLE_RADIUS_FRAC
-        val labelR = r * LABEL_TO_PLATTER_RATIO
+        val platterD = r * 2f
 
-        // 1) Soft platter cast shadow on chassis
+        // 1) Platter cast shadow on matte studio chassis (exact VinylPlayerView.kt math)
+        val shadowOffsetX = platterD * 0.015f
+        val shadowOffsetY = platterD * 0.040f
         val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             shader = RadialGradient(
-                cx + sf * 0.01f, cy + sf * 0.024f, r * 1.08f,
+                cx + shadowOffsetX, cy + shadowOffsetY, r * 1.08f,
                 intArrayOf(
-                    withAlpha(Color.BLACK, if (palette.isLight) 70 else 150),
-                    withAlpha(Color.BLACK, if (palette.isLight) 24 else 62),
+                    withAlpha(Color.BLACK, if (palette.isLight) 64 else 148),
+                    withAlpha(Color.BLACK, if (palette.isLight) 31 else 71),
                     Color.TRANSPARENT
                 ),
-                floatArrayOf(0.74f, 0.90f, 1.0f),
+                floatArrayOf(0f, 0.72f, 1.0f),
                 Shader.TileMode.CLAMP
             )
         }
-        canvas.drawCircle(cx + sf * 0.01f, cy + sf * 0.024f, r * 1.08f, shadowPaint)
+        canvas.drawCircle(cx + shadowOffsetX, cy + shadowOffsetY, r * 1.08f, shadowPaint)
 
-        // 2) Deep glossy pressed vinyl record base (matches VinylPlayerView.kt #090A0C)
+        // 2) Deep glossy pressed vinyl record base (exact VinylPlayerView.kt #090A0C)
         val discPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.parseColor("#090A0C")
         }
         canvas.drawCircle(cx, cy, r, discPaint)
 
-        // Subtle rim chamfer highlight (stronger outline on AMOLED #0A0A0C so edge pops)
+        // Outer rim chamfer highlight (exact VinylPlayerView.kt linearGradient)
         val bevelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
-            strokeWidth = max(1.1f, sf * 0.009f)
+            strokeWidth = max(1.0f, sf * 0.008f)
             shader = LinearGradient(
                 cx - r, cy - r, cx + r, cy + r,
                 intArrayOf(
-                    withAlpha(Color.WHITE, if (palette.isLight) 76 else if (palette.isAmoled) 86 else 58),
-                    withAlpha(Color.WHITE, if (palette.isAmoled) 28 else 14),
-                    withAlpha(Color.BLACK, 165)
+                    withAlpha(Color.WHITE, if (palette.isLight) 56 else if (palette.isAmoled) 72 else 38),
+                    Color.TRANSPARENT,
+                    withAlpha(Color.BLACK, 158)
                 ),
                 floatArrayOf(0f, 0.5f, 1f),
                 Shader.TileMode.CLAMP
@@ -530,71 +542,160 @@ object RexWidgetArtworkRenderer {
         }
         canvas.drawCircle(cx, cy, r - bevelPaint.strokeWidth * 0.5f, bevelPaint)
 
-        // 3) Concentric micro-grooves + 3 track band gaps (matches VinylPlayerView.kt)
+        // 3) Exact 56 concentric micro-grooves + 3 track band gaps (14, 31, 46) from VinylPlayerView.kt
         val groovePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
         }
-        val ringCount = 36
-        val innerStart = 0.50f
-        val outerEnd = 0.97f
+        val innerStart = 0.495f
+        val outerEnd = 0.975f
+        val ringCount = 56
         for (i in 0..ringCount) {
             val frac = innerStart + (outerEnd - innerStart) * (i.toFloat() / ringCount)
-            val isBandGap = i == 9 || i == 20 || i == 30
-            val alpha = if (isBandGap) 10 else if (i % 2 == 0) 28 else 14
-            groovePaint.strokeWidth = max(0.55f, sf * (if (isBandGap) 0.007f else 0.003f))
+            val isBandGap = i == 14 || i == 31 || i == 46
+            val alpha = if (isBandGap) 5 else if (i % 2 == 0) 23 else 11
+            groovePaint.strokeWidth = max(0.45f, sf * (if (isBandGap) 0.007f else 0.0028f))
             groovePaint.color = withAlpha(Color.WHITE, alpha)
             canvas.drawCircle(cx, cy, r * frac, groovePaint)
         }
 
-        // 4) Smooth inner deadwax ring surrounding center artwork label
+        // 4) Smooth inner deadwax shine ring surrounding center label (exact VinylPlayerView.kt)
         val deadwaxPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             shader = RadialGradient(
                 cx, cy, r,
-                intArrayOf(Color.TRANSPARENT, Color.parseColor("#18191D"), Color.parseColor("#0A0B0D")),
+                intArrayOf(Color.TRANSPARENT, Color.parseColor("#17181B"), Color.parseColor("#0A0B0D")),
                 floatArrayOf(0.46f, 0.50f, 0.55f),
                 Shader.TileMode.CLAMP
             )
         }
-        canvas.drawCircle(cx, cy, r * 0.55f, deadwaxPaint)
+        canvas.drawCircle(cx, cy, r * 0.56f, deadwaxPaint)
 
-        // 5) Faint static lacquer base sheen (Layer 2 AVD sheen rotates crisply on top when playing)
-        val sheenClip = Path().apply { addCircle(cx, cy, r * 0.985f, Path.Direction.CW) }
-        canvas.save()
-        canvas.clipPath(sheenClip)
-        val sheenPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = withAlpha(Color.WHITE, 14)
+        // 5) Iconic stationary diagonal two-lobed studio lacquer SweepGradient sheen (exact VinylPlayerView.kt)
+        val sweepPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = SweepGradient(
+                cx, cy,
+                intArrayOf(
+                    Color.TRANSPARENT,
+                    withAlpha(Color.WHITE, 33),
+                    withAlpha(Color.WHITE, 10),
+                    Color.TRANSPARENT,
+                    Color.TRANSPARENT,
+                    withAlpha(Color.WHITE, 36),
+                    withAlpha(Color.WHITE, 10),
+                    Color.TRANSPARENT,
+                    Color.TRANSPARENT
+                ),
+                floatArrayOf(0.00f, 0.08f, 0.18f, 0.30f, 0.52f, 0.60f, 0.70f, 0.84f, 1.00f)
+            )
         }
-        val sheenArc = RectF(cx - r, cy - r, cx + r, cy + r)
-        canvas.drawArc(sheenArc, -58f, 30f, true, sheenPaint)
-        canvas.drawArc(sheenArc, 122f, 30f, true, sheenPaint)
-        canvas.restore()
+        canvas.drawCircle(cx, cy, r * 0.985f, sweepPaint)
 
-        // 6) Circular album-art center label + machined chrome spindle
-        drawCenterVinylLabel(canvas, cx, cy, labelR, labelBitmap, palette, sf)
-
-        // 7) Recessed gimbal plinth base & arm rest post (stationary hardware underneath Layer 3 tonearm)
+        // 6) Stationary recessed tonearm plinth base & arm rest stand (exact VinylPlayerView.kt palette)
         val gimbalX = cx + r * 1.13f
         val gimbalY = cy - r * 0.58f
         val bossR = r * 0.215f
-        val bossBg = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = if (palette.isLight) Color.parseColor("#DCD6CB") else Color.parseColor("#131519")
+        val gimbalRecessBg = when {
+            palette.isLight -> Color.parseColor("#E8E4DC")
+            palette.isAmoled -> Color.parseColor("#090A0D")
+            else -> Color.parseColor("#212226")
         }
+        val gimbalRecessStroke = when {
+            palette.isLight -> Color.parseColor("#CDC7BC")
+            palette.isAmoled -> Color.parseColor("#23262D")
+            else -> Color.parseColor("#3A3C42")
+        }
+        val bossBg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = gimbalRecessBg }
         val bossStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
             strokeWidth = max(1f, sf * 0.008f)
-            color = if (palette.isLight) Color.parseColor("#BDB6A8") else withAlpha(Color.WHITE, 52)
+            color = gimbalRecessStroke
         }
         canvas.drawCircle(gimbalX, gimbalY, bossR, bossBg)
         canvas.drawCircle(gimbalX, gimbalY, bossR, bossStroke)
 
         val restX = min(sf * 0.94f, gimbalX + r * 0.04f)
         val restY = min(sf * 0.90f, gimbalY + r * 1.18f)
-        val restR = max(2.2f, sf * 0.022f)
+        val restR = max(2.2f, platterD * 0.020f)
         canvas.drawCircle(restX, restY, restR, bossBg)
         canvas.drawCircle(restX, restY, restR, bossStroke)
 
         return out
     }
+
+    /**
+     * Layer 2 of the exact `VinylPlayerView.kt` turntable: circular center album-art label,
+     * gradient paper rim, dark inner border, and machined chrome spindle cap.
+     * Pre-rendered unrotated once per track/mode/theme, then rotated cheaply via [renderRotatedVinylLabel].
+     */
+    fun renderVinylLabelBase(
+        context: Context,
+        kind: RexWidgetKind,
+        state: RexWidgetState,
+        artworkBytes: ByteArray?,
+        palette: RexWidgetPalette
+    ): Bitmap {
+        val sizePx = sharedVinylLabelSizePx(kind)
+        val artHash = computeArtHash(artworkBytes)
+        val cacheKey = buildCacheKey("vinyl_label_base", kind, state, palette, RexWidgetSizeBucket.WIDE, artHash, sizePx)
+        bitmapCache.get(cacheKey)?.let { if (!it.isRecycled) return it }
+
+        val labelArt = decodeBoundedArtwork(artworkBytes, sizePx * 2)
+            ?: decodeBrandLogo(context, sizePx * 2)
+        val out = renderVinylLabelBaseBitmap(labelArt, palette, sizePx)
+        bitmapCache.put(cacheKey, out)
+        return out
+    }
+
+    internal fun renderVinylLabelBaseBitmap(
+        labelBitmap: Bitmap?,
+        palette: RexWidgetPalette,
+        sizePx: Int
+    ): Bitmap {
+        val s = sizePx.coerceIn(MIN_BITMAP_SIDE_PX, MAX_BITMAP_SIDE_PX)
+        val out = Bitmap.createBitmap(s, s, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(out)
+        val sf = s.toFloat()
+        val cx = sf * 0.5f
+        val cy = sf * 0.5f
+        val labelR = sf * 0.49f
+
+        drawCenterVinylLabel(canvas, cx, cy, labelR, labelBitmap, palette, sf)
+        return out
+    }
+
+    /**
+     * Rotates the pre-rendered center label bitmap to [angleDeg] matching `VinylPlayerView.kt`'s
+     * `graphicsLayer { rotationZ = rotationDeg }` exactly.
+     */
+    fun renderRotatedVinylLabel(
+        base: Bitmap,
+        angleDeg: Float,
+        target: Bitmap? = null
+    ): Bitmap {
+        val size = base.width
+        val out = if (target != null && !target.isRecycled && target.width == size && target.height == size) {
+            target
+        } else {
+            Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        }
+        out.eraseColor(Color.TRANSPARENT)
+        val canvas = Canvas(out)
+        val half = size * 0.5f
+        labelMatrix.reset()
+        labelMatrix.setRotate(angleDeg, half, half)
+        canvas.drawBitmap(base, labelMatrix, labelPaint)
+        return out
+    }
+
+    internal fun sharedVinylLabelSizePx(kind: RexWidgetKind): Int = when (kind) {
+        RexWidgetKind.COMPACT_BAR -> 64
+        RexWidgetKind.HERO_PLAYER -> 96
+    }
+
+    internal fun renderVinylPlatterLayerBitmap(
+        @Suppress("UNUSED_PARAMETER") labelBitmap: Bitmap?,
+        palette: RexWidgetPalette,
+        sizePx: Int
+    ): Bitmap = renderVinylPlatterLayerBitmap(palette, sizePx)
 
     /**
      * Layer 3 of the proprietary 3-layer Vinyl Turntable (`HERO_PLAYER` + `VINYL_STUDIO`).
@@ -705,44 +806,56 @@ object RexWidgetArtworkRenderer {
         val labelPath = Path().apply { addCircle(cx, cy, labelR, Path.Direction.CW) }
         canvas.save()
         canvas.clipPath(labelPath)
+        val fallbackBg = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = if (palette.isLight) Color.parseColor("#D5D1C8") else Color.parseColor("#1A1B1E")
+        }
+        canvas.drawOval(labelRect, fallbackBg)
         if (labelBitmap != null && !labelBitmap.isRecycled) {
             drawCenterCropped(canvas, labelBitmap, labelRect)
         } else {
-            val labelGrad = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                shader = LinearGradient(
-                    labelRect.left, labelRect.top, labelRect.right, labelRect.bottom,
-                    palette.modeAccent, palette.modeSecondaryAccent,
-                    Shader.TileMode.CLAMP
-                )
-            }
-            canvas.drawOval(labelRect, labelGrad)
+            val iconColor = if (palette.isLight) Color.parseColor("#565960") else withAlpha(Color.WHITE, 166)
+            drawFallbackMusicGlyph(canvas, sf, iconColor)
         }
         canvas.restore()
 
-        val labelRingPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        // Outer 2dp-equivalent white gradient border (exact VinylPlayerView.kt)
+        val outerBorder = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
-            strokeWidth = max(1f, sf * 0.010f)
-            color = withAlpha(Color.WHITE, 110)
+            strokeWidth = max(1.4f, sf * 0.018f)
+            shader = LinearGradient(
+                labelRect.left, labelRect.top, labelRect.right, labelRect.bottom,
+                withAlpha(Color.WHITE, 128),
+                withAlpha(Color.WHITE, 36),
+                Shader.TileMode.CLAMP
+            )
         }
-        canvas.drawCircle(cx, cy, labelR, labelRingPaint)
+        canvas.drawCircle(cx, cy, labelR - outerBorder.strokeWidth * 0.5f, outerBorder)
 
-        // Machined chrome spindle collar & center pin
-        val collarR = max(2.8f, labelR * 0.21f)
-        val collarPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#181A1F")
+        // Inner 1dp-equivalent dark paper sheen border (exact VinylPlayerView.kt)
+        val innerBorder = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = max(0.8f, sf * 0.009f)
+            color = withAlpha(Color.BLACK, 71)
         }
-        canvas.drawCircle(cx, cy, collarR, collarPaint)
+        canvas.drawCircle(cx, cy, labelR - outerBorder.strokeWidth, innerBorder)
 
-        val pinR = max(1.6f, labelR * 0.11f)
+        // Exact machined chrome spindle cap from VinylPlayerView.kt (#F6F7FA -> #8C9099 -> #282A2F + 0.8dp stroke)
+        val pinR = max(2.2f, labelR * 0.095f)
         val pinPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             shader = RadialGradient(
-                cx - pinR * 0.35f, cy - pinR * 0.35f, pinR * 1.3f,
+                cx, cy, pinR,
                 intArrayOf(Color.parseColor("#F6F7FA"), Color.parseColor("#8C9099"), Color.parseColor("#282A2F")),
                 floatArrayOf(0f, 0.55f, 1f),
                 Shader.TileMode.CLAMP
             )
         }
         canvas.drawCircle(cx, cy, pinR, pinPaint)
+        val pinStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = max(0.7f, sf * 0.008f)
+            color = withAlpha(Color.BLACK, 140)
+        }
+        canvas.drawCircle(cx, cy, pinR, pinStroke)
     }
 
     internal fun sharedMediaBitmapSizePx(kind: RexWidgetKind): Int = when (kind) {

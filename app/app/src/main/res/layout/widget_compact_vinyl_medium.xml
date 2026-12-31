@@ -37,7 +37,7 @@
             android:clickable="true"
             android:contentDescription="@string/widget_cd_turntable">
 
-            <!-- Layer 1: Static pressed platter, micro-grooves, circular art label, spindle, gimbal & rest post -->
+            <!-- Layer 1: Exact VinylPlayerView.kt pressed platter, 56 micro-grooves, sweep sheen, gimbal & rest post -->
             <ImageView
                 android:id="@+id/widget_vinyl_platter"
                 android:layout_width="match_parent"
@@ -45,17 +45,15 @@
                 android:importantForAccessibility="no"
                 android:scaleType="fitXY" />
 
-            <!-- Layer 2: RenderThread sheen spin (VISIBLE when playing, GONE when paused) -->
-            <ProgressBar
-                android:id="@+id/widget_vinyl_sheen_spin"
-                android:layout_width="44dp"
-                android:layout_height="44dp"
+            <!-- Layer 2: Rotating circular center album-art label + chrome spindle (exact VinylPlayerView.kt layer) -->
+            <ImageView
+                android:id="@+id/widget_vinyl_label"
+                android:layout_width="20dp"
+                android:layout_height="20dp"
                 android:layout_gravity="center_vertical|start"
-                android:layout_marginStart="1dp"
-                android:indeterminate="true"
-                android:indeterminateDrawable="@drawable/avd_vinyl_sheen_spin"
-                android:indeterminateOnly="true"
-                android:visibility="gone" />
+                android:layout_marginStart="13dp"
+                android:importantForAccessibility="no"
+                android:scaleType="fitXY" />
 
             <!-- Layer 3a: Static chrome tonearm (shown on steady-state & cold reload) -->
             <ImageView
@@ -64,7 +62,7 @@
                 android:layout_height="match_parent"
                 android:importantForAccessibility="no"
                 android:scaleType="fitXY"
-                android:src="@drawable/vinyl_tonearm_vector_paused" />
+                android:src="@drawable/vinyl_tonearm_photo_paused" />
 
             <!-- Layer 3b: One-shot drop animation (-3.5° -> +21.0°) when transitioning paused -> playing -->
             <ProgressBar
@@ -72,7 +70,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="match_parent"
                 android:indeterminate="true"
-                android:indeterminateDrawable="@drawable/avd_vinyl_tonearm_to_play"
+                android:indeterminateDrawable="@drawable/vinyl_tonearm_drop_anim"
                 android:indeterminateOnly="true"
                 android:visibility="gone" />
 
@@ -82,7 +80,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="match_parent"
                 android:indeterminate="true"
-                android:indeterminateDrawable="@drawable/avd_vinyl_tonearm_to_pause"
+                android:indeterminateDrawable="@drawable/vinyl_tonearm_lift_anim"
                 android:indeterminateOnly="true"
                 android:visibility="gone" />
         </FrameLayout>

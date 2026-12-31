@@ -813,13 +813,8 @@ class OnlineExoPlayerController @Inject constructor(
             }
         }
 
-        // 1. Try any non-failed alternate-client candidate already in the current bundle BEFORE re-extracting.
-        //    (Even on HTTP 403/410/416, other InnerTube clients fetched in the same bundle are often unrestricted!)
-        val isHttpClientRejection = httpCode == 403 || httpCode == 410 || httpCode == 416
-        if ((!forceFreshDueToExpiry || isHttpClientRejection) &&
-            resolved != null &&
-            fallbackCursor < minOf(resolved.fallbackUrls.size, MAX_IN_BUNDLE_FALLBACKS + 3)
-        ) {
+        // 1. Try any non-failed candidate in the current bundle if we didn't get a hard expiry/stall
+        if (!forceFreshDueToExpiry && resolved != null && fallbackCursor < minOf(resolved.fallbackUrls.size, MAX_IN_BUNDLE_FALLBACKS + 2)) {
             var chosenIndex = -1
             for (idx in fallbackCursor until resolved.fallbackUrls.size) {
                 val (candUrl, _) = resolved.fallbackUrls[idx]
@@ -845,17 +840,17 @@ class OnlineExoPlayerController @Inject constructor(
             }
         }
 
-        // 2. Dynamic Stream URL Refresh: re-run racing InnerTube (excluding failed clients), then NewPipe / yt-dlp
+        // 2. Dynamic Stream URL Refresh: re-run racing InnerTube (excluding failed client), then NewPipeExtractor v0.27.1
         val videoId = track.resolvedYoutubeVideoId
         if (!videoId.isNullOrBlank() && freshReextractAttempts < MAX_FRESH_REEXTRACT_ATTEMPTS) {
             val attemptIdx = freshReextractAttempts
             freshReextractAttempts++
             _isBuffering.value = true
             streamResolver.invalidateStream(videoId)
-            val fallbackQuality = when {
-                isHttpClientRejection && attemptIdx == 0 -> currentQuality
-                attemptIdx == 0 -> currentQuality.nextFallbackQuality() ?: currentQuality
-                else -> OnlineStreamQuality.LOW
+            val fallbackQuality = if (attemptIdx == 0) {
+                currentQuality.nextFallbackQuality() ?: currentQuality
+            } else {
+                OnlineStreamQuality.LOW
             }
             currentQuality = fallbackQuality
             val refreshed = streamResolver.resolveAudioStream(

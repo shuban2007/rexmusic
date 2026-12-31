@@ -1,11 +1,18 @@
 package com.rexmusic.app.widget
 
 import android.appwidget.AppWidgetManager
+import android.content.BroadcastReceiver
 import android.content.ComponentCallbacks2
 import android.content.ComponentName
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.res.Configuration
+import android.graphics.Bitmap
+import android.os.PowerManager
+import android.os.SystemClock
 import android.util.Log
+import androidx.core.content.ContextCompat
 import com.rexmusic.app.audio.playback.RexPlaybackManager
 import com.rexmusic.app.core.preferences.UserPreferencesRepository
 import com.rexmusic.app.core.preferences.UserPreferencesSnapshot
@@ -17,10 +24,13 @@ import com.rexmusic.app.service.RexNowPlayingSurfaceSync
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
@@ -46,10 +56,37 @@ class RexWidgetUpdateCoordinator @Inject constructor(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val started = AtomicBoolean(false)
     private val nightModeFlow = MutableStateFlow(Configuration.UI_MODE_NIGHT_UNDEFINED)
+    private val powerManager by lazy { appContext.getSystemService(Context.POWER_SERVICE) as? PowerManager }
 
     @Volatile private var lastFullTransitionKey: RexWidgetTransitionKey? = null
     @Volatile private var lastFullNightMask: Int = Configuration.UI_MODE_NIGHT_UNDEFINED
     @Volatile private var lastProgressBucketSent: Long = -1L
+
+    // Preserves exact VinylPlayerView.kt platter rotation angle on pause (22°/sec = 16.36s/rev)
+    @Volatile private var turntableAngleDeg: Float = 0f
+    @Volatile private var spinJob: Job? = null
+    @Volatile private var activeSpinState: RexWidgetState? = null
+    @Volatile private var activeSpinArtBytes: ByteArray? = null
+    @Volatile private var screenInteractive: Boolean = true
+    private var compactSpinBuffers: Array<Bitmap?> = arrayOfNulls(2)
+    private var heroSpinBuffers: Array<Bitmap?> = arrayOfNulls(2)
+    private var spinBufIndex = 0
+    private val spinBufferLock = Any()
+
+    private val screenReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            when (intent?.action) {
+                Intent.ACTION_SCREEN_OFF -> {
+                    screenInteractive = false
+                    stopVinylSpinLoop()
+                }
+                Intent.ACTION_SCREEN_ON -> {
+                    screenInteractive = true
+                    updateVinylSpinLoop(activeSpinState, activeSpinArtBytes)
+                }
+            }
+        }
+    }
 
     private val configCallbacks = object : ComponentCallbacks2 {
         override fun onConfigurationChanged(newConfig: Configuration) {
@@ -71,8 +108,16 @@ class RexWidgetUpdateCoordinator @Inject constructor(
     fun start() {
         if (!started.compareAndSet(false, true)) return
         nightModeFlow.value = readUiNightModeMask(appContext.resources?.configuration)
+        screenInteractive = powerManager?.isInteractive ?: true
         runCatching { appContext.registerComponentCallbacks(configCallbacks) }
             .onFailure { Log.w(TAG, "Failed to register widget night-mode listener", it) }
+        runCatching {
+            val filter = IntentFilter().apply {
+                addAction(Intent.ACTION_SCREEN_ON)
+                addAction(Intent.ACTION_SCREEN_OFF)
+            }
+            ContextCompat.registerReceiver(appContext, screenReceiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+        }.onFailure { Log.w(TAG, "Failed to register screen state receiver for vinyl widget spin", it) }
 
         scope.launch {
             combine(
@@ -114,6 +159,7 @@ class RexWidgetUpdateCoordinator @Inject constructor(
                         old.state.amoledPureBlack == new.state.amoledPureBlack &&
                         old.state.artworkUri == new.state.artworkUri &&
                         old.emittedArtwork?.first == new.emittedArtwork?.first &&
+                        (old.emittedArtwork?.second?.isNotEmpty() == true) == (new.emittedArtwork?.second?.isNotEmpty() == true) &&
                         old.effectiveNightModeMask == new.effectiveNightModeMask &&
                         progressBucketFor(old.state) == progressBucketFor(new.state)
                 }
@@ -163,10 +209,14 @@ class RexWidgetUpdateCoordinator @Inject constructor(
                         context = appContext,
                         state = state,
                         artworkBytes = cachedArt,
-                        previousIsPlaying = previousIsPlaying
+                        previousIsPlaying = previousIsPlaying,
+                        turntableAngleDeg = turntableAngleDeg
                     )
                 }.onFailure { Log.w(TAG, "Failed to update widgets", it) }
             }
+            activeSpinState = state
+            activeSpinArtBytes = cachedArt
+            updateVinylSpinLoop(state, cachedArt)
         } else if (state.hasTrack && state.isPlaying) {
             val bucket = progressBucketFor(state)
             if (bucket != lastProgressBucketSent) {
@@ -175,6 +225,63 @@ class RexWidgetUpdateCoordinator @Inject constructor(
                 if (hasInstalledWidgets(appContext)) {
                     RexWidgetProviders.updateProgressOnly(appContext, state)
                 }
+            }
+        }
+    }
+
+    private fun stopVinylSpinLoop() {
+        spinJob?.cancel()
+        spinJob = null
+    }
+
+    private fun updateVinylSpinLoop(state: RexWidgetState?, artworkBytes: ByteArray?) {
+        val shouldSpin = state != null &&
+            state.hasTrack &&
+            state.isPlaying &&
+            state.widgetStyle == RexWidgetStyle.VINYL_STUDIO &&
+            screenInteractive &&
+            (powerManager?.isInteractive ?: true) &&
+            hasInstalledWidgets(appContext)
+        if (!shouldSpin) {
+            stopVinylSpinLoop()
+            return
+        }
+        stopVinylSpinLoop()
+        val spinState = state ?: return
+        spinJob = scope.launch {
+            val isLight = RexWidgetArtworkRenderer.resolveIsLight(appContext, spinState.themeColorMode)
+            val palette = RexWidgetArtworkRenderer.resolvePalette(appContext, spinState, isLight, artworkBytes)
+            val compactBase = RexWidgetArtworkRenderer.renderVinylLabelBase(
+                appContext, RexWidgetKind.COMPACT_BAR, spinState, artworkBytes, palette
+            )
+            val heroBase = RexWidgetArtworkRenderer.renderVinylLabelBase(
+                appContext, RexWidgetKind.HERO_PLAYER, spinState, artworkBytes, palette
+            )
+            var lastTickMs = SystemClock.elapsedRealtime()
+            while (isActive && screenInteractive && (powerManager?.isInteractive ?: true)) {
+                delay(VINYL_SPIN_FRAME_MS)
+                if (!hasInstalledWidgets(appContext)) break
+                val nowMs = SystemClock.elapsedRealtime()
+                val dtSec = ((nowMs - lastTickMs).coerceIn(0L, 500L)) / 1000f
+                lastTickMs = nowMs
+                turntableAngleDeg = (turntableAngleDeg + dtSec * RexWidgetArtworkRenderer.TURNTABLE_DEG_PER_SEC) % 360f
+                val compactBmp: Bitmap
+                val heroBmp: Bitmap
+                synchronized(spinBufferLock) {
+                    val slot = spinBufIndex and 1
+                    spinBufIndex = (spinBufIndex + 1) and 1
+                    compactBmp = RexWidgetArtworkRenderer.renderRotatedVinylLabel(
+                        compactBase, turntableAngleDeg, compactSpinBuffers[slot]
+                    ).also { compactSpinBuffers[slot] = it }
+                    heroBmp = RexWidgetArtworkRenderer.renderRotatedVinylLabel(
+                        heroBase, turntableAngleDeg, heroSpinBuffers[slot]
+                    ).also { heroSpinBuffers[slot] = it }
+                }
+                RexWidgetProviders.updateVinylLabelRotationOnly(
+                    context = appContext,
+                    compactLabelBitmap = compactBmp,
+                    heroLabelBitmap = heroBmp
+                )
             }
         }
     }
@@ -196,6 +303,7 @@ class RexWidgetUpdateCoordinator @Inject constructor(
     companion object {
         private const val TAG = "RexWidgetCoordinator"
         private const val PROGRESS_PARTIAL_UPDATE_INTERVAL_MS = 10_000L
+        private const val VINYL_SPIN_FRAME_MS = 180L
 
         private val PROVIDER_CLASSES: List<Class<*>> = listOf(
             RexCompactBarWidgetProvider::class.java,

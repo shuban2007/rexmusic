@@ -66,42 +66,15 @@
     <path
         android:fillColor="#FFE9EDF2"
         android:pathData="M49,57.8 A2.2,2.2 0 1,1 48.99,57.8 Z" />
-    <!-- Gimbal base recess & rest post -->
+    <!-- Gimbal base recess & rest post matching VinylPlayerView.kt geometry -->
     <path
-        android:fillColor="#FF2A2D34"
-        android:pathData="M102,22 A10.5,10.5 0 1,1 101.99,22 Z"
-        android:strokeColor="#44FFFFFF"
+        android:fillColor="#FF212226"
+        android:pathData="M102.08,22.8 A10.06,10.06 0 1,1 102.07,22.8 Z"
+        android:strokeColor="#FF3A3C42"
         android:strokeWidth="1" />
     <path
-        android:fillColor="#FF2A2D34"
-        android:pathData="M105,83 A3.2,3.2 0 1,1 104.99,83 Z"
-        android:strokeColor="#3AFFFFFF"
-        android:strokeWidth="0.8" />
-    <!-- Chrome S-tonearm shadow (playing angle ~21 deg) -->
-    <path
-        android:fillColor="@android:color/transparent"
-        android:pathData="M105,34 C100,52 93,65 86,82"
-        android:strokeColor="#3A000000"
-        android:strokeLineCap="round"
-        android:strokeWidth="4.2" />
-    <!-- Brushed chrome S-tonearm -->
-    <path
-        android:fillColor="@android:color/transparent"
-        android:pathData="M103,32 C98,50 91,64 84,80"
-        android:strokeColor="#FFD9DFE8"
-        android:strokeLineCap="round"
-        android:strokeWidth="3.0" />
-    <path
-        android:fillColor="#FFCBD2DC"
-        android:pathData="M102,26 A6.5,6.5 0 1,1 101.99,26 Z" />
-    <path
-        android:fillColor="#FF1F2329"
-        android:pathData="M102,28.8 A3.7,3.7 0 1,1 101.99,28.8 Z" />
-    <!-- Cartridge headshell resting on grooves -->
-    <path
-        android:fillColor="#FF1A1D22"
-        android:pathData="M81,77 L88.5,80 L83.5,91.5 L76,88.5 Z" />
-    <path
-        android:fillColor="#FFDFE5EE"
-        android:pathData="M81.7,79.5 L86.3,81.3 L83.2,88.5 L78.6,86.7 Z" />
+        android:fillColor="#FF212226"
+        android:pathData="M103.96,84.4 A3.6,3.6 0 1,1 103.95,84.4 Z"
+        android:strokeColor="#FF3A3C42"
+        android:strokeWidth="0.9" />
 </vector>

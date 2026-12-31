@@ -32,8 +32,7 @@ class YoutubeChunkedOkHttpDataSource(
     private val streamingClient: OkHttpClient,
     private val ipv4StreamingClient: OkHttpClient,
     private val userAgent: String,
-    private val chunkSizeBytes: Long = DEFAULT_CHUNK_BYTES,
-    private val systemDnsStreamingClient: OkHttpClient = streamingClient
+    private val chunkSizeBytes: Long = DEFAULT_CHUNK_BYTES
 ) : BaseDataSource(/* isNetwork = */ true) {
 
     constructor(
@@ -44,8 +43,7 @@ class YoutubeChunkedOkHttpDataSource(
         streamingClient = buildPreferredStreamingClient(okHttpClient),
         ipv4StreamingClient = buildStrictIpv4StreamingClient(okHttpClient),
         userAgent = userAgent,
-        chunkSizeBytes = chunkSizeBytes,
-        systemDnsStreamingClient = buildSystemDnsStreamingClient(okHttpClient)
+        chunkSizeBytes = chunkSizeBytes
     )
 
     class Factory(
@@ -55,14 +53,12 @@ class YoutubeChunkedOkHttpDataSource(
     ) : DataSource.Factory {
         private val sharedStreamingClient: OkHttpClient = buildPreferredStreamingClient(okHttpClient)
         private val sharedIpv4StreamingClient: OkHttpClient = buildStrictIpv4StreamingClient(sharedStreamingClient)
-        private val sharedSystemDnsClient: OkHttpClient = buildSystemDnsStreamingClient(sharedStreamingClient)
 
         override fun createDataSource(): DataSource = YoutubeChunkedOkHttpDataSource(
             streamingClient = sharedStreamingClient,
             ipv4StreamingClient = sharedIpv4StreamingClient,
             userAgent = userAgent,
-            chunkSizeBytes = chunkSizeBytes,
-            systemDnsStreamingClient = sharedSystemDnsClient
+            chunkSizeBytes = chunkSizeBytes
         )
     }
 
@@ -285,12 +281,7 @@ class YoutubeChunkedOkHttpDataSource(
             reqBuilder.header("Range", rangeHeader)
         }
 
-        // Match DNS address family to YouTube's signed `ip=` query param so IPv6-signed URLs don't 403 over IPv4!
-        val activeClient = when {
-            preferIpv4Client -> ipv4StreamingClient
-            isIpv6SignedYoutubeUrl(spec.uri) -> systemDnsStreamingClient
-            else -> streamingClient
-        }
+        val activeClient = if (preferIpv4Client) ipv4StreamingClient else streamingClient
         val response = try {
             activeClient.newCall(reqBuilder.build()).execute()
         } catch (ioe: IOException) {
@@ -485,22 +476,6 @@ class YoutubeChunkedOkHttpDataSource(
                 .readTimeout(30, TimeUnit.SECONDS)
                 .callTimeout(60, TimeUnit.SECONDS)
                 .build()
-        }
-
-        private fun buildSystemDnsStreamingClient(base: OkHttpClient): OkHttpClient {
-            return base.newBuilder()
-                .apply { interceptors().clear() }
-                .dns(Dns.SYSTEM)
-                .retryOnConnectionFailure(true)
-                .connectTimeout(30, TimeUnit.SECONDS)
-                .readTimeout(30, TimeUnit.SECONDS)
-                .callTimeout(60, TimeUnit.SECONDS)
-                .build()
-        }
-
-        internal fun isIpv6SignedYoutubeUrl(uri: Uri): Boolean {
-            val ip = uri.getQueryParameter("ip") ?: return false
-            return ip.contains(':')
         }
 
         internal fun shouldUseChunkedRange(uri: Uri): Boolean {

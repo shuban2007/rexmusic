@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="utf-8"?>
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Rotated silhouette drop shadow matching VinylPlayerView.kt using real @drawable/vinyl_tonearm -->
+    <item>
+        <rotate
+            android:fromDegrees="9.00"
+            android:toDegrees="9.00"
+            android:pivotX="86.22%"
+            android:pivotY="29.13%">
+            <inset
+                android:insetLeft="79.69%"
+                android:insetTop="13.00%"
+                android:insetRight="8.67%"
+                android:insetBottom="19.14%">
+                <bitmap
+                    android:src="@drawable/vinyl_tonearm"
+                    android:antialias="true"
+                    android:filter="true"
+                    android:gravity="fill"
+                    android:tint="#3D000000"
+                    android:tintMode="src_in" />
+            </inset>
+        </rotate>
+    </item>
+    <!-- Exact photographic brushed-chrome tonearm asset from VinylPlayerView.kt -->
+    <item>
+        <rotate
+            android:fromDegrees="9.00"
+            android:toDegrees="9.00"
+            android:pivotX="85.07%"
+            android:pivotY="27.38%">
+            <inset
+                android:insetLeft="78.54%"
+                android:insetTop="11.25%"
+                android:insetRight="9.82%"
+                android:insetBottom="20.89%">
+                <bitmap
+                    android:src="@drawable/vinyl_tonearm"
+                    android:antialias="true"
+                    android:filter="true"
+                    android:gravity="fill" />
+            </inset>
+        </rotate>
+    </item>
+</layer-list>
