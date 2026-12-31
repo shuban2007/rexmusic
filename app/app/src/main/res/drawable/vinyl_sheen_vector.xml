@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="100dp"
+    android:height="100dp"
+    android:viewportWidth="100"
+    android:viewportHeight="100">
+    <group
+        android:name="sheen_group"
+        android:pivotX="50"
+        android:pivotY="50">
+        <!-- Twin diagonal studio lacquer sheen wedges over micro-grooves -->
+        <path
+            android:fillColor="#2AFFFFFF"
+            android:pathData="M62.98,29.22 L75.17,9.72 A47.5,47.5 0 0,1 94.04,32.21 L72.72,40.82 A24.5,24.5 0 0,0 62.98,29.22 Z" />
+        <path
+            android:fillColor="#2AFFFFFF"
+            android:pathData="M37.02,70.78 L24.83,90.28 A47.5,47.5 0 0,1 5.96,67.79 L27.28,59.18 A24.5,24.5 0 0,0 37.02,70.78 Z" />
+
+        <!-- Subtle secondary specular trail wedges -->
+        <path
+            android:fillColor="#14FFFFFF"
+            android:pathData="M72.72,40.82 L94.04,32.21 A47.5,47.5 0 0,1 96.42,42.59 L73.95,46.18 A24.5,24.5 0 0,0 72.72,40.82 Z" />
+        <path
+            android:fillColor="#14FFFFFF"
+            android:pathData="M27.28,59.18 L5.96,67.79 A47.5,47.5 0 0,1 3.58,57.41 L26.05,53.82 A24.5,24.5 0 0,0 27.28,59.18 Z" />
+
+        <!-- Broken concentric groove highlight arcs for crisp rotational readability -->
+        <path
+            android:fillColor="@android:color/transparent"
+            android:pathData="M68,25 A31,31 0 0,1 80,42"
+            android:strokeColor="#3AFFFFFF"
+            android:strokeLineCap="round"
+            android:strokeWidth="1.0" />
+        <path
+            android:fillColor="@android:color/transparent"
+            android:pathData="M32,75 A31,31 0 0,1 20,58"
+            android:strokeColor="#3AFFFFFF"
+            android:strokeLineCap="round"
+            android:strokeWidth="1.0" />
+        <path
+            android:fillColor="@android:color/transparent"
+            android:pathData="M74,18 A40,40 0 0,1 89,40"
+            android:strokeColor="#32FFFFFF"
+            android:strokeLineCap="round"
+            android:strokeWidth="0.9" />
+        <path
+            android:fillColor="@android:color/transparent"
+            android:pathData="M26,82 A40,40 0 0,1 11,60"
+            android:strokeColor="#32FFFFFF"
+            android:strokeLineCap="round"
+            android:strokeWidth="0.9" />
+
+        <!-- Subtle warm specular strobe rim dot (classic turntable pitch-check vibe) -->
+        <path
+            android:fillColor="#CCFFFFFF"
+            android:pathData="M85.2,30.2 A1.5,1.5 0 1,1 85.19,30.2 Z" />
+        <path
+            android:fillColor="#7AFFFFFF"
+            android:pathData="M14.8,69.8 A1.35,1.35 0 1,1 14.79,69.8 Z" />
+    </group>
+</vector>

@@ -1,59 +1,45 @@
 <?xml version="1.0" encoding="utf-8"?>
-<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
-    <item>
-        <shape android:shape="rectangle">
-            <corners android:radius="20dp" />
-            <gradient
-                android:angle="135"
-                android:startColor="#FF121826"
-                android:endColor="#FF0C1220" />
-            <stroke
-                android:width="1dp"
-                android:color="#36FFFFFF" />
-        </shape>
-    </item>
-    <item
-        android:width="44dp"
-        android:height="44dp"
-        android:gravity="start|center_vertical"
-        android:left="10dp">
-        <shape android:shape="rectangle">
-            <corners android:radius="12dp" />
-            <gradient
-                android:angle="45"
-                android:startColor="#FF10B981"
-                android:endColor="#FF38BDF8" />
-        </shape>
-    </item>
-    <item
-        android:width="84dp"
-        android:height="8dp"
-        android:gravity="start|center_vertical"
-        android:left="64dp"
-        android:bottom="14dp">
-        <shape android:shape="rectangle">
-            <corners android:radius="4dp" />
-            <solid android:color="#EEF6F9FF" />
-        </shape>
-    </item>
-    <item
-        android:width="54dp"
-        android:height="6dp"
-        android:gravity="start|center_vertical"
-        android:left="64dp"
-        android:top="12dp">
-        <shape android:shape="rectangle">
-            <corners android:radius="3dp" />
-            <solid android:color="#99A2B1C8" />
-        </shape>
-    </item>
-    <item
-        android:width="36dp"
-        android:height="36dp"
-        android:gravity="end|center_vertical"
-        android:right="14dp">
-        <shape android:shape="oval">
-            <solid android:color="#FF10B981" />
-        </shape>
-    </item>
-</layer-list>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="320dp"
+    android:height="78dp"
+    android:viewportWidth="320"
+    android:viewportHeight="78">
+    <path
+        android:fillColor="@color/widget_preview_card_bg"
+        android:pathData="M22,2 H298 A20,20 0 0,1 318,22 V56 A20,20 0 0,1 298,76 H22 A20,20 0 0,1 2,56 V22 A20,20 0 0,1 22,2 Z"
+        android:strokeColor="@color/widget_preview_card_border"
+        android:strokeWidth="1.5" />
+    <!-- Square art -->
+    <path
+        android:fillColor="#FF10B981"
+        android:pathData="M24,13 H56 A12,12 0 0,1 68,25 V53 A12,12 0 0,1 56,65 H24 A12,12 0 0,1 12,53 V25 A12,12 0 0,1 24,13 Z" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M41,30 v12 a4,4 0 1,1 -2.4,-3.6 V27 h9.5 v3.2 h-7.1 z" />
+    <!-- Title + subtitle -->
+    <path
+        android:fillColor="@color/widget_preview_text_primary"
+        android:pathData="M82,16 H178 A3.5,3.5 0 0,1 178,23 H82 A3.5,3.5 0 0,1 82,16 Z" />
+    <path
+        android:fillColor="@color/widget_preview_text_secondary"
+        android:pathData="M82,28 H134 A2.5,2.5 0 0,1 134,33 H82 A2.5,2.5 0 0,1 82,28 Z" />
+    <!-- 5-icon control strip -->
+    <path
+        android:fillColor="@color/widget_preview_text_secondary"
+        android:pathData="M88,48 h12 v2 h-12 z M88,55 h12 v2 h-12 z" />
+    <path
+        android:fillColor="@color/widget_preview_icon"
+        android:pathData="M133,46 h2 v13 h-2 z M136,52.5 l8,-5.5 v11 z" />
+    <path
+        android:fillColor="@color/widget_preview_accent"
+        android:pathData="M188,37 A15,15 0 1,1 187.99,37 Z" />
+    <path
+        android:fillColor="@color/widget_preview_on_accent"
+        android:pathData="M185,46 l9,6 l-9,6 z" />
+    <path
+        android:fillColor="@color/widget_preview_icon"
+        android:pathData="M229,47 l8,5.5 l-8,5.5 z M238,46 h2 v13 h-2 z" />
+    <path
+        android:fillColor="@color/widget_preview_accent"
+        android:pathData="M282,58 l-6,-5.5 a4,4 0 0,1 6,-5.2 a4,4 0 0,1 6,5.2 z" />
+</vector>

@@ -76,9 +76,21 @@
             android:stopWithTask="false" />
 
         <receiver
+            android:name=".widget.RexSearchPlayerWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_search_player_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_search_player_info" />
+        </receiver>
+
+        <receiver
             android:name=".widget.RexCompactBarWidgetProvider"
             android:exported="true"
-            android:label="RexMusic Compact Bar">
+            android:label="@string/widget_compact_bar_label">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
             </intent-filter>
@@ -88,51 +100,27 @@
         </receiver>
 
         <receiver
-            android:name=".widget.RexVinylTurntableWidgetProvider"
-            android:exported="true"
-            android:label="RexMusic Vinyl Turntable">
-            <intent-filter>
-                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
-            </intent-filter>
-            <meta-data
-                android:name="android.appwidget.provider"
-                android:resource="@xml/widget_vinyl_turntable_info" />
-        </receiver>
-
-        <receiver
-            android:name=".widget.RexLiquidGlassWidgetProvider"
-            android:exported="true"
-            android:label="RexMusic Liquid Glass">
-            <intent-filter>
-                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
-            </intent-filter>
-            <meta-data
-                android:name="android.appwidget.provider"
-                android:resource="@xml/widget_liquid_glass_info" />
-        </receiver>
-
-        <receiver
-            android:name=".widget.RexMaterial3WidgetProvider"
-            android:exported="true"
-            android:label="RexMusic Material 3">
-            <intent-filter>
-                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
-            </intent-filter>
-            <meta-data
-                android:name="android.appwidget.provider"
-                android:resource="@xml/widget_material3_info" />
-        </receiver>
-
-        <receiver
             android:name=".widget.RexQuickHubWidgetProvider"
             android:exported="true"
-            android:label="RexMusic Quick Hub">
+            android:label="@string/widget_quick_hub_label">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
             </intent-filter>
             <meta-data
                 android:name="android.appwidget.provider"
                 android:resource="@xml/widget_quick_hub_info" />
+        </receiver>
+
+        <receiver
+            android:name=".widget.RexMaterial3WidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_hero_player_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_hero_player_info" />
         </receiver>
 
         <receiver

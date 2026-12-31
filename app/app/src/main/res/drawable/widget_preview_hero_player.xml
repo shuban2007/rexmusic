@@ -1,0 +1,84 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="320dp"
+    android:height="152dp"
+    android:viewportWidth="320"
+    android:viewportHeight="152">
+    <path
+        android:fillColor="@color/widget_preview_card_bg"
+        android:pathData="M24,2 H296 A22,22 0 0,1 318,24 V128 A22,22 0 0,1 296,150 H24 A22,22 0 0,1 2,128 V24 A22,22 0 0,1 24,2 Z"
+        android:strokeColor="@color/widget_preview_card_border"
+        android:strokeWidth="1.5" />
+    <!-- Proprietary Vinyl platter preview -->
+    <path
+        android:fillColor="#FF0B0C0F"
+        android:pathData="M64,23 A53,53 0 1,1 63.99,23 Z" />
+    <path
+        android:fillColor="@android:color/transparent"
+        android:pathData="M64,31 A45,45 0 1,1 63.99,31 Z"
+        android:strokeColor="#22FFFFFF"
+        android:strokeWidth="0.9" />
+    <path
+        android:fillColor="@android:color/transparent"
+        android:pathData="M64,40 A36,36 0 1,1 63.99,40 Z"
+        android:strokeColor="#18FFFFFF"
+        android:strokeWidth="0.9" />
+    <path
+        android:fillColor="#26FFFFFF"
+        android:pathData="M78,55 L92,35 A48,48 0 0,1 108,58 L87,66 A25,25 0 0,0 78,55 Z" />
+    <path
+        android:fillColor="#FF10B981"
+        android:pathData="M64,52 A24,24 0 1,1 63.99,52 Z" />
+    <path
+        android:fillColor="#FF181A1F"
+        android:pathData="M64,72 A4,4 0 1,1 63.99,72 Z" />
+    <path
+        android:fillColor="#FFE5EBF3"
+        android:pathData="M64,74 A2,2 0 1,1 63.99,74 Z" />
+    <!-- Tonearm -->
+    <path
+        android:fillColor="#FF2A2D34"
+        android:pathData="M119,31 A9,9 0 1,1 118.99,31 Z" />
+    <path
+        android:fillColor="@android:color/transparent"
+        android:pathData="M119,40 C114,59 107,74 100,90"
+        android:strokeColor="#FFD9DFE8"
+        android:strokeLineCap="round"
+        android:strokeWidth="3.2" />
+    <path
+        android:fillColor="#FF1C1F24"
+        android:pathData="M96,88 L104,91 L99,102 L91,99 Z" />
+    <!-- Wrap-content mode pill -->
+    <path
+        android:fillColor="@color/widget_preview_pill_bg"
+        android:pathData="M148,26 H190 A9,9 0 0,1 190,44 H148 A9,9 0 0,1 148,26 Z" />
+    <path
+        android:fillColor="@color/widget_preview_accent"
+        android:pathData="M156,32 A3,3 0 1,1 155.99,32 Z" />
+    <!-- Title + Subtitle -->
+    <path
+        android:fillColor="@color/widget_preview_text_primary"
+        android:pathData="M142,56 H274 A4,4 0 0,1 274,64 H142 A4,4 0 0,1 142,56 Z" />
+    <path
+        android:fillColor="@color/widget_preview_text_secondary"
+        android:pathData="M142,72 H222 A3,3 0 0,1 222,78 H142 A3,3 0 0,1 142,72 Z" />
+    <!-- 5-icon hero row -->
+    <path
+        android:fillColor="@color/widget_preview_text_secondary"
+        android:pathData="M144,108 h12 v2 h-12 z M144,115 h12 v2 h-12 z" />
+    <path
+        android:fillColor="@color/widget_preview_icon"
+        android:pathData="M180,106 h2 v14 h-2 z M183.5,113 l8.5,-6 v12 z" />
+    <path
+        android:fillColor="@color/widget_preview_accent"
+        android:pathData="M224,93 A20,20 0 1,1 223.99,93 Z" />
+    <path
+        android:fillColor="@color/widget_preview_on_accent"
+        android:pathData="M220,104 l12,9 l-12,9 z" />
+    <path
+        android:fillColor="@color/widget_preview_icon"
+        android:pathData="M256,107 l8.5,6 l-8.5,6 z M266,106 h2 v14 h-2 z" />
+    <path
+        android:fillColor="@color/widget_preview_accent"
+        android:pathData="M294,120 l-6,-5.5 a4,4 0 0,1 6,-5.2 a4,4 0 0,1 6,5.2 z" />
+</vector>
