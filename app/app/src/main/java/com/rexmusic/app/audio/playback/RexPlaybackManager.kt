@@ -56,6 +56,7 @@ class RexPlaybackManager @Inject constructor(
     private val onlineExoPlayer: OnlineExoPlayerController,
     private val unifiedResolver: UnifiedTrackResolver,
     private val youtubeOnlineRepo: YouTubeMusicOnlineRepository,
+    private val secondaryInnerTubeRuntime: com.rexmusic.app.audio.streaming.SecondaryInnerTubeRuntime,
     private val libraryRepository: LibraryRepository,
     private val silenceAnalyzer: SilenceAnalyzer,
     private val lyricsRepository: LyricsRepository,
@@ -168,6 +169,7 @@ class RexPlaybackManager @Inject constructor(
     @Volatile private var currentSpotifyShareListening: Boolean = true
     @Volatile private var isYouTubeSignedIn: Boolean = false
     @Volatile private var latestYtCookieHeader: String = ""
+    @Volatile private var latestYtAuthUserIndex: String = "0"
     @Volatile private var currentOnlineModeEnabled: Boolean? = null
     @Volatile private var currentOnlineQuality: OnlineStreamQuality = OnlineStreamQuality.HIGH_AAC
 
@@ -661,14 +663,31 @@ class RexPlaybackManager @Inject constructor(
             }.collect { _isCrossfading.value = it }
         }
 
-        onlineExoPlayer.registerStreamFallbackProviders(
-            innerTubeProvider = { vid -> youtubeOnlineRepo.resolveDirectInnerTubePlayerDescriptors(vid) },
+        onlineExoPlayer.registerMultiRuntimeStreamProviders(
+            primaryInnerTubeProvider = { vid, excluded ->
+                youtubeOnlineRepo.resolveDirectInnerTubePlayerDescriptors(vid, excludedClients = excluded)
+            },
+            secondaryInnerTubeProvider = { vid, excluded ->
+                val cookieMap = com.rexmusic.app.data.youtube.YouTubeMusicInnerTubeParser.parseCookieInput(latestYtCookieHeader)
+                val authHdr = com.rexmusic.app.data.youtube.YouTubeMusicInnerTubeParser.buildAuthorizationHeader(
+                    cookieMap,
+                    origin = com.rexmusic.app.data.youtube.YouTubeMusicInnerTubeParser.YTM_ORIGIN
+                )
+                secondaryInnerTubeRuntime.resolveBackupPlayerDescriptors(
+                    videoId = vid,
+                    excludedClients = excluded,
+                    cookieHeader = latestYtCookieHeader,
+                    sapisidAuthHeader = authHdr,
+                    authUserIndex = latestYtAuthUserIndex
+                )
+            },
             ytDlpProvider = { vid -> youtubeDlAcquirer.resolveStreamDescriptorsViaYtDlp(vid, latestYtCookieHeader) }
         )
 
         scope.launch {
             prefsRepo.youtubeCredentials.collect { creds ->
                 latestYtCookieHeader = creds.cookieHeader
+                latestYtAuthUserIndex = creds.authUserIndex.ifBlank { "0" }
                 onlineExoPlayer.updateYouTubeSessionCookies(
                     cookieHeader = creds.cookieHeader,
                     sapisid = creds.sapisid,

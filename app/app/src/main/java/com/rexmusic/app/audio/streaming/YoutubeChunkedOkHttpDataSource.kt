@@ -506,6 +506,10 @@ class YoutubeChunkedOkHttpDataSource(
                 "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)"
             clientTag.startsWith("ANDROID_MUSIC") ->
                 "com.google.android.apps.youtube.music/7.16.53 (Linux; U; Android 14) gzip"
+            clientTag.startsWith("ANDROID_CREATOR") ->
+                "com.google.android.apps.youtube.creator/24.30.100 (Linux; U; Android 14; en_US) gzip"
+            clientTag.startsWith("ANDROID_TESTSUITE") ->
+                "com.google.android.youtube/1.9 (Linux; U; Android 12; en_US) gzip"
             clientTag.startsWith("ANDROID_VR") ->
                 "com.google.android.apps.youtube.vr.oculus/1.61.48 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1)"
             clientTag.startsWith("ANDROID") ->
@@ -514,6 +518,10 @@ class YoutubeChunkedOkHttpDataSource(
                 "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.6 Safari/605.1.15"
             clientTag.startsWith("TVHTML5") ->
                 "Mozilla/5.0 (ChromiumStylePlatform) Cobalt/Version"
+            clientTag.startsWith("MWEB") ->
+                "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+            clientTag.startsWith("WEB_EMBEDDED") ->
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
             else -> defaultUserAgent
         }
 

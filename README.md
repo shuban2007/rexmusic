@@ -6,12 +6,12 @@
 
 **Offline-first audiophile Android music player built for IEMs, USB-C DACs, and clean local libraries.**
 
-[![Release v1.0.64](https://img.shields.io/badge/Release-v1.0.64-10b981?style=for-the-badge&logo=android&logoColor=white)](https://github.com/shuban2007/rexmusic/releases/tag/v1.0.64)
-[![Android 8+](https://img.shields.io/badge/Android-8%2B-047857?style=for-the-badge)](https://github.com/shuban2007/rexmusic/releases/download/v1.0.64/RexMusic-1.0.64.apk)
+[![Release v1.0.65](https://img.shields.io/badge/Release-v1.0.65-10b981?style=for-the-badge&logo=android&logoColor=white)](https://github.com/shuban2007/rexmusic/releases/tag/v1.0.65)
+[![Android 8+](https://img.shields.io/badge/Android-8%2B-047857?style=for-the-badge)](https://github.com/shuban2007/rexmusic/releases/download/v1.0.65/RexMusic-1.0.65.apk)
 [![Kotlin & Jetpack Compose](https://img.shields.io/badge/Kotlin-Jetpack%20Compose-7F52FF?style=for-the-badge&logo=kotlin&logoColor=white)](https://github.com/shuban2007/rexmusic)
 [![Website Live](https://img.shields.io/badge/Website-rexmusic.antideploy.app-18181b?style=for-the-badge&logo=googlechrome&logoColor=white)](https://rexmusic.antideploy.app)
 
-[**🌐 Official Website**](https://rexmusic.antideploy.app) • [**⬇️ Download APK (v1.0.64)**](https://github.com/shuban2007/rexmusic/releases/download/v1.0.64/RexMusic-1.0.64.apk) • [**📖 Install Guide**](https://rexmusic.antideploy.app/download) • [**📦 Releases**](https://github.com/shuban2007/rexmusic/releases)
+[**🌐 Official Website**](https://rexmusic.antideploy.app) • [**⬇️ Download APK (v1.0.65)**](https://github.com/shuban2007/rexmusic/releases/download/v1.0.65/RexMusic-1.0.65.apk) • [**📖 Install Guide**](https://rexmusic.antideploy.app/download) • [**📦 Releases**](https://github.com/shuban2007/rexmusic/releases)
 
 <br />
 
@@ -140,14 +140,14 @@ If you listen with wired **In-Ear Monitors (IEMs)**, balanced **USB-C DAC dongle
 |---|---|---|
 | **Official Website** | [rexmusic.antideploy.app](https://rexmusic.antideploy.app) | Full showcase, live feature walkthrough & changelog |
 | **Download Portal** | [rexmusic.antideploy.app/download](https://rexmusic.antideploy.app/download) | Guided install instructions & checksum verification |
-| **Latest Stable (`v1.0.64`)** | [**RexMusic-1.0.64.apk**](https://github.com/shuban2007/rexmusic/releases/download/v1.0.64/RexMusic-1.0.64.apk) | Android 8+ • `88.9 MB` • [Release Notes](https://github.com/shuban2007/rexmusic/releases/tag/v1.0.64) |
+| **Latest Stable (`v1.0.65`)** | [**RexMusic-1.0.65.apk**](https://github.com/shuban2007/rexmusic/releases/download/v1.0.65/RexMusic-1.0.65.apk) | Android 8+ • `87.1 MB` • [Release Notes](https://github.com/shuban2007/rexmusic/releases/tag/v1.0.65) |
 | **Archived Offline-Only (`v1.0.22`)** | [**RexMusic-1.0.22.apk**](https://github.com/shuban2007/rexmusic/releases/download/v1.0.22/RexMusic-1.0.22.apk) | Android 8+ • `134.0 MB` • [Release Notes](https://github.com/shuban2007/rexmusic/releases/tag/v1.0.22) |
 
-> **APK SHA-256 (`v1.0.64`):** `90435157015cb8699b8065ce6153a5598ec15d9bf6eb02d3ec214fa5dcf51780`  
+> **APK SHA-256 (`v1.0.65`):** `ec7728c762c9865470f34718874953ccaab8faa39f76098104cbc722757e0419`  
 > **Archived APK SHA-256 (`v1.0.22`):** `7ed03d20117ce65a0cacfdb7e643490b46ec56928dbfc8b5572379720d86d588`
 
 ### Quick 3-Step Setup on Android
-1. Download **[RexMusic-1.0.64.apk](https://github.com/shuban2007/rexmusic/releases/download/v1.0.64/RexMusic-1.0.64.apk)** on your phone.
+1. Download **[RexMusic-1.0.65.apk](https://github.com/shuban2007/rexmusic/releases/download/v1.0.65/RexMusic-1.0.65.apk)** on your phone.
 2. Open the APK and allow **Install unknown apps** for your browser or Files app once prompted.
 3. Launch RexMusic, open **Library -> Folders**, select your music folders, and press play.
 

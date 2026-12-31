@@ -450,6 +450,18 @@ class OnlineExoPlayerController @Inject constructor(
         streamResolver.registerFallbackProviders(innerTubeProvider, ytDlpProvider)
     }
 
+    fun registerMultiRuntimeStreamProviders(
+        primaryInnerTubeProvider: suspend (videoId: String, excludedClients: Set<String>) -> List<com.rexmusic.app.audio.streaming.AudioCandidateDescriptor>,
+        secondaryInnerTubeProvider: suspend (videoId: String, excludedClients: Set<String>) -> List<com.rexmusic.app.audio.streaming.AudioCandidateDescriptor>,
+        ytDlpProvider: suspend (videoId: String) -> List<com.rexmusic.app.audio.streaming.AudioCandidateDescriptor>
+    ) {
+        streamResolver.registerMultiRuntimeProviders(
+            primaryInnerTubeProvider = primaryInnerTubeProvider,
+            secondaryInnerTubeProvider = secondaryInnerTubeProvider,
+            ytDlpProvider = ytDlpProvider
+        )
+    }
+
     fun isPreparedForTrack(videoId: String): Boolean {
         val exo = player ?: return false
         if (activeTrack?.resolvedYoutubeVideoId != videoId) return false
@@ -547,6 +559,11 @@ class OnlineExoPlayerController @Inject constructor(
                     }
                     Player.STATE_READY -> {
                         hasReachedReadyForAttempt = true
+                        activeUrl?.let { url ->
+                            com.rexmusic.app.audio.streaming.InnerTubeClientHealthTracker.recordClientSuccess(
+                                OnlineStreamResolver.clientTagFromUrl(url)
+                            )
+                        }
                         cancelBufferingWatchdog()
                         _isBuffering.value = false
                         val dur = owner.duration.takeIf { it != C.TIME_UNSET && it > 0L }
@@ -802,7 +819,15 @@ class OnlineExoPlayerController @Inject constructor(
             maxRefreshAttempts = MAX_FRESH_REEXTRACT_ATTEMPTS
         )
         if (decision is PlaybackExceptionHandler.RecoveryDecision.RefreshStreamUrl) {
-            decision.clientTagToExclude?.let { failedClientsThisTrack.add(it) }
+            decision.clientTagToExclude?.let { badClient ->
+                failedClientsThisTrack.add(badClient)
+                if (httpCode == 403 || httpCode == 410) {
+                    com.rexmusic.app.audio.streaming.InnerTubeClientHealthTracker.recordClient403OrBlock(
+                        clientTag = badClient,
+                        immediatePenalty = false
+                    )
+                }
+            }
         }
 
         // Discard stalled/expired MediaItem cleanly before swapping source without recreating ExoPlayer
@@ -813,13 +838,17 @@ class OnlineExoPlayerController @Inject constructor(
             }
         }
 
-        // 1. Try any non-failed candidate in the current bundle if we didn't get a hard expiry/stall
-        if (!forceFreshDueToExpiry && resolved != null && fallbackCursor < minOf(resolved.fallbackUrls.size, MAX_IN_BUNDLE_FALLBACKS + 2)) {
+        // 1. Instant 0ms client hop: try any DIFFERENT non-failed client already sitting in the current bundle!
+        // Only skip in-bundle candidates when the entire URL stalled post-ready without an HTTP 403/410 client code.
+        val allowInBundleHop = !forceFreshDueToExpiry || httpCode == 403 || httpCode == 410 || httpCode == 416
+        if (allowInBundleHop && resolved != null && fallbackCursor < resolved.fallbackUrls.size) {
             var chosenIndex = -1
             for (idx in fallbackCursor until resolved.fallbackUrls.size) {
                 val (candUrl, _) = resolved.fallbackUrls[idx]
                 val candClient = OnlineStreamResolver.clientTagFromUrl(candUrl)
-                if (candClient.isBlank() || candClient !in failedClientsThisTrack) {
+                if (candClient.isBlank() || (candClient !in failedClientsThisTrack &&
+                        !com.rexmusic.app.audio.streaming.InnerTubeClientHealthTracker.isClientPenalized(candClient))
+                ) {
                     chosenIndex = idx
                     break
                 }
@@ -840,17 +869,22 @@ class OnlineExoPlayerController @Inject constructor(
             }
         }
 
-        // 2. Dynamic Stream URL Refresh: re-run racing InnerTube (excluding failed client), then NewPipeExtractor v0.27.1
+        // 2. Escalating multi-runtime recovery:
+        //    0 -> Primary InnerTube (excluding failed clients)
+        //    1 -> Secondary InnerTube Runtime (independent pool + fresh visitorData + backup clients)
+        //    2 -> NewPipeExtractor v0.27.1 (excluding failed clients)
+        //    3 -> Bundled yt-dlp emergency extractor
+        //    4 -> Final Secondary InnerTube LOW clean retry
         val videoId = track.resolvedYoutubeVideoId
         if (!videoId.isNullOrBlank() && freshReextractAttempts < MAX_FRESH_REEXTRACT_ATTEMPTS) {
             val attemptIdx = freshReextractAttempts
             freshReextractAttempts++
             _isBuffering.value = true
             streamResolver.invalidateStream(videoId)
-            val fallbackQuality = if (attemptIdx == 0) {
-                currentQuality.nextFallbackQuality() ?: currentQuality
-            } else {
-                OnlineStreamQuality.LOW
+            val fallbackQuality = when {
+                attemptIdx == 0 -> currentQuality
+                attemptIdx == 1 -> currentQuality.nextFallbackQuality() ?: currentQuality
+                else -> OnlineStreamQuality.LOW
             }
             currentQuality = fallbackQuality
             val refreshed = streamResolver.resolveAudioStream(
@@ -858,8 +892,10 @@ class OnlineExoPlayerController @Inject constructor(
                 quality = fallbackQuality,
                 forceRefresh = true,
                 preferFallbackClients = true,
-                skipInnerTubePrimary = attemptIdx >= 1,
-                excludedClients = failedClientsThisTrack.toSet()
+                skipInnerTubePrimary = attemptIdx == 2,
+                excludedClients = if (attemptIdx >= 3) emptySet() else failedClientsThisTrack.toSet(),
+                preferYtDlpPrimary = attemptIdx == 3,
+                useSecondaryInnerTube = attemptIdx == 1 || attemptIdx >= 4
             ).getOrNull()
             if (loadGeneration.get() != expectedGen) return
             if (refreshed != null && activeTrack?.resolvedYoutubeVideoId == videoId) {
@@ -1077,7 +1113,7 @@ class OnlineExoPlayerController @Inject constructor(
         private const val LOAD_CONTROL_MIN_BUFFER_MS = 20_000
         private const val MAX_LOAD_RETRY_COUNT = 4
         private const val MAX_IN_BUNDLE_FALLBACKS = 2
-        private const val MAX_FRESH_REEXTRACT_ATTEMPTS = 3
+        private const val MAX_FRESH_REEXTRACT_ATTEMPTS = 5
         private const val STREAM_USER_AGENT =
             "Mozilla/5.0 (Linux; Android 14; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
 

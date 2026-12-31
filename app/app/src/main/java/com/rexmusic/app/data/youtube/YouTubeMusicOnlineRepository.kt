@@ -990,7 +990,10 @@ class YouTubeMusicOnlineRepository @Inject constructor(
      * Fast racing InnerTube `player` resolver (`VISIONOS`, `ANDROID_MUSIC`, `TVHTML5`, `ANDROID_VR`, `IOS`)
      * returning immediately once un-throttled full-song streams arrive (~200-450ms) instead of blocking or hitting 1MB IOS caps.
      */
-    suspend fun resolveDirectInnerTubePlayerDescriptors(videoId: String): List<AudioCandidateDescriptor> =
+    suspend fun resolveDirectInnerTubePlayerDescriptors(
+        videoId: String,
+        excludedClients: Set<String> = emptySet()
+    ): List<AudioCandidateDescriptor> =
         withContext(Dispatchers.IO) {
             val cleanId = videoId.trim()
             if (cleanId.isBlank()) return@withContext emptyList()
@@ -1010,7 +1013,7 @@ class YouTubeMusicOnlineRepository @Inject constructor(
                 val visitorDataOverride: String = ""
             )
 
-            val profiles = buildList {
+            val allProfiles = buildList {
                 add(
                     ClientProfile(
                         endpointOrigin = "https://www.youtube.com",
@@ -1078,6 +1081,14 @@ class YouTubeMusicOnlineRepository @Inject constructor(
                 )
             }
 
+            val nonExcludedProfiles = if (excludedClients.isNotEmpty()) {
+                allProfiles.filterNot { it.clientName.uppercase() in excludedClients }
+            } else {
+                allProfiles
+            }
+            if (nonExcludedProfiles.isEmpty()) return@withContext emptyList()
+            val profiles = nonExcludedProfiles
+
             val cookieMap = if (isAuth) YouTubeMusicInnerTubeParser.parseCookieInput(creds.cookieHeader) else emptyMap()
             val ytmAuthHeader = if (isAuth) {
                 YouTubeMusicInnerTubeParser.buildAuthorizationHeader(cookieMap, origin = YouTubeMusicInnerTubeParser.YTM_ORIGIN)
@@ -1137,6 +1148,13 @@ class YouTubeMusicOnlineRepository @Inject constructor(
                         val clientOut = mutableListOf<AudioCandidateDescriptor>()
                         runCatching {
                             fastInnerTubePlayerClient.newCall(reqBuilder.build()).execute().use { resp ->
+                                if (resp.code == 429 || resp.code == 403) {
+                                    com.rexmusic.app.audio.streaming.InnerTubeClientHealthTracker.recordClient403OrBlock(
+                                        profile.clientName,
+                                        immediatePenalty = resp.code == 429
+                                    )
+                                    return@use
+                                }
                                 if (!resp.isSuccessful) return@use
                                 val root = fastInnerTubeJsonParser.parseToJsonElement(resp.body.string()).jsonObject
                                 val status = root["playabilityStatus"]?.asObjectOrNull()?.get("status")?.asStringOrNull().orEmpty()
@@ -1182,7 +1200,7 @@ class YouTubeMusicOnlineRepository @Inject constructor(
                 while (completed < profiles.size) {
                     val hasUnrestrictedHit = collected.any { desc ->
                         val cParam = runCatching { android.net.Uri.parse(desc.url).getQueryParameter("c")?.uppercase() }.getOrNull().orEmpty()
-                        cParam.isNotBlank() && cParam != "IOS" && cParam != "ANDROID"
+                        cParam.isNotBlank() && cParam != "IOS" && cParam != "ANDROID" && cParam !in excludedClients
                     }
                     val elapsed = System.currentTimeMillis() - startTime
                     val waitMs = if (hasUnrestrictedHit) 160L else (overallDeadlineMs - elapsed).coerceAtLeast(1L)

@@ -659,7 +659,7 @@ class YoutubeDlAudioAcquirer @Inject constructor(
                 addOption("--skip-download")
                 addOption("--force-ipv4")
                 addOption("--cache-dir", cacheDir.absolutePath)
-                addOption("--extractor-args", "youtube:player_client=tv,web,android_vr")
+                addOption("--extractor-args", "youtube:player_client=visionos,web_embedded,tv,mweb,android_vr")
                 addOption("--socket-timeout", "8")
                 addOption("-f", "bestaudio/best")
                 if (cookieFile != null) {

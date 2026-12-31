@@ -1,23 +1,21 @@
-import { initAcousticStage } from '/js/acoustic-scene.js?v=1.0.64';
+import { initAcousticStage } from '/js/acoustic-scene.js?v=1.0.65';
 
 const DEFAULT_RELEASE = {
-  versionCode: 81,
-  versionName: '1.0.64',
+  versionCode: 82,
+  versionName: '1.0.65',
   publishedAt: '2026-12-31',
   downloadPageUrl: 'https://rexmusic.antideploy.app/download',
-  apkUrl: 'https://github.com/shuban2007/rexmusic/releases/download/v1.0.64/RexMusic-1.0.64.apk',
-  githubReleaseUrl: 'https://github.com/shuban2007/rexmusic/releases/tag/v1.0.64',
-  fileName: 'RexMusic-1.0.64.apk',
-  fileSizeLabel: '88.9 MB',
+  apkUrl: 'https://github.com/shuban2007/rexmusic/releases/download/v1.0.65/RexMusic-1.0.65.apk',
+  githubReleaseUrl: 'https://github.com/shuban2007/rexmusic/releases/tag/v1.0.65',
+  fileName: 'RexMusic-1.0.65.apk',
+  fileSizeLabel: '87.1 MB',
   minAndroid: 'Android 8+',
-  sha256: '90435157015cb8699b8065ce6153a5598ec15d9bf6eb02d3ec214fa5dcf51780',
+  sha256: 'ec7728c762c9865470f34718874953ccaab8faa39f76098104cbc722757e0419',
   releaseNotes: [
-    "Added SpotifyMutationCacheEngine to validate, compact redundant toggles, and trickle cached Spotify likes, follows, album saves, and playlist edits in gentle background batches (max 3 per run, spaced apart) once Spotify's rate limit lifts",
-    "Updated Spotify rate-limit handling to schedule background drip-sync automatically after cooldown expires and reassure users they can keep using Spotify normally while changes sync quietly in the background",
-    "Added automatic Deezer search fallback whenever Spotify search is rate-limited, offline, or temporarily unavailable, with a clear notice banner and playable results for songs, artists, albums, and playlists",
-    "Added a full-width Search Bar at the top of the Home page right above the Audio Lab, Online Mix, and Devices pills for instant access across Spotify, YouTube Music, and Offline modes",
-    "Fixed the Library refresh button opposite the sort selector so it actively syncs Spotify or YouTube Music (with an inline spinner) in Online Mode and rescans local folders in Offline Mode",
-    "Fixed tapping individual collaborating artist names below the song title in both Portrait and Landscape Liquid Glass player views so each artist opens their own page instead of always opening the main artist"
+    "Added SecondaryInnerTubeRuntime with an independent strict-IPv4 OkHttp pool, separate visitorData cache, and backup InnerTube client matrix (WEB_EMBEDDED_PLAYER, ANDROID_CREATOR, MWEB, ANDROID_TESTSUITE, TVHTML5_SIMPLY_EMBEDDED_PLAYER, WEB_REMIX) that takes over automatically if primary InnerTube is blocked or rate-limited",
+    "Added InnerTubeClientHealthTracker to automatically deprioritize clients returning repeated HTTP 403 or HTTP 429 blocks for 2 minutes so subsequent songs jump straight to healthy clients at full speed",
+    "Fixed HTTP 403 recovery in OnlineExoPlayerController and OnlineStreamResolver: instant 0ms hop to remaining non-failed clients already in memory, strict excludedClients filtering before racing so dead 403 URLs are never returned again, and clean escalation through Primary InnerTube -> Secondary InnerTube -> NewPipeExtractor -> bundled yt-dlp",
+    "Expanded bundled yt-dlp fallback player_client chain (visionos,web_embedded,tv,mweb,android_vr) and backup client User-Agent handling in YoutubeChunkedOkHttpDataSource"
   ],
 };
 
@@ -429,23 +427,21 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   // Hydrate optional Beta Testing Channel card strictly from /version-beta.json cleanly without touching Stable card metadata
   const DEFAULT_BETA_RELEASE = {
-    versionCode: 81,
-    versionName: '1.0.64',
+    versionCode: 82,
+    versionName: '1.0.65',
     publishedAt: '2026-12-31',
-    apkUrl: 'https://github.com/shuban2007/rexmusic/releases/download/v1.0.64/RexMusic-1.0.64.apk',
-    githubReleaseUrl: 'https://github.com/shuban2007/rexmusic/releases/tag/v1.0.64',
-    fileSizeLabel: '88.9 MB',
+    apkUrl: 'https://github.com/shuban2007/rexmusic/releases/download/v1.0.65/RexMusic-1.0.65.apk',
+    githubReleaseUrl: 'https://github.com/shuban2007/rexmusic/releases/tag/v1.0.65',
+    fileSizeLabel: '87.1 MB',
     minAndroid: 'Android 8+',
-    channelLabel: 'Matches Stable v1.0.64',
-    sha256: '90435157015cb8699b8065ce6153a5598ec15d9bf6eb02d3ec214fa5dcf51780',
+    channelLabel: 'Matches Stable v1.0.65',
+    sha256: 'ec7728c762c9865470f34718874953ccaab8faa39f76098104cbc722757e0419',
     releaseNotes: [
-      "Note: Current Beta matches Stable v1.0.64 until a newer beta build is uploaded.",
-      "Added SpotifyMutationCacheEngine to validate, compact redundant toggles, and trickle cached Spotify likes, follows, album saves, and playlist edits in gentle background batches (max 3 per run, spaced apart) once Spotify's rate limit lifts",
-      "Updated Spotify rate-limit handling to schedule background drip-sync automatically after cooldown expires and reassure users they can keep using Spotify normally while changes sync quietly in the background",
-      "Added automatic Deezer search fallback whenever Spotify search is rate-limited, offline, or temporarily unavailable, with a clear notice banner and playable results for songs, artists, albums, and playlists",
-      "Added a full-width Search Bar at the top of the Home page right above the Audio Lab, Online Mix, and Devices pills for instant access across Spotify, YouTube Music, and Offline modes",
-      "Fixed the Library refresh button opposite the sort selector so it actively syncs Spotify or YouTube Music (with an inline spinner) in Online Mode and rescans local folders in Offline Mode",
-      "Fixed tapping individual collaborating artist names below the song title in both Portrait and Landscape Liquid Glass player views so each artist opens their own page instead of always opening the main artist"
+      "Note: Current Beta matches Stable v1.0.65 until a newer beta build is uploaded.",
+      "Added SecondaryInnerTubeRuntime with an independent strict-IPv4 OkHttp pool, separate visitorData cache, and backup InnerTube client matrix (WEB_EMBEDDED_PLAYER, ANDROID_CREATOR, MWEB, ANDROID_TESTSUITE, TVHTML5_SIMPLY_EMBEDDED_PLAYER, WEB_REMIX) that takes over automatically if primary InnerTube is blocked or rate-limited",
+      "Added InnerTubeClientHealthTracker to automatically deprioritize clients returning repeated HTTP 403 or HTTP 429 blocks for 2 minutes so subsequent songs jump straight to healthy clients at full speed",
+      "Fixed HTTP 403 recovery in OnlineExoPlayerController and OnlineStreamResolver: instant 0ms hop to remaining non-failed clients already in memory, strict excludedClients filtering before racing so dead 403 URLs are never returned again, and clean escalation through Primary InnerTube -> Secondary InnerTube -> NewPipeExtractor -> bundled yt-dlp",
+      "Expanded bundled yt-dlp fallback player_client chain (visionos,web_embedded,tv,mweb,android_vr) and backup client User-Agent handling in YoutubeChunkedOkHttpDataSource"
     ],
   };
 
