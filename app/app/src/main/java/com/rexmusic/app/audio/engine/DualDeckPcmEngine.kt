@@ -14,21 +14,14 @@ import android.media.audiofx.DynamicsProcessing
 import android.os.Build
 import android.os.Process
 import androidx.core.content.ContextCompat
-import com.rexmusic.app.audio.autodj.SilenceAnalysis
-import com.rexmusic.app.audio.autodj.TransitionPlan
-import com.rexmusic.app.audio.autodj.TransitionScorer
 import com.rexmusic.app.audio.crossfade.CrossfadeCurve
 import com.rexmusic.app.audio.devices.AudioDeviceManager
-import com.rexmusic.app.audio.dsp.BiquadFilter
 import com.rexmusic.app.audio.dsp.DynamicsProcessingHelper
 import com.rexmusic.app.audio.dsp.RexDspEngine
-import com.rexmusic.app.domain.model.AutoDjLiveState
-import com.rexmusic.app.domain.model.AutoDjSettings
+import com.rexmusic.app.audio.silence.SilenceAnalysis
+import com.rexmusic.app.domain.model.CrossfadeSettings
 import com.rexmusic.app.domain.model.DeckId
-import com.rexmusic.app.domain.model.DeckSnapshot
-import com.rexmusic.app.domain.model.ParametricFilterType
 import com.rexmusic.app.domain.model.Track
-import com.rexmusic.app.domain.model.TransitionPhase
 import com.rexmusic.app.domain.model.VisualizerFrame
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
@@ -44,18 +37,15 @@ import kotlinx.coroutines.launch
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlin.math.PI
-import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.min
-import kotlin.math.sin
-import kotlin.math.sqrt
 
 /**
  * Shared Application-Level Dual-Deck Float32 PCM Mixing Audio Engine.
  *
  * Uses two DecoderDecks feeding a single synchronized AudioTrack mixer thread, applying:
- * - Sample-accurate equal-power crossfade curves + DJ bass-swap low-shelf crossover
+ * - Sample-accurate equal-power crossfade curves
  * - Gapless deck promotion with zero silence between tracks
  * - Hard-cut fallback if a secondary deck fails to prepare
  * - Full 12-stage RexDspEngine Float32 processing
@@ -91,10 +81,7 @@ class DualDeckPcmEngine @Inject constructor(
     private var nextPreloadedTrack: Track? = null
 
     @Volatile
-    private var activeTransitionPlan: TransitionPlan? = null
-
-    @Volatile
-    private var autoDjSettings: AutoDjSettings = AutoDjSettings()
+    private var crossfadeSettings: CrossfadeSettings = CrossfadeSettings()
 
     @Volatile
     private var isPlayingFlag: Boolean = false
@@ -139,9 +126,6 @@ class DualDeckPcmEngine @Inject constructor(
 
     private val audioTimestamp = AudioTimestamp()
 
-    private val primaryBassFilter = BiquadFilter()
-    private val secondaryBassFilter = BiquadFilter()
-
     private val _isPlaying = MutableStateFlow(false)
     val isPlaying: StateFlow<Boolean> = _isPlaying.asStateFlow()
 
@@ -151,8 +135,8 @@ class DualDeckPcmEngine @Inject constructor(
     private val _durationMs = MutableStateFlow(0L)
     val durationMs: StateFlow<Long> = _durationMs.asStateFlow()
 
-    private val _autoDjState = MutableStateFlow(AutoDjLiveState())
-    val autoDjState: StateFlow<AutoDjLiveState> = _autoDjState.asStateFlow()
+    private val _isCrossfading = MutableStateFlow(false)
+    val isCrossfading: StateFlow<Boolean> = _isCrossfading.asStateFlow()
 
     val visualizerFrame: StateFlow<VisualizerFrame> = dspEngine.visualizerFrame
 
@@ -247,23 +231,27 @@ class DualDeckPcmEngine @Inject constructor(
         }
     }
 
-    fun updateAutoDjSettings(settings: AutoDjSettings) {
+    fun updateCrossfadeSettings(settings: CrossfadeSettings) {
         synchronized(engineLock) {
-            autoDjSettings = settings
-            val cur = activeTrack
-            val nxt = nextPreloadedTrack
-            if (!settings.automixEnabled && inCrossfade) {
+            crossfadeSettings = settings
+            if (!settings.crossfadeEnabled && inCrossfade) {
                 inCrossfade = false
                 crossfadeElapsedFrames = 0L
                 secondaryDeck.stopAndReset()
-                primaryBassFilter.setFlat(0)
-                secondaryBassFilter.setFlat(0)
             }
-            if (cur != null && nxt != null && !inCrossfade) {
-                activeTransitionPlan = TransitionScorer.buildTransitionPlan(cur, nxt, settings)
-            }
-            publishLiveState()
+            publishCrossfadeState()
         }
+    }
+
+    private fun computeCrossfadeDurationMs(current: Track, next: Track): Long {
+        if (!crossfadeSettings.crossfadeEnabled) return 0L
+        val requestedFadeMs = (crossfadeSettings.crossfadeDurationSec.coerceIn(0f, crossfadeSettings.maxCrossfadeDurationSec) * 1000f).toLong()
+        if (requestedFadeMs <= 0L) return 0L
+        val safeCur = current.durationMs.coerceAtLeast(10_000L)
+        val safeNext = next.durationMs.coerceAtLeast(10_000L)
+        // Bound crossfade safely to at most 30% of either track duration
+        val maxSafeFade = min(safeCur, safeNext) * 30L / 100L
+        return min(requestedFadeMs, maxSafeFade).coerceAtLeast(0L)
     }
 
     fun setSilenceAnalysis(trackId: Long, analysis: SilenceAnalysis) {
@@ -289,13 +277,10 @@ class DualDeckPcmEngine @Inject constructor(
             ensureMixerStartedLocked()
             inCrossfade = false
             crossfadeElapsedFrames = 0L
-            primaryBassFilter.setFlat(0)
-            secondaryBassFilter.setFlat(0)
             secondaryDeck.stopAndReset()
             nextPreloadedTrack = null
             nextSilenceTrackId = -1L
             nextSilenceMap = null
-            activeTransitionPlan = null
             skippedGapIndices.clear()
             skipFadeInFramesRemaining = 0
 
@@ -304,7 +289,7 @@ class DualDeckPcmEngine @Inject constructor(
             currentSilenceMap = resolvedSilence
 
             val effectiveStartMs = if (startPositionMs <= 0L &&
-                autoDjSettings.autoSkipSilenceEnabled &&
+                crossfadeSettings.autoSkipSilenceEnabled &&
                 resolvedSilence != null &&
                 resolvedSilence.leadingSilenceEndMs > 0L
             ) {
@@ -342,7 +327,7 @@ class DualDeckPcmEngine @Inject constructor(
                     runCatching { audioTrack?.pause() }
                 }
             }
-            publishLiveState()
+            publishCrossfadeState()
         }
     }
 
@@ -352,9 +337,8 @@ class DualDeckPcmEngine @Inject constructor(
                 nextPreloadedTrack = null
                 nextSilenceTrackId = -1L
                 nextSilenceMap = null
-                activeTransitionPlan = null
                 if (!inCrossfade) secondaryDeck.stopAndReset()
-                publishLiveState()
+                publishCrossfadeState()
                 return
             }
             if (nextSilence != null) {
@@ -367,43 +351,14 @@ class DualDeckPcmEngine @Inject constructor(
             if (nextPreloadedTrack?.id == nextTrack.id && (secondaryDeck.isPrepared || inCrossfade)) {
                 return
             }
-            val current = activeTrack
-            val plan = if (current != null) {
-                TransitionScorer.buildTransitionPlan(current, nextTrack, autoDjSettings)
-            } else null
-
-            activeTransitionPlan = plan
             nextPreloadedTrack = nextTrack
-            val planEntryMs = if (autoDjSettings.automixEnabled) (plan?.nextEntryOffsetMs ?: 0L) else 0L
-            val leadingSilenceSkipMs = if (autoDjSettings.autoSkipSilenceEnabled) {
+            val leadingSilenceSkipMs = if (crossfadeSettings.autoSkipSilenceEnabled) {
                 nextSilence?.leadingSilenceEndMs ?: 0L
             } else 0L
-            val resolvedEntryMs = max(planEntryMs, leadingSilenceSkipMs)
             scope.launch(Dispatchers.IO) {
-                secondaryDeck.prepare(nextTrack, startPositionMs = resolvedEntryMs)
-                publishLiveState()
+                secondaryDeck.prepare(nextTrack, startPositionMs = leadingSilenceSkipMs)
+                publishCrossfadeState()
             }
-        }
-    }
-
-    fun triggerManualCrossfadeNow() {
-        synchronized(engineLock) {
-            val nxt = nextPreloadedTrack ?: return
-            if (inCrossfade) return
-            if (!secondaryDeck.isPrepared && !secondaryDeck.isDecoderError) {
-                secondaryDeck.prepare(nxt, activeTransitionPlan?.nextEntryOffsetMs ?: 0L)
-            }
-            if (secondaryDeck.isDecoderError) {
-                // Hard-cut fallback
-                promoteSecondaryDeckLocked()
-                return
-            }
-            val fadeMs = if (autoDjSettings.crossfadeEnabled) {
-                (autoDjSettings.crossfadeDurationSec * 1000f).toLong().coerceAtLeast(2500L)
-            } else {
-                3500L
-            }
-            startCrossfadeLocked(fadeMs)
         }
     }
 
@@ -419,7 +374,7 @@ class DualDeckPcmEngine @Inject constructor(
                 isPlayingFlag = true
                 _isPlaying.value = true
                 runCatching { audioTrack?.play() }
-                publishLiveState()
+                publishCrossfadeState()
                 trackToRestart = null
             }
         }
@@ -434,7 +389,7 @@ class DualDeckPcmEngine @Inject constructor(
             _isPlaying.value = false
             dspEngine.resetVisualizer()
             runCatching { audioTrack?.pause() }
-            publishLiveState()
+            publishCrossfadeState()
         }
     }
 
@@ -463,7 +418,7 @@ class DualDeckPcmEngine @Inject constructor(
                 audioTrack?.flush()
             }
             _positionMs.value = 0L
-            publishLiveState()
+            publishCrossfadeState()
         }
     }
 
@@ -472,8 +427,6 @@ class DualDeckPcmEngine @Inject constructor(
             if (inCrossfade) {
                 inCrossfade = false
                 secondaryDeck.stopAndReset()
-                primaryBassFilter.setFlat(0)
-                secondaryBassFilter.setFlat(0)
             }
             val clamped = positionMs.coerceAtLeast(0L)
             skippedGapIndices.clear()
@@ -494,7 +447,7 @@ class DualDeckPcmEngine @Inject constructor(
             totalWrittenSinceFlushFrames = 0L
             _positionMs.value = clamped
             runCatching { audioTrack?.flush() }
-            publishLiveState()
+            publishCrossfadeState()
         }
     }
 
@@ -655,7 +608,7 @@ class DualDeckPcmEngine @Inject constructor(
             val silenceMap = if (currentSilenceTrackId == current.id) currentSilenceMap else null
 
             // Real-time Auto-Skip Silence (intro / mid-track dead silence / silent outro)
-            if (autoDjSettings.autoSkipSilenceEnabled && !inCrossfade && silenceMap != null) {
+            if (crossfadeSettings.autoSkipSilenceEnabled && !inCrossfade && silenceMap != null) {
                 if ((nowCheckNs - lastSilenceSeekAtNs) > 400_000_000L) {
                     var jumpTargetMs: Long? = null
                     var jumpGapKey = -999
@@ -686,41 +639,38 @@ class DualDeckPcmEngine @Inject constructor(
                             runCatching { audioTrack?.flush() }
                             _positionMs.value = jumpTargetMs
                         }
-                        publishLiveState()
+                        publishCrossfadeState()
                         continue
                     }
 
                     val trailingCut = silenceMap.trailingSilenceStartMs
                     if (trailingCut != null && trailingCut > silenceMap.leadingSilenceEndMs + 500L && curPosMs >= trailingCut) {
-                        if (autoDjSettings.automixEnabled && nextPreloadedTrack != null && sDeck.isPrepared && !sDeck.isDecoderError) {
+                        if (crossfadeSettings.gaplessEnabled && nextPreloadedTrack != null && sDeck.isPrepared && !sDeck.isDecoderError) {
                             promoteSecondaryDeckLocked()
                         } else {
                             isPlayingFlag = false
                             _isPlaying.value = false
                             _events.tryEmit(EngineEvent.TrackEnded(current))
-                            publishLiveState()
+                            publishCrossfadeState()
                         }
                         continue
                     }
                 }
             }
 
-            // Check if automatic crossfade window reached (only when Automix is enabled)
-            val plan = activeTransitionPlan
-            if (autoDjSettings.automixEnabled && !inCrossfade && nextPreloadedTrack != null && plan != null) {
-                val effectiveEndMs = if (autoDjSettings.autoSkipSilenceEnabled && silenceMap?.trailingSilenceStartMs != null) {
+            // Check if automatic equal-power crossfade window reached
+            val nextCandidate = nextPreloadedTrack
+            if (crossfadeSettings.crossfadeEnabled && !inCrossfade && nextCandidate != null) {
+                val effectiveEndMs = if (crossfadeSettings.autoSkipSilenceEnabled && silenceMap?.trailingSilenceStartMs != null) {
                     min(curDurMs, silenceMap.trailingSilenceStartMs)
                 } else {
                     curDurMs
                 }
-                val triggerAtMs = if (plan.crossfadeDurationMs > 0L) {
-                    min(plan.triggerAtPositionMs, (effectiveEndMs - plan.crossfadeDurationMs).coerceAtLeast(0L))
-                } else {
-                    plan.triggerAtPositionMs
-                }
-                if (plan.crossfadeDurationMs > 0L && effectiveEndMs > 0L && curPosMs >= triggerAtMs) {
+                val fadeMs = computeCrossfadeDurationMs(current, nextCandidate)
+                val triggerAtMs = (effectiveEndMs - fadeMs).coerceAtLeast(0L)
+                if (fadeMs > 0L && effectiveEndMs > 0L && curPosMs >= triggerAtMs) {
                     if (sDeck.isPrepared && !sDeck.isDecoderError) {
-                        startCrossfadeLocked(plan.crossfadeDurationMs)
+                        startCrossfadeLocked(fadeMs)
                     } else if (sDeck.isDecoderError && curPosMs >= effectiveEndMs - 250L) {
                         // Hard-cut fallback when secondary fails
                         promoteSecondaryDeckLocked()
@@ -736,19 +686,19 @@ class DualDeckPcmEngine @Inject constructor(
                 isPlayingFlag = false
                 _isPlaying.value = false
                 _events.tryEmit(EngineEvent.PlaybackError(pDeck.errorMessage ?: "Audio decode failed", current))
-                publishLiveState()
+                publishCrossfadeState()
                 continue
             }
 
             if (readA == 0 && pDeck.isPlaybackFinished && !isFading) {
-                // Track ended -> gapless promote ONLY if Automix is enabled, otherwise clean track-by-track completion
-                if (autoDjSettings.automixEnabled && nextPreloadedTrack != null && sDeck.isPrepared && !sDeck.isDecoderError) {
+                // Track ended -> gapless promote when gapless playback is enabled
+                if (crossfadeSettings.gaplessEnabled && nextPreloadedTrack != null && sDeck.isPrepared && !sDeck.isDecoderError) {
                     promoteSecondaryDeckLocked()
                 } else {
                     isPlayingFlag = false
                     _isPlaying.value = false
                     _events.tryEmit(EngineEvent.TrackEnded(current))
-                    publishLiveState()
+                    publishCrossfadeState()
                 }
                 continue
             }
@@ -767,29 +717,6 @@ class DualDeckPcmEngine @Inject constructor(
                 val progress = (crossfadeElapsedFrames.toFloat() / totalFade.toFloat()).coerceIn(0f, 1f)
                 val gainA = CrossfadeCurve.equalPowerOut(progress)
                 val gainB = CrossfadeCurve.equalPowerIn(progress)
-
-                if (autoDjSettings.bassSwapEnabled) {
-                    val bassOutDb = CrossfadeCurve.bassSwapOutGainDb(progress)
-                    val bassInDb = CrossfadeCurve.bassSwapInGainDb(progress)
-                    primaryBassFilter.configure(
-                        ParametricFilterType.LOW_SHELF,
-                        DecoderDeck.MIXER_SAMPLE_RATE,
-                        160f,
-                        0.75f,
-                        bassOutDb,
-                        rampSamples = 128
-                    )
-                    secondaryBassFilter.configure(
-                        ParametricFilterType.LOW_SHELF,
-                        DecoderDeck.MIXER_SAMPLE_RATE,
-                        160f,
-                        0.75f,
-                        bassInDb,
-                        rampSamples = 128
-                    )
-                    primaryBassFilter.processInterleavedStereo(bufA, blockFrames)
-                    secondaryBassFilter.processInterleavedStereo(bufB, blockFrames)
-                }
 
                 for (i in 0 until blockFrames * 2) {
                     mixBuf[i] = bufA[i] * gainA + bufB[i] * gainB
@@ -867,7 +794,7 @@ class DualDeckPcmEngine @Inject constructor(
                 val heardPosMs = (pDeck.positionMs - outputLatencyMs).coerceAtLeast(0L)
                 _positionMs.value = heardPosMs
                 _durationMs.value = max(activeTrack?.durationMs ?: 0L, pDeck.durationMs)
-                publishLiveState()
+                publishCrossfadeState()
             }
         }
     }
@@ -876,7 +803,7 @@ class DualDeckPcmEngine @Inject constructor(
         crossfadeTotalFrames = ((fadeMs * DecoderDeck.MIXER_SAMPLE_RATE) / 1000L).coerceAtLeast(1024L)
         crossfadeElapsedFrames = 0L
         inCrossfade = true
-        publishLiveState()
+        publishCrossfadeState()
     }
 
     private fun promoteSecondaryDeckLocked() {
@@ -891,8 +818,6 @@ class DualDeckPcmEngine @Inject constructor(
         secondaryDeck = oldPrimary
         secondaryDeck.stopAndReset()
 
-        primaryBassFilter.setFlat(320)
-        secondaryBassFilter.setFlat(0)
         inCrossfade = false
         crossfadeElapsedFrames = 0L
         skippedGapIndices.clear()
@@ -905,66 +830,18 @@ class DualDeckPcmEngine @Inject constructor(
         nextSilenceMap = null
         activeTrack = newTrack
         nextPreloadedTrack = null
-        activeTransitionPlan = null
         _durationMs.value = max(newTrack.durationMs, primaryDeck.durationMs)
         _positionMs.value = primaryDeck.positionMs
 
         _events.tryEmit(EngineEvent.TrackPromoted(newTrack, oldTrack))
-        publishLiveState()
+        publishCrossfadeState()
     }
 
     companion object {
         private const val SKIP_FADE_IN_FRAMES = 960 // ~20ms @ 48kHz
     }
 
-    private fun publishLiveState() {
-        val pDeck = primaryDeck
-        val sDeck = secondaryDeck
-        val progress = if (inCrossfade && crossfadeTotalFrames > 0L) {
-            (crossfadeElapsedFrames.toFloat() / crossfadeTotalFrames.toFloat()).coerceIn(0f, 1f)
-        } else 0f
-
-        val phase = when {
-            inCrossfade -> TransitionPhase.CROSSFADING
-            nextPreloadedTrack != null && sDeck.isPrepared -> TransitionPhase.PRELOADING
-            else -> TransitionPhase.IDLE
-        }
-
-        val gainA = if (inCrossfade) CrossfadeCurve.equalPowerOut(progress) else 1f
-        val gainB = if (inCrossfade) CrossfadeCurve.equalPowerIn(progress) else 0f
-
-        val pTrack = activeTrack
-        val sTrack = nextPreloadedTrack
-
-        _autoDjState.value = AutoDjLiveState(
-            phase = phase,
-            activeDeck = pDeck.deckId,
-            primaryDeck = DeckSnapshot(
-                deckId = pDeck.deckId,
-                track = pTrack,
-                positionMs = pDeck.positionMs,
-                durationMs = max(pTrack?.durationMs ?: 0L, pDeck.durationMs),
-                gain = gainA,
-                bpm = pTrack?.bpm,
-                energy = pTrack?.energy,
-                musicalKey = pTrack?.musicalKey,
-                isPlaying = isPlayingFlag
-            ),
-            secondaryDeck = DeckSnapshot(
-                deckId = sDeck.deckId,
-                track = sTrack,
-                positionMs = sDeck.positionMs,
-                durationMs = max(sTrack?.durationMs ?: 0L, sDeck.durationMs),
-                gain = gainB,
-                bpm = sTrack?.bpm,
-                energy = sTrack?.energy,
-                musicalKey = sTrack?.musicalKey,
-                isPlaying = inCrossfade && isPlayingFlag
-            ),
-            transitionProgress = progress,
-            compatibilityScore = activeTransitionPlan?.score,
-            nextRecommendedTrack = sTrack,
-            reason = activeTransitionPlan?.reason ?: if (autoDjSettings.autoDjEnabled) "Auto DJ Ready" else "Manual Queue"
-        )
+    private fun publishCrossfadeState() {
+        _isCrossfading.value = inCrossfade
     }
 }

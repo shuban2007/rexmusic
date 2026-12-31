@@ -9,7 +9,6 @@ import com.rexmusic.app.data.downloader.DownloadRepository
 import com.rexmusic.app.data.repository.LibraryRepository
 import com.rexmusic.app.domain.library.LibraryMetadataEngine
 import com.rexmusic.app.domain.model.AlbumVisualizerStyle
-import com.rexmusic.app.domain.model.AutoDjLiveState
 import com.rexmusic.app.domain.model.DownloadJobStatus
 import com.rexmusic.app.domain.model.LyricsDocument
 import com.rexmusic.app.domain.model.LyricsProviderPreference
@@ -47,7 +46,7 @@ class PlaybackViewModel @Inject constructor(
 
     val uiState: StateFlow<PlaybackUiState> = playbackManager.uiState
     val positionMs: StateFlow<Long> = playbackManager.positionMs
-    val autoDjState: StateFlow<AutoDjLiveState> = playbackManager.autoDjState
+    val isCrossfading: StateFlow<Boolean> = playbackManager.isCrossfading
     val visualizerFrame: StateFlow<VisualizerFrame> = playbackManager.visualizerFrame
 
     val albumVisualizerStyle: StateFlow<AlbumVisualizerStyle> = prefsRepo.preferences
@@ -142,7 +141,6 @@ class PlaybackViewModel @Inject constructor(
     fun skipToIndex(index: Int) = playbackManager.skipToIndex(index)
     fun toggleShuffle() = playbackManager.toggleShuffle()
     fun cycleRepeatMode() = playbackManager.cycleRepeatMode()
-    fun triggerManualMixNow() = playbackManager.triggerManualMixNow()
     fun clearError() = playbackManager.clearError()
 
     fun toggleCurrentFavorite() {

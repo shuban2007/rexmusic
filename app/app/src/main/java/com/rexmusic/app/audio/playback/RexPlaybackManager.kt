@@ -5,17 +5,15 @@ import android.content.Intent
 import android.net.Uri
 import android.util.LruCache
 import androidx.media3.common.util.UnstableApi
-import com.rexmusic.app.audio.autodj.AudioTrackAnalyzer
-import com.rexmusic.app.audio.autodj.TransitionScorer
 import com.rexmusic.app.audio.engine.DualDeckPcmEngine
+import com.rexmusic.app.audio.silence.SilenceAnalyzer
 import com.rexmusic.app.core.preferences.UserPreferencesRepository
-import com.rexmusic.app.data.dao.TrackDao
 import com.rexmusic.app.data.downloader.YoutubeDlAudioAcquirer
 import com.rexmusic.app.data.lyrics.LyricsRepository
 import com.rexmusic.app.data.repository.LibraryRepository
 import com.rexmusic.app.data.youtube.YouTubeMusicOnlineRepository
 import com.rexmusic.app.domain.library.LibraryMetadataEngine
-import com.rexmusic.app.domain.model.AutoDjSettings
+import com.rexmusic.app.domain.model.CrossfadeSettings
 import com.rexmusic.app.domain.model.GenreTrackSortMode
 import com.rexmusic.app.domain.model.LyricsDocument
 import com.rexmusic.app.domain.model.LyricsProviderPreference
@@ -47,7 +45,7 @@ import javax.inject.Singleton
 
 /**
  * Shared Application-Level Playback Manager.
- * Single source of truth for playback queue, Auto DJ transitions, shuffle/repeat,
+ * Single source of truth for playback queue, crossfade/gapless transitions, shuffle/repeat,
  * and persistent queue restoration across app restarts.
  */
 @Singleton
@@ -59,8 +57,7 @@ class RexPlaybackManager @Inject constructor(
     private val unifiedResolver: UnifiedTrackResolver,
     private val youtubeOnlineRepo: YouTubeMusicOnlineRepository,
     private val libraryRepository: LibraryRepository,
-    private val trackDao: TrackDao,
-    private val analyzer: AudioTrackAnalyzer,
+    private val silenceAnalyzer: SilenceAnalyzer,
     private val lyricsRepository: LyricsRepository,
     private val youtubeDlAcquirer: YoutubeDlAudioAcquirer,
     private val bitmapLoader: RexBitmapLoader,
@@ -98,16 +95,8 @@ class RexPlaybackManager @Inject constructor(
     val isFetchingLyrics: StateFlow<Boolean> = _isFetchingLyrics.asStateFlow()
 
     val positionMs: StateFlow<Long> = _unifiedPositionMs.asStateFlow()
-    private val _autoDjState = MutableStateFlow(com.rexmusic.app.domain.model.AutoDjLiveState())
-    val autoDjState: StateFlow<com.rexmusic.app.domain.model.AutoDjLiveState> = _autoDjState.asStateFlow()
-
-    private data class OnlineDeckMixSnapshot(
-        val isCrossfading: Boolean,
-        val progress: Float,
-        val deckAGain: Float,
-        val deckBGain: Float,
-        val standbyReady: Boolean
-    )
+    private val _isCrossfading = MutableStateFlow(false)
+    val isCrossfading: StateFlow<Boolean> = _isCrossfading.asStateFlow()
     val visualizerFrame: StateFlow<VisualizerFrame> = engine.visualizerFrame
 
     private val _timelineSyncVersion = MutableStateFlow(0L)
@@ -127,14 +116,6 @@ class RexPlaybackManager @Inject constructor(
 
     @Volatile
     private var spotifyAudioBridge: com.rexmusic.app.data.spotify.SpotifyAudioMatchBridge? = null
-
-    @Volatile
-    private var aiDjModelManagerRef: com.rexmusic.app.audio.autodj.AiDjModelManager? = null
-
-    @Inject
-    fun attachAiDjModelManager(manager: com.rexmusic.app.audio.autodj.AiDjModelManager) {
-        aiDjModelManagerRef = manager
-    }
 
     @Inject
     fun attachSpotifySource(source: com.rexmusic.app.data.spotify.SpotifySource) {
@@ -177,11 +158,10 @@ class RexPlaybackManager @Inject constructor(
     var hasActivePlayIntent: Boolean = false
         private set
 
-    // Tracks explicitly inserted by user ("Play Next" / queue) that Auto DJ must never reorder/skip
+    // Tracks explicitly inserted by user ("Play Next" / queue)
     private val userPriorityTrackIds = HashSet<Long>()
-    private val recentlyPlayedIds = ArrayDeque<Long>()
 
-    private var currentAutoDjSettings = AutoDjSettings()
+    private var currentCrossfadeSettings = CrossfadeSettings()
     private var lyricsAutoFetchEnabled = true
     @Volatile private var currentLyricsProvider: LyricsProviderPreference = LyricsProviderPreference.LRCLIB
     @Volatile private var currentActiveOnlineSource: String = "YOUTUBE_MUSIC"
@@ -291,14 +271,14 @@ class RexPlaybackManager @Inject constructor(
                     )
                 } else {
                     onlineExoPlayer.stop()
-                    val cachedSilence = analyzer.getCachedSilence(targetTrack.id, targetTrack.fileSizeBytes)
+                    val cachedSilence = silenceAnalyzer.getCachedSilence(targetTrack.id, targetTrack.fileSizeBytes)
                     engine.loadTrack(
                         track = targetTrack,
                         startPositionMs = 0L,
                         autoPlay = autoPlay,
                         initialSilence = cachedSilence
                     )
-                    if (cachedSilence == null && currentAutoDjSettings.autoSkipSilenceEnabled) {
+                    if (cachedSilence == null && currentCrossfadeSettings.autoSkipSilenceEnabled) {
                         launchSilenceAnalysisFor(targetTrack)
                     }
                     onTrackStarted(targetTrack, completedPrevious = completedPrevious)
@@ -426,7 +406,7 @@ class RexPlaybackManager @Inject constructor(
         silenceAnalysisJob?.cancel()
         silenceAnalysisJob = scope.launch(Dispatchers.IO) {
             val silence = runCatching {
-                analyzer.analyzeSilenceUri(
+                silenceAnalyzer.analyzeSilenceUri(
                     uri = Uri.parse(track.contentUri),
                     trackId = track.id,
                     fileSizeBytes = track.fileSizeBytes,
@@ -638,9 +618,8 @@ class RexPlaybackManager @Inject constructor(
                     activeEngineLabel = when {
                         online && current?.isSpotifyStream == true -> "yt-dlp + Media3 ExoPlayer"
                         online -> "NewPipe + Media3 ExoPlayer"
-                        !currentAutoDjSettings.automixEnabled -> "Direct PCM"
-                        currentAutoDjSettings.autoDjEnabled -> "Auto DJ Dual-Deck"
-                        else -> "Dual-Deck Automix"
+                        !currentCrossfadeSettings.gaplessEnabled && !currentCrossfadeSettings.crossfadeEnabled -> "Direct PCM"
+                        else -> "Dual-Deck Crossfade"
                     },
                     playbackOrigin = origin,
                     streamSourceLabel = sourceLabel.ifBlank { origin.playerBannerLabel },
@@ -651,107 +630,14 @@ class RexPlaybackManager @Inject constructor(
             }
         }
 
-        // Unified Dual-Deck Auto DJ live console state (Offline PCM DualDeck OR Online AI Party DJ Decks A ↔ B)
         scope.launch {
             combine(
                 _activeEngineOnline,
-                engine.autoDjState,
-                _uiState,
-                _unifiedPositionMs,
-                onlineExoPlayer.djTelemetry
-            ) { isOnline, localState, ui, posMs, tel ->
-                if (!isOnline) {
-                    val cur = ui.currentTrack
-                    val nxt = localState.nextRecommendedTrack
-                    val vibesA = cur?.let { com.rexmusic.app.audio.autodj.TrackVibeClassifier.classify(it).map { t -> t.label } }.orEmpty()
-                    val vibesB = nxt?.let { com.rexmusic.app.audio.autodj.TrackVibeClassifier.classify(it).map { t -> t.label } }.orEmpty()
-                    val packReady = aiDjModelManagerRef?.isPackInstalled == true
-                    localState.copy(
-                        primaryDeck = localState.primaryDeck.copy(vibeTags = vibesA),
-                        secondaryDeck = localState.secondaryDeck.copy(vibeTags = vibesB),
-                        activeStyle = currentAutoDjSettings.transitionStyle.takeUnless {
-                            it == com.rexmusic.app.domain.model.DjTransitionStyle.AUTO
-                        } ?: com.rexmusic.app.domain.model.DjTransitionStyle.BASS_SWAP_BLEND,
-                        aiStemPackInstalled = packReady,
-                        isOnlineMode = false
-                    )
-                } else {
-                    val currentTrack = ui.currentTrack
-                    val nextIdx = computeNextIndex()
-                    val nextTrack = nextIdx?.let { ui.queue.getOrNull(it) }
-                    val durMs = ui.durationMs.takeIf { it > 0L } ?: (currentTrack?.durationMs ?: 0L)
-                    val packReady = aiDjModelManagerRef?.isPackInstalled == true
-                    val phase = when {
-                        tel.isCrossfading -> com.rexmusic.app.domain.model.TransitionPhase.CROSSFADING
-                        nextTrack != null && (tel.standbyReady || (currentAutoDjSettings.automixEnabled && (currentAutoDjSettings.autoDjEnabled || currentAutoDjSettings.crossfadeEnabled))) ->
-                            com.rexmusic.app.domain.model.TransitionPhase.PRELOADING
-                        else -> com.rexmusic.app.domain.model.TransitionPhase.IDLE
-                    }
-                    val reasonText = when {
-                        tel.isCrossfading && nextTrack != null ->
-                            "${tel.activeStyle.shortLabel} (${(tel.progress * 100).toInt()}%) • → ${nextTrack.title}" +
-                                if (tel.stemMashupActive) " • AI Vocal Stem Active" else ""
-                        nextTrack != null && tel.standbyReady ->
-                            "Deck B preloaded • Next: ${tel.activeStyle.label} into ${nextTrack.title}"
-                        nextTrack != null && currentAutoDjSettings.automixEnabled && currentAutoDjSettings.autoDjEnabled ->
-                            "AI Party DJ armed (${tel.activeStyle.shortLabel}) • Next: ${nextTrack.title}"
-                        nextTrack != null ->
-                            "Next in queue: ${nextTrack.title}"
-                        else ->
-                            "Standby — add another song to the queue to mix"
-                    }
-                    val compat = if (currentTrack != null && nextTrack != null) {
-                        val ta = com.rexmusic.app.audio.autodj.TrackVibeClassifier.classify(currentTrack)
-                        val tb = com.rexmusic.app.audio.autodj.TrackVibeClassifier.classify(nextTrack)
-                        com.rexmusic.app.audio.autodj.TrackVibeClassifier.tagOverlapScore(ta, tb) * 0.45f + 0.45f
-                    } else null
-                    com.rexmusic.app.domain.model.AutoDjLiveState(
-                        phase = phase,
-                        activeDeck = com.rexmusic.app.domain.model.DeckId.A,
-                        primaryDeck = com.rexmusic.app.domain.model.DeckSnapshot(
-                            deckId = com.rexmusic.app.domain.model.DeckId.A,
-                            track = currentTrack,
-                            positionMs = posMs,
-                            durationMs = durMs,
-                            gain = if (tel.isCrossfading) tel.deckAGain else 1f,
-                            bpm = tel.deckABpm ?: currentTrack?.bpm,
-                            musicalKey = currentTrack?.musicalKey,
-                            isPlaying = ui.isPlaying,
-                            lowKilled = tel.deckALowKill,
-                            vibeTags = tel.deckAVibes.ifEmpty {
-                                currentTrack?.let { com.rexmusic.app.audio.autodj.TrackVibeClassifier.classify(it).map { t -> t.label } }.orEmpty()
-                            }
-                        ),
-                        secondaryDeck = com.rexmusic.app.domain.model.DeckSnapshot(
-                            deckId = com.rexmusic.app.domain.model.DeckId.B,
-                            track = nextTrack,
-                            positionMs = 0L,
-                            durationMs = nextTrack?.durationMs ?: 0L,
-                            gain = if (tel.isCrossfading) tel.deckBGain else 0f,
-                            bpm = tel.deckBBpm ?: nextTrack?.bpm,
-                            musicalKey = nextTrack?.musicalKey,
-                            isPlaying = tel.isCrossfading,
-                            lowKilled = tel.deckBLowKill,
-                            vibeTags = tel.deckBVibes.ifEmpty {
-                                nextTrack?.let { com.rexmusic.app.audio.autodj.TrackVibeClassifier.classify(it).map { t -> t.label } }.orEmpty()
-                            }
-                        ),
-                        transitionProgress = tel.progress,
-                        compatibilityScore = compat?.coerceIn(0f, 1f),
-                        nextRecommendedTrack = nextTrack,
-                        reason = reasonText,
-                        activeStyle = tel.activeStyle,
-                        filterSweepAmount = tel.filterSweepAmount,
-                        echoWetAmount = tel.echoWetAmount,
-                        tempoSyncRatio = tel.tempoSyncRatio,
-                        aiStemPackInstalled = packReady,
-                        stemMashupActive = tel.stemMashupActive,
-                        isOnlineMode = true
-                    )
-                }
-            }.collect { live ->
-                _autoDjState.value = live
-            }
+                engine.isCrossfading,
+                onlineExoPlayer.isCrossfading
+            ) { isOnline, localFading, onlineFading ->
+                if (isOnline) onlineFading else localFading
+            }.collect { _isCrossfading.value = it }
         }
 
         onlineExoPlayer.registerStreamFallbackProviders(
@@ -773,14 +659,12 @@ class RexPlaybackManager @Inject constructor(
 
         scope.launch {
             prefsRepo.preferences.collect { prefs ->
-                val wasSkipSilence = currentAutoDjSettings.autoSkipSilenceEnabled
-                val wasOnlineMix = currentAutoDjSettings.automixEnabled &&
-                    (currentAutoDjSettings.crossfadeEnabled || currentAutoDjSettings.autoDjEnabled)
-                currentAutoDjSettings = prefs.autoDjSettings
-                val nowOnlineMix = prefs.autoDjSettings.automixEnabled &&
-                    (prefs.autoDjSettings.crossfadeEnabled || prefs.autoDjSettings.autoDjEnabled)
-                onlineExoPlayer.configureOnlineAutoDj(prefs.autoDjSettings)
-                if (!wasOnlineMix && nowOnlineMix && _activeEngineOnline.value) {
+                val wasSkipSilence = currentCrossfadeSettings.autoSkipSilenceEnabled
+                val wasOnlineFade = currentCrossfadeSettings.crossfadeEnabled && currentCrossfadeSettings.crossfadeDurationSec > 0f
+                currentCrossfadeSettings = prefs.crossfadeSettings
+                val nowOnlineFade = prefs.crossfadeSettings.crossfadeEnabled && prefs.crossfadeSettings.crossfadeDurationSec > 0f
+                onlineExoPlayer.configureOnlineCrossfade(prefs.crossfadeSettings)
+                if (!wasOnlineFade && nowOnlineFade && _activeEngineOnline.value) {
                     prepareNextForPreload()
                 }
                 lyricsAutoFetchEnabled = prefs.lyricsAutoFetch
@@ -818,8 +702,8 @@ class RexPlaybackManager @Inject constructor(
                     stopPlaybackForOnlineModeSwitch(goingOnline = prefs.onlineModeEnabled)
                 }
 
-                engine.updateAutoDjSettings(prefs.autoDjSettings)
-                if (!wasSkipSilence && prefs.autoDjSettings.autoSkipSilenceEnabled) {
+                engine.updateCrossfadeSettings(prefs.crossfadeSettings)
+                if (!wasSkipSilence && prefs.crossfadeSettings.autoSkipSilenceEnabled) {
                     val active = _queue.value.getOrNull(_currentIndex.value)
                     if (active != null && !active.isOnlineStream) {
                         launchSilenceAnalysisFor(active)
@@ -1264,7 +1148,7 @@ class RexPlaybackManager @Inject constructor(
             _currentIndex.value = idx
             val target = restoredTracks[idx]
             prefetchTrackContextOnChange(target)
-            val cachedSilence = analyzer.getCachedSilence(target.id, target.fileSizeBytes)
+            val cachedSilence = silenceAnalyzer.getCachedSilence(target.id, target.fileSizeBytes)
             withContext(Dispatchers.IO) {
                 engine.loadTrack(
                     track = target,
@@ -1272,7 +1156,7 @@ class RexPlaybackManager @Inject constructor(
                     autoPlay = false,
                     initialSilence = cachedSilence
                 )
-                if (cachedSilence == null && prefs.autoDjSettings.autoSkipSilenceEnabled) {
+                if (cachedSilence == null && prefs.crossfadeSettings.autoSkipSilenceEnabled) {
                     launchSilenceAnalysisFor(target)
                 }
             }
@@ -1579,31 +1463,6 @@ class RexPlaybackManager @Inject constructor(
         loadTrackOffMain(target, completedPrevious = null, autoPlay = true)
     }
 
-    fun triggerManualMixNow() {
-        if (_activeEngineOnline.value) {
-            val nextIdx = computeNextIndex() ?: return
-            val nextTrack = _queue.value.getOrNull(nextIdx) ?: return
-            scope.launch(Dispatchers.IO) {
-                val resolvedNext = runCatching { unifiedResolver.resolveForPlayback(nextTrack) }.getOrNull()
-                if (resolvedNext != null && resolvedNext.useOnlineExoEngine) {
-                    val mixed = onlineExoPlayer.triggerManualCrossfadeNow(resolvedNext.track, currentOnlineQuality)
-                    if (!mixed) {
-                        withContext(Dispatchers.Main.immediate) { skipNext() }
-                    }
-                } else {
-                    withContext(Dispatchers.Main.immediate) { skipNext() }
-                }
-            }
-            return
-        }
-        if (engine.autoDjState.value.nextRecommendedTrack == null) {
-            prepareNextForPreload()
-        }
-        if (engine.autoDjState.value.nextRecommendedTrack != null) {
-            engine.triggerManualCrossfadeNow()
-        }
-    }
-
     fun toggleShuffle() {
         val next = !_shuffleEnabled.value
         _shuffleEnabled.value = next
@@ -1640,10 +1499,6 @@ class RexPlaybackManager @Inject constructor(
 
     private fun onTrackStarted(track: Track, completedPrevious: Track?) {
         listeningReportJob?.cancel()
-        if (track.id > 0L) {
-            recentlyPlayedIds.addLast(track.id)
-            while (recentlyPlayedIds.size > 20) recentlyPlayedIds.removeFirst()
-        }
 
         val onlineVid = track.resolvedYoutubeVideoId
         if (track.isSpotifyStream) {
@@ -1675,8 +1530,6 @@ class RexPlaybackManager @Inject constructor(
             }
             if (track.id > 0L && !track.isOnlineStream) {
                 libraryRepository.recordPlayback(track.id, 0L, completed = false)
-                delay(450L)
-                analyzeTrackIfNeeded(track)
             }
             prepareNextForPreload()
         }
@@ -1689,32 +1542,6 @@ class RexPlaybackManager @Inject constructor(
             val target = _queue.value[nextIdx]
             _currentIndex.value = nextIdx
             loadTrackOffMain(target, completedPrevious = endedTrack, autoPlay = true)
-        } else if (endedTrack.isSpotifyStream && currentOnlineModeEnabled == true && currentAutoDjSettings.autoDjEnabled) {
-            val spId = endedTrack.resolvedSpotifyTrackId ?: return
-            scope.launch(Dispatchers.IO) {
-                val radioTracks = spotifySource?.fetchRadioTracksForTrack(endedTrack)?.getOrDefault(emptyList()).orEmpty()
-                    .map { it.toPlayableStreamTrack() }
-                if (radioTracks.isNotEmpty() && _queue.value.getOrNull(_currentIndex.value)?.resolvedSpotifyTrackId == spId) {
-                    val base = _queue.value
-                    _queue.value = base + radioTracks
-                    val nextTargetIdx = base.size
-                    _currentIndex.value = nextTargetIdx
-                    loadTrackOffMain(radioTracks.first(), completedPrevious = null, autoPlay = true)
-                }
-            }
-        } else if (endedTrack.isOnlineStream && currentOnlineModeEnabled == true && currentAutoDjSettings.autoDjEnabled) {
-            val vid = endedTrack.resolvedYoutubeVideoId ?: return
-            scope.launch(Dispatchers.IO) {
-                val radioTracks = youtubeOnlineRepo.fetchWatchRadioTracks(vid).getOrDefault(emptyList())
-                    .map { it.toPlayableStreamTrack() }
-                if (radioTracks.isNotEmpty() && _queue.value.getOrNull(_currentIndex.value)?.resolvedYoutubeVideoId == vid) {
-                    val base = _queue.value
-                    _queue.value = base + radioTracks
-                    val nextTargetIdx = base.size
-                    _currentIndex.value = nextTargetIdx
-                    loadTrackOffMain(radioTracks.first(), completedPrevious = null, autoPlay = true)
-                }
-            }
         } else {
             if (endedTrack.id > 0L && !endedTrack.isOnlineStream) {
                 scope.launch(Dispatchers.IO) {
@@ -1742,38 +1569,7 @@ class RexPlaybackManager @Inject constructor(
             return
         }
 
-        var nextTrack = queue[nextIdx]
-        val isManuallyPinned = nextTrack.id in userPriorityTrackIds
-
-        // Only reorder upcoming tracks via TransitionScorer when tracks actually carry local BPM/energy analysis.
-        // Never scramble online playlists/mixes where bpm is null (fixes Next jumping to an unexpected track!).
-        if (currentAutoDjSettings.automixEnabled &&
-            currentAutoDjSettings.autoDjEnabled &&
-            !isManuallyPinned &&
-            !current.isOnlineStream &&
-            current.bpm != null &&
-            curIdx + 1 < queue.size - 1
-        ) {
-            val upcomingPool = queue.subList(curIdx + 1, queue.size)
-                .filter { it.id !in userPriorityTrackIds && !it.isOnlineStream && it.bpm != null }
-            val picked = TransitionScorer.pickBestCandidate(
-                current = current,
-                candidates = upcomingPool,
-                recentlyPlayedIds = recentlyPlayedIds.toSet(),
-                settings = currentAutoDjSettings
-            )
-            if (picked != null && picked.first.id != nextTrack.id) {
-                // Reorder upcoming Auto DJ pool cleanly without touching user-pinned items
-                val mutable = queue.toMutableList()
-                val oldPos = mutable.indexOfFirst { it.id == picked.first.id }
-                if (oldPos > curIdx + 1) {
-                    val chosen = mutable.removeAt(oldPos)
-                    mutable.add(curIdx + 1, chosen)
-                    _queue.value = mutable
-                    nextTrack = chosen
-                }
-            }
-        }
+        val nextTrack = queue[nextIdx]
 
         scope.launch(Dispatchers.IO) {
             if (nextTrack.isSpotifyStream || (currentOnlineModeEnabled == true && currentActiveOnlineSource == "SPOTIFY")) {
@@ -1786,21 +1582,20 @@ class RexPlaybackManager @Inject constructor(
             val resolvedNext = unifiedResolver.resolveForPlayback(nextTrack)
             if (resolvedNext.useOnlineExoEngine || _activeEngineOnline.value) {
                 engine.preloadNextTrack(null)
-                // Let the active song reach STATE_READY first before warming up the single next track URL
-                // and arming the lazy equal-power Auto DJ standby deck (~10s before crossfade).
+                // Let the active song reach STATE_READY first before warming up the next track URL
+                // and arming the lazy equal-power crossfade standby deck (~14s before crossfade).
                 if (resolvedNext.useOnlineExoEngine &&
-                    currentAutoDjSettings.automixEnabled &&
-                    (currentAutoDjSettings.autoDjEnabled || currentAutoDjSettings.crossfadeEnabled)
+                    currentCrossfadeSettings.crossfadeEnabled &&
+                    currentCrossfadeSettings.crossfadeDurationSec > 0f
                 ) {
                     delay(650L)
-                    onlineExoPlayer.preloadNextForAutoDj(resolvedNext.track, currentOnlineQuality)
+                    onlineExoPlayer.preloadNextForCrossfade(resolvedNext.track, currentOnlineQuality)
                 }
             } else {
-                analyzeTrackIfNeeded(resolvedNext.track)
                 val refreshed = libraryRepository.getTrackById(resolvedNext.track.id) ?: resolvedNext.track
-                val nextSilence = if (currentAutoDjSettings.autoSkipSilenceEnabled) {
+                val nextSilence = if (currentCrossfadeSettings.autoSkipSilenceEnabled) {
                     runCatching {
-                        analyzer.analyzeSilenceUri(
+                        silenceAnalyzer.analyzeSilenceUri(
                             uri = Uri.parse(refreshed.contentUri),
                             trackId = refreshed.id,
                             fileSizeBytes = refreshed.fileSizeBytes,
@@ -1835,39 +1630,6 @@ class RexPlaybackManager @Inject constructor(
                 }.getOrNull()?.let { doc ->
                     lyricsMemoryCache.put(artTarget.id, doc)
                 }
-            }
-        }
-    }
-
-    private suspend fun analyzeTrackIfNeeded(track: Track) {
-        if (track.id <= 0L || track.isOnlineStream) return
-        if (track.bpm != null && track.energy != null && track.musicalKey != null) return
-        val result = runCatching {
-            analyzer.analyzeUri(Uri.parse(track.contentUri), track.durationMs)
-        }.getOrNull() ?: return
-        if (trackDao.getTrackById(track.id) == null) return
-        runCatching {
-            trackDao.updateAudioAnalysis(
-                trackId = track.id,
-                bpm = result.bpm,
-                energy = result.energy,
-                musicalKey = result.musicalKey,
-                introEndMs = result.introEndMs,
-                outroStartMs = result.outroStartMs
-            )
-        }
-        // Refresh in-memory queue item with computed BPM/Energy/Key
-        _queue.update { list ->
-            list.map { item ->
-                if (item.id == track.id) {
-                    item.copy(
-                        bpm = result.bpm,
-                        energy = result.energy,
-                        musicalKey = result.musicalKey,
-                        introEndMs = result.introEndMs,
-                        outroStartMs = result.outroStartMs
-                    )
-                } else item
             }
         }
     }

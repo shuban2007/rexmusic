@@ -21,35 +21,4 @@ object CrossfadeCurve {
         val clamped = t.coerceIn(0f, 1f)
         return sin(clamped * PI * 0.5).toFloat()
     }
-
-    /**
-     * DJ Bass-swap attenuation curve for outgoing low-end (<180Hz).
-     * Drops outgoing bass cleanly through the center of the mix window so kick drums don't clash.
-     */
-    fun bassSwapOutGainDb(t: Float): Float {
-        val clamped = t.coerceIn(0f, 1f)
-        return when {
-            clamped < 0.25f -> 0f
-            clamped > 0.60f -> -24f
-            else -> {
-                val p = (clamped - 0.25f) / 0.35f
-                -24f * p
-            }
-        }
-    }
-
-    /**
-     * DJ Bass-swap gain curve for incoming low-end (<180Hz).
-     */
-    fun bassSwapInGainDb(t: Float): Float {
-        val clamped = t.coerceIn(0f, 1f)
-        return when {
-            clamped < 0.35f -> -24f
-            clamped > 0.72f -> 0f
-            else -> {
-                val p = (clamped - 0.35f) / 0.37f
-                -24f * (1f - p)
-            }
-        }
-    }
 }

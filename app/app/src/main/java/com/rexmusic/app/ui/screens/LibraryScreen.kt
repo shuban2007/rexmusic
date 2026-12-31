@@ -103,8 +103,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kyant.shapes.Capsule
 import com.kyant.shapes.RoundedRectangle
-import com.rexmusic.app.audio.autodj.TrackVibeClassifier
-import com.rexmusic.app.audio.autodj.TrackVibeTag
+import com.rexmusic.app.domain.library.TrackVibeClassifier
+import com.rexmusic.app.domain.library.TrackVibeTag
 import com.rexmusic.app.domain.model.AlbumSummary
 import com.rexmusic.app.domain.model.ArtistSummary
 import com.rexmusic.app.domain.model.GenreTrackSortMode

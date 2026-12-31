@@ -102,7 +102,6 @@ import com.rexmusic.app.R
 import com.rexmusic.app.domain.model.LiquidGlassQuality
 import com.rexmusic.app.domain.model.PendingYouTubeAuthState
 import com.rexmusic.app.domain.model.RexAppThemeStyle
-import com.rexmusic.app.domain.model.TransitionPhase
 import com.rexmusic.app.ui.theme.LocalRexGlassEnv
 import com.rexmusic.app.ui.theme.RexColors
 import com.rexmusic.app.ui.components.FloatingMiniPlayer
@@ -112,7 +111,6 @@ import com.rexmusic.app.ui.components.RexAmbientBackground
 import com.rexmusic.app.ui.components.RexDockTabItem
 import com.rexmusic.app.ui.components.RexLiquidBottomDock
 import com.rexmusic.app.ui.components.rememberDynamicArtworkAccent
-import com.rexmusic.app.ui.screens.AutoDJScreen
 import com.rexmusic.app.ui.screens.DeviceProfilesScreen
 import com.rexmusic.app.ui.screens.DownloadsScreen
 import com.rexmusic.app.ui.screens.EqualizerScreen
@@ -144,7 +142,6 @@ object RexRoutes {
     const val SEARCH = "search"
     const val SPOTIFY = "spotify"
     const val DOWNLOADS = "downloads"
-    const val AUTODJ = "autodj"
     const val AUDIOLAB = "audiolab"
     const val DEVICES = "devices"
     const val PLAYLISTS = "playlists"
@@ -156,7 +153,7 @@ private fun rexRouteAxisIndex(route: String?): Int = when (route) {
     RexRoutes.HOME -> 0
     RexRoutes.LIBRARY, RexRoutes.FOLDERS, RexRoutes.PLAYLISTS, RexRoutes.SEARCH, RexRoutes.ONLINE_ARTIST -> 1
     RexRoutes.SPOTIFY, RexRoutes.DOWNLOADS -> 2
-    RexRoutes.AUDIOLAB, RexRoutes.AUTODJ, RexRoutes.DEVICES -> 3
+    RexRoutes.AUDIOLAB, RexRoutes.DEVICES -> 3
     RexRoutes.SETTINGS -> 4
     RexRoutes.PLAYER -> 5
     RexRoutes.LYRICS -> 6
@@ -205,7 +202,7 @@ fun RexAppShell(
     val prefs by settingsViewModel.preferences.collectAsStateWithLifecycle()
     val updateState by settingsViewModel.updateState.collectAsStateWithLifecycle()
     val playbackState by playbackViewModel.uiState.collectAsStateWithLifecycle()
-    val autoDjState by playbackViewModel.autoDjState.collectAsStateWithLifecycle()
+    val isCrossfading by playbackViewModel.isCrossfading.collectAsStateWithLifecycle()
     val warmedTracks by libraryViewModel.sortedTracks.collectAsStateWithLifecycle()
     val warmedPlaylists by libraryViewModel.playlists.collectAsStateWithLifecycle()
     val warmedAlbums by libraryViewModel.albums.collectAsStateWithLifecycle()
@@ -582,7 +579,6 @@ fun RexAppShell(
                                     scrollToTopTrigger = homeScrollToTopNonce,
                                     onOpenSearch = { navController.navigate(RexRoutes.SEARCH) },
                                     onOpenFolders = { navController.navigate(RexRoutes.FOLDERS) },
-                                    onOpenAutoDj = { navController.navigate(RexRoutes.AUTODJ) },
                                     onOpenAudioLab = { navController.navigate(RexRoutes.AUDIOLAB) },
                                     onOpenDeviceProfiles = { navController.navigate(RexRoutes.DEVICES) },
                                     onOpenDownloads = { navController.navigate(RexRoutes.DOWNLOADS) },
@@ -639,7 +635,6 @@ fun RexAppShell(
                                 audioLabViewModel = audioLabViewModel,
                                 onClose = { navController.popBackStack() },
                                 onOpenLyrics = { navController.navigate(RexRoutes.LYRICS) },
-                                onOpenAutoDj = { navController.navigate(RexRoutes.AUTODJ) },
                                 onOpenAudioLab = { navController.navigate(RexRoutes.AUDIOLAB) },
                                 onOpenDeviceProfiles = { navController.navigate(RexRoutes.DEVICES) },
                                 onOpenArtist = { rawArtist, rawAlbumArtist ->
@@ -711,17 +706,6 @@ fun RexAppShell(
                             }
                         }
 
-                        composable(RexRoutes.AUTODJ) {
-                            Box(opaqueScreenModifier) {
-                                RexAmbientBackground(accentColor = dynamicAccent, amoledPureBlack = prefs.amoledPureBlack)
-                                AutoDJScreen(
-                                    playbackViewModel = playbackViewModel,
-                                    audioLabViewModel = audioLabViewModel,
-                                    onBack = { navController.popBackStack() }
-                                )
-                            }
-                        }
-
                         composable(RexRoutes.AUDIOLAB) {
                             Box(opaqueScreenModifier) {
                                 RexAmbientBackground(accentColor = dynamicAccent, amoledPureBlack = prefs.amoledPureBlack)
@@ -730,8 +714,7 @@ fun RexAppShell(
                                     onBack = if (navController.previousBackStackEntry != null) {
                                         { navController.popBackStack() }
                                     } else null,
-                                    onOpenDeviceProfiles = { navController.navigate(RexRoutes.DEVICES) },
-                                    onOpenAutoDj = { navController.navigate(RexRoutes.AUTODJ) }
+                                    onOpenDeviceProfiles = { navController.navigate(RexRoutes.DEVICES) }
                                 )
                             }
                         }
@@ -766,7 +749,6 @@ fun RexAppShell(
                                     onOpenFolders = { navController.navigate(RexRoutes.FOLDERS) },
                                     onOpenSpotify = { navController.navigate(RexRoutes.SPOTIFY) },
                                     onOpenDownloads = { navController.navigate(RexRoutes.DOWNLOADS) },
-                                    onOpenAutoDj = { navController.navigate(RexRoutes.AUTODJ) },
                                     onOpenDeviceProfiles = { navController.navigate(RexRoutes.DEVICES) }
                                 )
                             }
@@ -808,7 +790,7 @@ fun RexAppShell(
                 val mappedRoute = when (currentRoute) {
                     RexRoutes.SPOTIFY -> RexRoutes.DOWNLOADS
                     RexRoutes.FOLDERS, RexRoutes.PLAYLISTS, RexRoutes.SEARCH, RexRoutes.ONLINE_ARTIST -> RexRoutes.LIBRARY
-                    RexRoutes.AUTODJ, RexRoutes.DEVICES -> RexRoutes.AUDIOLAB
+                    RexRoutes.DEVICES -> RexRoutes.AUDIOLAB
                     else -> currentRoute
                 }
                 val activeIdx = remember(mappedRoute) {
@@ -896,7 +878,7 @@ fun RexAppShell(
                                         isPlaying = playbackState.isPlaying,
                                         positionFlow = playbackViewModel.positionMs,
                                         durationMs = playbackState.durationMs,
-                                        isCrossfading = autoDjState.phase == TransitionPhase.CROSSFADING,
+                                        isCrossfading = isCrossfading,
                                         onTogglePlayPause = { playbackViewModel.togglePlayPause() },
                                         onSkipPrevious = { playbackViewModel.skipPrevious() },
                                         onSkipNext = { playbackViewModel.skipNext() },
@@ -922,7 +904,7 @@ fun RexAppShell(
                                     isPlaying = playbackState.isPlaying,
                                     positionFlow = playbackViewModel.positionMs,
                                     durationMs = playbackState.durationMs,
-                                    isCrossfading = autoDjState.phase == TransitionPhase.CROSSFADING,
+                                    isCrossfading = isCrossfading,
                                     onTogglePlayPause = { playbackViewModel.togglePlayPause() },
                                     onSkipPrevious = { playbackViewModel.skipPrevious() },
                                     onSkipNext = { playbackViewModel.skipNext() },

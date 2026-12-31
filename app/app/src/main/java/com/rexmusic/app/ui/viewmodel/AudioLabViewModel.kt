@@ -2,14 +2,12 @@ package com.rexmusic.app.ui.viewmodel
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.rexmusic.app.audio.autodj.AiDjModelManager
-import com.rexmusic.app.audio.autodj.AiDjPackState
 import com.rexmusic.app.audio.devices.AudioDeviceManager
 import com.rexmusic.app.audio.dsp.DspPresets
 import com.rexmusic.app.audio.dsp.RexDspEngine
 import com.rexmusic.app.core.preferences.UserPreferencesRepository
 import com.rexmusic.app.domain.model.AudioOutputDeviceInfo
-import com.rexmusic.app.domain.model.AutoDjSettings
+import com.rexmusic.app.domain.model.CrossfadeSettings
 import com.rexmusic.app.domain.model.DeviceAudioProfile
 import com.rexmusic.app.domain.model.DspEngineStatus
 import com.rexmusic.app.domain.model.DspPresetType
@@ -30,15 +28,8 @@ import javax.inject.Inject
 class AudioLabViewModel @Inject constructor(
     private val dspEngine: RexDspEngine,
     private val deviceManager: AudioDeviceManager,
-    private val prefsRepo: UserPreferencesRepository,
-    private val aiDjModelManager: AiDjModelManager
+    private val prefsRepo: UserPreferencesRepository
 ) : ViewModel() {
-
-    val aiDjPackState: StateFlow<AiDjPackState> = aiDjModelManager.state
-
-    fun downloadAiDjPack() = aiDjModelManager.startDownloadFromGitHub()
-    fun cancelAiDjPackDownload() = aiDjModelManager.cancelDownload()
-    fun deleteAiDjPack() = aiDjModelManager.deletePack()
 
     val dspSettings: StateFlow<DspSettings> = dspEngine.settings
     val dspStatus: StateFlow<DspEngineStatus> = dspEngine.status
@@ -54,9 +45,9 @@ class AudioLabViewModel @Inject constructor(
         .map { it.autoApplyDeviceProfile }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), true)
 
-    val autoDjSettings: StateFlow<AutoDjSettings> = prefsRepo.preferences
-        .map { it.autoDjSettings }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), AutoDjSettings())
+    val crossfadeSettings: StateFlow<CrossfadeSettings> = prefsRepo.preferences
+        .map { it.crossfadeSettings }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), CrossfadeSettings())
 
     private var persistJob: Job? = null
 
@@ -213,7 +204,7 @@ class AudioLabViewModel @Inject constructor(
         viewModelScope.launch { deviceManager.deleteProfile(profile) }
     }
 
-    fun updateAutoDjSettings(settings: AutoDjSettings) {
-        viewModelScope.launch { prefsRepo.saveAutoDjSettings(settings) }
+    fun updateCrossfadeSettings(settings: CrossfadeSettings) {
+        viewModelScope.launch { prefsRepo.saveCrossfadeSettings(settings) }
     }
 }

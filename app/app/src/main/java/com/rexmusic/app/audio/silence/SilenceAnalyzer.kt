@@ -1,12 +1,12 @@
-package com.rexmusic.app.audio.autodj
+package com.rexmusic.app.audio.silence
 
 import android.content.Context
+import android.media.AudioFormat
 import android.media.MediaCodec
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.net.Uri
 import android.os.Build
-import com.rexmusic.app.audio.dsp.ComplexFft
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -18,23 +18,10 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import javax.inject.Inject
 import javax.inject.Singleton
-import kotlin.math.PI
 import kotlin.math.abs
-import kotlin.math.cos
-import kotlin.math.exp
-import kotlin.math.ln
 import kotlin.math.max
 import kotlin.math.min
-import kotlin.math.roundToInt
 import kotlin.math.sqrt
-
-data class AudioAnalysisResult(
-    val bpm: Float,
-    val energy: Float,
-    val musicalKey: String,
-    val introEndMs: Long,
-    val outroStartMs: Long
-)
 
 @Serializable
 data class SilenceRange(
@@ -54,12 +41,11 @@ data class SilenceAnalysis(
 }
 
 /**
- * Analyzes local audio tracks for BPM (onset spectral flux + autocorrelation),
- * RMS energy, Camelot musical key (12-bin chromagram), intro/outro cue points,
- * and sample-accurate silent segment boundaries for Auto-Skip Silence.
+ * Analyzes local audio tracks for sample-accurate silent segment boundaries
+ * used by Auto-Skip Silence.
  */
 @Singleton
-class AudioTrackAnalyzer @Inject constructor(
+class SilenceAnalyzer @Inject constructor(
     @ApplicationContext private val context: Context
 ) {
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
@@ -89,17 +75,6 @@ class AudioTrackAnalyzer @Inject constructor(
             }
         }
         computed
-    }
-
-    suspend fun analyzeUri(uri: Uri, durationHintMs: Long): AudioAnalysisResult? = withContext(Dispatchers.IO) {
-        val decoded = decodeDownsampledMono(uri, targetSampleRate = 11025, maxSeconds = 40)
-            ?: return@withContext null
-        if (decoded.samples.size < 11025 * 4) return@withContext null
-        analyzePcmSamples(
-            mono = decoded.samples,
-            sampleRate = decoded.sampleRate,
-            totalDurationMs = max(durationHintMs, decoded.totalDurationMs)
-        )
     }
 
     private fun scanUriSilence(uri: Uri, durationHintMs: Long): SilenceAnalysis? {
@@ -151,7 +126,7 @@ class AudioTrackAnalyzer @Inject constructor(
             ) {
                 format.getInteger(MediaFormat.KEY_PCM_ENCODING)
             } else {
-                android.media.AudioFormat.ENCODING_PCM_16BIT
+                AudioFormat.ENCODING_PCM_16BIT
             }
 
             val maxWindows = 90_000 // up to 15 minutes at 10ms resolution (~360KB total)
@@ -166,11 +141,11 @@ class AudioTrackAnalyzer @Inject constructor(
             fun pushPcmBlock(buf: ByteBuffer) {
                 val ordered = buf.order(ByteOrder.LITTLE_ENDIAN)
                 val rem = ordered.remaining()
-                val isFloat = pcmEncoding == android.media.AudioFormat.ENCODING_PCM_FLOAT
+                val isFloat = pcmEncoding == AudioFormat.ENCODING_PCM_FLOAT
                 val is24 = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
-                    pcmEncoding == android.media.AudioFormat.ENCODING_PCM_24BIT_PACKED
+                    pcmEncoding == AudioFormat.ENCODING_PCM_24BIT_PACKED
                 val is32 = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
-                    pcmEncoding == android.media.AudioFormat.ENCODING_PCM_32BIT
+                    pcmEncoding == AudioFormat.ENCODING_PCM_32BIT
                 val bytesPerSample = when {
                     isFloat || is32 -> 4
                     is24 -> 3
@@ -268,7 +243,7 @@ class AudioTrackAnalyzer @Inject constructor(
                             ) {
                                 outFmt.getInteger(MediaFormat.KEY_PCM_ENCODING)
                             } else {
-                                android.media.AudioFormat.ENCODING_PCM_16BIT
+                                AudioFormat.ENCODING_PCM_16BIT
                             }
                         }
                         outIdx >= 0 -> {
@@ -310,155 +285,7 @@ class AudioTrackAnalyzer @Inject constructor(
         }
     }
 
-    private data class DecodedMono(
-        val samples: FloatArray,
-        val sampleRate: Int,
-        val totalDurationMs: Long
-    )
-
-    private fun decodeDownsampledMono(uri: Uri, targetSampleRate: Int, maxSeconds: Int): DecodedMono? {
-        val extractor = MediaExtractor()
-        var codec: MediaCodec? = null
-        return try {
-            extractor.setDataSource(context, uri, null)
-            var trackIndex = -1
-            var format: MediaFormat? = null
-            for (i in 0 until extractor.trackCount) {
-                val f = extractor.getTrackFormat(i)
-                val mime = f.getString(MediaFormat.KEY_MIME).orEmpty()
-                if (mime.startsWith("audio/")) {
-                    trackIndex = i
-                    format = f
-                    break
-                }
-            }
-            if (trackIndex < 0 || format == null) return null
-            extractor.selectTrack(trackIndex)
-            val mime = format.getString(MediaFormat.KEY_MIME).orEmpty()
-            val durationUs = if (format.containsKey(MediaFormat.KEY_DURATION)) {
-                format.getLong(MediaFormat.KEY_DURATION)
-            } else 0L
-            val srcRate = format.getInteger(MediaFormat.KEY_SAMPLE_RATE)
-            val channels = format.getInteger(MediaFormat.KEY_CHANNEL_COUNT).coerceIn(1, 8)
-
-            // Seek roughly 15% into the track to avoid silent intro when estimating BPM
-            if (durationUs > 25_000_000L) {
-                extractor.seekTo((durationUs * 0.15).toLong(), MediaExtractor.SEEK_TO_CLOSEST_SYNC)
-            }
-
-            if (mime == MediaFormat.MIMETYPE_AUDIO_RAW) {
-                val targetSamples = targetSampleRate * maxSeconds
-                val out = ArrayList<Float>(targetSamples)
-                val buf = java.nio.ByteBuffer.allocate(32768).order(ByteOrder.LITTLE_ENDIAN)
-                val ratio = max(1, srcRate / targetSampleRate)
-                var sampleIdx = 0
-                while (out.size < targetSamples) {
-                    buf.clear()
-                    val read = extractor.readSampleData(buf, 0)
-                    if (read <= 0) break
-                    buf.limit(read)
-                    val frames = read / (2 * channels)
-                    for (f in 0 until frames) {
-                        var sum = 0f
-                        for (c in 0 until channels) {
-                            sum += buf.short / 32768f
-                        }
-                        if (sampleIdx % ratio == 0 && out.size < targetSamples) {
-                            out.add(sum / channels)
-                        }
-                        sampleIdx++
-                    }
-                    extractor.advance()
-                }
-                return DecodedMono(out.toFloatArray(), targetSampleRate, durationUs / 1000L)
-            }
-
-            codec = MediaCodec.createDecoderByType(mime)
-            codec.configure(format, null, null, 0)
-            codec.start()
-
-            val targetCount = targetSampleRate * maxSeconds
-            val out = ArrayList<Float>(targetCount)
-            val info = MediaCodec.BufferInfo()
-            var actualRate = srcRate
-            var actualChannels = channels
-            var inputDone = false
-            var outputDone = false
-            var frameCounter = 0
-
-            while (!outputDone && out.size < targetCount) {
-                if (!inputDone) {
-                    val inIdx = codec.dequeueInputBuffer(5000)
-                    if (inIdx >= 0) {
-                        val inBuf = codec.getInputBuffer(inIdx) ?: continue
-                        val read = extractor.readSampleData(inBuf, 0)
-                        if (read < 0) {
-                            codec.queueInputBuffer(inIdx, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
-                            inputDone = true
-                        } else {
-                            codec.queueInputBuffer(inIdx, 0, read, extractor.sampleTime, 0)
-                            extractor.advance()
-                        }
-                    }
-                }
-
-                val outIdx = codec.dequeueOutputBuffer(info, 5000)
-                if (outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
-                    val outFmt = codec.outputFormat
-                    actualRate = outFmt.getInteger(MediaFormat.KEY_SAMPLE_RATE)
-                    actualChannels = outFmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT).coerceIn(1, 8)
-                } else if (outIdx >= 0) {
-                    val outBuf = codec.getOutputBuffer(outIdx)
-                    if (outBuf != null && info.size > 0) {
-                        outBuf.position(info.offset)
-                        outBuf.limit(info.offset + info.size)
-                        val ordered = outBuf.order(ByteOrder.LITTLE_ENDIAN)
-                        val ratio = max(1, actualRate / targetSampleRate)
-                        val frames = info.size / (2 * actualChannels)
-                        for (f in 0 until frames) {
-                            var sum = 0f
-                            for (c in 0 until actualChannels) {
-                                sum += ordered.short / 32768f
-                            }
-                            if (frameCounter % ratio == 0 && out.size < targetCount) {
-                                out.add(sum / actualChannels)
-                            }
-                            frameCounter++
-                        }
-                    }
-                    codec.releaseOutputBuffer(outIdx, false)
-                    if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) {
-                        outputDone = true
-                    }
-                }
-            }
-
-            DecodedMono(
-                samples = out.toFloatArray(),
-                sampleRate = (actualRate / max(1, actualRate / targetSampleRate)).coerceAtLeast(8000),
-                totalDurationMs = durationUs / 1000L
-            )
-        } catch (_: Throwable) {
-            null
-        } finally {
-            runCatching { codec?.stop() }
-            runCatching { codec?.release() }
-            runCatching { extractor.release() }
-        }
-    }
-
     companion object {
-        private val CAMELOT_KEYS = arrayOf(
-            "8B", "3B", "10B", "5B", "12B", "7B", "2B", "9B", "4B", "11B", "6B", "1B"
-        )
-        private val CAMELOT_MINOR_KEYS = arrayOf(
-            "5A", "12A", "7A", "2A", "9A", "4A", "11A", "6A", "1A", "8A", "3A", "10A"
-        )
-
-        // Krumhansl-Schmuckler pitch-class profiles (major & minor)
-        private val MAJOR_PROFILE = floatArrayOf(6.35f, 2.23f, 3.48f, 2.33f, 4.38f, 4.09f, 2.52f, 5.19f, 2.39f, 3.66f, 2.29f, 2.88f)
-        private val MINOR_PROFILE = floatArrayOf(6.33f, 2.68f, 3.52f, 5.38f, 2.60f, 3.53f, 2.54f, 4.75f, 3.98f, 2.69f, 3.34f, 3.17f)
-
         private const val SILENCE_RMS_THRESHOLD = 0.00125f   // ~ -58 dBFS RMS
         private const val SILENCE_PEAK_THRESHOLD = 0.0045f   // ~ -47 dBFS Peak
         private const val MIN_EDGE_SILENCE_MS = 700L
@@ -569,140 +396,6 @@ class AudioTrackAnalyzer @Inject constructor(
                 midSilenceRanges = midRanges,
                 trailingSilenceStartMs = trailingStart
             )
-        }
-
-        /**
-         * Pure-Kotlin BPM, energy, key, and cue analyzer usable both in production and unit tests.
-         */
-        fun analyzePcmSamples(
-            mono: FloatArray,
-            sampleRate: Int,
-            totalDurationMs: Long
-        ): AudioAnalysisResult {
-            val fftSize = 1024
-            val hopSize = 256
-            val numFrames = ((mono.size - fftSize) / hopSize).coerceAtLeast(1)
-
-            val hann = FloatArray(fftSize) { i ->
-                (0.5 * (1.0 - cos(2.0 * PI * i / (fftSize - 1)))).toFloat()
-            }
-
-            val prevMag = FloatArray(fftSize / 2)
-            val onsetEnv = FloatArray(numFrames)
-            val chroma = FloatArray(12)
-            val real = FloatArray(fftSize)
-            val imag = FloatArray(fftSize)
-
-            var rmsSum = 0.0
-            for (s in mono) rmsSum += s * s
-            val overallRms = sqrt(rmsSum / mono.size.coerceAtLeast(1)).toFloat()
-            val energy = (overallRms / 0.28f).coerceIn(0.05f, 1.0f)
-
-            for (frame in 0 until numFrames) {
-                val start = frame * hopSize
-                for (i in 0 until fftSize) {
-                    real[i] = mono[start + i] * hann[i]
-                    imag[i] = 0f
-                }
-                ComplexFft.fft(real, imag, inverse = false)
-
-                var flux = 0f
-                for (bin in 1 until fftSize / 2) {
-                    val mag = sqrt(real[bin] * real[bin] + imag[bin] * imag[bin])
-                    val diff = mag - prevMag[bin]
-                    if (diff > 0f) flux += diff
-                    prevMag[bin] = mag
-
-                    // Accumulate chromagram in musical pitch range (65Hz .. 2000Hz)
-                    val freq = bin.toFloat() * sampleRate / fftSize
-                    if (freq in 65f..2000f) {
-                        val midi = 69.0 + 12.0 * (ln(freq / 440.0) / ln(2.0))
-                        val pitchClass = ((midi.roundToInt() % 12) + 12) % 12
-                        chroma[pitchClass] += mag
-                    }
-                }
-                onsetEnv[frame] = flux
-            }
-
-            // Normalize onset envelope (subtract moving mean)
-            val window = 16
-            val normOnset = FloatArray(numFrames)
-            for (i in 0 until numFrames) {
-                val lo = max(0, i - window)
-                val hi = min(numFrames - 1, i + window)
-                var avg = 0f
-                for (j in lo..hi) avg += onsetEnv[j]
-                avg /= (hi - lo + 1)
-                normOnset[i] = max(0f, onsetEnv[i] - avg)
-            }
-
-            // Autocorrelation over BPM range 65..180
-            val framesPerSec = sampleRate.toFloat() / hopSize
-            val minLag = max(1, ((60f / 180f) * framesPerSec).roundToInt())
-            val maxLag = min(numFrames / 2, ((60f / 65f) * framesPerSec).roundToInt())
-
-            var bestLag = max(minLag, ((60f / 120f) * framesPerSec).roundToInt())
-            var bestScore = -1.0
-
-            if (maxLag > minLag) {
-                for (lag in minLag..maxLag) {
-                    var sum = 0.0
-                    val count = numFrames - lag
-                    for (i in 0 until count) {
-                        sum += normOnset[i] * normOnset[i + lag]
-                    }
-                    val bpmAtLag = 60f * framesPerSec / lag
-                    // Perceptual tempo prior centered gently near 118 BPM to reduce octave errors
-                    val prior = exp(-0.5 * ((bpmAtLag - 118.0) / 42.0) * ((bpmAtLag - 118.0) / 42.0))
-                    val score = (sum / count.coerceAtLeast(1)) * (0.75 + 0.25 * prior)
-                    if (score > bestScore) {
-                        bestScore = score
-                        bestLag = lag
-                    }
-                }
-            }
-
-            val rawBpm = (60f * framesPerSec / bestLag).coerceIn(65f, 180f)
-            val roundedBpm = (rawBpm * 2f).roundToInt() / 2f
-
-            // Key detection via Krumhansl correlation
-            val musicalKey = detectCamelotKey(chroma)
-
-            // Intro/outro cues: conservative DJ-safe boundaries relative to track duration
-            val safeDuration = totalDurationMs.coerceAtLeast(30_000L)
-            val introEndMs = min((safeDuration * 0.08).toLong(), 12_000L)
-            val outroStartMs = max(introEndMs + 10_000L, safeDuration - min((safeDuration * 0.12).toLong(), 18_000L))
-
-            return AudioAnalysisResult(
-                bpm = roundedBpm,
-                energy = energy,
-                musicalKey = musicalKey,
-                introEndMs = introEndMs,
-                outroStartMs = outroStartMs
-            )
-        }
-
-        private fun detectCamelotKey(chroma: FloatArray): String {
-            var bestScore = Float.NEGATIVE_INFINITY
-            var bestKey = "8B"
-            for (root in 0 until 12) {
-                var majScore = 0f
-                var minScore = 0f
-                for (i in 0 until 12) {
-                    val c = chroma[(root + i) % 12]
-                    majScore += c * MAJOR_PROFILE[i]
-                    minScore += c * MINOR_PROFILE[i]
-                }
-                if (majScore > bestScore) {
-                    bestScore = majScore
-                    bestKey = CAMELOT_KEYS[root]
-                }
-                if (minScore > bestScore) {
-                    bestScore = minScore
-                    bestKey = CAMELOT_MINOR_KEYS[root]
-                }
-            }
-            return bestKey
         }
     }
 }

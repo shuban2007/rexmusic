@@ -36,6 +36,6 @@ Per RexMusic engineering & compliance guidelines, reference repositories were au
 
 ### RexMusic Clean-Room Engineering Decision
 
-To preserve license cleanliness and full compatibility with Android 8.0–15 non-rooted devices while delivering every requested audiophile feature:
-- RexMusic's **Dual-Deck PCM Crossfade & Auto DJ Engine** (`com.rexmusic.app.audio.engine`, `com.rexmusic.app.audio.autodj`, `com.rexmusic.app.audio.crossfade`) and **12-Stage Float32 DSP Pipeline** (`com.rexmusic.app.audio.dsp`) are **clean-room original Kotlin implementations** using standard Android SDK APIs (`MediaExtractor`, `MediaCodec`, `AudioTrack`, `DynamicsProcessing`) and textbook DSP math (Bristow-Johnson biquad filters, Cooley-Tukey Radix-2 FFT, Schroeder reverb, Bauer BS2B crossfeed, equal-power crossfade curves).
+To preserve license cleanliness and full compatibility with Android 8+ non-rooted devices while delivering every requested audiophile feature:
+- RexMusic's **Dual-Deck PCM Crossfade Engine** (`com.rexmusic.app.audio.engine`, `com.rexmusic.app.audio.crossfade`, `com.rexmusic.app.audio.silence`) and **12-Stage Float32 DSP Pipeline** (`com.rexmusic.app.audio.dsp`) are **clean-room original Kotlin implementations** using standard Android SDK APIs (`MediaExtractor`, `MediaCodec`, `AudioTrack`, `DynamicsProcessing`) and textbook DSP math (Bristow-Johnson biquad filters, Cooley-Tukey Radix-2 FFT, Schroeder reverb, Bauer BS2B crossfeed, equal-power crossfade curves).
 - No GPL-2.0 or GPL-3.0 source files were copied into RexMusic.

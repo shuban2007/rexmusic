@@ -18,7 +18,7 @@ import com.rexmusic.app.data.update.AppUpdateRepository
 import com.rexmusic.app.data.youtube.YouTubeMusicRepository
 import com.rexmusic.app.domain.model.AlbumVisualizerStyle
 import com.rexmusic.app.domain.model.AppUpdateState
-import com.rexmusic.app.domain.model.AutoDjSettings
+import com.rexmusic.app.domain.model.CrossfadeSettings
 import com.rexmusic.app.domain.model.DownloadAudioQuality
 import com.rexmusic.app.domain.model.LiquidGlassQuality
 import com.rexmusic.app.domain.model.OnlineStreamQuality
@@ -302,8 +302,8 @@ class SettingsViewModel @Inject constructor(
         viewModelScope.launch { prefsRepo.setAutoApplyDeviceProfile(enabled) }
     }
 
-    fun updateAutoDjSettings(settings: AutoDjSettings) {
-        viewModelScope.launch { prefsRepo.saveAutoDjSettings(settings) }
+    fun updateCrossfadeSettings(settings: CrossfadeSettings) {
+        viewModelScope.launch { prefsRepo.saveCrossfadeSettings(settings) }
     }
 
     fun setDownloaderQuality(quality: DownloadAudioQuality) {

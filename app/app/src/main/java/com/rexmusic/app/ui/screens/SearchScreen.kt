@@ -107,10 +107,10 @@ fun SearchScreen(
     val query by libraryViewModel.searchQuery.collectAsStateWithLifecycle()
     val bundle by libraryViewModel.searchBundle.collectAsStateWithLifecycle()
     var activeFilter by rememberSaveable { mutableStateOf(SearchCategoryFilter.ALL) }
-    var selectedVibe by rememberSaveable { mutableStateOf(com.rexmusic.app.audio.autodj.TrackVibeTag.ALL) }
+    var selectedVibe by rememberSaveable { mutableStateOf(com.rexmusic.app.domain.library.TrackVibeTag.ALL) }
     val filteredLocalSongs = androidx.compose.runtime.remember(bundle.tracks, selectedVibe) {
-        if (selectedVibe == com.rexmusic.app.audio.autodj.TrackVibeTag.ALL) bundle.tracks
-        else bundle.tracks.filter { com.rexmusic.app.audio.autodj.TrackVibeClassifier.matchesTag(it, selectedVibe) }
+        if (selectedVibe == com.rexmusic.app.domain.library.TrackVibeTag.ALL) bundle.tracks
+        else bundle.tracks.filter { com.rexmusic.app.domain.library.TrackVibeClassifier.matchesTag(it, selectedVibe) }
     }
 
     val showArtists = (activeFilter == SearchCategoryFilter.ALL || activeFilter == SearchCategoryFilter.ARTISTS) &&
@@ -181,7 +181,7 @@ fun SearchScreen(
         }
 
         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(com.rexmusic.app.audio.autodj.TrackVibeTag.entries) { vibe ->
+            items(com.rexmusic.app.domain.library.TrackVibeTag.entries) { vibe ->
                 FilterChip(
                     selected = selectedVibe == vibe,
                     onClick = { selectedVibe = vibe },
@@ -318,7 +318,7 @@ fun SearchScreen(
             if (showSongs) {
                 item(key = "search_hdr_songs") {
                     SearchSectionHeader(
-                        title = if (selectedVibe == com.rexmusic.app.audio.autodj.TrackVibeTag.ALL) {
+                        title = if (selectedVibe == com.rexmusic.app.domain.library.TrackVibeTag.ALL) {
                             "Songs (${filteredLocalSongs.size})"
                         } else {
                             "${selectedVibe.label} Songs (${filteredLocalSongs.size})"
@@ -598,10 +598,10 @@ private fun OnlineSearchContent(
     val searchError by onlineMusicViewModel.searchError.collectAsStateWithLifecycle()
     val likedVideoIds by onlineMusicViewModel.likedVideoIds.collectAsStateWithLifecycle()
     val activeOnlineSource by onlineMusicViewModel.activeOnlineSource.collectAsStateWithLifecycle()
-    var selectedVibe by rememberSaveable { mutableStateOf(com.rexmusic.app.audio.autodj.TrackVibeTag.ALL) }
+    var selectedVibe by rememberSaveable { mutableStateOf(com.rexmusic.app.domain.library.TrackVibeTag.ALL) }
     val filteredOnlineSongs = androidx.compose.runtime.remember(bundle.songs, selectedVibe) {
-        if (selectedVibe == com.rexmusic.app.audio.autodj.TrackVibeTag.ALL) bundle.songs
-        else bundle.songs.filter { com.rexmusic.app.audio.autodj.TrackVibeClassifier.matchesTag(it, selectedVibe) }
+        if (selectedVibe == com.rexmusic.app.domain.library.TrackVibeTag.ALL) bundle.songs
+        else bundle.songs.filter { com.rexmusic.app.domain.library.TrackVibeClassifier.matchesTag(it, selectedVibe) }
     }
 
     Column(
@@ -663,12 +663,12 @@ private fun OnlineSearchContent(
         val showVibeChips = activeFilter == OnlineSearchFilter.ALL || activeFilter == OnlineSearchFilter.SONGS
         if (showVibeChips) {
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(com.rexmusic.app.audio.autodj.TrackVibeTag.entries) { vibe ->
+                items(com.rexmusic.app.domain.library.TrackVibeTag.entries) { vibe ->
                     FilterChip(
                         selected = selectedVibe == vibe,
                         onClick = {
                             selectedVibe = vibe
-                            if (query.isBlank() && vibe != com.rexmusic.app.audio.autodj.TrackVibeTag.ALL) {
+                            if (query.isBlank() && vibe != com.rexmusic.app.domain.library.TrackVibeTag.ALL) {
                                 onlineMusicViewModel.updateSearchQuery(vibe.searchQuery)
                                 onlineMusicViewModel.submitSearchNow()
                             }
@@ -788,7 +788,7 @@ private fun OnlineSearchContent(
                 if ((activeFilter == OnlineSearchFilter.ALL || activeFilter == OnlineSearchFilter.SONGS) && filteredOnlineSongs.isNotEmpty()) {
                     item(key = "os_hdr_songs") {
                         SearchSectionHeader(
-                            title = if (selectedVibe == com.rexmusic.app.audio.autodj.TrackVibeTag.ALL) {
+                            title = if (selectedVibe == com.rexmusic.app.domain.library.TrackVibeTag.ALL) {
                                 "Songs (${filteredOnlineSongs.size})"
                             } else {
                                 "${selectedVibe.label} Songs (${filteredOnlineSongs.size})"

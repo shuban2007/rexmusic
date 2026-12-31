@@ -40,7 +40,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.Album
-import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BlurOn
 import androidx.compose.material.icons.rounded.BrightnessAuto
 import androidx.compose.material.icons.rounded.CheckCircle
@@ -148,7 +147,6 @@ fun SettingsScreen(
     onOpenFolders: () -> Unit,
     onOpenSpotify: () -> Unit,
     onOpenDownloads: () -> Unit,
-    onOpenAutoDj: () -> Unit,
     onOpenDeviceProfiles: () -> Unit
 ) {
     val env = LocalRexGlassEnv.current
@@ -303,10 +301,12 @@ fun SettingsScreen(
             ),
             SettingsPearlSpec(
                 category = SettingsPearlCategory.PLAYBACK,
-                title = "Playback, DJ & Folders",
+                title = "Playback & Folders",
                 summary = buildString {
-                    append(if (prefs.autoDjSettings.automixEnabled && prefs.autoDjSettings.crossfadeEnabled) {
-                        "${"%.0f".format(prefs.autoDjSettings.crossfadeDurationSec)}s Crossfade"
+                    append(if (prefs.crossfadeSettings.crossfadeEnabled && prefs.crossfadeSettings.crossfadeDurationSec > 0f) {
+                        "${"%.0f".format(prefs.crossfadeSettings.crossfadeDurationSec)}s Crossfade"
+                    } else if (prefs.crossfadeSettings.gaplessEnabled) {
+                        "Gapless"
                     } else {
                         "No overlap"
                     })
@@ -314,7 +314,7 @@ fun SettingsScreen(
                     append(if (prefs.killMusicOnExit) "Stop on exit" else "Background")
                     append(" • SAF & Quality")
                 },
-                badge = if (prefs.autoDjSettings.autoDjEnabled) "Auto DJ" else "Audio",
+                badge = if (prefs.crossfadeSettings.crossfadeEnabled) "Crossfade" else "Audio",
                 icon = Icons.Rounded.Tune,
                 tint = RexColors.EmeraldGlow
             ),
@@ -943,7 +943,7 @@ fun SettingsScreen(
                                         }
 
                                         SettingsPearlCategory.PLAYBACK -> {
-                                            val dj = prefs.autoDjSettings
+                                            val fade = prefs.crossfadeSettings
                                             ToggleRow(
                                                 title = "Kill Music after app exit",
                                                 subtitle = "Stops playback & removes notification when app closes",
@@ -951,32 +951,25 @@ fun SettingsScreen(
                                                 onCheckedChange = viewModel::setKillMusicOnExit
                                             )
                                             ToggleRow(
-                                                title = "Automix (Crossfade & Gapless)",
-                                                subtitle = "Turn off for standard song-by-song playback",
-                                                checked = dj.automixEnabled
+                                                title = "Gapless Playback",
+                                                subtitle = "Seamless zero-silence transitions between tracks",
+                                                checked = fade.gaplessEnabled
                                             ) {
-                                                viewModel.updateAutoDjSettings(dj.copy(automixEnabled = it))
+                                                viewModel.updateCrossfadeSettings(fade.copy(gaplessEnabled = it))
                                             }
                                             ToggleRow(
                                                 title = "Auto-Skip Silent Parts",
                                                 subtitle = "Skip silent intros & outros with synced lyrics",
-                                                checked = dj.autoSkipSilenceEnabled
+                                                checked = fade.autoSkipSilenceEnabled
                                             ) {
-                                                viewModel.updateAutoDjSettings(dj.copy(autoSkipSilenceEnabled = it))
-                                            }
-                                            ToggleRow(
-                                                title = "Auto Mixing (Auto DJ)",
-                                                subtitle = "Smart track matching & transitions",
-                                                checked = dj.autoDjEnabled
-                                            ) {
-                                                viewModel.updateAutoDjSettings(dj.copy(autoDjEnabled = it))
+                                                viewModel.updateCrossfadeSettings(fade.copy(autoSkipSilenceEnabled = it))
                                             }
                                             ToggleRow(
                                                 title = "Equal-Power Crossfade",
                                                 subtitle = "Blend outgoing & incoming songs smoothly",
-                                                checked = dj.crossfadeEnabled
+                                                checked = fade.crossfadeEnabled
                                             ) {
-                                                viewModel.updateAutoDjSettings(dj.copy(crossfadeEnabled = it))
+                                                viewModel.updateCrossfadeSettings(fade.copy(crossfadeEnabled = it))
                                             }
                                             Row(
                                                 modifier = Modifier.fillMaxWidth(),
@@ -984,29 +977,15 @@ fun SettingsScreen(
                                                 verticalAlignment = Alignment.CenterVertically
                                             ) {
                                                 Text("Crossfade Duration", style = MaterialTheme.typography.titleMedium, color = RexColors.TextPrimary)
-                                                Text("${"%.1f".format(dj.crossfadeDurationSec)}s", style = MaterialTheme.typography.labelLarge, color = RexColors.EmeraldGlow)
+                                                Text("${"%.1f".format(fade.crossfadeDurationSec)}s", style = MaterialTheme.typography.labelLarge, color = RexColors.EmeraldGlow)
                                             }
                                             RexLiquidSlider(
-                                                value = dj.crossfadeDurationSec,
-                                                onValueChange = { dur -> viewModel.updateAutoDjSettings(dj.copy(crossfadeDurationSec = dur)) },
-                                                valueRange = 0f..dj.maxCrossfadeDurationSec,
+                                                value = fade.crossfadeDurationSec,
+                                                onValueChange = { dur -> viewModel.updateCrossfadeSettings(fade.copy(crossfadeDurationSec = dur)) },
+                                                valueRange = 0f..fade.maxCrossfadeDurationSec,
                                                 activeColor = RexColors.EmeraldGlow,
                                                 isOverlaySurface = false
                                             )
-                                            ToggleRow(
-                                                title = "Beat Matching",
-                                                subtitle = "Align transition timing & BPM",
-                                                checked = dj.beatMatchingEnabled
-                                            ) {
-                                                viewModel.updateAutoDjSettings(dj.copy(beatMatchingEnabled = it))
-                                            }
-                                            ToggleRow(
-                                                title = "DJ Bass Swap (<180Hz)",
-                                                subtitle = "Swap sub-bass cleanly on transitions",
-                                                checked = dj.bassSwapEnabled
-                                            ) {
-                                                viewModel.updateAutoDjSettings(dj.copy(bassSwapEnabled = it))
-                                            }
                                             SettingsLinkRow("Library Folders (SAF)", "Manage music folders & scan scope", Icons.Rounded.FolderOpen) {
                                                 activePearlName = null
                                                 onOpenFolders()
@@ -1048,18 +1027,10 @@ fun SettingsScreen(
                                             SettingsLinkRow(
                                                 "Spotify Account Sync",
                                                 if (prefs.spotifySession.isConnected) "Connected as ${prefs.spotifySession.displayName}" else "Set up with your free Spotify Client ID",
-                                                Icons.Rounded.AutoAwesome
+                                                Icons.Rounded.Sync
                                             ) {
                                                 activePearlName = null
                                                 onOpenSpotify()
-                                            }
-                                            SettingsLinkRow(
-                                                "Auto DJ Deck",
-                                                if (dj.autoDjEnabled) "Enabled (${dj.crossfadeDurationSec}s)" else "Manual queue",
-                                                Icons.Rounded.AutoAwesome
-                                            ) {
-                                                activePearlName = null
-                                                onOpenAutoDj()
                                             }
                                             SettingsLinkRow(
                                                 "Per-Device Sound Profiles",
@@ -1572,7 +1543,7 @@ fun SettingsScreen(
                                                     "• TeamNewPipe NewPipeExtractor (v0.27.1): GPL-3.0-or-later\n" +
                                                     "• sigma67 ytmusicapi reference & InnerTube catalog schema: MIT\n" +
                                                     "• youtubedl-android & yt-dlp + FFmpeg (on-device acquisition): GPL-3.0 / LGPL\n" +
-                                                    "• Architectural References: YumaPlayer (GPL-3.0) and JamesDSPManager (GPL-2.0). RexMusic's DSP & Dual-Deck Auto DJ engines are clean-room original implementations avoiding GPL-2.0/GPL-3.0 conflicts.",
+                                                    "• Architectural References: YumaPlayer (GPL-3.0) and JamesDSPManager (GPL-2.0). RexMusic's DSP & Dual-Deck Crossfade engines are clean-room original implementations avoiding GPL-2.0/GPL-3.0 conflicts.",
                                                 style = MaterialTheme.typography.bodyMedium,
                                                 color = RexColors.TextSecondary
                                             )

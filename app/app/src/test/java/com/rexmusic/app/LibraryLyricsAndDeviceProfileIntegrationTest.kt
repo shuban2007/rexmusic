@@ -481,15 +481,17 @@ class LibraryLyricsAndDeviceProfileIntegrationTest {
         prefsRepo.setArtistPinned("daft punk", pinned = false, pinnedAtMs = 0L)
         assertFalse(prefsRepo.preferences.first().pinnedArtists.containsKey("daft punk"))
 
-        val initialDj = prefsRepo.preferences.first().autoDjSettings
-        assertTrue(initialDj.automixEnabled)
-        assertFalse(initialDj.autoSkipSilenceEnabled)
+        val initialFade = prefsRepo.preferences.first().crossfadeSettings
+        assertTrue(initialFade.gaplessEnabled)
+        assertTrue(initialFade.crossfadeEnabled)
+        assertFalse(initialFade.autoSkipSilenceEnabled)
 
-        prefsRepo.saveAutoDjSettings(
-            initialDj.copy(automixEnabled = false, autoSkipSilenceEnabled = true)
+        prefsRepo.saveCrossfadeSettings(
+            initialFade.copy(gaplessEnabled = false, crossfadeEnabled = false, autoSkipSilenceEnabled = true)
         )
-        val updatedDj = prefsRepo.preferences.first().autoDjSettings
-        assertFalse(updatedDj.automixEnabled)
-        assertTrue(updatedDj.autoSkipSilenceEnabled)
+        val updatedFade = prefsRepo.preferences.first().crossfadeSettings
+        assertFalse(updatedFade.gaplessEnabled)
+        assertFalse(updatedFade.crossfadeEnabled)
+        assertTrue(updatedFade.autoSkipSilenceEnabled)
     }
 }

@@ -4,6 +4,7 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -20,7 +21,6 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.FileOpen
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.ImportExport
@@ -69,14 +69,13 @@ import com.rexmusic.app.ui.viewmodel.AudioLabViewModel
 fun EqualizerScreen(
     audioLabViewModel: AudioLabViewModel,
     onBack: (() -> Unit)? = null,
-    onOpenDeviceProfiles: () -> Unit,
-    onOpenAutoDj: () -> Unit = {}
+    onOpenDeviceProfiles: () -> Unit
 ) {
     val env = LocalRexGlassEnv.current
     val settings by audioLabViewModel.dspSettings.collectAsStateWithLifecycle()
     val status by audioLabViewModel.dspStatus.collectAsStateWithLifecycle()
     val activeDevice by audioLabViewModel.activeDevice.collectAsStateWithLifecycle()
-    val autoDjSettings by audioLabViewModel.autoDjSettings.collectAsStateWithLifecycle()
+    val crossfadeSettings by audioLabViewModel.crossfadeSettings.collectAsStateWithLifecycle()
 
     var showJsonDialog by remember { mutableStateOf(false) }
     var jsonText by remember { mutableStateOf("") }
@@ -137,55 +136,70 @@ fun EqualizerScreen(
             }
         }
 
-        // Top Playback Flow: Automix Master & Auto-Skip Silence
+        // Top Playback Flow: Crossfade, Gapless & Auto-Skip Silence
         item {
             RexGlassCard(tint = RexColors.EmeraldGlow.copy(alpha = 0.12f)) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Icon(Icons.Rounded.AutoAwesome, null, tint = RexColors.EmeraldGlow, modifier = Modifier.size(20.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Text("Playback Flow & Automix", style = MaterialTheme.typography.titleLarge, color = RexColors.TextPrimary)
-                        }
-                        OutlinedButton(
-                            onClick = onOpenAutoDj,
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
-                        ) {
-                            Icon(Icons.Rounded.Tune, null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("Auto DJ")
-                        }
+                        Icon(Icons.Rounded.Tune, null, tint = RexColors.EmeraldGlow, modifier = Modifier.size(20.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Playback Flow & Crossfade", style = MaterialTheme.typography.titleLarge, color = RexColors.TextPrimary)
                     }
 
                     ToggleRow(
-                        title = "Automix (Crossfade & Gapless)",
-                        subtitle = if (autoDjSettings.automixEnabled) {
-                            "Enabled — seamless crossfade & gapless track transitions"
+                        title = "Gapless Playback",
+                        subtitle = if (crossfadeSettings.gaplessEnabled) {
+                            "Enabled — seamless zero-silence transitions between tracks"
                         } else {
-                            "Off — standard song-by-song playback with zero overlap"
+                            "Off — standard song-by-song playback"
                         },
-                        checked = autoDjSettings.automixEnabled
+                        checked = crossfadeSettings.gaplessEnabled
                     ) { enabled ->
-                        audioLabViewModel.updateAutoDjSettings(autoDjSettings.copy(automixEnabled = enabled))
+                        audioLabViewModel.updateCrossfadeSettings(crossfadeSettings.copy(gaplessEnabled = enabled))
+                    }
+
+                    ToggleRow(
+                        title = "Equal-Power Crossfade",
+                        subtitle = if (crossfadeSettings.crossfadeEnabled) {
+                            "Blends outgoing & incoming tracks smoothly (${"%.1f".format(crossfadeSettings.crossfadeDurationSec)}s)"
+                        } else {
+                            "Off — no overlap between tracks"
+                        },
+                        checked = crossfadeSettings.crossfadeEnabled
+                    ) { enabled ->
+                        audioLabViewModel.updateCrossfadeSettings(crossfadeSettings.copy(crossfadeEnabled = enabled))
+                    }
+
+                    if (crossfadeSettings.crossfadeEnabled) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text("Crossfade Duration", style = MaterialTheme.typography.bodyMedium, color = RexColors.TextPrimary)
+                            Text("${"%.1f".format(crossfadeSettings.crossfadeDurationSec)}s", style = MaterialTheme.typography.labelLarge, color = RexColors.EmeraldGlow)
+                        }
+                        Slider(
+                            value = crossfadeSettings.crossfadeDurationSec,
+                            onValueChange = { dur ->
+                                audioLabViewModel.updateCrossfadeSettings(crossfadeSettings.copy(crossfadeDurationSec = dur))
+                            },
+                            valueRange = 0f..crossfadeSettings.maxCrossfadeDurationSec
+                        )
                     }
 
                     ToggleRow(
                         title = "Auto-Skip Silent Parts",
-                        subtitle = if (autoDjSettings.autoSkipSilenceEnabled) {
+                        subtitle = if (crossfadeSettings.autoSkipSilenceEnabled) {
                             "Detects & skips silent intros, dead air & outros with synced lyrics"
                         } else {
                             "Off — plays original silent intros, pauses & outros"
                         },
-                        checked = autoDjSettings.autoSkipSilenceEnabled
+                        checked = crossfadeSettings.autoSkipSilenceEnabled
                     ) { enabled ->
-                        audioLabViewModel.updateAutoDjSettings(autoDjSettings.copy(autoSkipSilenceEnabled = enabled))
+                        audioLabViewModel.updateCrossfadeSettings(crossfadeSettings.copy(autoSkipSilenceEnabled = enabled))
                     }
                 }
             }
@@ -738,6 +752,33 @@ private fun AudioLabCardResetButton(
             text = "Restore",
             style = MaterialTheme.typography.labelMedium,
             color = accent
+        )
+    }
+}
+
+@Composable
+fun ToggleRow(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onCheckedChange(!checked) }
+            .padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.titleMedium, color = RexColors.TextPrimary)
+            Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = RexColors.TextSecondary)
+        }
+        Spacer(Modifier.width(12.dp))
+        RexLiquidToggle(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            isOverlaySurface = false
         )
     }
 }
