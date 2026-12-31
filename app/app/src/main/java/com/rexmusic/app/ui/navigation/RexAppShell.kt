@@ -133,6 +133,7 @@ import com.rexmusic.app.ui.viewmodel.OnlineMusicViewModel
 import com.rexmusic.app.ui.viewmodel.PlaybackViewModel
 import com.rexmusic.app.ui.viewmodel.SettingsViewModel
 import com.rexmusic.app.ui.viewmodel.SpotifyAndDownloadsViewModel
+import com.rexmusic.app.widget.RexWidgetDestination
 import dev.chrisbanes.haze.hazeSource
 
 object RexRoutes {
@@ -193,6 +194,9 @@ private object StartupSplashTracker {
 @Composable
 fun RexAppShell(
     openNowPlayingNonce: Long = 0L,
+    widgetDestination: RexWidgetDestination? = null,
+    widgetDestinationNonce: Long = 0L,
+    onWidgetDestinationConsumed: () -> Unit = {},
     playbackViewModel: PlaybackViewModel = hiltViewModel(),
     libraryViewModel: LibraryViewModel = hiltViewModel(),
     onlineMusicViewModel: OnlineMusicViewModel = hiltViewModel(),
@@ -258,6 +262,75 @@ fun RexAppShell(
                     launchSingleTop = true
                 }
             }
+        }
+    }
+
+    LaunchedEffect(widgetDestinationNonce) {
+        val destination = widgetDestination
+        if (widgetDestinationNonce > 0L && destination != null) {
+            StartupSplashTracker.completedOnce = true
+            showStartupSplash = false
+            when (destination) {
+                RexWidgetDestination.PLAYER -> {
+                    if (currentRoute != RexRoutes.PLAYER) {
+                        navController.navigate(RexRoutes.PLAYER) {
+                            launchSingleTop = true
+                        }
+                    }
+                }
+                RexWidgetDestination.HOME -> {
+                    val popped = navController.popBackStack(RexRoutes.HOME, inclusive = false)
+                    if (!popped) {
+                        navController.navigate(RexRoutes.HOME) {
+                            popUpTo(navController.graph.id) { inclusive = false }
+                            launchSingleTop = true
+                        }
+                    }
+                }
+                RexWidgetDestination.LIBRARY -> {
+                    val popped = navController.popBackStack(RexRoutes.LIBRARY, inclusive = false)
+                    if (!popped) {
+                        navController.navigate(RexRoutes.LIBRARY) {
+                            popUpTo(RexRoutes.HOME) { saveState = false }
+                            launchSingleTop = true
+                        }
+                    }
+                }
+                RexWidgetDestination.SEARCH -> {
+                    if (currentRoute != RexRoutes.SEARCH) {
+                        navController.navigate(RexRoutes.SEARCH) {
+                            launchSingleTop = true
+                        }
+                    }
+                }
+                RexWidgetDestination.DOWNLOADS -> {
+                    val popped = navController.popBackStack(RexRoutes.DOWNLOADS, inclusive = false)
+                    if (!popped) {
+                        navController.navigate(RexRoutes.DOWNLOADS) {
+                            popUpTo(RexRoutes.HOME) { saveState = false }
+                            launchSingleTop = true
+                        }
+                    }
+                }
+                RexWidgetDestination.LIKED_SONGS -> {
+                    libraryViewModel.openLikedSongs()
+                    val popped = navController.popBackStack(RexRoutes.LIBRARY, inclusive = false)
+                    if (!popped) {
+                        navController.navigate(RexRoutes.LIBRARY) {
+                            popUpTo(RexRoutes.HOME) { saveState = false }
+                            launchSingleTop = true
+                        }
+                    }
+                }
+                RexWidgetDestination.LYRICS -> {
+                    if (currentRoute != RexRoutes.LYRICS) {
+                        navController.navigate(RexRoutes.LYRICS) {
+                            launchSingleTop = true
+                        }
+                    }
+                }
+            }
+            onWidgetDestinationConsumed()
         }
     }
 

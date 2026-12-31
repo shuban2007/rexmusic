@@ -17,6 +17,8 @@ import com.rexmusic.app.audio.playback.RexPlaybackManager
 import com.rexmusic.app.service.MusicPlaybackService
 import com.rexmusic.app.ui.navigation.RexAppShell
 import com.rexmusic.app.ui.viewmodel.SpotifyAndDownloadsViewModel
+import com.rexmusic.app.widget.RexWidgetDestination
+import com.rexmusic.app.widget.RexWidgetIntents
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
 
@@ -27,6 +29,8 @@ class MainActivity : ComponentActivity() {
 
     private var controllerFuture: ListenableFuture<MediaController>? = null
     private val openNowPlayingNonce = androidx.compose.runtime.mutableLongStateOf(0L)
+    private val widgetDestination = androidx.compose.runtime.mutableStateOf<RexWidgetDestination?>(null)
+    private val widgetDestinationNonce = androidx.compose.runtime.mutableLongStateOf(0L)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         installSplashScreen()
@@ -39,7 +43,12 @@ class MainActivity : ComponentActivity() {
         handleDeepLinkIntent(intent)
 
         setContent {
-            RexAppShell(openNowPlayingNonce = openNowPlayingNonce.longValue)
+            RexAppShell(
+                openNowPlayingNonce = openNowPlayingNonce.longValue,
+                widgetDestination = widgetDestination.value,
+                widgetDestinationNonce = widgetDestinationNonce.longValue,
+                onWidgetDestinationConsumed = { widgetDestination.value = null }
+            )
         }
 
         // Signal first frame drawn immediately, then bind playback session off-critical-path
@@ -80,6 +89,16 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleDeepLinkIntent(intent: Intent?) {
+        val rawWidgetDest = intent?.getStringExtra(RexWidgetIntents.EXTRA_WIDGET_DESTINATION)
+        val parsedWidgetDest = RexWidgetDestination.fromRaw(rawWidgetDest)
+        if (parsedWidgetDest != null) {
+            intent?.removeExtra(RexWidgetIntents.EXTRA_WIDGET_DESTINATION)
+            widgetDestination.value = parsedWidgetDest
+            widgetDestinationNonce.longValue = maxOf(
+                System.currentTimeMillis(),
+                widgetDestinationNonce.longValue + 1L
+            )
+        }
         if (intent?.getBooleanExtra(MusicPlaybackService.EXTRA_OPEN_NOW_PLAYING, false) == true) {
             openNowPlayingNonce.longValue = System.currentTimeMillis()
             intent.removeExtra(MusicPlaybackService.EXTRA_OPEN_NOW_PLAYING)
