@@ -43,7 +43,6 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import okhttp3.ConnectionPool
 import okhttp3.Dns
-import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -52,7 +51,6 @@ import java.net.Inet4Address
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
-import kotlin.random.Random
 
 /**
  * Unofficial YouTube Music Online Catalog & Discovery Repository modeled after `sigma67/ytmusicapi`:
@@ -1160,64 +1158,66 @@ class YouTubeMusicOnlineRepository @Inject constructor(
         }
 
     /**
-     * Reports authenticated playback listening activity back to YouTube Music (`playbackTracking` /
-     * `videostatsPlaybackUrl`, matching `sigma67/ytmusicapi.add_history_item`) so YouTube Music
-     * recommendations & Up Next stay personalized for the signed-in Google account.
+     * Fetches authenticated `playbackTracking` metadata (`videostatsPlaybackUrl`, `videostatsWatchtimeUrl`,
+     * and server flush schedule) from the `WEB_REMIX` `/youtubei/v1/player` endpoint.
+     *
+     * Respects `shareListeningActivity`: returns `false`/`null` with zero network calls when disabled
+     * or when the session lacks valid Google auth cookies.
      */
-    suspend fun reportPlaybackHistory(videoId: String): Result<Boolean> = withContext(Dispatchers.IO) {
-        val cleanId = videoId.trim()
-        if (cleanId.isBlank()) return@withContext Result.success(false)
+    suspend fun fetchPlaybackTracking(videoId: String): Result<YouTubePlaybackTrackingInfo?> =
+        withContext(Dispatchers.IO) {
+            val cleanId = videoId.trim()
+            if (cleanId.isBlank()) return@withContext Result.success(null)
+            if (!youtubeRepo.isShareListeningActivityEnabled()) return@withContext Result.success(null)
+            val creds = youtubeRepo.currentCredentialsOrDefault()
+            if (!hasUsableCredentials(creds)) return@withContext Result.success(null)
+
+            val playerBody = buildJsonObject {
+                put("context", YouTubeMusicInnerTubeParser.buildInnerTubeContext(creds.clientVersion, creds.visitorData))
+                put("videoId", cleanId)
+                put("contentCheckOk", true)
+                put("racyCheckOk", true)
+                put(
+                    "playbackContext",
+                    buildJsonObject {
+                        put(
+                            "contentPlaybackContext",
+                            buildJsonObject {
+                                put("html5Preference", "HTML5_PREF_WANTS")
+                            }
+                        )
+                    }
+                )
+            }
+            val playerRoot = youtubeRepo.executeInnerTubePost("player", creds, playerBody, allowPublicFallback = false)
+                .getOrElse { return@withContext Result.failure(it) }
+
+            Result.success(YouTubeMusicPlaybackTrackingHelper.parsePlaybackTracking(cleanId, playerRoot))
+        }
+
+    /**
+     * Sends an authenticated `/api/stats/playback` ping (`SAPISIDHASH` + Cookie + `X-Goog-AuthUser`
+     * + `X-Goog-PageId` + `cpn` + `WEB_REMIX` params) matching YouTube Music web playback.
+     */
+    suspend fun sendVideostatsPlaybackPing(
+        tracking: YouTubePlaybackTrackingInfo,
+        params: YouTubePlaybackPingParams
+    ): Result<Boolean> = withContext(Dispatchers.IO) {
+        if (!youtubeRepo.isShareListeningActivityEnabled()) return@withContext Result.success(false)
         val creds = youtubeRepo.currentCredentialsOrDefault()
         if (!hasUsableCredentials(creds)) return@withContext Result.success(false)
 
-        val playerBody = buildJsonObject {
-            put("context", YouTubeMusicInnerTubeParser.buildInnerTubeContext(creds.clientVersion, creds.visitorData))
-            put("videoId", cleanId)
-            put(
-                "playbackContext",
-                buildJsonObject {
-                    put(
-                        "contentPlaybackContext",
-                        buildJsonObject {
-                            put("html5Preference", "HTML5_PREF_WANTS")
-                        }
-                    )
-                }
-            )
-        }
-        val playerRoot = youtubeRepo.executeInnerTubePost("player", creds, playerBody, allowPublicFallback = false)
-            .getOrElse { return@withContext Result.failure(it) }
+        val finalUrl = YouTubeMusicPlaybackTrackingHelper.buildPlaybackUrl(
+            tracking = tracking,
+            params = params,
+            clientVersion = creds.clientVersion
+        ) ?: return@withContext Result.success(false)
 
-        val playbackUrlRaw = playerRoot["playbackTracking"]?.asObjectOrNull()
-            ?.get("videostatsPlaybackUrl")?.asObjectOrNull()
-            ?.get("baseUrl")?.asStringOrNull()
-            ?: return@withContext Result.success(false)
-
-        val baseParsed = playbackUrlRaw.toHttpUrlOrNull()
-            ?: return@withContext Result.failure(IllegalStateException("Invalid YouTube playback tracking URL."))
-        val cpn = buildCpnNonce()
-        val finalUrl = baseParsed.newBuilder()
-            .setQueryParameter("ver", "2")
-            .setQueryParameter("cpn", cpn)
-            .setQueryParameter("c", "WEB_REMIX")
-            .setQueryParameter(
-                "cver",
-                creds.clientVersion.ifBlank { YouTubeMusicInnerTubeParser.DEFAULT_WEB_REMIX_VERSION }
-            )
-            .build()
-
-        val req = Request.Builder()
-            .url(finalUrl)
-            .get()
-            .header("Cookie", creds.cookieHeader)
-            .header("Origin", YouTubeMusicInnerTubeParser.YTM_ORIGIN)
-            .header("Referer", "${YouTubeMusicInnerTubeParser.YTM_ORIGIN}/")
-            .header("X-Goog-AuthUser", creds.authUserIndex.ifBlank { "0" })
-            .header("User-Agent", ANDROID_MOBILE_CHROME_UA)
-            .apply {
-                if (creds.pageId.isNotBlank()) header("X-Goog-PageId", creds.pageId)
-            }
-            .build()
+        val req = YouTubeMusicPlaybackTrackingHelper.buildAuthenticatedStatsRequest(
+            url = finalUrl,
+            creds = creds,
+            userAgent = ANDROID_MOBILE_CHROME_UA
+        ) ?: return@withContext Result.success(false)
 
         runCatching {
             okHttpClient.newCall(req).execute().use { resp ->
@@ -1226,11 +1226,56 @@ class YouTubeMusicOnlineRepository @Inject constructor(
         }
     }
 
-    private fun buildCpnNonce(): String {
-        val alphabet = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_"
-        return buildString(16) {
-            repeat(16) { append(alphabet[Random.nextInt(alphabet.length)]) }
+    /**
+     * Sends an authenticated `/api/stats/watchtime` progress or completion (`final=1`) ping so
+     * YouTube Music counts active listening duration toward Watch History and YouTube Music Recap.
+     */
+    suspend fun sendVideostatsWatchtimePing(
+        tracking: YouTubePlaybackTrackingInfo,
+        params: YouTubeWatchtimePingParams
+    ): Result<Boolean> = withContext(Dispatchers.IO) {
+        if (!youtubeRepo.isShareListeningActivityEnabled()) return@withContext Result.success(false)
+        val creds = youtubeRepo.currentCredentialsOrDefault()
+        if (!hasUsableCredentials(creds)) return@withContext Result.success(false)
+
+        val finalUrl = YouTubeMusicPlaybackTrackingHelper.buildWatchtimeUrl(
+            tracking = tracking,
+            params = params,
+            clientVersion = creds.clientVersion
+        ) ?: return@withContext Result.success(false)
+
+        val req = YouTubeMusicPlaybackTrackingHelper.buildAuthenticatedStatsRequest(
+            url = finalUrl,
+            creds = creds,
+            userAgent = ANDROID_MOBILE_CHROME_UA
+        ) ?: return@withContext Result.success(false)
+
+        runCatching {
+            okHttpClient.newCall(req).execute().use { resp ->
+                resp.isSuccessful || resp.code == 204
+            }
         }
+    }
+
+    /**
+     * Reports authenticated playback listening activity back to YouTube Music (`playbackTracking` /
+     * `videostatsPlaybackUrl`, matching `sigma67/ytmusicapi.add_history_item`) so YouTube Music
+     * recommendations, History, and Recap stay accurate for the signed-in Google account.
+     */
+    suspend fun reportPlaybackHistory(videoId: String): Result<Boolean> = withContext(Dispatchers.IO) {
+        val tracking = fetchPlaybackTracking(videoId)
+            .getOrElse { return@withContext Result.failure(it) }
+            ?: return@withContext Result.success(false)
+
+        sendVideostatsPlaybackPing(
+            tracking = tracking,
+            params = YouTubePlaybackPingParams(
+                cpn = YouTubeMusicPlaybackTrackingHelper.buildCpnNonce(),
+                currentTimeMs = 0L,
+                realTimeMs = 0L,
+                isPlaying = true
+            )
+        )
     }
 
     private fun computeCredsFingerprint(creds: YouTubeMusicCredentials, isAuth: Boolean): String {

@@ -174,8 +174,23 @@ class RexPlaybackManager @Inject constructor(
     @Volatile
     var killMusicOnExitEnabled: Boolean = false
         private set
-    private var listeningReportJob: Job? = null
-    private val sessionReportedKeys = HashSet<String>()
+    private val youtubeHistoryReporter by lazy {
+        com.rexmusic.app.data.youtube.YouTubeMusicPlaybackHistoryReporter(
+            scope = scope,
+            isReportingAllowed = {
+                val prefs = prefsRepo.preferences.first()
+                prefs.onlineModeEnabled &&
+                    prefs.shareListeningActivity &&
+                    prefs.activeOnlineSource != "SPOTIFY" &&
+                    prefs.youtubeMusicSession.isConnected &&
+                    !prefs.youtubeMusicSession.needsReauth
+            },
+            fetchTracking = youtubeOnlineRepo::fetchPlaybackTracking,
+            sendPlaybackPing = youtubeOnlineRepo::sendVideostatsPlaybackPing,
+            sendWatchtimePing = youtubeOnlineRepo::sendVideostatsWatchtimePing,
+            positionProvider = { _unifiedPositionMs.value }
+        )
+    }
 
     private var restoredOnce = false
     private var knownTrackIdsSnapshot: Set<Long> = emptySet()
@@ -225,6 +240,9 @@ class RexPlaybackManager @Inject constructor(
         artworkJob?.cancel()
         lyricsJob?.cancel()
         silenceAnalysisJob?.cancel()
+
+        // Flush active YouTube Music watchtime cleanly before prepareForIncomingTrack resets position to 0
+        youtubeHistoryReporter.finishCurrentSession(_unifiedPositionMs.value)
 
         // Synchronously halt previous track & arm incoming state BEFORE off-thread resolver suspends
         if (track.isOnlineStream || currentOnlineModeEnabled == true) {
@@ -566,7 +584,10 @@ class RexPlaybackManager @Inject constructor(
                 engine.isPlaying,
                 onlineExoPlayer.isPlaying
             ) { online, localPlay, exoPlay -> if (online) exoPlay else localPlay }
-                .collect { _unifiedIsPlaying.value = it }
+                .collect { playing ->
+                    _unifiedIsPlaying.value = playing
+                    youtubeHistoryReporter.updatePlayingState(playing, _unifiedPositionMs.value)
+                }
         }
         scope.launch {
             combine(
@@ -1352,7 +1373,7 @@ class RexPlaybackManager @Inject constructor(
         hasActivePlayIntent = false
         loadJob?.cancel()
         postStartWorkJob?.cancel()
-        listeningReportJob?.cancel()
+        youtubeHistoryReporter.finishCurrentSession(_unifiedPositionMs.value)
         engine.stop()
         onlineExoPlayer.stop()
         persistStateAsync()
@@ -1365,8 +1386,7 @@ class RexPlaybackManager @Inject constructor(
     fun clearOnlineSessionPlayback() {
         loadJob?.cancel()
         silenceAnalysisJob?.cancel()
-        listeningReportJob?.cancel()
-        synchronized(sessionReportedKeys) { sessionReportedKeys.clear() }
+        youtubeHistoryReporter.cancelWithoutFlush()
         val cur = _queue.value.getOrNull(_currentIndex.value)
         val hasOnlineQueue = _queue.value.any { it.isOnlineStream }
         if (_activeEngineOnline.value || cur?.isOnlineStream == true || hasOnlineQueue) {
@@ -1395,7 +1415,7 @@ class RexPlaybackManager @Inject constructor(
     private fun stopPlaybackForOnlineModeSwitch(goingOnline: Boolean) {
         loadJob?.cancel()
         silenceAnalysisJob?.cancel()
-        listeningReportJob?.cancel()
+        youtubeHistoryReporter.cancelWithoutFlush()
         val cur = _queue.value.getOrNull(_currentIndex.value) ?: return
         val shouldStop = if (goingOnline) !cur.isOnlineStream else cur.isOnlineStream
         if (shouldStop || goingOnline) {
@@ -1412,12 +1432,15 @@ class RexPlaybackManager @Inject constructor(
     }
 
     fun seekTo(positionMs: Long) {
+        val prevPos = _unifiedPositionMs.value
+        val clamped = positionMs.coerceAtLeast(0L)
         if (_activeEngineOnline.value) {
-            onlineExoPlayer.seekTo(positionMs)
+            onlineExoPlayer.seekTo(clamped)
         } else {
-            engine.seekTo(positionMs)
+            engine.seekTo(clamped)
         }
-        _unifiedPositionMs.value = positionMs.coerceAtLeast(0L)
+        _unifiedPositionMs.value = clamped
+        youtubeHistoryReporter.onSeek(prevPos, clamped)
         bumpTimelineSync()
         persistStateAsync()
     }
@@ -1498,30 +1521,26 @@ class RexPlaybackManager @Inject constructor(
     }
 
     private fun onTrackStarted(track: Track, completedPrevious: Track?) {
-        listeningReportJob?.cancel()
-
         val onlineVid = track.resolvedYoutubeVideoId
         if (track.isSpotifyStream) {
+            youtubeHistoryReporter.finishCurrentSession(
+                completedPrevious?.durationMs?.takeIf { it > 0L } ?: _unifiedPositionMs.value
+            )
             if (currentSpotifyShareListening) {
                 spotifySource?.recordLocalListeningEvent(track)
             }
         } else if (track.isOnlineStream && !onlineVid.isNullOrBlank()) {
-            listeningReportJob = scope.launch(Dispatchers.IO) {
-                delay(8_000L)
-                val prefs = prefsRepo.preferences.first()
-                if (!prefs.onlineModeEnabled || !prefs.shareListeningActivity) return@launch
-                if (prefs.activeOnlineSource == "SPOTIFY") return@launch
-                if (!prefs.youtubeMusicSession.isConnected || prefs.youtubeMusicSession.needsReauth) return@launch
-                val cur = _queue.value.getOrNull(_currentIndex.value)
-                if (cur?.resolvedYoutubeVideoId != onlineVid) return@launch
-                if (!_uiState.value.isPlaying) return@launch
-                val session = prefs.youtubeMusicSession
-                val reportKey = "${session.authUserIndex}|${session.handleOrEmail}|${session.displayName}|$onlineVid"
-                val shouldReport = synchronized(sessionReportedKeys) { sessionReportedKeys.add(reportKey) }
-                if (shouldReport) {
-                    youtubeOnlineRepo.reportPlaybackHistory(onlineVid)
-                }
-            }
+            youtubeHistoryReporter.startSession(
+                videoId = onlineVid,
+                durationMs = track.durationMs,
+                initialPositionMs = _unifiedPositionMs.value,
+                isPlaying = _unifiedIsPlaying.value,
+                previousSessionFinalPositionMs = completedPrevious?.durationMs?.takeIf { it > 0L }
+            )
+        } else {
+            youtubeHistoryReporter.finishCurrentSession(
+                completedPrevious?.durationMs?.takeIf { it > 0L } ?: _unifiedPositionMs.value
+            )
         }
 
         scope.launch(Dispatchers.IO) {
@@ -1537,6 +1556,11 @@ class RexPlaybackManager @Inject constructor(
     }
 
     private fun onCurrentTrackEnded(endedTrack: Track) {
+        if (endedTrack.isOnlineStream && !endedTrack.isSpotifyStream) {
+            youtubeHistoryReporter.finishCurrentSession(
+                endedTrack.durationMs.takeIf { it > 0L } ?: _unifiedPositionMs.value
+            )
+        }
         val nextIdx = computeNextIndex()
         if (nextIdx != null) {
             val target = _queue.value[nextIdx]
