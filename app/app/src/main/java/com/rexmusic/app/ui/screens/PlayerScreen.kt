@@ -3,6 +3,7 @@ package com.rexmusic.app.ui.screens
 import android.content.Context
 import android.database.ContentObserver
 import android.media.AudioManager
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
@@ -136,6 +137,7 @@ import coil3.request.ImageRequest
 import coil3.request.crossfade
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
+import com.kyant.backdrop.isRenderEffectSupported
 import com.kyant.shapes.Capsule
 import com.kyant.shapes.RoundedRectangle
 import com.rexmusic.app.domain.model.AlbumVisualizerStyle
@@ -152,6 +154,7 @@ import com.rexmusic.app.ui.components.RexLiquidSlider
 import com.rexmusic.app.ui.components.formatDurationMs
 import com.rexmusic.app.ui.theme.LocalRexGlassEnv
 import com.rexmusic.app.ui.theme.RexColors
+import com.rexmusic.app.ui.theme.RexLiquidGlassTokens
 import com.rexmusic.app.ui.theme.adaptiveLiquidGlass
 import com.rexmusic.app.ui.viewmodel.AudioLabViewModel
 import com.rexmusic.app.ui.viewmodel.PlaybackViewModel
@@ -330,10 +333,11 @@ fun PlayerScreen(
             )
         } else {
             // Layer 1 (Captured): Apple Music full-bleed blurred album art background + top/bottom glass contrast scrims
+            val supportsRenderEffect = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && isRenderEffectSupported()
             val bgCaptureModifier = when (parentEnv.quality) {
                 LiquidGlassQuality.FULL_REFRACTION -> Modifier.layerBackdrop(playerBackdrop)
-                LiquidGlassQuality.FROSTED -> Modifier.hazeSource(playerHaze)
-                LiquidGlassQuality.PERFORMANCE -> Modifier
+                LiquidGlassQuality.FROSTED,
+                LiquidGlassQuality.PERFORMANCE -> if (supportsRenderEffect) Modifier.hazeSource(playerHaze) else Modifier
             }
             Box(
                 modifier = Modifier
@@ -418,7 +422,7 @@ fun PlayerScreen(
                             RexLiquidIconCircle(
                                 onClick = onClose,
                                 size = 38.dp,
-                                surfaceColor = Color(0xFF101829).copy(alpha = 0.44f),
+                                surfaceColor = Color(0xFF101829).copy(alpha = RexLiquidGlassTokens.SHEET_TINT_QUALITY_ALPHA),
                                 isOverlaySurface = true
                             ) {
                                 Icon(Icons.Rounded.KeyboardArrowDown, "Collapse", tint = Color.White, modifier = Modifier.size(22.dp))
@@ -449,7 +453,7 @@ fun PlayerScreen(
                             RexLiquidIconCircle(
                                 onClick = onOpenAudioLab,
                                 size = 38.dp,
-                                surfaceColor = Color(0xFF101829).copy(alpha = 0.44f),
+                                surfaceColor = Color(0xFF101829).copy(alpha = RexLiquidGlassTokens.SHEET_TINT_QUALITY_ALPHA),
                                 isOverlaySurface = true
                             ) {
                                 Icon(Icons.Rounded.Equalizer, "Audio Lab", tint = playerEnv.accentColor, modifier = Modifier.size(20.dp))
@@ -567,7 +571,7 @@ fun PlayerScreen(
                             RexLiquidIconCircle(
                                 onClick = onClose,
                                 size = 44.dp,
-                                surfaceColor = Color(0xFF101829).copy(alpha = 0.44f),
+                                surfaceColor = Color(0xFF101829).copy(alpha = RexLiquidGlassTokens.SHEET_TINT_QUALITY_ALPHA),
                                 isOverlaySurface = true
                             ) {
                                 Icon(Icons.Rounded.KeyboardArrowDown, "Collapse", tint = Color.White, modifier = Modifier.size(26.dp))
@@ -596,7 +600,7 @@ fun PlayerScreen(
                             RexLiquidIconCircle(
                                 onClick = onOpenAudioLab,
                                 size = 44.dp,
-                                surfaceColor = Color(0xFF101829).copy(alpha = 0.44f),
+                                surfaceColor = Color(0xFF101829).copy(alpha = RexLiquidGlassTokens.SHEET_TINT_QUALITY_ALPHA),
                                 isOverlaySurface = true
                             ) {
                                 Icon(Icons.Rounded.Equalizer, "Audio Lab", tint = playerEnv.accentColor, modifier = Modifier.size(22.dp))
@@ -689,20 +693,50 @@ fun PlayerScreen(
                 .statusBarsPadding()
                 .padding(top = 56.dp, start = 20.dp, end = 20.dp)
         ) {
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(50))
-                    .background(Color(0xFF101829).copy(alpha = 0.88f))
-                    .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(50))
-                    .padding(horizontal = 16.dp, vertical = 8.dp)
-            ) {
-                Text(
-                    text = playerNotice.orEmpty(),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = Color.White,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+            if (parentEnv.isLiquidGlass) {
+                CompositionLocalProvider(LocalRexGlassEnv provides playerEnv) {
+                    Box(
+                        modifier = Modifier
+                            .adaptiveLiquidGlass(
+                                shape = Capsule(),
+                                tint = Color(0xFF101829).copy(alpha = RexLiquidGlassTokens.NOTICE_PILL_TINT_QUALITY_ALPHA),
+                                borderAlpha = 0.28f,
+                                blurRadius = RexLiquidGlassTokens.OVERLAY_BLUR_DP.dp,
+                                refractionHeight = RexLiquidGlassTokens.OVERLAY_REFRACTION_HEIGHT_DP.dp,
+                                refractionAmount = RexLiquidGlassTokens.OVERLAY_REFRACTION_AMOUNT_DP.dp,
+                                elevatedShadow = true,
+                                isOverlaySurface = true,
+                                chromaticDispersion = true,
+                                depthRefraction = true,
+                                innerGlowAlpha = RexLiquidGlassTokens.OVERLAY_INNER_SHADOW_ALPHA
+                            )
+                            .padding(horizontal = 16.dp, vertical = 8.dp)
+                    ) {
+                        Text(
+                            text = playerNotice.orEmpty(),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = Color.White,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            } else {
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(Color(0xFF101829).copy(alpha = 0.88f))
+                        .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(50))
+                        .padding(horizontal = 16.dp, vertical = 8.dp)
+                ) {
+                    Text(
+                        text = playerNotice.orEmpty(),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
         }
 
@@ -858,11 +892,14 @@ fun PlayerScreen(
                             )
                             .adaptiveLiquidGlass(
                                 shape = sheetShape,
-                                tint = Color(0xFF0B1326).copy(alpha = 0.68f),
-                                blurRadius = 24.dp,
-                                refractionHeight = 18.dp,
-                                refractionAmount = 28.dp,
+                                tint = Color(0xFF0B1326).copy(alpha = RexLiquidGlassTokens.SHEET_TINT_QUALITY_ALPHA),
+                                borderAlpha = 0.28f,
+                                blurRadius = RexLiquidGlassTokens.OVERLAY_BLUR_DP.dp,
+                                refractionHeight = RexLiquidGlassTokens.OVERLAY_REFRACTION_HEIGHT_DP.dp,
+                                refractionAmount = RexLiquidGlassTokens.OVERLAY_REFRACTION_AMOUNT_DP.dp,
                                 chromaticDispersion = true,
+                                depthRefraction = true,
+                                innerGlowAlpha = RexLiquidGlassTokens.OVERLAY_INNER_SHADOW_ALPHA,
                                 elevatedShadow = true,
                                 isOverlaySurface = true
                             )
@@ -1167,10 +1204,14 @@ private fun PlayerControlConsole(
             .fillMaxWidth()
             .adaptiveLiquidGlass(
                 shape = RoundedRectangle(if (compact) 26.dp else 30.dp),
-                tint = Color(0xFF0A101D).copy(alpha = 0.44f),
-                blurRadius = 18.dp,
-                refractionHeight = 14.dp,
-                refractionAmount = 24.dp,
+                tint = Color(0xFF0A101D).copy(alpha = RexLiquidGlassTokens.SHEET_TINT_QUALITY_ALPHA),
+                borderAlpha = 0.28f,
+                blurRadius = RexLiquidGlassTokens.OVERLAY_BLUR_DP.dp,
+                refractionHeight = RexLiquidGlassTokens.OVERLAY_REFRACTION_HEIGHT_DP.dp,
+                refractionAmount = RexLiquidGlassTokens.OVERLAY_REFRACTION_AMOUNT_DP.dp,
+                chromaticDispersion = true,
+                depthRefraction = true,
+                innerGlowAlpha = RexLiquidGlassTokens.OVERLAY_INNER_SHADOW_ALPHA,
                 elevatedShadow = true,
                 isOverlaySurface = true
             )
