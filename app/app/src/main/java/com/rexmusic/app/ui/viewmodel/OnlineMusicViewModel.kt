@@ -486,6 +486,20 @@ class OnlineMusicViewModel @Inject constructor(
         }
     }
 
+    fun refreshYouTubeLibrary() {
+        if (ytImportProgress.value.isSyncing) return
+        viewModelScope.launch {
+            _statusMessage.value = "Refreshing YouTube Music library..."
+            val res = youtubeRepo.ensureVerifiedAndAutoSync(forceRefresh = true)
+            onlineRepo.refreshSavedAlbumsAndArtists()
+            res.onSuccess { count ->
+                _statusMessage.value = "Synced $count tracks from YouTube Music"
+            }.onFailure { err ->
+                _statusMessage.value = err.message ?: "Couldn't refresh YouTube Music library."
+            }
+        }
+    }
+
     fun refreshOnlineHome(forceRefresh: Boolean = true) {
         homeLoadJob?.cancel()
         homeLoadJob = viewModelScope.launch {
@@ -1200,6 +1214,36 @@ class OnlineMusicViewModel @Inject constructor(
         pushHistory: Boolean = false,
         artistNameHint: String = ""
     ) {
+        if (channelId.startsWith("spotify:dz_artist:")) {
+            artistLoadJob?.cancel()
+            _detailModal.value = null
+            if (!pushHistory) artistBackStack.clear()
+            else _artistScreenState.value?.let { existing ->
+                if (existing.channelId != channelId) artistBackStack.addLast(existing)
+            }
+            _canPopArtistHistory.value = artistBackStack.isNotEmpty()
+            _artistAllSongsExpanded.value = false
+            _artistAllSongsList.value = emptyList()
+            _artistError.value = null
+            _artistLoadingHint.value = (artistNameHint.ifBlank { "Artist" }) to fallbackArtworkUrl
+            _artistScreenState.value = null
+            _isLoadingArtist.value = true
+            _artistNavigationNonce.value = _artistNavigationNonce.value + 1L
+            artistLoadJob = viewModelScope.launch {
+                val res = kotlinx.coroutines.withTimeoutOrNull(10_000L) {
+                    spotifySource.fetchDeezerArtistDetailDirect(channelId, artistNameHint)
+                } ?: Result.failure(IllegalStateException("Artist lookup timed out — please retry."))
+                res.onSuccess { detail ->
+                    _artistLoadingHint.value = null
+                    _artistScreenState.value = detail.copy(artworkUrl = detail.artworkUrl ?: fallbackArtworkUrl)
+                }.onFailure { err ->
+                    _artistLoadingHint.value = null
+                    _artistError.value = err.message ?: "Couldn't load artist right now."
+                }
+                _isLoadingArtist.value = false
+            }
+            return
+        }
         if (channelId.startsWith("spotify:artist:")) {
             artistLoadJob?.cancel()
             _detailModal.value = null
@@ -1535,6 +1579,24 @@ class OnlineMusicViewModel @Inject constructor(
         titleHint: String = "",
         cachedTracksHint: List<OnlineCatalogTrack> = emptyList()
     ) {
+        if (browseId.startsWith("spotify:dz_playlist:")) {
+            detailLoadJob?.cancel()
+            detailLoadJob = viewModelScope.launch {
+                _isLoadingDetail.value = true
+                val res = kotlinx.coroutines.withTimeoutOrNull(10_000L) {
+                    spotifySource.fetchDeezerPlaylistDetail(browseId)
+                } ?: Result.failure(IllegalStateException("Playlist lookup timed out — please retry."))
+                res.onSuccess { detail ->
+                    _detailModal.value = OnlineDetailModalState.Playlist(
+                        detail.copy(artworkUrl = detail.artworkUrl ?: fallbackArtworkUrl)
+                    )
+                }.onFailure { err ->
+                    _statusMessage.value = err.message ?: "Couldn't load playlist"
+                }
+                _isLoadingDetail.value = false
+            }
+            return
+        }
         if (browseId.startsWith("spotify:playlist:")) {
             detailLoadJob?.cancel()
             val spPlaylistId = browseId.removePrefix("spotify:playlist:")

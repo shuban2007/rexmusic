@@ -1237,8 +1237,42 @@ fun LibraryScreen(
                         Text(sortOption.label, style = MaterialTheme.typography.labelLarge, color = RexColors.TextPrimary)
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(onClick = { libraryViewModel.rescanAll() }, modifier = Modifier.size(34.dp)) {
-                            Icon(Icons.Rounded.Refresh, "Rescan", tint = RexColors.TextSecondary, modifier = Modifier.size(19.dp))
+                        val isRefreshingActiveSource = if (isSpotifyActive) {
+                            spotifyImportProgress.isImporting
+                        } else if (onlineModeEnabled) {
+                            ytImportProgress.isSyncing
+                        } else {
+                            false
+                        }
+                        IconButton(
+                            onClick = {
+                                when {
+                                    isSpotifyActive -> onlineMusicViewModel.syncSpotifyLibrary()
+                                    onlineModeEnabled -> onlineMusicViewModel.refreshYouTubeLibrary()
+                                    else -> libraryViewModel.rescanAll()
+                                }
+                            },
+                            enabled = !isRefreshingActiveSource,
+                            modifier = Modifier.size(34.dp)
+                        ) {
+                            if (isRefreshingActiveSource) {
+                                androidx.compose.material3.CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp,
+                                    color = if (isSpotifyActive) RexColors.EmeraldGlow else env.accentColor
+                                )
+                            } else {
+                                Icon(
+                                    Icons.Rounded.Refresh,
+                                    contentDescription = when {
+                                        isSpotifyActive -> "Refresh Spotify Library"
+                                        onlineModeEnabled -> "Refresh YouTube Music Library"
+                                        else -> "Rescan Local Library"
+                                    },
+                                    tint = RexColors.TextPrimary,
+                                    modifier = Modifier.size(19.dp)
+                                )
+                            }
                         }
                         if (selectedTab in setOf(LibraryTab.ALL, LibraryTab.PLAYLISTS, LibraryTab.ALBUMS, LibraryTab.ARTISTS)) {
                             IconButton(onClick = { isGridView = !isGridView }, modifier = Modifier.size(34.dp)) {

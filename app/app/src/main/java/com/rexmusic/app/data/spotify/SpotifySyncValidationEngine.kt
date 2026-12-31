@@ -158,7 +158,7 @@ class SpotifySyncValidationEngine @Inject constructor(
                 val cdReport = _report.value.copy(
                     overallState = SpotifyHealthState.RATE_LIMITED,
                     summary = notice.message,
-                    recommendedAction = "Switch to YouTube Music or wait ${SpotifyRateLimitInterceptor.formatDuration(activeCdSec)}",
+                    recommendedAction = "Keep using RexMusic normally — likes & playlist edits are cached and will sync automatically in ~${SpotifyRateLimitInterceptor.formatDuration(activeCdSec)}",
                     lastCheckedAtMs = clockMs(),
                     lastHttpCode = 429
                 )

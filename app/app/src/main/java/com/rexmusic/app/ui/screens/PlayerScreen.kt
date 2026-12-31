@@ -545,7 +545,7 @@ fun PlayerScreen(
                                     onToggleMute = toggleMute,
                                     onOpenLyrics = onOpenLyrics,
                                     onShowQueue = { showQueueSheet = true },
-                                    onArtistClick = { track?.let { onOpenArtist(it.artist, it.albumArtist) } },
+                                    onArtistClick = { clickedArtist -> onOpenArtist(clickedArtist, "") },
                                     onOpenAlbum = onOpenAlbum,
                                     downloadState = trackDownloadState,
                                     onDownloadClick = { playbackViewModel.downloadCurrentTrack() },
@@ -678,7 +678,7 @@ fun PlayerScreen(
                                 onToggleMute = toggleMute,
                                 onOpenLyrics = onOpenLyrics,
                                 onShowQueue = { showQueueSheet = true },
-                                onArtistClick = { track?.let { onOpenArtist(it.artist, it.albumArtist) } },
+                                onArtistClick = { clickedArtist -> onOpenArtist(clickedArtist, "") },
                                 onOpenAlbum = onOpenAlbum,
                                 downloadState = trackDownloadState,
                                 onDownloadClick = { playbackViewModel.downloadCurrentTrack() }

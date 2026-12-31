@@ -263,6 +263,45 @@ fun HomeScreen(
             }
         }
 
+        // Prominent Search Bar right above Audio Lab / Online Mix / Devices pills
+        item(key = "home_top_search_bar") {
+            val searchPlaceholder = when {
+                onlineModeEnabled && activeOnlineSource == "SPOTIFY" ->
+                    "Search Spotify, artists, albums..."
+                onlineModeEnabled ->
+                    "Search YouTube Music, songs, artists..."
+                else ->
+                    "Search songs, artists, albums..."
+            }
+            RexGlassCard(
+                tint = homeCardTint(env, env.accentColor, legacyAlpha = 0.10f, glassWeight = 0.16f),
+                shape = RoundedCornerShape(999.dp),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                onClick = onOpenSearch
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Search,
+                        contentDescription = "Search",
+                        tint = RexColors.TextSecondary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Text(
+                        text = searchPlaceholder,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = RexColors.TextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+        }
+
         // Unified Top 3 Linear Pill Shortcuts (Audio Lab • Smart Mix / Online Radio • Devices)
         item {
             Row(
@@ -491,21 +530,18 @@ fun HomeScreen(
                     RexGlassCard(tint = homeCardTint(env, RexColors.WarmAmber, legacyAlpha = 0.16f, glassWeight = 0.20f)) {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text(
-                                "Spotify API Limit • Wait $waitLabel",
+                                "Spotify Sync Temporarily Paused (~$waitLabel)",
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.SemiBold,
                                 color = RexColors.TextPrimary
                             )
                             Text(
-                                "Spotify paused requests for your app — this limit comes from Spotify, not RexMusic. Cached playlists & mixes stay available. Try YouTube Music while Spotify cools down.",
+                                "This pause comes from Spotify's rate limit, not RexMusic. Keep using Spotify normally — search automatically falls back to Deezer, and your likes & playlist edits are cached locally to sync in small batches in the background once the limit lifts.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = RexColors.TextSecondary
                             )
-                            Button(
-                                onClick = onSwitchToYouTubeMusic,
-                                colors = ButtonDefaults.buttonColors(containerColor = RexColors.EmeraldGlow)
-                            ) {
-                                Text("Switch to YouTube Music", color = Color.Black, fontWeight = FontWeight.SemiBold)
+                            OutlinedButton(onClick = onSwitchToYouTubeMusic) {
+                                Text("Optional: Switch to YouTube Music", maxLines = 1)
                             }
                         }
                     }

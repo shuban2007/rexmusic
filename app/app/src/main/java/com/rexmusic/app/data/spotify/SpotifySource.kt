@@ -738,7 +738,32 @@ class SpotifySource @Inject constructor(
         val trimmed = query.trim()
         if (trimmed.isBlank()) return@withContext Result.success(OnlineSearchBundle())
 
+        val supportsDeezerFallback = filter in setOf(
+            OnlineSearchFilter.ALL,
+            OnlineSearchFilter.SONGS,
+            OnlineSearchFilter.ARTISTS,
+            OnlineSearchFilter.ALBUMS,
+            OnlineSearchFilter.PLAYLISTS
+        )
+
+        val activeCdSec = SpotifyRateLimitInterceptor.activeCooldownSeconds()
+        if (activeCdSec > 0 && supportsDeezerFallback) {
+            val waitLabel = SpotifyRateLimitInterceptor.formatDuration(activeCdSec)
+            return@withContext searchViaDeezerFallback(
+                query = trimmed,
+                filter = filter,
+                fallbackNotice = "Spotify search is temporarily paused by Spotify's rate limit (~$waitLabel). Showing results from Deezer — playback and browsing still work normally, and likes/playlists sync in the background once unlocked."
+            )
+        }
+
         val token = authManager.getValidAccessToken().getOrElse {
+            if (supportsDeezerFallback) {
+                return@withContext searchViaDeezerFallback(
+                    query = trimmed,
+                    filter = filter,
+                    fallbackNotice = "Spotify is temporarily unavailable right now. Showing search results from Deezer."
+                )
+            }
             return@withContext Result.failure(
                 IllegalStateException("Connect your Spotify account in Settings to search Spotify.")
             )
@@ -790,6 +815,18 @@ class SpotifySource @Inject constructor(
                 }
                 if (!page1.isSuccessful) {
                     val code = page1.code()
+                    if (supportsDeezerFallback && (code == 429 || code >= 500)) {
+                        val reason = if (code == 429) {
+                            "Spotify's rate limit is active right now"
+                        } else {
+                            "Spotify returned HTTP $code"
+                        }
+                        return@coroutineScope searchViaDeezerFallback(
+                            query = trimmed,
+                            filter = filter,
+                            fallbackNotice = "Spotify search is temporarily unavailable ($reason). Showing results from Deezer — playback still works normally and edits cache in the background."
+                        )
+                    }
                     val msg = when (code) {
                         401 -> RexErrorTranslator.SPOTIFY_RELOGIN_MESSAGE
                         403 -> "Spotify denied search access. Confirm your account is allowlisted in Spotify Developer Dashboard."
@@ -863,8 +900,173 @@ class SpotifySource @Inject constructor(
                 )
             }
         } catch (t: Throwable) {
+            if (supportsDeezerFallback && RexErrorTranslator.isTransientNetwork(t)) {
+                return@withContext searchViaDeezerFallback(
+                    query = trimmed,
+                    filter = filter,
+                    fallbackNotice = "Spotify search is temporarily unreachable. Showing results from Deezer."
+                )
+            }
             Result.failure(
                 IllegalStateException(RexErrorTranslator.translatePlaybackFailure("Spotify search", t).message, t)
+            )
+        }
+    }
+
+    internal suspend fun searchViaDeezerFallback(
+        query: String,
+        filter: OnlineSearchFilter,
+        fallbackNotice: String,
+        deezerBaseUrl: String = "https://api.deezer.com"
+    ): Result<OnlineSearchBundle> = withContext(Dispatchers.IO) {
+        val enc = java.net.URLEncoder.encode(query.trim(), "UTF-8")
+        val wantSongs = filter == OnlineSearchFilter.ALL || filter == OnlineSearchFilter.SONGS
+        val wantArtists = filter == OnlineSearchFilter.ALL || filter == OnlineSearchFilter.ARTISTS
+        val wantAlbums = filter == OnlineSearchFilter.ALL || filter == OnlineSearchFilter.ALBUMS
+        val wantPlaylists = filter == OnlineSearchFilter.ALL || filter == OnlineSearchFilter.PLAYLISTS
+
+        val fetchFailed = AtomicBoolean(false)
+
+        suspend fun fetchArray(path: String): JsonArray? = runCatching {
+            val req = Request.Builder()
+                .url("$deezerBaseUrl$path")
+                .header("Accept", "application/json")
+                .build()
+            publicMetaClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) {
+                    fetchFailed.set(true)
+                    return@use null
+                }
+                val root = cacheJson.parseToJsonElement(resp.body.string()).jsonObject
+                if (root.containsKey("error")) {
+                    fetchFailed.set(true)
+                    return@use null
+                }
+                root["data"] as? JsonArray
+            }
+        }.onFailure {
+            fetchFailed.set(true)
+        }.getOrNull()
+
+        return@withContext coroutineScope {
+            val tracksDef = if (wantSongs) async { fetchArray("/search/track?q=$enc&limit=20") } else null
+            val artistsDef = if (wantArtists) async { fetchArray("/search/artist?q=$enc&limit=12") } else null
+            val albumsDef = if (wantAlbums) async { fetchArray("/search/album?q=$enc&limit=12") } else null
+            val playlistsDef = if (wantPlaylists) async { fetchArray("/search/playlist?q=$enc&limit=12") } else null
+
+            val songs = tracksDef?.await()?.mapNotNull { el ->
+                val obj = el as? JsonObject ?: return@mapNotNull null
+                val tid = obj["id"]?.jsonPrimitive?.longOrNull ?: return@mapNotNull null
+                val title = obj["title"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                val artObj = obj["artist"] as? JsonObject
+                val artistName = artObj?.get("name")?.jsonPrimitive?.contentOrNull.orEmpty().ifBlank { "Artist" }
+                val artId = artObj?.get("id")?.jsonPrimitive?.longOrNull
+                val albObj = obj["album"] as? JsonObject
+                val albTitle = albObj?.get("title")?.jsonPrimitive?.contentOrNull.orEmpty()
+                val albId = albObj?.get("id")?.jsonPrimitive?.longOrNull
+                val albArt = albObj?.get("cover_big")?.jsonPrimitive?.contentOrNull
+                    ?: albObj?.get("cover_xl")?.jsonPrimitive?.contentOrNull
+                    ?: albObj?.get("cover_medium")?.jsonPrimitive?.contentOrNull
+                val durMs = (obj["duration"]?.jsonPrimitive?.longOrNull ?: 0L) * 1000L
+                OnlineCatalogTrack(
+                    videoId = "sp:dz_$tid",
+                    title = title,
+                    artist = artistName,
+                    album = albTitle,
+                    durationMs = durMs,
+                    artworkUrl = albArt,
+                    artistBrowseId = artId?.let { "spotify:dz_artist:$it" },
+                    albumBrowseId = albId?.let { "spotify:dz_album:$it" }
+                )
+            }.orEmpty().distinctBy { it.videoId }
+
+            val artists = artistsDef?.await()?.mapNotNull { el ->
+                val obj = el as? JsonObject ?: return@mapNotNull null
+                val aid = obj["id"]?.jsonPrimitive?.longOrNull ?: return@mapNotNull null
+                val name = obj["name"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                val pic = obj["picture_big"]?.jsonPrimitive?.contentOrNull
+                    ?: obj["picture_xl"]?.jsonPrimitive?.contentOrNull
+                    ?: obj["picture_medium"]?.jsonPrimitive?.contentOrNull
+                val fans = obj["nb_fan"]?.jsonPrimitive?.longOrNull ?: 0L
+                val fansLabel = when {
+                    fans >= 1_000_000L -> String.format(java.util.Locale.US, "%.1fM", fans / 1_000_000.0)
+                    fans >= 1_000L -> "${fans / 1_000L}K"
+                    fans > 0L -> fans.toString()
+                    else -> ""
+                }
+                OnlineCatalogCard(
+                    itemType = OnlineItemType.ARTIST,
+                    title = name,
+                    subtitle = if (fansLabel.isNotBlank()) "$fansLabel fans • Deezer" else "Artist • Deezer",
+                    artworkUrl = pic,
+                    browseId = "spotify:dz_artist:$aid"
+                )
+            }.orEmpty().distinctBy { it.browseId }
+
+            val albums = albumsDef?.await()?.mapNotNull { el ->
+                val obj = el as? JsonObject ?: return@mapNotNull null
+                val alid = obj["id"]?.jsonPrimitive?.longOrNull ?: return@mapNotNull null
+                val title = obj["title"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                val artistName = (obj["artist"] as? JsonObject)?.get("name")?.jsonPrimitive?.contentOrNull.orEmpty()
+                val cover = obj["cover_big"]?.jsonPrimitive?.contentOrNull
+                    ?: obj["cover_xl"]?.jsonPrimitive?.contentOrNull
+                    ?: obj["cover_medium"]?.jsonPrimitive?.contentOrNull
+                OnlineCatalogCard(
+                    itemType = OnlineItemType.ALBUM,
+                    title = title,
+                    subtitle = listOf(artistName, "Deezer").filter { it.isNotBlank() }.joinToString(" • "),
+                    artworkUrl = cover,
+                    browseId = "spotify:dz_album:$alid"
+                )
+            }.orEmpty().distinctBy { it.browseId }
+
+            val playlists = playlistsDef?.await()?.mapNotNull { el ->
+                val obj = el as? JsonObject ?: return@mapNotNull null
+                val pid = obj["id"]?.jsonPrimitive?.longOrNull ?: return@mapNotNull null
+                val title = obj["title"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                val creator = (obj["user"] as? JsonObject)?.get("name")?.jsonPrimitive?.contentOrNull.orEmpty()
+                val count = obj["nb_tracks"]?.jsonPrimitive?.longOrNull ?: 0L
+                val cover = obj["picture_big"]?.jsonPrimitive?.contentOrNull
+                    ?: obj["picture_xl"]?.jsonPrimitive?.contentOrNull
+                    ?: obj["picture_medium"]?.jsonPrimitive?.contentOrNull
+                OnlineCatalogCard(
+                    itemType = OnlineItemType.PLAYLIST,
+                    title = title,
+                    subtitle = listOfNotNull(
+                        creator.takeIf { it.isNotBlank() },
+                        if (count > 0L) "$count tracks" else null,
+                        "Deezer"
+                    ).joinToString(" • "),
+                    artworkUrl = cover,
+                    browseId = "spotify:dz_playlist:$pid"
+                )
+            }.orEmpty().distinctBy { it.browseId }
+
+            if (songs.isEmpty() && artists.isEmpty() && albums.isEmpty() && playlists.isEmpty() && fetchFailed.get()) {
+                return@coroutineScope Result.failure(
+                    IllegalStateException("Spotify is rate-limited and Deezer fallback search couldn't be reached right now.")
+                )
+            }
+
+            val topResult = com.rexmusic.app.data.youtube.YouTubeMusicOnlineParser.computeBestTopResult(
+                query = query,
+                fallbackTop = null,
+                songs = songs,
+                artists = artists,
+                albums = albums,
+                playlists = playlists
+            )
+
+            Result.success(
+                OnlineSearchBundle(
+                    query = query,
+                    topResult = topResult,
+                    songs = songs,
+                    artists = artists,
+                    albums = albums,
+                    playlists = playlists,
+                    sourceFallbackNotice = fallbackNotice
+                )
             )
         }
     }
@@ -1733,6 +1935,82 @@ class SpotifySource @Inject constructor(
             }
         }
     }
+
+    suspend fun fetchDeezerPlaylistDetail(rawBrowseId: String): Result<com.rexmusic.app.domain.model.OnlinePlaylistDetail> = withContext(Dispatchers.IO) {
+        val dzPlaylistId = rawBrowseId.removePrefix("spotify:dz_playlist:").trim()
+        if (dzPlaylistId.isBlank()) return@withContext Result.failure(IllegalArgumentException("Playlist unavailable"))
+        return@withContext runCatching {
+            val req = Request.Builder().url("https://api.deezer.com/playlist/$dzPlaylistId").build()
+            publicMetaClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) error("Couldn't load playlist details from Deezer right now.")
+                val root = cacheJson.parseToJsonElement(resp.body.string()).jsonObject
+                val title = root["title"]?.jsonPrimitive?.contentOrNull.orEmpty().ifBlank { "Playlist" }
+                val creator = (root["creator"] as? JsonObject)?.get("name")?.jsonPrimitive?.contentOrNull.orEmpty()
+                val cover = root["picture_xl"]?.jsonPrimitive?.contentOrNull
+                    ?: root["picture_big"]?.jsonPrimitive?.contentOrNull
+                    ?: root["picture_medium"]?.jsonPrimitive?.contentOrNull
+                val tracksData = (root["tracks"] as? JsonObject)?.get("data") as? JsonArray
+                val tracks = tracksData?.mapNotNull { el ->
+                    val obj = el as? JsonObject ?: return@mapNotNull null
+                    val tid = obj["id"]?.jsonPrimitive?.longOrNull ?: return@mapNotNull null
+                    val tTitle = obj["title"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                    val tArtist = (obj["artist"] as? JsonObject)?.get("name")?.jsonPrimitive?.contentOrNull.orEmpty()
+                    val tAlbum = (obj["album"] as? JsonObject)?.get("title")?.jsonPrimitive?.contentOrNull.orEmpty()
+                    val tArt = (obj["album"] as? JsonObject)?.get("cover_big")?.jsonPrimitive?.contentOrNull
+                        ?: (obj["album"] as? JsonObject)?.get("cover_medium")?.jsonPrimitive?.contentOrNull
+                        ?: cover
+                    val durMs = (obj["duration"]?.jsonPrimitive?.longOrNull ?: 0L) * 1000L
+                    OnlineCatalogTrack(
+                        videoId = "sp:dz_$tid",
+                        title = tTitle,
+                        artist = tArtist,
+                        album = tAlbum,
+                        durationMs = durMs,
+                        artworkUrl = tArt
+                    )
+                }.orEmpty()
+                com.rexmusic.app.domain.model.OnlinePlaylistDetail(
+                    browseId = "spotify:dz_playlist:$dzPlaylistId",
+                    title = title,
+                    subtitle = listOf(creator, "${tracks.size} tracks", "Deezer").filter { it.isNotBlank() }.joinToString(" • "),
+                    artworkUrl = cover,
+                    tracks = tracks
+                )
+            }
+        }
+    }
+
+    suspend fun fetchDeezerArtistDetailDirect(rawBrowseId: String, artistNameHint: String): Result<OnlineArtistDetail> =
+        withContext(Dispatchers.IO) {
+            val dzArtistId = rawBrowseId.removePrefix("spotify:dz_artist:").trim()
+            val resolvedName = if (artistNameHint.isNotBlank()) artistNameHint else runCatching {
+                val req = Request.Builder().url("https://api.deezer.com/artist/$dzArtistId").build()
+                publicMetaClient.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) ""
+                    else cacheJson.parseToJsonElement(resp.body.string()).jsonObject["name"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                }
+            }.getOrDefault("")
+            if (resolvedName.isBlank()) return@withContext Result.failure(IllegalStateException("Artist unavailable on Deezer right now."))
+            val fb = defaultFetchDeezerArtistCatalogFallback(
+                artistName = resolvedName,
+                spotifyArtistId = "dz_$dzArtistId",
+                includeSongs = true,
+                includeReleases = true
+            ) ?: return@withContext Result.failure(IllegalStateException("Artist details unavailable on Deezer right now."))
+            Result.success(
+                OnlineArtistDetail(
+                    channelId = "spotify:dz_artist:$dzArtistId",
+                    name = resolvedName,
+                    subscribersText = fb.fansText,
+                    artworkUrl = fb.artworkUrl,
+                    topSongs = fb.topSongs,
+                    albums = fb.albums,
+                    singles = fb.singles,
+                    featuredOn = fb.compilations,
+                    relatedArtists = fb.relatedArtists
+                )
+            )
+        }
 
     private suspend fun defaultFetchItunesArtistCatalogFallback(
         artistName: String,

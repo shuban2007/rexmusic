@@ -807,6 +807,26 @@ private fun OnlineSearchContent(
             contentPadding = PaddingValues(bottom = rexChromeBottomPadding()),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
+            if (!bundle.sourceFallbackNotice.isNullOrBlank()) {
+                item(key = "online_search_fallback_notice") {
+                    RexGlassCard(tint = searchCardTint(env, RexColors.WarmAmber, legacyAlpha = 0.16f, glassWeight = 0.20f)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(
+                                "Searching via Deezer",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = RexColors.WarmAmber
+                            )
+                            Text(
+                                bundle.sourceFallbackNotice.orEmpty(),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = RexColors.TextSecondary
+                            )
+                        }
+                    }
+                }
+            }
+
             if (!searchError.isNullOrBlank()) {
                 item(key = "online_search_err") {
                     RexGlassCard(tint = searchCardTint(env, RexColors.CrimsonRose, legacyAlpha = 0.16f, glassWeight = 0.22f)) {

@@ -13,6 +13,7 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.rexmusic.app.data.spotify.MutationDrainOutcome
+import com.rexmusic.app.data.spotify.SpotifyMutationCacheEngine
 import com.rexmusic.app.data.spotify.SpotifySyncRepository
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
@@ -28,8 +29,16 @@ class SpotifyPendingMutationWorker @AssistedInject constructor(
     override suspend fun doWork(): Result {
         return when (val outcome = syncRepository.drainPendingMutations()) {
             is MutationDrainOutcome.Success -> Result.success()
+            is MutationDrainOutcome.HasMore -> {
+                enqueue(applicationContext, delayMs = outcome.nextDelayMs, replaceExisting = true)
+                Result.success()
+            }
             is MutationDrainOutcome.RateLimited -> {
-                enqueue(applicationContext, delayMs = outcome.retryAfterMs)
+                enqueue(
+                    applicationContext,
+                    delayMs = outcome.retryAfterMs.coerceAtLeast(SpotifyMutationCacheEngine.POST_COOLDOWN_BUFFER_MS),
+                    replaceExisting = true
+                )
                 Result.success()
             }
             is MutationDrainOutcome.NeedsRetry -> Result.retry()
@@ -39,21 +48,38 @@ class SpotifyPendingMutationWorker @AssistedInject constructor(
     companion object {
         const val WORK_NAME = "rexmusic_spotify_pending_mutations"
 
-        fun enqueue(context: Context, delayMs: Long? = null) {
+        fun enqueue(
+            context: Context,
+            delayMs: Long? = null,
+            replaceExisting: Boolean = false
+        ) {
             val constraints = Constraints.Builder()
                 .setRequiredNetworkType(NetworkType.CONNECTED)
                 .build()
             val builder = OneTimeWorkRequestBuilder<SpotifyPendingMutationWorker>()
                 .setConstraints(constraints)
-                .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 15, TimeUnit.SECONDS)
+                .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
             if (delayMs != null && delayMs > 0L) {
                 builder.setInitialDelay(delayMs, TimeUnit.MILLISECONDS)
             }
-            WorkManager.getInstance(context).enqueueUniqueWork(
-                WORK_NAME,
-                ExistingWorkPolicy.APPEND_OR_REPLACE,
-                builder.build()
-            )
+            val policy = if (replaceExisting) {
+                ExistingWorkPolicy.REPLACE
+            } else {
+                ExistingWorkPolicy.APPEND_OR_REPLACE
+            }
+            runCatching {
+                WorkManager.getInstance(context).enqueueUniqueWork(
+                    WORK_NAME,
+                    policy,
+                    builder.build()
+                )
+            }
+        }
+
+        fun scheduleAfterCooldown(context: Context, cooldownUntilMs: Long) {
+            val remMs = (cooldownUntilMs - System.currentTimeMillis()).coerceAtLeast(0L)
+            val delayMs = remMs + SpotifyMutationCacheEngine.POST_COOLDOWN_BUFFER_MS
+            enqueue(context, delayMs = delayMs, replaceExisting = true)
         }
     }
 }

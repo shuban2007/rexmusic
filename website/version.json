@@ -1,20 +1,22 @@
 {
-  "versionCode": 80,
-  "versionName": "1.0.63",
-  "publishedAt": "2026-12-31",
+  "versionCode": 81,
+  "versionName": "1.0.64",
+  "publishedAt": "2027-01-01",
   "downloadPageUrl": "https://rexmusic.antideploy.app/download",
-  "apkUrl": "https://github.com/shuban2007/rexmusic/releases/download/v1.0.63/RexMusic-1.0.63.apk",
-  "githubReleaseUrl": "https://github.com/shuban2007/rexmusic/releases/tag/v1.0.63",
-  "fileName": "RexMusic-1.0.63.apk",
-  "fileSizeLabel": "87.0 MB",
+  "apkUrl": "https://github.com/shuban2007/rexmusic/releases/download/v1.0.64/RexMusic-1.0.64.apk",
+  "githubReleaseUrl": "https://github.com/shuban2007/rexmusic/releases/tag/v1.0.64",
+  "fileName": "RexMusic-1.0.64.apk",
+  "fileSizeLabel": "88.9 MB",
   "minAndroid": "Android 8+",
   "targetSdk": 35,
-  "sha256": "712ddc95195850892f52ebe0fa0e0eb0ec0bbe45bee59558d8f24b1e22264c52",
+  "sha256": "90435157015cb8699b8065ce6153a5598ec15d9bf6eb02d3ec214fa5dcf51780",
   "releaseNotes": [
-    "Added YouTubeSessionIsolationEngine to dynamically audit and isolate every saved Google account's Home feed, Room library owner tag, pinned YT playlists, saved albums, favorite playlists, and subscribed/pinned YT artists without ever merging or wiping Spotify or local library preferences",
-    "Added strict sessionEpoch + active accountId fencing and in-flight job cancellation across YouTubeMusicRepository, YouTubeMusicOnlineRepository, and OnlineMusicViewModel so switching accounts never lets an older sync or Home fetch overwrite the newly selected account",
-    "Added direct in-app APK Download & Install inside the Update dialog and Settings -> App Updates with live progress bar, SHA-256 integrity verification, Cancel/Retry, and FileProvider Android Package Installer launch (handling Android 8+ install permission cleanly)",
-    "Added background WorkManager update checks (every 6 hours when connected to the internet, even when the app is closed) with deduplicated Android update notifications featuring a direct Download APK action"
+    "Added SpotifyMutationCacheEngine to validate, compact redundant toggles, and trickle cached Spotify likes, follows, album saves, and playlist edits in gentle background batches (max 3 per run, spaced apart) once Spotify's rate limit lifts",
+    "Updated Spotify rate-limit handling to schedule background drip-sync automatically after cooldown expires and reassure users they can keep using Spotify normally while changes sync quietly in the background",
+    "Added automatic Deezer search fallback whenever Spotify search is rate-limited, offline, or temporarily unavailable, with a clear notice banner and playable results for songs, artists, albums, and playlists",
+    "Added a full-width Search Bar at the top of the Home page right above the Audio Lab, Online Mix, and Devices pills for instant access across Spotify, YouTube Music, and Offline modes",
+    "Fixed the Library refresh button opposite the sort selector so it actively syncs Spotify or YouTube Music (with an inline spinner) in Online Mode and rescans local folders in Offline Mode",
+    "Fixed tapping individual collaborating artist names below the song title in both Portrait and Landscape Liquid Glass player views so each artist opens their own page instead of always opening the main artist"
   ],
   "archived": [
     {
@@ -30,24 +32,26 @@
     }
   ],
   "beta": {
-    "versionCode": 80,
-    "versionName": "1.0.63",
-    "publishedAt": "2026-12-31",
+    "versionCode": 81,
+    "versionName": "1.0.64",
+    "publishedAt": "2027-01-01",
     "downloadPageUrl": "https://rexmusic.antideploy.app/download#beta-release",
-    "apkUrl": "https://github.com/shuban2007/rexmusic/releases/download/v1.0.63/RexMusic-1.0.63.apk",
-    "githubReleaseUrl": "https://github.com/shuban2007/rexmusic/releases/tag/v1.0.63",
-    "fileName": "RexMusic-1.0.63.apk",
-    "fileSizeLabel": "87.0 MB",
-    "channelLabel": "Matches Stable v1.0.63",
+    "apkUrl": "https://github.com/shuban2007/rexmusic/releases/download/v1.0.64/RexMusic-1.0.64.apk",
+    "githubReleaseUrl": "https://github.com/shuban2007/rexmusic/releases/tag/v1.0.64",
+    "fileName": "RexMusic-1.0.64.apk",
+    "fileSizeLabel": "88.9 MB",
+    "channelLabel": "Matches Stable v1.0.64",
     "minAndroid": "Android 8+",
     "targetSdk": 35,
-    "sha256": "712ddc95195850892f52ebe0fa0e0eb0ec0bbe45bee59558d8f24b1e22264c52",
+    "sha256": "90435157015cb8699b8065ce6153a5598ec15d9bf6eb02d3ec214fa5dcf51780",
     "releaseNotes": [
-      "Note: Current Beta matches Stable v1.0.63 until a newer beta build is uploaded.",
-      "Added YouTubeSessionIsolationEngine to dynamically audit and isolate every saved Google account's Home feed, Room library owner tag, pinned YT playlists, saved albums, favorite playlists, and subscribed/pinned YT artists without ever merging or wiping Spotify or local library preferences",
-      "Added strict sessionEpoch + active accountId fencing and in-flight job cancellation across YouTubeMusicRepository, YouTubeMusicOnlineRepository, and OnlineMusicViewModel so switching accounts never lets an older sync or Home fetch overwrite the newly selected account",
-      "Added direct in-app APK Download & Install inside the Update dialog and Settings -> App Updates with live progress bar, SHA-256 integrity verification, Cancel/Retry, and FileProvider Android Package Installer launch (handling Android 8+ install permission cleanly)",
-      "Added background WorkManager update checks (every 6 hours when connected to the internet, even when the app is closed) with deduplicated Android update notifications featuring a direct Download APK action"
+      "Note: Current Beta matches Stable v1.0.64 until a newer beta build is uploaded.",
+      "Added SpotifyMutationCacheEngine to validate, compact redundant toggles, and trickle cached Spotify likes, follows, album saves, and playlist edits in gentle background batches (max 3 per run, spaced apart) once Spotify's rate limit lifts",
+      "Updated Spotify rate-limit handling to schedule background drip-sync automatically after cooldown expires and reassure users they can keep using Spotify normally while changes sync quietly in the background",
+      "Added automatic Deezer search fallback whenever Spotify search is rate-limited, offline, or temporarily unavailable, with a clear notice banner and playable results for songs, artists, albums, and playlists",
+      "Added a full-width Search Bar at the top of the Home page right above the Audio Lab, Online Mix, and Devices pills for instant access across Spotify, YouTube Music, and Offline modes",
+      "Fixed the Library refresh button opposite the sort selector so it actively syncs Spotify or YouTube Music (with an inline spinner) in Online Mode and rescans local folders in Offline Mode",
+      "Fixed tapping individual collaborating artist names below the song title in both Portrait and Landscape Liquid Glass player views so each artist opens their own page instead of always opening the main artist"
     ]
   }
 }

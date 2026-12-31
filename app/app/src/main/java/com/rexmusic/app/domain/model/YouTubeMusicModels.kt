@@ -238,7 +238,8 @@ data class OnlineSearchBundle(
     val audiobooks: List<OnlineCatalogCard> = emptyList(),
     val profiles: List<OnlineCatalogCard> = emptyList(),
     val localFolderTracks: List<Track> = emptyList(),
-    val suggestions: List<String> = emptyList()
+    val suggestions: List<String> = emptyList(),
+    val sourceFallbackNotice: String? = null
 ) {
     val isCatalogEmpty: Boolean
         get() = songs.isEmpty() &&

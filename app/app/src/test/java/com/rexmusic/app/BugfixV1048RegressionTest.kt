@@ -426,8 +426,10 @@ class BugfixV1048RegressionTest {
 
         val notice = com.rexmusic.app.core.error.RexErrorTranslator.spotifyCooldownNotice(1800)
         assertTrue(notice.message.contains("~30 min"))
-        assertTrue(notice.message.contains("from Spotify, not RexMusic"))
-        assertTrue(notice.message.contains("YouTube Music"))
+        assertTrue(notice.message.contains("Spotify's rate limit"))
+        assertTrue(notice.message.contains("not RexMusic"))
+        assertTrue(notice.message.contains("Deezer"))
+        assertTrue(notice.message.contains("background"))
 
         var nowMs = 100_000L
         var persistedUntil = 0L

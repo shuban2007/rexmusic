@@ -314,15 +314,15 @@ object RexErrorTranslator {
 
     fun spotifyCooldownNotice(waitSec: Int): RexUserNotice {
         val waitText = if (waitSec > 0) {
-            " Wait ${com.rexmusic.app.data.spotify.SpotifyRateLimitInterceptor.formatDuration(waitSec)} before retrying."
+            " Resumes in ~${com.rexmusic.app.data.spotify.SpotifyRateLimitInterceptor.formatDuration(waitSec)}."
         } else {
-            " Wait a moment before retrying."
+            " Resumes shortly."
         }
         return RexUserNotice(
             category = RexNoticeCategory.UNRECOVERABLE_FAILURE,
-            title = "Spotify API limit reached",
-            message = "Spotify paused API requests for your app — this limit comes from Spotify, not RexMusic.$waitText You can switch to YouTube Music meanwhile.",
-            actionLabel = "Switch to YouTube Music"
+            title = "Spotify sync temporarily paused",
+            message = "Spotify sync is temporarily unavailable because of Spotify's rate limit (not RexMusic).$waitText You can keep using RexMusic normally — search uses Deezer, and your likes & playlist edits are cached locally to sync in small batches in the background once the limit lifts.",
+            actionLabel = "Keep Using Spotify"
         )
     }
 

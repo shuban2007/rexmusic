@@ -80,6 +80,19 @@ class SpotifyPkceAuthManager @Inject constructor(
         interceptor.onCooldownUpdated = { untilMs ->
             persistScope.launch {
                 prefsRepo.setSpotifyRateLimitedUntilMs(untilMs)
+                if (untilMs > System.currentTimeMillis()) {
+                    runCatching {
+                        com.rexmusic.app.service.SpotifyPendingMutationWorker.scheduleAfterCooldown(context, untilMs)
+                    }
+                } else {
+                    runCatching {
+                        com.rexmusic.app.service.SpotifyPendingMutationWorker.enqueue(
+                            context,
+                            delayMs = com.rexmusic.app.data.spotify.SpotifyMutationCacheEngine.POST_COOLDOWN_BUFFER_MS,
+                            replaceExisting = false
+                        )
+                    }
+                }
             }
         }
     }

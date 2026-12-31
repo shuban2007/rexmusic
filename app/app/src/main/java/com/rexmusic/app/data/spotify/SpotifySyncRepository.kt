@@ -2,6 +2,7 @@ package com.rexmusic.app.data.spotify
 
 import android.content.Context
 import android.util.Base64
+import com.rexmusic.app.core.error.RexErrorTranslator
 import com.rexmusic.app.core.preferences.UserPreferencesRepository
 import com.rexmusic.app.data.dao.SpotifyImportDao
 import com.rexmusic.app.data.entity.SpotifyPlaylistEntity
@@ -57,6 +58,12 @@ data class SpotifyMutationPayload(
 
 sealed interface MutationDrainOutcome {
     data class Success(val processed: Int, val failedRolledBack: Int) : MutationDrainOutcome
+    data class HasMore(
+        val processed: Int,
+        val failedRolledBack: Int,
+        val remainingCount: Int,
+        val nextDelayMs: Long
+    ) : MutationDrainOutcome
     data class RateLimited(val retryAfterMs: Long) : MutationDrainOutcome
     data object NeedsRetry : MutationDrainOutcome
 }
@@ -107,14 +114,29 @@ class SpotifySyncRepository @Inject constructor(
 
     internal var workScheduler: ((delayMs: Long?) -> Unit)? = null
 
-    private fun scheduleOutboundWorker(delayMs: Long? = null) {
+    private fun scheduleOutboundWorker(delayMs: Long? = null, replaceExisting: Boolean = false) {
+        val cooldownSec = SpotifyRateLimitInterceptor.activeCooldownSeconds()
+        val effectiveDelayMs = when {
+            delayMs != null && delayMs > 0L -> delayMs
+            cooldownSec > 0 -> (cooldownSec * 1000L) + SpotifyMutationCacheEngine.POST_COOLDOWN_BUFFER_MS
+            else -> null
+        }
         val custom = workScheduler
         if (custom != null) {
-            custom(delayMs)
+            custom(effectiveDelayMs)
             return
         }
-        runCatching { SpotifyPendingMutationWorker.enqueue(appContext, delayMs) }
+        runCatching {
+            SpotifyPendingMutationWorker.enqueue(
+                context = appContext,
+                delayMs = effectiveDelayMs,
+                replaceExisting = replaceExisting || cooldownSec > 0
+            )
+        }
     }
+
+    fun observePendingMutationCount(accountId: String): kotlinx.coroutines.flow.Flow<Int> =
+        syncDao.observePendingMutationCount(accountId)
 
     // --- Optimistic Enqueue Helpers ---
 
@@ -439,16 +461,56 @@ class SpotifySyncRepository @Inject constructor(
 
     // --- FIFO Outbound Queue Processor ---
 
-    suspend fun drainPendingMutations(explicitAccountId: String? = null): MutationDrainOutcome =
+    suspend fun drainPendingMutations(
+        explicitAccountId: String? = null,
+        maxBatchSize: Int = SpotifyMutationCacheEngine.DEFAULT_CHUNK_SIZE,
+        interItemSpacingMs: Long = SpotifyMutationCacheEngine.INTER_ITEM_SPACING_MS
+    ): MutationDrainOutcome =
         withContext(Dispatchers.IO) {
             syncMutex.withLock {
                 val accountId = explicitAccountId ?: authManager.activeAccountId().orEmpty()
-                val queue = if (accountId.isNotBlank()) {
+                val rawQueue = if (accountId.isNotBlank()) {
                     syncDao.getPendingMutationsFifo(accountId)
                 } else {
                     syncDao.getAllPendingMutationsFifo()
                 }
-                if (queue.isEmpty()) return@withLock MutationDrainOutcome.Success(0, 0)
+                if (rawQueue.isEmpty()) return@withLock MutationDrainOutcome.Success(0, 0)
+
+                // Compact redundant toggles (e.g., LIKE ADD -> REMOVE -> ADD) before hitting Spotify
+                val compaction = SpotifyMutationCacheEngine.compactMutations(rawQueue, json)
+                for (supersededId in compaction.supersededIdsToMarkDone) {
+                    syncDao.updateMutationState(
+                        supersededId,
+                        SpotifyMutationStatus.DONE.name,
+                        0,
+                        "Compacted by newer action"
+                    )
+                }
+                val compactedQueue = compaction.toExecute
+                if (compactedQueue.isEmpty()) {
+                    syncDao.pruneDoneMutations()
+                    return@withLock MutationDrainOutcome.Success(0, 0)
+                }
+
+                val nowMs = System.currentTimeMillis()
+                val activeCdSec = SpotifyRateLimitInterceptor.activeCooldownSeconds(nowMs)
+                val cooldownUntilMs = if (activeCdSec > 0) nowMs + activeCdSec * 1000L else 0L
+                val plan = SpotifyMutationCacheEngine.planNextChunk(
+                    compactedQueue = compactedQueue,
+                    maxBatchSize = maxBatchSize,
+                    nowMs = nowMs,
+                    rateLimitedUntilMs = cooldownUntilMs
+                )
+                val chunkItems = when (plan) {
+                    is SpotifyMutationCacheEngine.ChunkPlan.Empty -> {
+                        syncDao.pruneDoneMutations()
+                        return@withLock MutationDrainOutcome.Success(0, 0)
+                    }
+                    is SpotifyMutationCacheEngine.ChunkPlan.PausedRateLimit -> {
+                        return@withLock MutationDrainOutcome.RateLimited(plan.waitMs)
+                    }
+                    is SpotifyMutationCacheEngine.ChunkPlan.ExecuteChunk -> plan.items
+                }
 
                 var token = authManager.getValidAccessToken().getOrElse {
                     return@withLock MutationDrainOutcome.NeedsRetry
@@ -460,19 +522,25 @@ class SpotifySyncRepository @Inject constructor(
                 val liveSnapshots = HashMap<String, String>()
                 val blockedTargets = HashSet<String>()
 
-                for (mutation in queue) {
+                for ((index, mutation) in chunkItems.withIndex()) {
                     if (mutation.targetId in blockedTargets) continue
-                    val payload = runCatching {
-                        json.decodeFromString<SpotifyMutationPayload>(mutation.payloadJson)
-                    }.getOrNull()
-                    if (payload == null) {
-                        syncDao.updateMutationState(
-                            mutation.id,
-                            SpotifyMutationStatus.FAILED.name,
-                            mutation.retryCount + 1,
-                            "Malformed sync payload"
-                        )
-                        continue
+                    val validation = SpotifyMutationCacheEngine.validateMutation(mutation, json)
+                    val payload = when (validation) {
+                        is SpotifyMutationCacheEngine.ValidationResult.Valid -> validation.payload
+                        is SpotifyMutationCacheEngine.ValidationResult.Invalid -> {
+                            syncDao.updateMutationState(
+                                mutation.id,
+                                SpotifyMutationStatus.FAILED.name,
+                                mutation.retryCount + 1,
+                                validation.reason
+                            )
+                            failedRolledBack++
+                            continue
+                        }
+                    }
+
+                    if (index > 0 && interItemSpacingMs > 0L) {
+                        kotlinx.coroutines.delay(interItemSpacingMs)
                     }
 
                     syncDao.updateMutationState(
@@ -518,7 +586,7 @@ class SpotifySyncRepository @Inject constructor(
                                     mutation.id,
                                     SpotifyMutationStatus.PENDING.name,
                                     mutation.retryCount + 1,
-                                    "Rate limited — rescheduled"
+                                    "Cached locally — Spotify rate limit active"
                                 )
                                 return@withLock MutationDrainOutcome.RateLimited(delayMs)
                             }
@@ -551,8 +619,19 @@ class SpotifySyncRepository @Inject constructor(
                     }
                 }
                 syncDao.pruneDoneMutations()
-                if (blockedTargets.isNotEmpty()) MutationDrainOutcome.NeedsRetry
-                else MutationDrainOutcome.Success(processed, failedRolledBack)
+                val remaining = if (plan is SpotifyMutationCacheEngine.ChunkPlan.ExecuteChunk) {
+                    plan.remainingAfterChunk
+                } else 0
+                when {
+                    blockedTargets.isNotEmpty() -> MutationDrainOutcome.NeedsRetry
+                    remaining > 0 -> MutationDrainOutcome.HasMore(
+                        processed = processed,
+                        failedRolledBack = failedRolledBack,
+                        remainingCount = remaining,
+                        nextDelayMs = SpotifyMutationCacheEngine.INTER_CHUNK_DELAY_MS
+                    )
+                    else -> MutationDrainOutcome.Success(processed, failedRolledBack)
+                }
             }
         }
 
@@ -867,8 +946,21 @@ class SpotifySyncRepository @Inject constructor(
             val accountId = authManager.activeAccountId().orEmpty()
             // Step 1: ALWAYS flush outbound pending mutations first so pulls never overwrite local edits!
             val drainRes = drainPendingMutations(accountId)
-            if (drainRes is MutationDrainOutcome.RateLimited) {
-                scheduleOutboundWorker(drainRes.retryAfterMs)
+            when (drainRes) {
+                is MutationDrainOutcome.RateLimited -> {
+                    scheduleOutboundWorker(drainRes.retryAfterMs, replaceExisting = true)
+                    return@withContext Result.failure(
+                        IllegalStateException(
+                            RexErrorTranslator.spotifyCooldownNotice(
+                                (drainRes.retryAfterMs / 1000L).toInt().coerceAtLeast(1)
+                            ).message
+                        )
+                    )
+                }
+                is MutationDrainOutcome.HasMore -> {
+                    scheduleOutboundWorker(drainRes.nextDelayMs, replaceExisting = true)
+                }
+                else -> Unit
             }
             val token = authManager.getValidAccessToken().getOrElse {
                 return@withContext Result.failure(it)
