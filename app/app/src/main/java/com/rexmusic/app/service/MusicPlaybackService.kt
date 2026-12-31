@@ -32,6 +32,7 @@ import com.rexmusic.app.data.repository.LibraryRepository
 import com.rexmusic.app.domain.library.LibraryMetadataEngine
 import com.rexmusic.app.domain.model.RepeatMode
 import com.rexmusic.app.domain.model.Track
+import com.rexmusic.app.widget.RexWidgetUpdateCoordinator
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -56,6 +57,7 @@ class MusicPlaybackService : MediaLibraryService() {
     @Inject lateinit var libraryRepository: LibraryRepository
     @Inject lateinit var audioDeviceManager: AudioDeviceManager
     @Inject lateinit var rexBitmapLoader: RexBitmapLoader
+    @Inject lateinit var widgetUpdateCoordinator: RexWidgetUpdateCoordinator
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var player: RexSimpleBasePlayer? = null
@@ -107,6 +109,7 @@ class MusicPlaybackService : MediaLibraryService() {
     override fun onCreate() {
         super.onCreate()
         audioDeviceManager.startMonitoring()
+        widgetUpdateCoordinator.start()
         serviceScope.launch {
             playbackManager.restorePersistedSessionIfEmpty()
         }
@@ -230,6 +233,9 @@ class MusicPlaybackService : MediaLibraryService() {
                 .add(SessionCommand(CMD_TOGGLE_SHUFFLE, Bundle.EMPTY))
                 .add(SessionCommand(CMD_CYCLE_REPEAT, Bundle.EMPTY))
                 .add(SessionCommand(CMD_CYCLE_PLAYBACK_MODE, Bundle.EMPTY))
+                .add(SessionCommand(CMD_WIDGET_PLAY_PAUSE, Bundle.EMPTY))
+                .add(SessionCommand(CMD_WIDGET_NEXT, Bundle.EMPTY))
+                .add(SessionCommand(CMD_WIDGET_PREV, Bundle.EMPTY))
                 .build()
             val curState = playbackManager.uiState.value
             val layout = buildNotificationCustomLayout(
@@ -252,6 +258,33 @@ class MusicPlaybackService : MediaLibraryService() {
             args: Bundle
         ): ListenableFuture<SessionResult> {
             when (customCommand.customAction) {
+                CMD_WIDGET_PLAY_PAUSE,
+                CMD_WIDGET_NEXT,
+                CMD_WIDGET_PREV -> {
+                    val action = customCommand.customAction
+                    return serviceScope.future(Dispatchers.Main.immediate) {
+                        val curState = playbackManager.uiState.value
+                        if (curState.currentTrack == null && curState.queue.isEmpty()) {
+                            playbackManager.restorePersistedSessionIfEmpty()
+                        }
+                        when (action) {
+                            CMD_WIDGET_PLAY_PAUSE -> playbackManager.togglePlayPause()
+                            CMD_WIDGET_NEXT -> playbackManager.skipNext()
+                            CMD_WIDGET_PREV -> playbackManager.skipPrevious()
+                        }
+                        val updated = playbackManager.uiState.value
+                        val layout = buildNotificationCustomLayout(
+                            sourceKind = playbackManager.activeNotificationSource(),
+                            isFavorite = updated.currentTrack?.isFavorite == true,
+                            isDisliked = playbackManager.isCurrentTrackDisliked(),
+                            shuffleEnabled = updated.shuffleEnabled,
+                            repeatMode = updated.repeatMode
+                        )
+                        session.setCustomLayout(layout)
+                        session.setMediaButtonPreferences(layout)
+                        SessionResult(SessionResult.RESULT_SUCCESS)
+                    }
+                }
                 CMD_TOGGLE_LIKE -> playbackManager.toggleCurrentFavorite()
                 CMD_TOGGLE_DISLIKE -> playbackManager.toggleCurrentDislike()
                 CMD_TOGGLE_SHUFFLE -> playbackManager.toggleShuffle()
@@ -394,6 +427,9 @@ class MusicPlaybackService : MediaLibraryService() {
         internal const val CMD_TOGGLE_SHUFFLE = "com.rexmusic.app.action.TOGGLE_SHUFFLE"
         internal const val CMD_CYCLE_REPEAT = "com.rexmusic.app.action.CYCLE_REPEAT"
         internal const val CMD_CYCLE_PLAYBACK_MODE = "com.rexmusic.app.action.CYCLE_PLAYBACK_MODE"
+        internal const val CMD_WIDGET_PLAY_PAUSE = "com.rexmusic.app.action.WIDGET_PLAY_PAUSE"
+        internal const val CMD_WIDGET_NEXT = "com.rexmusic.app.action.WIDGET_NEXT"
+        internal const val CMD_WIDGET_PREV = "com.rexmusic.app.action.WIDGET_PREV"
 
         /**
          * Source-matched system notification controls:

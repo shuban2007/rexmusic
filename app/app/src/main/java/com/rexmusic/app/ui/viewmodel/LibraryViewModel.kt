@@ -215,6 +215,10 @@ class LibraryViewModel @Inject constructor(
         _pendingNavigation.value = LibraryPendingNavigation.OpenDeviceFolders
     }
 
+    fun openLikedSongs() {
+        _pendingNavigation.value = LibraryPendingNavigation.OpenLikedSongs
+    }
+
     fun openSpotifyFolder() {
         _pendingNavigation.value = LibraryPendingNavigation.OpenSpotifyFolder
     }
@@ -505,6 +509,7 @@ sealed interface LibraryPendingNavigation {
     data class OpenAlbum(val album: AlbumSummary) : LibraryPendingNavigation
     data class OpenPlaylist(val playlist: Playlist) : LibraryPendingNavigation
     data object OpenDeviceFolders : LibraryPendingNavigation
+    data object OpenLikedSongs : LibraryPendingNavigation
     data object OpenSpotifyFolder : LibraryPendingNavigation
 }
 

@@ -498,6 +498,11 @@ fun LibraryScreen(
                 setDetailView(LibraryDetailView.DeviceFolders)
                 libraryViewModel.consumePendingNavigation()
             }
+            is LibraryPendingNavigation.OpenLikedSongs -> {
+                selectedTab = LibraryTab.PLAYLISTS
+                setDetailView(LibraryDetailView.LikedSongs)
+                libraryViewModel.consumePendingNavigation()
+            }
             is LibraryPendingNavigation.OpenSpotifyFolder -> {
                 selectedTab = LibraryTab.PLAYLISTS
                 setDetailView(LibraryDetailView.SpotifyFolderDetail)
