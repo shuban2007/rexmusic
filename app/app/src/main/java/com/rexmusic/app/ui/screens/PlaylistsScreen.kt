@@ -1,18 +1,22 @@
 package com.rexmusic.app.ui.screens
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
@@ -39,11 +43,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.kyant.shapes.RoundedRectangle
+import com.rexmusic.app.domain.model.LiquidGlassQuality
 import com.rexmusic.app.domain.model.Playlist
 import com.rexmusic.app.domain.model.YouTubePlaylist
 import com.rexmusic.app.ui.components.LikedSongsCoverArt
@@ -54,6 +62,8 @@ import com.rexmusic.app.ui.components.formatDurationMs
 import com.rexmusic.app.ui.components.rexChromeBottomPadding
 import com.rexmusic.app.ui.theme.LocalRexGlassEnv
 import com.rexmusic.app.ui.theme.RexColors
+import com.rexmusic.app.ui.theme.RexLiquidGlassTokens
+import com.rexmusic.app.ui.theme.adaptiveLiquidGlass
 import com.rexmusic.app.ui.viewmodel.LibraryViewModel
 import com.rexmusic.app.ui.viewmodel.OnlineMusicViewModel
 import com.rexmusic.app.ui.viewmodel.PlaybackViewModel
@@ -197,7 +207,12 @@ fun PlaylistsScreen(
                 if (isLiked) {
                     item(key = "pinned_favorites_playlist") {
                         RexGlassCard(
-                            tint = Color(0xFF5D46F6).copy(alpha = 0.22f),
+                            tint = if (env.isLiquidGlass) {
+                                val base = if (env.amoledPureBlack) Color(0xFF080D18) else Color(0xFF0E1628)
+                                Color(0xFF5D46F6).copy(alpha = 0.26f).compositeOver(base).copy(alpha = 0.56f)
+                            } else {
+                                Color(0xFF5D46F6).copy(alpha = 0.22f)
+                            },
                             onClick = { showFavoritesPlaylist = true },
                             onLongClick = {
                                 haptics.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -429,33 +444,107 @@ fun PlaylistsScreen(
     }
 
     if (sheetLikedSongs) {
-        ModalBottomSheet(
-            onDismissRequest = { sheetLikedSongs = false },
-            containerColor = RexColors.GlassSurface,
-            contentColor = RexColors.TextPrimary
-        ) {
-            Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Liked Songs", style = MaterialTheme.typography.titleLarge, color = RexColors.TextPrimary)
-                TextButton(
-                    onClick = {
-                        libraryViewModel.setLikedSongsPinned(!likedPinned)
-                        sheetLikedSongs = false
-                    }
-                ) {
-                    Icon(Icons.Rounded.PushPin, null, tint = RexColors.EmeraldGlow)
-                    Spacer(Modifier.width(10.dp))
-                    Text(if (likedPinned) "Unpin playlist" else "Pin playlist to top", color = RexColors.TextPrimary)
+        if (env.isLiquidGlass) {
+            val sheetTint = Color(0xFF0E162A).copy(
+                alpha = if (env.quality == LiquidGlassQuality.FULL_REFRACTION) {
+                    RexLiquidGlassTokens.SHEET_TINT_QUALITY_ALPHA
+                } else {
+                    RexLiquidGlassTokens.SHEET_TINT_PERFORMANCE_ALPHA
                 }
-                if (favorites.isNotEmpty()) {
+            )
+            val sheetShape = remember { RoundedRectangle(28.dp) }
+            ModalBottomSheet(
+                onDismissRequest = { sheetLikedSongs = false },
+                containerColor = Color.Transparent,
+                contentColor = RexColors.TextPrimary,
+                tonalElevation = 0.dp,
+                dragHandle = null,
+                scrimColor = Color.Black.copy(alpha = 0.52f)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 12.dp, end = 12.dp, bottom = 12.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .adaptiveLiquidGlass(
+                                shape = sheetShape,
+                                tint = sheetTint,
+                                blurRadius = RexLiquidGlassTokens.CARD_BLUR_DP.dp,
+                                refractionHeight = RexLiquidGlassTokens.CARD_REFRACTION_HEIGHT_DP.dp,
+                                refractionAmount = RexLiquidGlassTokens.CARD_REFRACTION_AMOUNT_DP.dp,
+                                elevatedShadow = true,
+                                isOverlaySurface = false
+                            )
+                            .padding(horizontal = 20.dp, vertical = 16.dp)
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.CenterHorizontally)
+                                    .size(width = 40.dp, height = 4.dp)
+                                    .clip(CircleShape)
+                                    .background(RexColors.TextSecondary.copy(alpha = 0.34f))
+                            )
+                            Spacer(Modifier.height(2.dp))
+                            Text("Liked Songs", style = MaterialTheme.typography.titleLarge, color = RexColors.TextPrimary)
+                            TextButton(
+                                onClick = {
+                                    libraryViewModel.setLikedSongsPinned(!likedPinned)
+                                    sheetLikedSongs = false
+                                }
+                            ) {
+                                Icon(Icons.Rounded.PushPin, null, tint = RexColors.EmeraldGlow)
+                                Spacer(Modifier.width(10.dp))
+                                Text(if (likedPinned) "Unpin playlist" else "Pin playlist to top", color = RexColors.TextPrimary)
+                            }
+                            if (favorites.isNotEmpty()) {
+                                TextButton(
+                                    onClick = {
+                                        playbackViewModel.playTracks(favorites, 0)
+                                        sheetLikedSongs = false
+                                    }
+                                ) {
+                                    Icon(Icons.Rounded.PlayArrow, null, tint = env.accentColor)
+                                    Spacer(Modifier.width(10.dp))
+                                    Text("Play Liked Songs", color = RexColors.TextPrimary)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        } else {
+            ModalBottomSheet(
+                onDismissRequest = { sheetLikedSongs = false },
+                containerColor = RexColors.GlassSurface,
+                contentColor = RexColors.TextPrimary
+            ) {
+                Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Liked Songs", style = MaterialTheme.typography.titleLarge, color = RexColors.TextPrimary)
                     TextButton(
                         onClick = {
-                            playbackViewModel.playTracks(favorites, 0)
+                            libraryViewModel.setLikedSongsPinned(!likedPinned)
                             sheetLikedSongs = false
                         }
                     ) {
-                        Icon(Icons.Rounded.PlayArrow, null, tint = env.accentColor)
+                        Icon(Icons.Rounded.PushPin, null, tint = RexColors.EmeraldGlow)
                         Spacer(Modifier.width(10.dp))
-                        Text("Play Liked Songs", color = RexColors.TextPrimary)
+                        Text(if (likedPinned) "Unpin playlist" else "Pin playlist to top", color = RexColors.TextPrimary)
+                    }
+                    if (favorites.isNotEmpty()) {
+                        TextButton(
+                            onClick = {
+                                playbackViewModel.playTracks(favorites, 0)
+                                sheetLikedSongs = false
+                            }
+                        ) {
+                            Icon(Icons.Rounded.PlayArrow, null, tint = env.accentColor)
+                            Spacer(Modifier.width(10.dp))
+                            Text("Play Liked Songs", color = RexColors.TextPrimary)
+                        }
                     }
                 }
             }
@@ -463,43 +552,126 @@ fun PlaylistsScreen(
     }
 
     sheetPlaylist?.let { target ->
-        ModalBottomSheet(
-            onDismissRequest = { sheetPlaylist = null },
-            containerColor = RexColors.GlassSurface,
-            contentColor = RexColors.TextPrimary
-        ) {
-            Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(target.name, style = MaterialTheme.typography.titleLarge, color = RexColors.TextPrimary)
-                TextButton(
-                    onClick = {
-                        libraryViewModel.setPlaylistPinned(target.id, !target.isPinned)
-                        sheetPlaylist = null
-                    }
-                ) {
-                    Icon(Icons.Rounded.PushPin, null, tint = RexColors.EmeraldGlow)
-                    Spacer(Modifier.width(10.dp))
-                    Text(if (target.isPinned) "Unpin playlist" else "Pin playlist", color = RexColors.TextPrimary)
+        if (env.isLiquidGlass) {
+            val sheetTint = Color(0xFF0E162A).copy(
+                alpha = if (env.quality == LiquidGlassQuality.FULL_REFRACTION) {
+                    RexLiquidGlassTokens.SHEET_TINT_QUALITY_ALPHA
+                } else {
+                    RexLiquidGlassTokens.SHEET_TINT_PERFORMANCE_ALPHA
                 }
-                TextButton(
-                    onClick = {
-                        newPlaylistName = target.name
-                        renamingPlaylist = target
-                        sheetPlaylist = null
-                    }
+            )
+            val sheetShape = remember { RoundedRectangle(28.dp) }
+            ModalBottomSheet(
+                onDismissRequest = { sheetPlaylist = null },
+                containerColor = Color.Transparent,
+                contentColor = RexColors.TextPrimary,
+                tonalElevation = 0.dp,
+                dragHandle = null,
+                scrimColor = Color.Black.copy(alpha = 0.52f)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 12.dp, end = 12.dp, bottom = 12.dp)
                 ) {
-                    Icon(Icons.Rounded.Edit, null, tint = RexColors.IceCyan)
-                    Spacer(Modifier.width(10.dp))
-                    Text("Rename playlist", color = RexColors.TextPrimary)
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .adaptiveLiquidGlass(
+                                shape = sheetShape,
+                                tint = sheetTint,
+                                blurRadius = RexLiquidGlassTokens.CARD_BLUR_DP.dp,
+                                refractionHeight = RexLiquidGlassTokens.CARD_REFRACTION_HEIGHT_DP.dp,
+                                refractionAmount = RexLiquidGlassTokens.CARD_REFRACTION_AMOUNT_DP.dp,
+                                elevatedShadow = true,
+                                isOverlaySurface = false
+                            )
+                            .padding(horizontal = 20.dp, vertical = 16.dp)
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.CenterHorizontally)
+                                    .size(width = 40.dp, height = 4.dp)
+                                    .clip(CircleShape)
+                                    .background(RexColors.TextSecondary.copy(alpha = 0.34f))
+                            )
+                            Spacer(Modifier.height(2.dp))
+                            Text(target.name, style = MaterialTheme.typography.titleLarge, color = RexColors.TextPrimary)
+                            TextButton(
+                                onClick = {
+                                    libraryViewModel.setPlaylistPinned(target.id, !target.isPinned)
+                                    sheetPlaylist = null
+                                }
+                            ) {
+                                Icon(Icons.Rounded.PushPin, null, tint = RexColors.EmeraldGlow)
+                                Spacer(Modifier.width(10.dp))
+                                Text(if (target.isPinned) "Unpin playlist" else "Pin playlist", color = RexColors.TextPrimary)
+                            }
+                            TextButton(
+                                onClick = {
+                                    newPlaylistName = target.name
+                                    renamingPlaylist = target
+                                    sheetPlaylist = null
+                                }
+                            ) {
+                                Icon(Icons.Rounded.Edit, null, tint = RexColors.IceCyan)
+                                Spacer(Modifier.width(10.dp))
+                                Text("Rename playlist", color = RexColors.TextPrimary)
+                            }
+                            TextButton(
+                                onClick = {
+                                    libraryViewModel.deletePlaylist(target.id)
+                                    sheetPlaylist = null
+                                }
+                            ) {
+                                Icon(Icons.Rounded.Delete, null, tint = RexColors.CrimsonRose)
+                                Spacer(Modifier.width(10.dp))
+                                Text("Delete playlist", color = RexColors.CrimsonRose)
+                            }
+                        }
+                    }
                 }
-                TextButton(
-                    onClick = {
-                        libraryViewModel.deletePlaylist(target.id)
-                        sheetPlaylist = null
+            }
+        } else {
+            ModalBottomSheet(
+                onDismissRequest = { sheetPlaylist = null },
+                containerColor = RexColors.GlassSurface,
+                contentColor = RexColors.TextPrimary
+            ) {
+                Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(target.name, style = MaterialTheme.typography.titleLarge, color = RexColors.TextPrimary)
+                    TextButton(
+                        onClick = {
+                            libraryViewModel.setPlaylistPinned(target.id, !target.isPinned)
+                            sheetPlaylist = null
+                        }
+                    ) {
+                        Icon(Icons.Rounded.PushPin, null, tint = RexColors.EmeraldGlow)
+                        Spacer(Modifier.width(10.dp))
+                        Text(if (target.isPinned) "Unpin playlist" else "Pin playlist", color = RexColors.TextPrimary)
                     }
-                ) {
-                    Icon(Icons.Rounded.Delete, null, tint = RexColors.CrimsonRose)
-                    Spacer(Modifier.width(10.dp))
-                    Text("Delete playlist", color = RexColors.CrimsonRose)
+                    TextButton(
+                        onClick = {
+                            newPlaylistName = target.name
+                            renamingPlaylist = target
+                            sheetPlaylist = null
+                        }
+                    ) {
+                        Icon(Icons.Rounded.Edit, null, tint = RexColors.IceCyan)
+                        Spacer(Modifier.width(10.dp))
+                        Text("Rename playlist", color = RexColors.TextPrimary)
+                    }
+                    TextButton(
+                        onClick = {
+                            libraryViewModel.deletePlaylist(target.id)
+                            sheetPlaylist = null
+                        }
+                    ) {
+                        Icon(Icons.Rounded.Delete, null, tint = RexColors.CrimsonRose)
+                        Spacer(Modifier.width(10.dp))
+                        Text("Delete playlist", color = RexColors.CrimsonRose)
+                    }
                 }
             }
         }

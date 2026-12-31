@@ -42,6 +42,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.rexmusic.app.domain.model.DeviceAudioProfile
@@ -50,6 +52,7 @@ import com.rexmusic.app.ui.components.RexGlassCard
 import com.rexmusic.app.ui.components.rexChromeBottomPadding
 import com.rexmusic.app.ui.theme.LocalRexGlassEnv
 import com.rexmusic.app.ui.theme.RexColors
+import com.rexmusic.app.ui.theme.RexGlassEnvironment
 import com.rexmusic.app.ui.viewmodel.AudioLabViewModel
 
 @Composable
@@ -101,7 +104,7 @@ fun DeviceProfilesScreen(
 
         // Connected Active Output Device Card
         item {
-            RexGlassCard(tint = env.accentColor.copy(alpha = 0.16f)) {
+            RexGlassCard(tint = deviceCardTint(env, env.accentColor, legacyAlpha = 0.16f, glassWeight = 0.20f)) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(deviceIconFor(activeDevice.deviceType), null, tint = env.accentColor)
@@ -154,7 +157,11 @@ fun DeviceProfilesScreen(
         items(allProfiles, key = { it.id }) { profile ->
             val isActive = activeProfile?.id == profile.id
             RexGlassCard(
-                tint = if (isActive) RexColors.EmeraldGlow.copy(alpha = 0.14f) else RexColors.GlassSurface.copy(alpha = 0.55f)
+                tint = if (isActive) {
+                    deviceCardTint(env, RexColors.EmeraldGlow, legacyAlpha = 0.14f, glassWeight = 0.20f)
+                } else {
+                    RexColors.GlassSurface.copy(alpha = 0.55f)
+                }
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(
@@ -265,6 +272,18 @@ fun DeviceProfilesScreen(
             }
         )
     }
+}
+
+private fun deviceCardTint(
+    env: RexGlassEnvironment,
+    accent: Color,
+    legacyAlpha: Float,
+    glassWeight: Float
+): Color = if (env.isLiquidGlass) {
+    val base = if (env.amoledPureBlack) Color(0xFF080D18) else Color(0xFF0E1628)
+    accent.copy(alpha = glassWeight).compositeOver(base).copy(alpha = 0.56f)
+} else {
+    accent.copy(alpha = legacyAlpha)
 }
 
 private fun deviceIconFor(category: DeviceTypeCategory) = when (category) {

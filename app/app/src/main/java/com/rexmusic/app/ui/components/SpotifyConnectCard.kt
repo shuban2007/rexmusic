@@ -62,6 +62,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
@@ -191,10 +192,19 @@ fun SpotifyConnectCard(
         }
     }
 
-    val cardTint = when {
-        session.isConnected -> RexColors.EmeraldGlow.copy(alpha = 0.12f)
-        readyToConnect -> RexColors.EmeraldGlow.copy(alpha = 0.09f)
-        else -> RexColors.IceCyan.copy(alpha = 0.08f)
+    val cardTint = if (env.isLiquidGlass) {
+        val base = if (env.amoledPureBlack) Color(0xFF080D18) else Color(0xFF0E1628)
+        when {
+            session.isConnected -> RexColors.EmeraldGlow.copy(alpha = 0.18f).compositeOver(base).copy(alpha = 0.56f)
+            readyToConnect -> RexColors.EmeraldGlow.copy(alpha = 0.14f).compositeOver(base).copy(alpha = 0.56f)
+            else -> RexColors.IceCyan.copy(alpha = 0.14f).compositeOver(base).copy(alpha = 0.56f)
+        }
+    } else {
+        when {
+            session.isConnected -> RexColors.EmeraldGlow.copy(alpha = 0.12f)
+            readyToConnect -> RexColors.EmeraldGlow.copy(alpha = 0.09f)
+            else -> RexColors.IceCyan.copy(alpha = 0.08f)
+        }
     }
 
     RexGlassCard(

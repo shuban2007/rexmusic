@@ -91,6 +91,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
@@ -119,6 +120,8 @@ import com.rexmusic.app.ui.components.YouTubeMusicLoginDialog
 import com.rexmusic.app.ui.components.rexChromeBottomPadding
 import com.rexmusic.app.ui.theme.LocalRexGlassEnv
 import com.rexmusic.app.ui.theme.RexColors
+import com.rexmusic.app.ui.theme.RexGlassEnvironment
+import com.rexmusic.app.ui.theme.RexLiquidGlassTokens
 import com.rexmusic.app.ui.viewmodel.SettingsViewModel
 
 private enum class SettingsPearlCategory {
@@ -375,7 +378,7 @@ fun SettingsScreen(
                 val pearlShape = remember { Capsule() }
                 RexGlassCard(
                     shape = pearlShape,
-                    tint = env.accentColor.copy(alpha = 0.14f),
+                    tint = settingsCardTint(env, env.accentColor, legacyAlpha = 0.14f, glassWeight = 0.20f),
                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
                     onClick = { activePearlName = SettingsPearlCategory.ABOUT.name }
                 ) {
@@ -418,7 +421,12 @@ fun SettingsScreen(
                 val monochromeIconTint = if (env.isLightTheme) Color.Black else Color.White
                 RexGlassCard(
                     shape = pearlShape,
-                    tint = onlineAccent.copy(alpha = if (prefs.onlineModeEnabled) 0.22f else 0.12f),
+                    tint = settingsCardTint(
+                        env = env,
+                        accent = onlineAccent,
+                        legacyAlpha = if (prefs.onlineModeEnabled) 0.22f else 0.12f,
+                        glassWeight = if (prefs.onlineModeEnabled) 0.26f else 0.16f
+                    ),
                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
                     onClick = { activePearlName = SettingsPearlCategory.ONLINE_MODE.name }
                 ) {
@@ -569,20 +577,21 @@ fun SettingsScreen(
                 ) {
                     if (selectedCategory != null) {
                         val activeSpec = pearlSpecs.first { it.category == selectedCategory }
-                        val toastBackingColor = when {
-                            env.isSolidNativeSurface -> Color.Transparent
-                            env.quality == LiquidGlassQuality.FULL_REFRACTION -> Color(0xFF0C1426).copy(alpha = 0.56f)
-                            else -> Color(0xFF0C1426).copy(alpha = 0.90f)
-                        }
+                        val toastTint = Color(0xFF0E162A).copy(
+                            alpha = if (env.quality == LiquidGlassQuality.FULL_REFRACTION) {
+                                RexLiquidGlassTokens.MODAL_TINT_QUALITY_ALPHA
+                            } else {
+                                RexLiquidGlassTokens.MODAL_TINT_PERFORMANCE_ALPHA
+                            }
+                        )
                         RexGlassCard(
                             shape = toastShape,
-                            tint = Color(0xFF14213D).copy(alpha = 0.72f),
+                            tint = toastTint,
                             contentPadding = PaddingValues(18.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .widthIn(max = 580.dp)
                                 .heightIn(max = 580.dp)
-                                .background(toastBackingColor, toastShape)
                                 .clickable(
                                     interactionSource = remember { MutableInteractionSource() },
                                     indication = null,
@@ -1101,9 +1110,9 @@ fun SettingsScreen(
                                         SettingsPearlCategory.YOUTUBE_LOGIN -> {
                                             RexGlassCard(
                                                 tint = if (ytSession.isConnected) {
-                                                    RexColors.EmeraldGlow.copy(alpha = 0.14f)
+                                                    settingsCardTint(env, RexColors.EmeraldGlow, legacyAlpha = 0.14f, glassWeight = 0.20f)
                                                 } else {
-                                                    RexColors.CrimsonRose.copy(alpha = 0.12f)
+                                                    settingsCardTint(env, RexColors.CrimsonRose, legacyAlpha = 0.12f, glassWeight = 0.18f)
                                                 },
                                                 contentPadding = PaddingValues(14.dp)
                                             ) {
@@ -1381,9 +1390,9 @@ fun SettingsScreen(
                                         SettingsPearlCategory.UPDATES -> {
                                             RexGlassCard(
                                                 tint = if (updateState.hasUpdate) {
-                                                    RexColors.EmeraldGlow.copy(alpha = 0.16f)
+                                                    settingsCardTint(env, RexColors.EmeraldGlow, legacyAlpha = 0.16f, glassWeight = 0.22f)
                                                 } else {
-                                                    RexColors.IceCyan.copy(alpha = 0.12f)
+                                                    settingsCardTint(env, RexColors.IceCyan, legacyAlpha = 0.12f, glassWeight = 0.16f)
                                                 },
                                                 contentPadding = PaddingValues(14.dp)
                                             ) {
@@ -1594,6 +1603,18 @@ fun SettingsScreen(
     }
 }
 
+private fun settingsCardTint(
+    env: RexGlassEnvironment,
+    accent: Color,
+    legacyAlpha: Float,
+    glassWeight: Float
+): Color = if (env.isLiquidGlass) {
+    val base = if (env.amoledPureBlack) Color(0xFF080D18) else Color(0xFF0E1628)
+    accent.copy(alpha = glassWeight).compositeOver(base).copy(alpha = 0.56f)
+} else {
+    accent.copy(alpha = legacyAlpha)
+}
+
 @Composable
 private fun SettingsPearlTab(
     spec: SettingsPearlSpec,
@@ -1605,7 +1626,12 @@ private fun SettingsPearlTab(
     val pearlShape = remember { Capsule() }
     RexGlassCard(
         shape = pearlShape,
-        tint = if (isActive) spec.tint.copy(alpha = 0.24f) else spec.tint.copy(alpha = 0.10f),
+        tint = settingsCardTint(
+            env = env,
+            accent = spec.tint,
+            legacyAlpha = if (isActive) 0.24f else 0.10f,
+            glassWeight = if (isActive) 0.26f else 0.14f
+        ),
         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
         onClick = onClick
     ) {

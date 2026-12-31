@@ -3,6 +3,7 @@ package com.rexmusic.app.ui.screens
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -19,6 +20,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.FileOpen
@@ -29,6 +31,7 @@ import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -49,12 +52,14 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.rexmusic.app.audio.dsp.ConvolverProcessor
 import com.rexmusic.app.domain.model.DspPresetType
 import com.rexmusic.app.domain.model.GRAPHIC_EQ_FREQUENCIES_HZ
+import com.rexmusic.app.domain.model.LiquidGlassQuality
 import com.rexmusic.app.domain.model.LoudnessNormalizationPreset
 import com.rexmusic.app.domain.model.ParametricFilterType
 import com.rexmusic.app.ui.components.RexGlassCard
@@ -63,6 +68,7 @@ import com.rexmusic.app.ui.components.RexLiquidToggle
 import com.rexmusic.app.ui.components.rexChromeBottomPadding
 import com.rexmusic.app.ui.theme.LocalRexGlassEnv
 import com.rexmusic.app.ui.theme.RexColors
+import com.rexmusic.app.ui.theme.RexGlassEnvironment
 import com.rexmusic.app.ui.viewmodel.AudioLabViewModel
 
 @Composable
@@ -138,7 +144,7 @@ fun EqualizerScreen(
 
         // Top Playback Flow: Crossfade, Gapless & Auto-Skip Silence
         item {
-            RexGlassCard(tint = RexColors.EmeraldGlow.copy(alpha = 0.12f)) {
+            RexGlassCard(tint = eqCardTint(env, RexColors.EmeraldGlow, legacyAlpha = 0.12f, glassWeight = 0.16f)) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -207,7 +213,7 @@ fun EqualizerScreen(
 
         // Device Route & Bypass Card
         item {
-            RexGlassCard(tint = env.accentColor.copy(alpha = 0.14f)) {
+            RexGlassCard(tint = eqCardTint(env, env.accentColor, legacyAlpha = 0.14f, glassWeight = 0.20f)) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -254,10 +260,14 @@ fun EqualizerScreen(
         item {
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(DspPresetType.entries) { preset ->
+                    val selected = settings.presetName == preset.label
                     FilterChip(
-                        selected = settings.presetName == preset.label,
+                        selected = selected,
                         onClick = { audioLabViewModel.applyPreset(preset) },
-                        label = { Text(preset.label) }
+                        label = { Text(preset.label) },
+                        shape = if (env.isLiquidGlass) CircleShape else FilterChipDefaults.shape,
+                        colors = eqFilterChipColors(env),
+                        border = eqFilterChipBorder(env, selected)
                     )
                 }
             }
@@ -390,14 +400,18 @@ fun EqualizerScreen(
                             if (band.enabled) {
                                 LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                     items(ParametricFilterType.entries) { fType ->
+                                        val selected = band.filterType == fType
                                         FilterChip(
-                                            selected = band.filterType == fType,
+                                            selected = selected,
                                             onClick = {
                                                 val list = settings.parametricBands.toMutableList()
                                                 list[idx] = band.copy(filterType = fType)
                                                 audioLabViewModel.updateDsp(settings.copy(parametricBands = list))
                                             },
-                                            label = { Text(fType.label) }
+                                            label = { Text(fType.label) },
+                                            shape = if (env.isLiquidGlass) CircleShape else FilterChipDefaults.shape,
+                                            colors = eqFilterChipColors(env),
+                                            border = eqFilterChipBorder(env, selected)
                                         )
                                     }
                                 }
@@ -508,7 +522,10 @@ fun EqualizerScreen(
                                 FilterChip(
                                     selected = isChosen,
                                     onClick = { audioLabViewModel.applyLoudnessPreset(preset, enabled = true) },
-                                    label = { Text("${preset.label} (${preset.targetLufs.toInt()} LUFS)") }
+                                    label = { Text("${preset.label} (${preset.targetLufs.toInt()} LUFS)") },
+                                    shape = if (env.isLiquidGlass) CircleShape else FilterChipDefaults.shape,
+                                    colors = eqFilterChipColors(env),
+                                    border = eqFilterChipBorder(env, isChosen)
                                 )
                             }
                         }
@@ -619,14 +636,18 @@ fun EqualizerScreen(
                         )
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             items(ConvolverProcessor.BUILT_IN_IRS) { irName ->
+                                val selected = settings.convolutionIrName == irName
                                 FilterChip(
-                                    selected = settings.convolutionIrName == irName,
+                                    selected = selected,
                                     onClick = {
                                         audioLabViewModel.updateDsp(
                                             settings.copy(convolutionIrName = irName, convolutionIrUri = null)
                                         )
                                     },
-                                    label = { Text(irName) }
+                                    label = { Text(irName) },
+                                    shape = if (env.isLiquidGlass) CircleShape else FilterChipDefaults.shape,
+                                    colors = eqFilterChipColors(env),
+                                    border = eqFilterChipBorder(env, selected)
                                 )
                             }
                         }
@@ -668,6 +689,48 @@ fun EqualizerScreen(
             }
         )
     }
+}
+
+private fun eqCardTint(
+    env: RexGlassEnvironment,
+    accent: Color,
+    legacyAlpha: Float,
+    glassWeight: Float
+): Color = if (env.isLiquidGlass) {
+    val base = if (env.amoledPureBlack) Color(0xFF080D18) else Color(0xFF0E1628)
+    accent.copy(alpha = glassWeight).compositeOver(base).copy(alpha = 0.56f)
+} else {
+    accent.copy(alpha = legacyAlpha)
+}
+
+@Composable
+private fun eqFilterChipColors(env: RexGlassEnvironment) = if (env.isLiquidGlass) {
+    val base = if (env.amoledPureBlack) Color(0xFF070B14) else Color(0xFF0E162A)
+    val isQuality = env.quality == LiquidGlassQuality.FULL_REFRACTION
+    FilterChipDefaults.filterChipColors(
+        containerColor = base.copy(alpha = if (isQuality) 0.40f else 0.72f),
+        labelColor = RexColors.TextPrimary,
+        iconColor = RexColors.TextPrimary,
+        selectedContainerColor = env.accentColor.copy(alpha = if (isQuality) 0.28f else 0.26f)
+            .compositeOver(base)
+            .copy(alpha = if (isQuality) 0.54f else 0.82f),
+        selectedLabelColor = Color.White,
+        selectedLeadingIconColor = Color.White
+    )
+} else {
+    FilterChipDefaults.filterChipColors()
+}
+
+@Composable
+private fun eqFilterChipBorder(env: RexGlassEnvironment, selected: Boolean): BorderStroke? = if (env.isLiquidGlass) {
+    val isQuality = env.quality == LiquidGlassQuality.FULL_REFRACTION
+    if (selected) {
+        BorderStroke(1.dp, env.accentColor.copy(alpha = if (isQuality) 0.82f else 0.72f))
+    } else {
+        BorderStroke(0.9.dp, Color.White.copy(alpha = if (isQuality) 0.30f else 0.20f))
+    }
+} else {
+    FilterChipDefaults.filterChipBorder(enabled = true, selected = selected)
 }
 
 @Composable

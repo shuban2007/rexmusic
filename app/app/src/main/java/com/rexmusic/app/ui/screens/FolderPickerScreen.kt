@@ -43,6 +43,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.rexmusic.app.domain.model.LibraryScanMode
@@ -97,7 +99,14 @@ fun FolderPickerScreen(
         }
 
         item {
-            RexGlassCard(tint = env.accentColor.copy(alpha = 0.14f)) {
+            RexGlassCard(
+                tint = if (env.isLiquidGlass) {
+                    val base = if (env.amoledPureBlack) Color(0xFF080D18) else Color(0xFF0E1628)
+                    env.accentColor.copy(alpha = 0.20f).compositeOver(base).copy(alpha = 0.56f)
+                } else {
+                    env.accentColor.copy(alpha = 0.14f)
+                }
+            ) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("Storage Access Framework Indexing", style = MaterialTheme.typography.titleMedium, color = RexColors.TextPrimary)
                     Text(

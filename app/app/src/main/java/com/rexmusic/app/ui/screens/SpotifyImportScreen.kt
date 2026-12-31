@@ -38,6 +38,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -100,7 +101,14 @@ fun SpotifyImportScreen(
 
         banner?.let { msg ->
             item {
-                RexGlassCard(tint = env.accentColor.copy(alpha = 0.22f)) {
+                RexGlassCard(
+                    tint = if (env.isLiquidGlass) {
+                        val base = if (env.amoledPureBlack) Color(0xFF080D18) else Color(0xFF0E1628)
+                        env.accentColor.copy(alpha = 0.24f).compositeOver(base).copy(alpha = 0.56f)
+                    } else {
+                        env.accentColor.copy(alpha = 0.22f)
+                    }
+                ) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         Text(msg, color = RexColors.TextPrimary, modifier = Modifier.weight(1f))
                         TextButtonDismiss { viewModel.clearBanner() }
@@ -168,7 +176,16 @@ fun SpotifyImportScreen(
             items(playlists, key = { it.spotifyId }) { pl ->
                 val isFiltered = filterPlaylistId == pl.spotifyId
                 RexGlassCard(
-                    tint = if (isFiltered) env.accentColor.copy(alpha = 0.24f) else Color(0xFF0E1628).copy(alpha = 0.58f),
+                    tint = if (isFiltered) {
+                        if (env.isLiquidGlass) {
+                            val base = if (env.amoledPureBlack) Color(0xFF080D18) else Color(0xFF0E1628)
+                            env.accentColor.copy(alpha = 0.26f).compositeOver(base).copy(alpha = 0.56f)
+                        } else {
+                            env.accentColor.copy(alpha = 0.24f)
+                        }
+                    } else {
+                        Color(0xFF0E1628).copy(alpha = 0.58f)
+                    },
                     contentPadding = PaddingValues(12.dp),
                     onClick = {
                         filterPlaylistId = if (isFiltered) null else pl.spotifyId
