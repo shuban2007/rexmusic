@@ -27,10 +27,12 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 import java.io.ByteArrayOutputStream
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [26, 35])
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
 class RexWidgetRendererTest {
 
     private lateinit var context: Context
@@ -120,9 +122,11 @@ class RexWidgetRendererTest {
 
         assertTrue(darkCard.width <= RexWidgetArtworkRenderer.MAX_BITMAP_SIDE_PX)
         assertTrue(darkCard.height <= RexWidgetArtworkRenderer.MAX_BITMAP_SIDE_PX)
-        assertTrue(hasOpaquePixels(darkCard))
-        assertTrue(hasOpaquePixels(lightCard))
+        assertTrue("Dark glass card must contain opaque pixels", hasOpaquePixels(darkCard))
+        assertTrue("Light glass card must contain opaque pixels", hasOpaquePixels(lightCard))
         assertNotEquals(darkCard.getPixel(130, 65), lightCard.getPixel(130, 65))
+        // Corner outside rounded clip should remain transparent
+        assertEquals(0, Color.alpha(darkCard.getPixel(0, 0)))
     }
 
     @Test
