@@ -126,40 +126,76 @@
                 android:textSize="13sp" />
         </LinearLayout>
 
-        <FrameLayout
+        <LinearLayout
+            android:id="@+id/widget_timeline_container"
             android:layout_width="match_parent"
-            android:layout_height="4dp"
-            android:layout_marginTop="10dp">
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:clickable="true"
+            android:contentDescription="@string/widget_cd_open_player"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
 
-            <ProgressBar
-                android:id="@+id/widget_progress_local"
-                style="?android:attr/progressBarStyleHorizontal"
-                android:layout_width="match_parent"
-                android:layout_height="4dp"
-                android:max="1000"
-                android:progress="0"
-                android:progressDrawable="@drawable/widget_progress_local" />
+            <TextView
+                android:id="@+id/widget_time_elapsed"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="6dp"
+                android:includeFontPadding="false"
+                android:maxLines="1"
+                android:minWidth="26dp"
+                android:text="0:00"
+                android:textColor="@color/widget_text_secondary_default"
+                android:textSize="9.5sp" />
 
-            <ProgressBar
-                android:id="@+id/widget_progress_yt"
-                style="?android:attr/progressBarStyleHorizontal"
-                android:layout_width="match_parent"
+            <FrameLayout
+                android:layout_width="0dp"
                 android:layout_height="4dp"
-                android:max="1000"
-                android:progress="0"
-                android:progressDrawable="@drawable/widget_progress_yt"
-                android:visibility="gone" />
+                android:layout_weight="1">
 
-            <ProgressBar
-                android:id="@+id/widget_progress_spotify"
-                style="?android:attr/progressBarStyleHorizontal"
-                android:layout_width="match_parent"
-                android:layout_height="4dp"
-                android:max="1000"
-                android:progress="0"
-                android:progressDrawable="@drawable/widget_progress_spotify"
-                android:visibility="gone" />
-        </FrameLayout>
+                <ProgressBar
+                    android:id="@+id/widget_progress_local"
+                    style="?android:attr/progressBarStyleHorizontal"
+                    android:layout_width="match_parent"
+                    android:layout_height="4dp"
+                    android:max="10000"
+                    android:progress="0"
+                    android:progressDrawable="@drawable/widget_progress_local" />
+
+                <ProgressBar
+                    android:id="@+id/widget_progress_yt"
+                    style="?android:attr/progressBarStyleHorizontal"
+                    android:layout_width="match_parent"
+                    android:layout_height="4dp"
+                    android:max="10000"
+                    android:progress="0"
+                    android:progressDrawable="@drawable/widget_progress_yt"
+                    android:visibility="gone" />
+
+                <ProgressBar
+                    android:id="@+id/widget_progress_spotify"
+                    style="?android:attr/progressBarStyleHorizontal"
+                    android:layout_width="match_parent"
+                    android:layout_height="4dp"
+                    android:max="10000"
+                    android:progress="0"
+                    android:progressDrawable="@drawable/widget_progress_spotify"
+                    android:visibility="gone" />
+            </FrameLayout>
+
+            <TextView
+                android:id="@+id/widget_time_total"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="6dp"
+                android:gravity="end"
+                android:includeFontPadding="false"
+                android:maxLines="1"
+                android:minWidth="26dp"
+                android:text="0:00"
+                android:textColor="@color/widget_text_secondary_default"
+                android:textSize="9.5sp" />
+        </LinearLayout>
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="58dp"

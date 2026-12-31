@@ -31,11 +31,12 @@ import com.rexmusic.app.service.RexNowPlayingSurfaceSync
  */
 object RexWidgetRemoteViewsBuilder {
 
-    private const val PROGRESS_MAX = 1000
+    private const val PROGRESS_MAX = 10000
 
     private const val RC_OPEN_ARTWORK = 1
     private const val RC_OPEN_TEXT = 2
     private const val RC_OPEN_TURNTABLE = 3
+    private const val RC_OPEN_TIMELINE = 4
     private const val RC_PLAY_PAUSE = 10
     private const val RC_PREV = 11
     private const val RC_NEXT = 12
@@ -224,6 +225,18 @@ object RexWidgetRemoteViewsBuilder {
                     rv.setProgressBar(id, PROGRESS_MAX, progressVal, false)
                 }
             }
+            val elapsedMs = if (state.hasTrack) state.positionMs.coerceAtLeast(0L) else 0L
+            val totalMs = if (state.hasTrack) state.durationMs.coerceAtLeast(0L) else 0L
+            rv.setTextViewText(R.id.widget_time_elapsed, formatWidgetDuration(elapsedMs))
+            rv.setTextColor(R.id.widget_time_elapsed, palette.textSecondary)
+            rv.setTextViewText(R.id.widget_time_total, formatWidgetDuration(totalMs))
+            rv.setTextColor(R.id.widget_time_total, palette.textSecondary)
+            bindClick(
+                rv,
+                R.id.widget_timeline_container,
+                RexWidgetIntents.openDestinationIntent(context, RexWidgetDestination.PLAYER, rcBase + RC_OPEN_TIMELINE),
+                onClickBound
+            )
         }
 
         val playIcon = if (state.isPlaying) R.drawable.widget_ic_pause else R.drawable.widget_ic_play
@@ -319,6 +332,8 @@ object RexWidgetRemoteViewsBuilder {
             MusicSourceKind.SPOTIFY -> R.id.widget_progress_spotify
         }
         val layoutRes = layoutResFor(kind, state.widgetStyle, bucket)
+        val elapsedMs = if (state.hasTrack) state.positionMs.coerceAtLeast(0L) else 0L
+        val totalMs = if (state.hasTrack) state.durationMs.coerceAtLeast(0L) else 0L
         return RemoteViews(context.packageName, layoutRes).apply {
             for (id in intArrayOf(R.id.widget_progress_local, R.id.widget_progress_yt, R.id.widget_progress_spotify)) {
                 setViewVisibility(id, if (id == activeId) View.VISIBLE else View.GONE)
@@ -326,6 +341,77 @@ object RexWidgetRemoteViewsBuilder {
                     setProgressBar(id, PROGRESS_MAX, progressVal, false)
                 }
             }
+            setTextViewText(R.id.widget_time_elapsed, formatWidgetDuration(elapsedMs))
+            setTextViewText(R.id.widget_time_total, formatWidgetDuration(totalMs))
+        }
+    }
+
+    /**
+     * Ultra-lightweight (<350 byte, zero-bitmap) optimistic Play/Pause flip sent directly inside
+     * `RexWidgetActionReceiver.onReceive` so tapping Play/Pause reacts instantaneously (<50ms).
+     */
+    internal fun buildOptimisticPlayPauseRemoteViews(
+        context: Context,
+        kind: RexWidgetKind,
+        state: RexWidgetState,
+        bucket: RexWidgetSizeBucket,
+        nextIsPlaying: Boolean
+    ): RemoteViews {
+        val isLight = RexWidgetArtworkRenderer.resolveIsLight(context, state.themeColorMode)
+        val palette = RexWidgetArtworkRenderer.resolvePalette(context, state, isLight, null)
+        val layoutRes = layoutResFor(kind, state.widgetStyle, bucket)
+        return RemoteViews(context.packageName, layoutRes).apply {
+            setImageViewResource(
+                R.id.widget_btn_play_icon,
+                if (nextIsPlaying) R.drawable.widget_ic_pause else R.drawable.widget_ic_play
+            )
+            applyTint(this, R.id.widget_btn_play_icon, palette.playButtonIcon)
+            if (state.widgetStyle == RexWidgetStyle.VINYL_STUDIO) {
+                setViewVisibility(R.id.widget_vinyl_spin, if (nextIsPlaying && state.hasTrack) View.VISIBLE else View.GONE)
+                setViewVisibility(R.id.widget_vinyl_tonearm, View.GONE)
+                setViewVisibility(
+                    R.id.widget_vinyl_tonearm_drop_anim,
+                    if (nextIsPlaying) View.VISIBLE else View.GONE
+                )
+                setViewVisibility(
+                    R.id.widget_vinyl_tonearm_lift_anim,
+                    if (nextIsPlaying) View.GONE else View.VISIBLE
+                )
+            }
+        }
+    }
+
+    /**
+     * Ultra-lightweight (<300 byte, zero-bitmap) optimistic Like/Thumb-Up flip.
+     */
+    internal fun buildOptimisticLikeRemoteViews(
+        context: Context,
+        kind: RexWidgetKind,
+        state: RexWidgetState,
+        bucket: RexWidgetSizeBucket,
+        nextIsLiked: Boolean
+    ): RemoteViews? {
+        if (!hasView(kind, bucket, ViewId.LIKE)) return null
+        val isLight = RexWidgetArtworkRenderer.resolveIsLight(context, state.themeColorMode)
+        val palette = RexWidgetArtworkRenderer.resolvePalette(context, state, isLight, null)
+        val likeSpec = RexNowPlayingSurfaceSync.resolveLikeIcon(state.sourceKind, nextIsLiked)
+        val layoutRes = layoutResFor(kind, state.widgetStyle, bucket)
+        return RemoteViews(context.packageName, layoutRes).apply {
+            setImageViewResource(R.id.widget_btn_like, likeSpec.iconRes)
+            applyTint(this, R.id.widget_btn_like, if (nextIsLiked) palette.iconActive else palette.iconInactive)
+            setContentDescription(R.id.widget_btn_like, likeSpec.label)
+        }
+    }
+
+    internal fun formatWidgetDuration(ms: Long): String {
+        val totalSec = (ms.coerceAtLeast(0L) / 1000L)
+        val hours = totalSec / 3600L
+        val mins = (totalSec % 3600L) / 60L
+        val secs = totalSec % 60L
+        return if (hours > 0L) {
+            "%d:%02d:%02d".format(hours, mins, secs)
+        } else {
+            "%d:%02d".format(mins, secs)
         }
     }
 
@@ -361,6 +447,9 @@ object RexWidgetRemoteViewsBuilder {
         // Layer 1: Stationary exact VinylPlayerView.kt platter, 56 micro-grooves, sweep sheen, gimbal & rest post
         val platter = RexWidgetArtworkRenderer.renderVinylPlatterLayer(context, kind, state, artworkBytes, palette, bucket)
         rv.setImageViewBitmap(R.id.widget_vinyl_platter, platter)
+
+        // Layer 1b: 60fps RenderThread hairline groove spin (exact 22°/sec, strictly outside label, 0 IPC)
+        rv.setViewVisibility(R.id.widget_vinyl_spin, if (state.isPlaying && state.hasTrack) View.VISIBLE else View.GONE)
 
         // Layer 2: Rotating circular center album-art label + chrome spindle preserving exact angle
         val labelBase = RexWidgetArtworkRenderer.renderVinylLabelBase(context, kind, state, artworkBytes, palette)

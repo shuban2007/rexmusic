@@ -37,6 +37,28 @@ open class RexWidgetActionReceiver : BroadcastReceiver() {
         val action = intent?.action ?: return
         val sessionAction = mapWidgetActionToSessionCommand(action) ?: return
         val appContext = context.applicationContext
+
+        // Instant optimistic feedback (<50ms) BEFORE MediaController connects so controls never lag!
+        if (commandRunnerOverride == null) {
+            runCatching {
+                val snap = RexWidgetSnapshotStore.load(appContext)
+                if (snap.hasTrack) {
+                    when (action) {
+                        RexWidgetIntents.ACTION_PLAY_PAUSE -> {
+                            val nextPlaying = !snap.isPlaying
+                            RexWidgetSnapshotStore.save(appContext, snap.copy(isPlaying = nextPlaying))
+                            RexWidgetProviders.updatePlayPauseOptimistic(appContext, snap, nextPlaying)
+                        }
+                        RexWidgetIntents.ACTION_TOGGLE_LIKE -> {
+                            val nextLiked = !snap.isLiked
+                            RexWidgetSnapshotStore.save(appContext, snap.copy(isLiked = nextLiked))
+                            RexWidgetProviders.updateLikeOptimistic(appContext, snap, nextLiked)
+                        }
+                    }
+                }
+            }.onFailure { Log.w(TAG, "Optimistic widget update failed for '$action'", it) }
+        }
+
         val finishOnce = acquireAsyncResult()
 
         try {

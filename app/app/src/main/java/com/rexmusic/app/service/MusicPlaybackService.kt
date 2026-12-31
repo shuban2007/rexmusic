@@ -28,8 +28,13 @@ import com.rexmusic.app.R
 import com.rexmusic.app.audio.devices.AudioDeviceManager
 import com.rexmusic.app.audio.playback.RexPlaybackManager
 import com.rexmusic.app.audio.playback.RexSimpleBasePlayer
+import com.rexmusic.app.core.preferences.UserPreferencesRepository
 import com.rexmusic.app.data.repository.LibraryRepository
+import com.rexmusic.app.data.spotify.SpotifySource
+import com.rexmusic.app.data.youtube.YouTubeMusicOnlineRepository
 import com.rexmusic.app.domain.library.LibraryMetadataEngine
+import com.rexmusic.app.domain.model.OnlineCatalogTrack
+import com.rexmusic.app.domain.model.OnlineHomeFeed
 import com.rexmusic.app.domain.model.RepeatMode
 import com.rexmusic.app.domain.model.Track
 import com.rexmusic.app.widget.RexWidgetUpdateCoordinator
@@ -43,6 +48,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.guava.future
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import javax.inject.Inject
 
 /**
@@ -58,6 +64,9 @@ class MusicPlaybackService : MediaLibraryService() {
     @Inject lateinit var audioDeviceManager: AudioDeviceManager
     @Inject lateinit var rexBitmapLoader: RexBitmapLoader
     @Inject lateinit var widgetUpdateCoordinator: RexWidgetUpdateCoordinator
+    @Inject lateinit var prefsRepo: UserPreferencesRepository
+    @Inject lateinit var youtubeOnlineRepo: YouTubeMusicOnlineRepository
+    @Inject lateinit var spotifySource: SpotifySource
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var player: RexSimpleBasePlayer? = null
@@ -208,6 +217,48 @@ class MusicPlaybackService : MediaLibraryService() {
         }
     }
 
+    private suspend fun startFirstAvailableHomeTrack() {
+        val prefs = runCatching { prefsRepo.preferences.first() }.getOrNull()
+        val isOnline = prefs?.onlineModeEnabled == true
+        val isSpotify = prefs?.activeOnlineSource.equals("SPOTIFY", ignoreCase = true)
+
+        if (isOnline && isSpotify) {
+            val cachedFeed = spotifySource.cachedHomeFeed.value
+            val feed = if (pickFirstPlayableHomeFeedTracks(cachedFeed).isNotEmpty()) {
+                cachedFeed
+            } else {
+                withTimeoutOrNull(4_500L) {
+                    spotifySource.loadHomeFeed(forceRefresh = false).getOrNull()
+                }
+            }
+            val tracks = feed?.let { pickFirstPlayableHomeFeedTracks(it) }.orEmpty()
+            if (tracks.isNotEmpty()) {
+                playbackManager.playTracks(tracks.map { it.toPlayableStreamTrack() }, 0)
+                return
+            }
+        } else if (isOnline) {
+            val cachedFeed = youtubeOnlineRepo.homeFeed.value
+            val feed = if (pickFirstPlayableHomeFeedTracks(cachedFeed).isNotEmpty()) {
+                cachedFeed
+            } else {
+                withTimeoutOrNull(4_500L) {
+                    youtubeOnlineRepo.loadOnlineHome(forceRefresh = false).getOrNull()
+                }
+            }
+            val tracks = feed?.let { pickFirstPlayableHomeFeedTracks(it) }.orEmpty()
+            if (tracks.isNotEmpty()) {
+                playbackManager.playTracks(tracks.map { it.toPlayableStreamTrack() }, 0)
+                return
+            }
+        }
+
+        // Offline / empty online feed fallback: start first available local track
+        val localTracks = runCatching { libraryRepository.allTracks.first() }.getOrDefault(emptyList())
+        if (localTracks.isNotEmpty()) {
+            playbackManager.playTracks(localTracks.take(50), 0)
+        }
+    }
+
     override fun onDestroy() {
         updateWakeLock(false)
         playbackWakeLock = null
@@ -268,7 +319,14 @@ class MusicPlaybackService : MediaLibraryService() {
                             playbackManager.restorePersistedSessionIfEmpty()
                         }
                         when (action) {
-                            CMD_WIDGET_PLAY_PAUSE -> playbackManager.togglePlayPause()
+                            CMD_WIDGET_PLAY_PAUSE -> {
+                                val afterRestore = playbackManager.uiState.value
+                                if (afterRestore.currentTrack == null && afterRestore.queue.isEmpty()) {
+                                    startFirstAvailableHomeTrack()
+                                } else {
+                                    playbackManager.togglePlayPause()
+                                }
+                            }
                             CMD_WIDGET_NEXT -> playbackManager.skipNext()
                             CMD_WIDGET_PREV -> playbackManager.skipPrevious()
                         }
@@ -523,6 +581,35 @@ class MusicPlaybackService : MediaLibraryService() {
                     ImmutableList.of(likeBtn, shuffleBtn, repeatBtn)
                 }
             }
+        }
+
+        internal fun pickFirstPlayableHomeFeedTracks(
+            feed: OnlineHomeFeed,
+            limit: Int = 15
+        ): List<OnlineCatalogTrack> {
+            val out = LinkedHashMap<String, OnlineCatalogTrack>()
+            for (shelf in feed.shelves) {
+                for (item in shelf.items) {
+                    val track = item.track ?: continue
+                    val key = track.videoId.ifBlank { "${track.title}|${track.artist}" }
+                    out.putIfAbsent(key, track)
+                    if (out.size >= limit) return out.values.toList()
+                }
+            }
+            for (track in feed.historyTracks) {
+                val key = track.videoId.ifBlank { "${track.title}|${track.artist}" }
+                out.putIfAbsent(key, track)
+                if (out.size >= limit) return out.values.toList()
+            }
+            for (shelf in feed.exploreShelves) {
+                for (item in shelf.items) {
+                    val track = item.track ?: continue
+                    val key = track.videoId.ifBlank { "${track.title}|${track.artist}" }
+                    out.putIfAbsent(key, track)
+                    if (out.size >= limit) return out.values.toList()
+                }
+            }
+            return out.values.toList()
         }
     }
 }

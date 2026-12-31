@@ -45,6 +45,18 @@
                 android:importantForAccessibility="no"
                 android:scaleType="fitXY" />
 
+            <!-- Layer 1b: 60fps RenderThread hairline groove spin (exact 22 deg/sec, strictly outside label, 0 IPC) -->
+            <ProgressBar
+                android:id="@+id/widget_vinyl_spin"
+                android:layout_width="50dp"
+                android:layout_height="50dp"
+                android:layout_gravity="center_vertical|start"
+                android:layout_marginStart="1dp"
+                android:indeterminate="true"
+                android:indeterminateDrawable="@drawable/avd_vinyl_groove_spin"
+                android:indeterminateOnly="true"
+                android:visibility="gone" />
+
             <!-- Layer 2: Rotating circular center album-art label + chrome spindle (exact VinylPlayerView.kt layer) -->
             <ImageView
                 android:id="@+id/widget_vinyl_label"

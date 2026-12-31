@@ -1,0 +1,82 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="100dp"
+    android:height="100dp"
+    android:viewportWidth="100"
+    android:viewportHeight="100">
+    <!-- Ultra-subtle hairline micro-groove specular arcs strictly OUTSIDE center label (r > 24)
+         so album art stays 100% crisp with zero cartoonish wedges or dots. -->
+    <group
+        android:name="groove_spin_group"
+        android:pivotX="50"
+        android:pivotY="50">
+        <!-- Inner deadwax hairline gleam -->
+        <path
+            android:fillColor="@android:color/transparent"
+            android:pathData="M68,32 A25.4,25.4 0 0,1 75.4,50"
+            android:strokeColor="#28FFFFFF"
+            android:strokeLineCap="round"
+            android:strokeWidth="0.7" />
+        <path
+            android:fillColor="@android:color/transparent"
+            android:pathData="M32,68 A25.4,25.4 0 0,1 24.6,50"
+            android:strokeColor="#24FFFFFF"
+            android:strokeLineCap="round"
+            android:strokeWidth="0.7" />
+
+        <!-- Mid-groove curved light reflections -->
+        <path
+            android:fillColor="@android:color/transparent"
+            android:pathData="M69,24 A32.2,32.2 0 0,1 82.2,50"
+            android:strokeColor="#2CFFFFFF"
+            android:strokeLineCap="round"
+            android:strokeWidth="0.9" />
+        <path
+            android:fillColor="@android:color/transparent"
+            android:pathData="M31,76 A32.2,32.2 0 0,1 17.8,50"
+            android:strokeColor="#28FFFFFF"
+            android:strokeLineCap="round"
+            android:strokeWidth="0.9" />
+
+        <!-- Outer band-gap specular sweep arcs -->
+        <path
+            android:fillColor="@android:color/transparent"
+            android:pathData="M71,16.5 A39.5,39.5 0 0,1 89.2,45"
+            android:strokeColor="#32FFFFFF"
+            android:strokeLineCap="round"
+            android:strokeWidth="1.05" />
+        <path
+            android:fillColor="@android:color/transparent"
+            android:pathData="M29,83.5 A39.5,39.5 0 0,1 10.8,55"
+            android:strokeColor="#2EFFFFFF"
+            android:strokeLineCap="round"
+            android:strokeWidth="1.05" />
+
+        <!-- Secondary delicate offset trail glints for natural 33⅓ motion readability -->
+        <path
+            android:fillColor="@android:color/transparent"
+            android:pathData="M79,22 A43.5,43.5 0 0,1 92.8,42"
+            android:strokeColor="#1FFFFFFF"
+            android:strokeLineCap="round"
+            android:strokeWidth="0.75" />
+        <path
+            android:fillColor="@android:color/transparent"
+            android:pathData="M21,78 A43.5,43.5 0 0,1 7.2,58"
+            android:strokeColor="#1CFFFFFF"
+            android:strokeLineCap="round"
+            android:strokeWidth="0.75" />
+        <!-- Rim lead-in groove shimmer -->
+        <path
+            android:fillColor="@android:color/transparent"
+            android:pathData="M56,3.4 A47,47 0 0,1 74,10"
+            android:strokeColor="#28FFFFFF"
+            android:strokeLineCap="round"
+            android:strokeWidth="0.7" />
+        <path
+            android:fillColor="@android:color/transparent"
+            android:pathData="M44,96.6 A47,47 0 0,1 26,90"
+            android:strokeColor="#24FFFFFF"
+            android:strokeLineCap="round"
+            android:strokeWidth="0.7" />
+    </group>
+</vector>

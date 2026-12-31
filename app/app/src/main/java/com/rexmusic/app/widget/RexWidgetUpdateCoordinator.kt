@@ -75,6 +75,9 @@ class RexWidgetUpdateCoordinator @Inject constructor(
     @Volatile private var lastSnapshotPersistMs: Long = 0L
     @Volatile private var heartbeatJob: Job? = null
     @Volatile private var screenInteractive: Boolean = true
+    @Volatile private var cachedArtTrackId: Long = 0L
+    @Volatile private var cachedArtUri: String? = null
+    @Volatile private var cachedArtBytesInMem: ByteArray? = null
 
     private val screenReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -199,15 +202,22 @@ class RexWidgetUpdateCoordinator @Inject constructor(
 
     private suspend fun handleEmission(emission: WidgetRawEmission) {
         val rawState = emission.state
-        val resolvedArtBytes = if (rawState.hasTrack) {
-            RexNowPlayingSurfaceSync.resolveCanonicalArtworkBytes(
+        val emittedMatch = emission.emittedArtwork
+            ?.takeIf { it.first == rawState.trackId }
+            ?.second
+            ?.takeIf { it.isNotEmpty() }
+        val resolvedArtBytes = when {
+            !rawState.hasTrack -> null
+            emittedMatch != null -> emittedMatch
+            cachedArtTrackId == rawState.trackId &&
+                cachedArtUri == rawState.artworkUri &&
+                cachedArtBytesInMem?.isNotEmpty() == true -> cachedArtBytesInMem
+            else -> RexNowPlayingSurfaceSync.resolveCanonicalArtworkBytes(
                 playbackManager = playbackManager,
                 bitmapLoader = bitmapLoader,
                 trackId = rawState.trackId,
                 emittedArtwork = emission.emittedArtwork
             )
-        } else {
-            null
         }
         val artHash = resolvedArtBytes?.contentHashCode() ?: 0
 
@@ -252,12 +262,23 @@ class RexWidgetUpdateCoordinator @Inject constructor(
 
                     val cachedArt = if (state.hasTrack) {
                         if (resolvedArtBytes != null && resolvedArtBytes.isNotEmpty()) {
-                            RexWidgetSnapshotStore.saveArtworkCacheFile(appContext, state.trackId, resolvedArtBytes)
+                            val needsDiskSave = cachedArtTrackId != state.trackId ||
+                                cachedArtUri != state.artworkUri ||
+                                cachedArtBytesInMem?.contentHashCode() != artHash
+                            cachedArtTrackId = state.trackId
+                            cachedArtUri = state.artworkUri
+                            cachedArtBytesInMem = resolvedArtBytes
+                            if (needsDiskSave) {
+                                RexWidgetSnapshotStore.saveArtworkCacheFile(appContext, state.trackId, resolvedArtBytes)
+                            }
                             resolvedArtBytes
                         } else {
                             RexWidgetSnapshotStore.loadArtworkBytes(appContext, state.trackId)
                         }
                     } else {
+                        cachedArtTrackId = 0L
+                        cachedArtUri = null
+                        cachedArtBytesInMem = null
                         null
                     }
                     persistSnapshotThrottled(state, force = true)

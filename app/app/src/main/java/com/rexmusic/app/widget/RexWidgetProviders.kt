@@ -93,6 +93,52 @@ object RexWidgetProviders {
         }
     }
 
+    fun updatePlayPauseOptimistic(context: Context, state: RexWidgetState, nextIsPlaying: Boolean) {
+        val manager = AppWidgetManager.getInstance(context) ?: return
+        for ((kind, cls) in providerEntries) {
+            val ids = manager.getAppWidgetIds(ComponentName(context, cls))
+            for (appWidgetId in ids) {
+                runCatching {
+                    val options = runCatching { manager.getAppWidgetOptions(appWidgetId) }.getOrNull()
+                    val bucket = RexWidgetRemoteViewsBuilder.resolveBucketFromOptions(kind, options)
+                    val rv = RexWidgetRemoteViewsBuilder.buildOptimisticPlayPauseRemoteViews(
+                        context = context,
+                        kind = kind,
+                        state = state,
+                        bucket = bucket,
+                        nextIsPlaying = nextIsPlaying
+                    )
+                    manager.partiallyUpdateAppWidget(appWidgetId, rv)
+                }.onFailure {
+                    Log.w("RexWidgetProviders", "Failed optimistic play/pause update for $kind widget $appWidgetId", it)
+                }
+            }
+        }
+    }
+
+    fun updateLikeOptimistic(context: Context, state: RexWidgetState, nextIsLiked: Boolean) {
+        val manager = AppWidgetManager.getInstance(context) ?: return
+        for ((kind, cls) in providerEntries) {
+            val ids = manager.getAppWidgetIds(ComponentName(context, cls))
+            for (appWidgetId in ids) {
+                runCatching {
+                    val options = runCatching { manager.getAppWidgetOptions(appWidgetId) }.getOrNull()
+                    val bucket = RexWidgetRemoteViewsBuilder.resolveBucketFromOptions(kind, options)
+                    val rv = RexWidgetRemoteViewsBuilder.buildOptimisticLikeRemoteViews(
+                        context = context,
+                        kind = kind,
+                        state = state,
+                        bucket = bucket,
+                        nextIsLiked = nextIsLiked
+                    ) ?: return@runCatching
+                    manager.partiallyUpdateAppWidget(appWidgetId, rv)
+                }.onFailure {
+                    Log.w("RexWidgetProviders", "Failed optimistic like update for $kind widget $appWidgetId", it)
+                }
+            }
+        }
+    }
+
     fun updateProgressOnly(
         context: Context,
         state: RexWidgetState,

@@ -155,6 +155,7 @@ class RexWidgetRendererTest {
                 context, kind, playing, art, bucket, previousIsPlaying = false,
                 onClickBound = { id, pi -> dropClicks[id] = pi }
             ).apply(context, FrameLayout(context))
+            assertEquals(View.VISIBLE, dropView.findViewById<View>(R.id.widget_vinyl_spin).visibility)
             assertEquals(View.VISIBLE, dropView.findViewById<View>(R.id.widget_vinyl_label).visibility)
             assertEquals(View.VISIBLE, dropView.findViewById<View>(R.id.widget_vinyl_tonearm_drop_anim).visibility)
             assertEquals(View.GONE, dropView.findViewById<View>(R.id.widget_vinyl_tonearm_lift_anim).visibility)
@@ -171,6 +172,7 @@ class RexWidgetRendererTest {
             val liftView = RexWidgetRemoteViewsBuilder.buildForBucket(
                 context, kind, paused, art, bucket, previousIsPlaying = true
             ).apply(context, FrameLayout(context))
+            assertEquals(View.GONE, liftView.findViewById<View>(R.id.widget_vinyl_spin).visibility)
             assertEquals(View.VISIBLE, liftView.findViewById<View>(R.id.widget_vinyl_label).visibility)
             assertEquals(View.GONE, liftView.findViewById<View>(R.id.widget_vinyl_tonearm_drop_anim).visibility)
             assertEquals(View.VISIBLE, liftView.findViewById<View>(R.id.widget_vinyl_tonearm_lift_anim).visibility)
@@ -395,7 +397,9 @@ class RexWidgetRendererTest {
         assertNotNull(partial)
         val inflated = partial!!.apply(context, FrameLayout(context))
         assertEquals(View.VISIBLE, inflated.findViewById<View>(R.id.widget_progress_spotify).visibility)
-        assertEquals(500, inflated.findViewById<android.widget.ProgressBar>(R.id.widget_progress_spotify).progress)
+        assertEquals(5000, inflated.findViewById<android.widget.ProgressBar>(R.id.widget_progress_spotify).progress)
+        assertEquals("1:40", inflated.findViewById<TextView>(R.id.widget_time_elapsed).text.toString())
+        assertEquals("3:20", inflated.findViewById<TextView>(R.id.widget_time_total).text.toString())
         // Compact Hero layout has no progress bar, so partial progress update safely returns null
         assertNull(
             RexWidgetRemoteViewsBuilder.buildPartialProgressRemoteViews(
@@ -429,7 +433,63 @@ class RexWidgetRendererTest {
         )
         val singleView = singleRv.apply(context, FrameLayout(context))
         assertEquals("Single Layout", singleView.findViewById<TextView>(R.id.widget_title).text.toString())
-        assertEquals(400, singleView.findViewById<android.widget.ProgressBar>(R.id.widget_progress_local).progress)
+        assertEquals(4000, singleView.findViewById<android.widget.ProgressBar>(R.id.widget_progress_local).progress)
+        assertEquals("0:40", singleView.findViewById<TextView>(R.id.widget_time_elapsed).text.toString())
+        assertEquals("1:40", singleView.findViewById<TextView>(R.id.widget_time_total).text.toString())
+    }
+
+    @Test
+    fun `optimistic play pause like spin and home feed autoplay helper work cleanly`() {
+        val vinylPlaying = RexWidgetState(
+            trackId = 5L,
+            title = "Spin Track",
+            artist = "Artist",
+            isPlaying = false,
+            widgetStyle = RexWidgetStyle.VINYL_STUDIO,
+            hasTrack = true
+        )
+        val optView = RexWidgetRemoteViewsBuilder.buildOptimisticPlayPauseRemoteViews(
+            context, RexWidgetKind.HERO_PLAYER, vinylPlaying, RexWidgetSizeBucket.LARGE, nextIsPlaying = true
+        ).apply(context, FrameLayout(context))
+        assertEquals(View.VISIBLE, optView.findViewById<View>(R.id.widget_vinyl_spin).visibility)
+        assertEquals(View.VISIBLE, optView.findViewById<View>(R.id.widget_vinyl_tonearm_drop_anim).visibility)
+
+        val optPaused = RexWidgetRemoteViewsBuilder.buildOptimisticPlayPauseRemoteViews(
+            context, RexWidgetKind.COMPACT_BAR, vinylPlaying.copy(isPlaying = true), RexWidgetSizeBucket.WIDE, nextIsPlaying = false
+        ).apply(context, FrameLayout(context))
+        assertEquals(View.GONE, optPaused.findViewById<View>(R.id.widget_vinyl_spin).visibility)
+        assertEquals(View.VISIBLE, optPaused.findViewById<View>(R.id.widget_vinyl_tonearm_lift_anim).visibility)
+
+        assertNotNull(
+            RexWidgetRemoteViewsBuilder.buildOptimisticLikeRemoteViews(
+                context, RexWidgetKind.HERO_PLAYER, vinylPlaying, RexWidgetSizeBucket.WIDE, nextIsLiked = true
+            )
+        )
+        assertEquals("0:05", RexWidgetRemoteViewsBuilder.formatWidgetDuration(5_200L))
+        assertEquals("1:02:03", RexWidgetRemoteViewsBuilder.formatWidgetDuration(3_723_000L))
+
+        val t1 = com.rexmusic.app.domain.model.OnlineCatalogTrack(videoId = "sp:111", title = "First", artist = "A")
+        val t2 = com.rexmusic.app.domain.model.OnlineCatalogTrack(videoId = "yt222", title = "Second", artist = "B")
+        val feed = com.rexmusic.app.domain.model.OnlineHomeFeed(
+            shelves = listOf(
+                com.rexmusic.app.domain.model.OnlineHomeShelf(
+                    id = "quick_picks",
+                    title = "Quick Picks",
+                    items = listOf(
+                        com.rexmusic.app.domain.model.OnlineCatalogCard(
+                            itemType = com.rexmusic.app.domain.model.OnlineItemType.SONG,
+                            title = "First",
+                            track = t1
+                        )
+                    )
+                )
+            ),
+            historyTracks = listOf(t1, t2)
+        )
+        val picked = com.rexmusic.app.service.MusicPlaybackService.pickFirstPlayableHomeFeedTracks(feed)
+        assertEquals(2, picked.size)
+        assertEquals("sp:111", picked.first().videoId)
+        assertEquals("yt222", picked[1].videoId)
     }
 
     @Test

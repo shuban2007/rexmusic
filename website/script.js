@@ -1,21 +1,21 @@
-import { initAcousticStage } from '/js/acoustic-scene.js?v=1.0.60';
+import { initAcousticStage } from '/js/acoustic-scene.js?v=1.0.61';
 
 const DEFAULT_RELEASE = {
-  versionCode: 77,
-  versionName: '1.0.60',
+  versionCode: 78,
+  versionName: '1.0.61',
   publishedAt: '2026-12-31',
   downloadPageUrl: 'https://rexmusic.antideploy.app/download',
-  apkUrl: 'https://github.com/shuban2007/rexmusic/releases/download/v1.0.60/RexMusic-1.0.60.apk',
-  githubReleaseUrl: 'https://github.com/shuban2007/rexmusic/releases/tag/v1.0.60',
-  fileName: 'RexMusic-1.0.60.apk',
+  apkUrl: 'https://github.com/shuban2007/rexmusic/releases/download/v1.0.61/RexMusic-1.0.61.apk',
+  githubReleaseUrl: 'https://github.com/shuban2007/rexmusic/releases/tag/v1.0.61',
+  fileName: 'RexMusic-1.0.61.apk',
   fileSizeLabel: '86.9 MB',
   minAndroid: 'Android 8+',
-  sha256: 'b0bc995dac85802a5f2a3ee35efea57400fb6cae5aef2e30461d7fd63e853499',
+  sha256: '76698e4d62847bc971683b8436d800a17810ebca28c2492cf0761e62266293d3',
   releaseNotes: [
-    "Added a dedicated Widgets card in Settings with Material 3 (default) and Vinyl Turntable presets, independent Auto / Light / Dark appearance (default Auto), AMOLED Pure Black toggle, and an atomic Save & Apply button that updates both widgets together",
-    "Replaced multi-size RemoteViews(Map) and removed the 160ms Bitmap Binder flood (which choked Xiaomi HyperOS/MiuiHome and caused stale album art, wrong Like state, glitched Play/Pause, frozen timelines, and lagging theme switches)",
-    "Switched to clean single-layout RemoteViews per placed widget ID so every track change, cover art update, Like/Thumb-Up, Play/Pause, and saved preset swaps atomically with 5× smaller Binder payload",
-    "Kept the lightweight 1 Hz zero-bitmap (~300 byte) timeline tick matched directly to each Hero widget's live layout so progress advances smoothly every second while playing"
+    "Made widget Play/Pause and Like controls instantaneous (<50ms) with lightweight optimistic updates sent right before MediaController binds, plus in-memory artwork caching in RexWidgetUpdateCoordinator to skip redundant disk I/O",
+    "Added a refined 60fps RenderThread circular vinyl groove-spin animation on both Vinyl widgets (strictly outside the center album-art label at exact 22°/sec player speed, zero IPC flood, visible only while playing)",
+    "Upgraded the 4×2 Hero widget timeline with live elapsed/total timestamps (e.g. 0:42 / 3:18) flanking a crisp 4dp progress bar at 10× finer granularity (max=10000); tapping opens the player for full scrubbing",
+    "Added widget Play autoplay when no song is selected: automatically queues and starts the first available tracks from your active Home feed (Spotify or YouTube Music), falling back to local tracks in Offline mode"
   ],
 };
 
@@ -427,21 +427,21 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   // Hydrate optional Beta Testing Channel card strictly from /version-beta.json cleanly without touching Stable card metadata
   const DEFAULT_BETA_RELEASE = {
-    versionCode: 77,
-    versionName: '1.0.60',
+    versionCode: 78,
+    versionName: '1.0.61',
     publishedAt: '2026-12-31',
-    apkUrl: 'https://github.com/shuban2007/rexmusic/releases/download/v1.0.60/RexMusic-1.0.60.apk',
-    githubReleaseUrl: 'https://github.com/shuban2007/rexmusic/releases/tag/v1.0.60',
+    apkUrl: 'https://github.com/shuban2007/rexmusic/releases/download/v1.0.61/RexMusic-1.0.61.apk',
+    githubReleaseUrl: 'https://github.com/shuban2007/rexmusic/releases/tag/v1.0.61',
     fileSizeLabel: '86.9 MB',
     minAndroid: 'Android 8+',
-    channelLabel: 'Matches Stable v1.0.60',
-    sha256: 'b0bc995dac85802a5f2a3ee35efea57400fb6cae5aef2e30461d7fd63e853499',
+    channelLabel: 'Matches Stable v1.0.61',
+    sha256: '76698e4d62847bc971683b8436d800a17810ebca28c2492cf0761e62266293d3',
     releaseNotes: [
-      "Note: Current Beta matches Stable v1.0.60 until a newer beta build is uploaded.",
-      "Added a dedicated Widgets card in Settings with Material 3 (default) and Vinyl Turntable presets, independent Auto / Light / Dark appearance (default Auto), AMOLED Pure Black toggle, and an atomic Save & Apply button that updates both widgets together",
-      "Replaced multi-size RemoteViews(Map) and removed the 160ms Bitmap Binder flood (which choked Xiaomi HyperOS/MiuiHome and caused stale album art, wrong Like state, glitched Play/Pause, frozen timelines, and lagging theme switches)",
-      "Switched to clean single-layout RemoteViews per placed widget ID so every track change, cover art update, Like/Thumb-Up, Play/Pause, and saved preset swaps atomically with 5× smaller Binder payload",
-      "Kept the lightweight 1 Hz zero-bitmap (~300 byte) timeline tick matched directly to each Hero widget's live layout so progress advances smoothly every second while playing"
+      "Note: Current Beta matches Stable v1.0.61 until a newer beta build is uploaded.",
+      "Made widget Play/Pause and Like controls instantaneous (<50ms) with lightweight optimistic updates sent right before MediaController binds, plus in-memory artwork caching in RexWidgetUpdateCoordinator to skip redundant disk I/O",
+      "Added a refined 60fps RenderThread circular vinyl groove-spin animation on both Vinyl widgets (strictly outside the center album-art label at exact 22°/sec player speed, zero IPC flood, visible only while playing)",
+      "Upgraded the 4×2 Hero widget timeline with live elapsed/total timestamps (e.g. 0:42 / 3:18) flanking a crisp 4dp progress bar at 10× finer granularity (max=10000); tapping opens the player for full scrubbing",
+      "Added widget Play autoplay when no song is selected: automatically queues and starts the first available tracks from your active Home feed (Spotify or YouTube Music), falling back to local tracks in Offline mode"
     ],
   };
 
