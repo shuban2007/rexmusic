@@ -1,21 +1,21 @@
-import { initAcousticStage } from '/js/acoustic-scene.js?v=1.0.54';
+import { initAcousticStage } from '/js/acoustic-scene.js?v=1.0.55';
 
 const DEFAULT_RELEASE = {
-  versionCode: 71,
-  versionName: '1.0.54',
+  versionCode: 72,
+  versionName: '1.0.55',
   publishedAt: '2026-12-31',
   downloadPageUrl: 'https://rexmusic.antideploy.app/download',
-  apkUrl: 'https://github.com/shuban2007/rexmusic/releases/download/v1.0.54/RexMusic-1.0.54.apk',
-  githubReleaseUrl: 'https://github.com/shuban2007/rexmusic/releases/tag/v1.0.54',
-  fileName: 'RexMusic-1.0.54.apk',
+  apkUrl: 'https://github.com/shuban2007/rexmusic/releases/download/v1.0.55/RexMusic-1.0.55.apk',
+  githubReleaseUrl: 'https://github.com/shuban2007/rexmusic/releases/tag/v1.0.55',
+  fileName: 'RexMusic-1.0.55.apk',
   fileSizeLabel: '86.9 MB',
   minAndroid: 'Android 8+',
-  sha256: '4ffd4d635d58fffb03bc52a4f175ccfa3f43f7557e62f805a87b2087647d9729',
+  sha256: 'e58dd5c1e82777640a9d5a7a655ea256bdae9e10c0be7a287d43f2fbeb52bc35',
   releaseNotes: [
-    "Proper frosted glassmorphism for the Liquid Glass Performance preset only: real soft Haze blur on Android 12+ overlays, dense dark/AMOLED/light frosted backing floors, 1dp specular rim borders, and frosted slider/toggle thumbs & active pill",
-    "Brought the bottom navigation bar's optical refraction across the full Liquid Glass Quality UI (cards, buttons, icon circles, mini-player, Player deck/queue/notice pill, Lyrics badge/menu, dialogs, sheets, search bar, and filter chips) with safe 0.48× min-dimension lens clamping",
-    "Enriched the acyclic Liquid Glass ambient backdrop with subtle luminous caustic depth ribbons so in-screen cards visibly bend light without flat washes or double-backed overlays",
-    "Preserved Vinyl Turntable, Material 3, all 5 home screen widgets, YouTube Music history reporting, and Spotify rate-limit cooldown untouched"
+    'Restored the clean album-art-gradient background in Liquid Glass Quality by removing the wavy ribbon layer — keeping all optical refraction, buttons, cards, mini-player, and nav bar untouched',
+    'Rewrote Home Screen Widgets into 4 Xiaomi Music-inspired layouts (Search & Player, Compact Strip, Player & Quick Grid, Hero / Turntable Player) in Material 3 and Vinyl styles, removing the Liquid Glass widget and adding a dedicated Widget Style selector + always-visible Auto/Light/Dark Appearance sync',
+    'Fixed dead widget playback controls by running Media3 MediaController commands on the main thread with reliable transport fallback, enlarging hit boxes, starting widget sync on app launch, and adding realistic standalone picker previews + GPU-animated 3-layer Vinyl turntable platter (tapping turntable opens player; only buttons pause/play)',
+    'Added Spotify-style tap-song-title-to-open-album across all 3 player UIs (Vinyl, Material 3, and Liquid Glass) for Local, YouTube Music, and Spotify tracks',
   ],
 };
 
@@ -427,21 +427,21 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   // Hydrate optional Beta Testing Channel card strictly from /version-beta.json cleanly without touching Stable card metadata
   const DEFAULT_BETA_RELEASE = {
-    versionCode: 71,
-    versionName: '1.0.54',
+    versionCode: 72,
+    versionName: '1.0.55',
     publishedAt: '2026-12-31',
-    apkUrl: 'https://github.com/shuban2007/rexmusic/releases/download/v1.0.54/RexMusic-1.0.54.apk',
-    githubReleaseUrl: 'https://github.com/shuban2007/rexmusic/releases/tag/v1.0.54',
+    apkUrl: 'https://github.com/shuban2007/rexmusic/releases/download/v1.0.55/RexMusic-1.0.55.apk',
+    githubReleaseUrl: 'https://github.com/shuban2007/rexmusic/releases/tag/v1.0.55',
     fileSizeLabel: '86.9 MB',
     minAndroid: 'Android 8+',
-    channelLabel: 'Matches Stable v1.0.54',
-    sha256: '4ffd4d635d58fffb03bc52a4f175ccfa3f43f7557e62f805a87b2087647d9729',
+    channelLabel: 'Matches Stable v1.0.55',
+    sha256: 'e58dd5c1e82777640a9d5a7a655ea256bdae9e10c0be7a287d43f2fbeb52bc35',
     releaseNotes: [
-      "Note: Current Beta matches Stable v1.0.54 until a newer beta build is uploaded.",
-      "Proper frosted glassmorphism for the Liquid Glass Performance preset only: real soft Haze blur on Android 12+ overlays, dense dark/AMOLED/light frosted backing floors, 1dp specular rim borders, and frosted slider/toggle thumbs & active pill",
-      "Brought the bottom navigation bar's optical refraction across the full Liquid Glass Quality UI (cards, buttons, icon circles, mini-player, Player deck/queue/notice pill, Lyrics badge/menu, dialogs, sheets, search bar, and filter chips) with safe 0.48× min-dimension lens clamping",
-      "Enriched the acyclic Liquid Glass ambient backdrop with subtle luminous caustic depth ribbons so in-screen cards visibly bend light without flat washes or double-backed overlays",
-      "Preserved Vinyl Turntable, Material 3, all 5 home screen widgets, YouTube Music history reporting, and Spotify rate-limit cooldown untouched"
+      'Note: Current Beta matches Stable v1.0.55 until a newer beta build is uploaded.',
+      'Restored the clean album-art-gradient background in Liquid Glass Quality by removing the wavy ribbon layer — keeping all optical refraction, buttons, cards, mini-player, and nav bar untouched',
+      'Rewrote Home Screen Widgets into 4 Xiaomi Music-inspired layouts (Search & Player, Compact Strip, Player & Quick Grid, Hero / Turntable Player) in Material 3 and Vinyl styles, removing the Liquid Glass widget and adding a dedicated Widget Style selector + always-visible Auto/Light/Dark Appearance sync',
+      'Fixed dead widget playback controls by running Media3 MediaController commands on the main thread with reliable transport fallback, enlarging hit boxes, starting widget sync on app launch, and adding realistic standalone picker previews + GPU-animated 3-layer Vinyl turntable platter (tapping turntable opens player; only buttons pause/play)',
+      'Added Spotify-style tap-song-title-to-open-album across all 3 player UIs (Vinyl, Material 3, and Liquid Glass) for Local, YouTube Music, and Spotify tracks',
     ],
   };
 
