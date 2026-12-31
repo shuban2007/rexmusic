@@ -4,6 +4,7 @@ import android.app.Application
 import androidx.hilt.work.HiltWorkerFactory
 import androidx.work.Configuration
 import com.rexmusic.app.audio.devices.AudioDeviceManager
+import com.rexmusic.app.service.AppUpdateCheckWorker
 import com.rexmusic.app.widget.RexWidgetUpdateCoordinator
 import dagger.hilt.android.HiltAndroidApp
 import java.io.File
@@ -33,6 +34,7 @@ class RexMusicApplication : Application(), Configuration.Provider {
         installCrashBreadcrumbHandler()
         runCatching { audioDeviceManager.startMonitoring() }
         runCatching { widgetUpdateCoordinator.start() }
+        runCatching { AppUpdateCheckWorker.schedulePeriodic(this) }
     }
 
     private fun installCrashBreadcrumbHandler() {

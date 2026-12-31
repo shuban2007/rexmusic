@@ -14,6 +14,7 @@ import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
 import com.rexmusic.app.audio.playback.RexPlaybackManager
+import com.rexmusic.app.service.AppUpdateNotifier
 import com.rexmusic.app.service.MusicPlaybackService
 import com.rexmusic.app.ui.navigation.RexAppShell
 import com.rexmusic.app.ui.viewmodel.SpotifyAndDownloadsViewModel
@@ -29,6 +30,8 @@ class MainActivity : ComponentActivity() {
 
     private var controllerFuture: ListenableFuture<MediaController>? = null
     private val openNowPlayingNonce = androidx.compose.runtime.mutableLongStateOf(0L)
+    private val openUpdateNonce = androidx.compose.runtime.mutableLongStateOf(0L)
+    private val autoDownloadUpdate = androidx.compose.runtime.mutableStateOf(false)
     private val widgetDestination = androidx.compose.runtime.mutableStateOf<RexWidgetDestination?>(null)
     private val widgetDestinationNonce = androidx.compose.runtime.mutableLongStateOf(0L)
 
@@ -45,6 +48,9 @@ class MainActivity : ComponentActivity() {
         setContent {
             RexAppShell(
                 openNowPlayingNonce = openNowPlayingNonce.longValue,
+                openUpdateNonce = openUpdateNonce.longValue,
+                autoDownloadUpdate = autoDownloadUpdate.value,
+                onUpdateNotificationConsumed = { autoDownloadUpdate.value = false },
                 widgetDestination = widgetDestination.value,
                 widgetDestinationNonce = widgetDestinationNonce.longValue,
                 onWidgetDestinationConsumed = { widgetDestination.value = null }
@@ -102,6 +108,12 @@ class MainActivity : ComponentActivity() {
         if (intent?.getBooleanExtra(MusicPlaybackService.EXTRA_OPEN_NOW_PLAYING, false) == true) {
             openNowPlayingNonce.longValue = System.currentTimeMillis()
             intent.removeExtra(MusicPlaybackService.EXTRA_OPEN_NOW_PLAYING)
+        }
+        if (intent?.getBooleanExtra(AppUpdateNotifier.EXTRA_OPEN_UPDATE_PROMPT, false) == true) {
+            autoDownloadUpdate.value = intent.getBooleanExtra(AppUpdateNotifier.EXTRA_START_UPDATE_DOWNLOAD, false)
+            openUpdateNonce.longValue = maxOf(System.currentTimeMillis(), openUpdateNonce.longValue + 1L)
+            intent.removeExtra(AppUpdateNotifier.EXTRA_OPEN_UPDATE_PROMPT)
+            intent.removeExtra(AppUpdateNotifier.EXTRA_START_UPDATE_DOWNLOAD)
         }
         val data = intent?.data ?: return
         if (data.scheme == "rexmusic" && data.host == "spotify-callback") {

@@ -1888,17 +1888,75 @@ fun SettingsScreen(
                                             }
 
                                             if (updateState.hasUpdate) {
+                                                val dlStatus = updateState.downloadStatus
+                                                val isDownloading = dlStatus == com.rexmusic.app.domain.model.ApkDownloadStatus.DOWNLOADING
+                                                val isVerifying = dlStatus == com.rexmusic.app.domain.model.ApkDownloadStatus.VERIFYING
+                                                val isReady = dlStatus == com.rexmusic.app.domain.model.ApkDownloadStatus.READY_TO_INSTALL
+                                                val needsInstallPerm = dlStatus == com.rexmusic.app.domain.model.ApkDownloadStatus.INSTALL_PERMISSION_REQUIRED
+
+                                                if (isDownloading || isVerifying) {
+                                                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                        if (updateState.totalBytes > 0L && !isVerifying) {
+                                                            androidx.compose.material3.LinearProgressIndicator(
+                                                                progress = { updateState.downloadProgress.coerceIn(0f, 1f) },
+                                                                modifier = Modifier.fillMaxWidth()
+                                                            )
+                                                            Text(
+                                                                text = "Downloading ${AppUpdateVersionComparator.formatBytes(updateState.downloadedBytes)} / ${AppUpdateVersionComparator.formatBytes(updateState.totalBytes)} (${(updateState.downloadProgress * 100f).toInt()}%)",
+                                                                style = MaterialTheme.typography.labelSmall,
+                                                                color = RexColors.IceCyan
+                                                            )
+                                                        } else {
+                                                            androidx.compose.material3.LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                                                            Text(
+                                                                text = if (isVerifying) "Verifying APK SHA-256 integrity..." else "Preparing in-app download...",
+                                                                style = MaterialTheme.typography.labelSmall,
+                                                                color = RexColors.IceCyan
+                                                            )
+                                                        }
+                                                    }
+                                                }
+
+                                                updateState.downloadError?.let { dlErr ->
+                                                    Text(
+                                                        text = dlErr,
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = if (needsInstallPerm) RexColors.WarmAmber else RexColors.CrimsonRose
+                                                    )
+                                                }
+
+                                                if (isReady && updateState.downloadError.isNullOrBlank()) {
+                                                    Text(
+                                                        text = "Verified APK downloaded — ready to install.",
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = RexColors.EmeraldGlow
+                                                    )
+                                                }
+
                                                 RexLiquidButton(
-                                                    onClick = { viewModel.openAppUpdate(context) },
-                                                    tint = RexColors.EmeraldGlow,
+                                                    onClick = {
+                                                        when {
+                                                            isDownloading || isVerifying -> viewModel.cancelInAppAppUpdate()
+                                                            isReady || needsInstallPerm -> viewModel.installDownloadedAppUpdate(context)
+                                                            else -> viewModel.startInAppAppUpdate(context)
+                                                        }
+                                                    },
+                                                    tint = if (isDownloading || isVerifying) RexColors.CrimsonRose else RexColors.EmeraldGlow,
                                                     modifier = Modifier.fillMaxWidth()
                                                 ) {
                                                     Icon(Icons.Rounded.Download, null, tint = Color.White, modifier = Modifier.size(18.dp))
                                                     Spacer(Modifier.width(8.dp))
                                                     Text(
-                                                        text = "Update to v${updateState.latestVersionName ?: "Latest"}",
+                                                        text = when {
+                                                            isDownloading || isVerifying -> "Cancel Download"
+                                                            isReady -> "Install v${updateState.latestVersionName ?: "Latest"} Now"
+                                                            needsInstallPerm -> "Allow Unknown Apps & Install"
+                                                            dlStatus == com.rexmusic.app.domain.model.ApkDownloadStatus.ERROR -> "Retry In-App Download"
+                                                            else -> "Download & Install v${updateState.latestVersionName ?: "Latest"}"
+                                                        },
                                                         color = Color.White,
-                                                        fontWeight = FontWeight.SemiBold
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        maxLines = 1
                                                     )
                                                 }
                                             }
@@ -1935,6 +1993,30 @@ fun SettingsScreen(
                                                     Text("Website Page", maxLines = 1)
                                                 }
                                             }
+
+                                            val updateNotifPermLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+                                                contract = androidx.activity.result.contract.ActivityResultContracts.RequestPermission()
+                                            ) { granted ->
+                                                viewModel.setUpdateNotificationsEnabled(granted)
+                                            }
+
+                                            ToggleRow(
+                                                title = "Update Notifications",
+                                                subtitle = "Checks in the background when connected and notifies you whenever a newer APK is live — even if the app isn't open",
+                                                checked = prefs.updateNotificationsEnabled,
+                                                onCheckedChange = { enabled ->
+                                                    if (enabled && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU &&
+                                                        androidx.core.content.ContextCompat.checkSelfPermission(
+                                                            context,
+                                                            android.Manifest.permission.POST_NOTIFICATIONS
+                                                        ) != android.content.pm.PackageManager.PERMISSION_GRANTED
+                                                    ) {
+                                                        updateNotifPermLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+                                                    } else {
+                                                        viewModel.setUpdateNotificationsEnabled(enabled)
+                                                    }
+                                                }
+                                            )
 
                                             ToggleRow(
                                                 title = "Auto-Check on App Relaunch",

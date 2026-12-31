@@ -337,7 +337,7 @@ class LibraryViewModel @Inject constructor(
 
     fun setArtistPinned(artistName: String, pinned: Boolean) {
         viewModelScope.launch {
-            prefsRepo.setArtistPinned(artistPinKey(artistName), pinned, if (pinned) System.currentTimeMillis() else 0L)
+            prefsRepo.setArtistPinned(artistPinKey(artistName), pinned, if (pinned) System.currentTimeMillis() else 0L, isYouTubeArtist = false)
         }
     }
 
@@ -392,7 +392,7 @@ class LibraryViewModel @Inject constructor(
         val colKey = "yt_art_${canonicalId.ifBlank { key }}"
         val isSubscribed = key in subscribedArtists.value
         viewModelScope.launch {
-            prefsRepo.setArtistPinned(key, pinned, if (pinned) System.currentTimeMillis() else 0L)
+            prefsRepo.setArtistPinned(key, pinned, if (pinned) System.currentTimeMillis() else 0L, isYouTubeArtist = !channelId.startsWith("spotify:artist:"))
             if (pinned) {
                 prefsRepo.upsertSavedOnlineCollection(
                     SavedOnlineCollection(
@@ -417,7 +417,7 @@ class LibraryViewModel @Inject constructor(
         val colKey = "yt_art_${canonicalId.ifBlank { key }}"
         val isPinned = pinnedArtists.value.containsKey(key)
         viewModelScope.launch {
-            prefsRepo.setArtistSubscribed(key, subscribed)
+            prefsRepo.setArtistSubscribed(key, subscribed, isYouTubeArtist = !channelId.startsWith("spotify:artist:"))
             if (subscribed) {
                 prefsRepo.upsertSavedOnlineCollection(
                     SavedOnlineCollection(

@@ -202,6 +202,7 @@ class OnlineMusicViewModel @Inject constructor(
     private val _searchError = MutableStateFlow<String?>(null)
     val searchError: StateFlow<String?> = _searchError.asStateFlow()
 
+    private var homeLoadJob: kotlinx.coroutines.Job? = null
     private var detailLoadJob: kotlinx.coroutines.Job? = null
     private var artistLoadJob: kotlinx.coroutines.Job? = null
     private val trackAlbumBrowseIdCache = ConcurrentHashMap<String, String>()
@@ -353,14 +354,23 @@ class OnlineMusicViewModel @Inject constructor(
             }
         }
         viewModelScope.launch {
+            runCatching { youtubeRepo.validateAndReconcileAccountIsolation() }
+        }
+        viewModelScope.launch {
             var isFirstEmission = true
             youtubeRepo.sessionEpoch.collect {
                 if (isFirstEmission) {
                     isFirstEmission = false
                     return@collect
                 }
+                homeLoadJob?.cancel()
+                detailLoadJob?.cancel()
+                artistLoadJob?.cancel()
+                onlineRepo.clearOnlineSessionCaches()
                 streamResolver.clearAll()
-                playbackManager.clearOnlineSessionPlayback()
+                if (activeOnlineSource.value != "SPOTIFY") {
+                    playbackManager.clearOnlineSessionPlayback()
+                }
                 _searchBundle.value = com.rexmusic.app.domain.model.OnlineSearchBundle()
                 _searchSuggestions.value = emptyList()
                 _searchError.value = null
@@ -371,8 +381,10 @@ class OnlineMusicViewModel @Inject constructor(
                 _artistError.value = null
                 _artistAllSongsExpanded.value = false
                 _artistAllSongsList.value = emptyList()
-                if (onlineModeEnabled.value) {
-                    onlineRepo.loadOnlineHome(forceRefresh = true)
+                if (onlineModeEnabled.value && activeOnlineSource.value != "SPOTIFY") {
+                    homeLoadJob = viewModelScope.launch {
+                        onlineRepo.loadOnlineHome(forceRefresh = true)
+                    }
                 }
             }
         }
@@ -475,7 +487,8 @@ class OnlineMusicViewModel @Inject constructor(
     }
 
     fun refreshOnlineHome(forceRefresh: Boolean = true) {
-        viewModelScope.launch {
+        homeLoadJob?.cancel()
+        homeLoadJob = viewModelScope.launch {
             if (activeOnlineSource.value == "SPOTIFY") {
                 if (forceRefresh && spotifySession.value.isConnected) {
                     val report = spotifyValidationEngine.validateAndRectify(forceRemoteProbe = true)
@@ -1971,8 +1984,9 @@ class OnlineMusicViewModel @Inject constructor(
             artworkUrl = detail.artworkUrl,
             browseId = canonicalId.ifBlank { detail.channelId }
         )
+        val isSpArtist = detail.channelId.startsWith("spotify:artist:") || activeOnlineSource.value == "SPOTIFY"
         viewModelScope.launch {
-            prefsRepo.setArtistSubscribed(subKey, nextSubscribed)
+            prefsRepo.setArtistSubscribed(subKey, nextSubscribed, isYouTubeArtist = !isSpArtist)
             if (nextSubscribed) {
                 prefsRepo.upsertSavedOnlineCollection(
                     SavedOnlineCollection(
@@ -1992,7 +2006,6 @@ class OnlineMusicViewModel @Inject constructor(
                     cur.copy(isSubscribed = nextSubscribed)
                 } else cur
             }
-            val isSpArtist = detail.channelId.startsWith("spotify:artist:") || activeOnlineSource.value == "SPOTIFY"
             if (isSpArtist) {
                 val synced = spotifySource.setArtistFollowed(detail.channelId, nextSubscribed, card).getOrDefault(false)
                 _statusMessage.value = when {
@@ -2021,8 +2034,9 @@ class OnlineMusicViewModel @Inject constructor(
         val canonicalId = com.rexmusic.app.data.youtube.YouTubeMusicOnlineParser.canonicalArtistBrowseId(detail.channelId)
             ?: detail.channelId.trim()
         val isSubscribed = (pinKey in subscribedArtists.value) || detail.isSubscribed
+        val isSpArtist = detail.channelId.startsWith("spotify:artist:") || activeOnlineSource.value == "SPOTIFY"
         viewModelScope.launch {
-            prefsRepo.setArtistPinned(pinKey, nextPinned, if (nextPinned) System.currentTimeMillis() else 0L)
+            prefsRepo.setArtistPinned(pinKey, nextPinned, if (nextPinned) System.currentTimeMillis() else 0L, isYouTubeArtist = !isSpArtist)
             if (nextPinned) {
                 prefsRepo.upsertSavedOnlineCollection(
                     SavedOnlineCollection(

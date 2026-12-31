@@ -84,6 +84,10 @@ class YouTubeMusicOnlineRepository @Inject constructor(
 
     @Volatile
     private var cachedSessionFingerprint: String? = null
+    @Volatile
+    private var cachedSessionEpoch: Long = -1L
+    @Volatile
+    private var cachedAccountId: String = ""
 
     init {
         scope.launch {
@@ -95,6 +99,8 @@ class YouTubeMusicOnlineRepository @Inject constructor(
 
     fun clearOnlineSessionCaches() {
         cachedSessionFingerprint = null
+        cachedSessionEpoch = youtubeRepo.sessionEpoch.value
+        cachedAccountId = ""
         _homeFeed.value = OnlineHomeFeed()
         _savedAlbums.value = emptyList()
         _savedArtists.value = emptyList()
@@ -103,12 +109,18 @@ class YouTubeMusicOnlineRepository @Inject constructor(
 
     suspend fun loadOnlineHome(forceRefresh: Boolean = false): Result<OnlineHomeFeed> =
         withContext(Dispatchers.IO) {
+            val startEpoch = youtubeRepo.sessionEpoch.value
+            val startAccountId = youtubeRepo.currentActiveAccountId()
             val creds = youtubeRepo.currentCredentialsOrDefault()
             val isAuth = hasUsableCredentials(creds)
-            val fingerprint = computeCredsFingerprint(creds, isAuth)
-            val sessionChanged = cachedSessionFingerprint != null && cachedSessionFingerprint != fingerprint
+            val fingerprint = computeCredsFingerprint(startAccountId, creds, isAuth)
+            val sessionChanged = (cachedSessionEpoch >= 0L && cachedSessionEpoch != startEpoch) ||
+                (cachedAccountId.isNotEmpty() && cachedAccountId != startAccountId) ||
+                (cachedSessionFingerprint != null && cachedSessionFingerprint != fingerprint)
             if (sessionChanged) {
                 clearOnlineSessionCaches()
+                cachedSessionEpoch = startEpoch
+                cachedAccountId = startAccountId
             }
 
             val existing = _homeFeed.value
@@ -131,7 +143,7 @@ class YouTubeMusicOnlineRepository @Inject constructor(
                         if (isAuth) fetchHistoryTracks(creds) else Result.success(emptyList())
                     }
                     val extrasDef = async {
-                        if (isAuth) refreshSavedAlbumsAndArtistsInternal(creds)
+                        if (isAuth) refreshSavedAlbumsAndArtistsInternal(creds, startEpoch, startAccountId)
                     }
 
                     val homeRes = homeDef.await()
@@ -167,22 +179,39 @@ class YouTubeMusicOnlineRepository @Inject constructor(
                     )
                 }
 
+                // Fence against account switch occurring mid-fetch so stale Account A home/library never overwrites Account B.
+                if (youtubeRepo.sessionEpoch.value != startEpoch || youtubeRepo.currentActiveAccountId() != startAccountId) {
+                    return@withContext Result.success(OnlineHomeFeed())
+                }
+
                 cachedSessionFingerprint = fingerprint
+                cachedSessionEpoch = startEpoch
+                cachedAccountId = startAccountId
                 _homeFeed.value = feed
                 Result.success(feed)
             } catch (t: Throwable) {
+                if (youtubeRepo.sessionEpoch.value != startEpoch || youtubeRepo.currentActiveAccountId() != startAccountId) {
+                    return@withContext Result.success(OnlineHomeFeed())
+                }
                 val msg = t.message ?: "Unable to connect to YouTube Music."
                 _homeError.value = msg
                 Result.failure(IllegalStateException(msg, t))
             } finally {
-                _isLoadingHome.value = false
+                if (youtubeRepo.sessionEpoch.value == startEpoch) {
+                    _isLoadingHome.value = false
+                }
             }
         }
 
     suspend fun refreshSavedAlbumsAndArtists(): Unit = withContext(Dispatchers.IO) {
+        val startEpoch = youtubeRepo.sessionEpoch.value
+        val startAccountId = youtubeRepo.currentActiveAccountId()
         val creds = youtubeRepo.currentCredentialsOrDefault()
         if (hasUsableCredentials(creds)) {
-            refreshSavedAlbumsAndArtistsInternal(creds)
+            refreshSavedAlbumsAndArtistsInternal(creds, startEpoch, startAccountId)
+        } else if (youtubeRepo.sessionEpoch.value == startEpoch) {
+            _savedAlbums.value = emptyList()
+            _savedArtists.value = emptyList()
         }
     }
 
@@ -739,7 +768,11 @@ class YouTubeMusicOnlineRepository @Inject constructor(
         return Result.success(tracks)
     }
 
-    private suspend fun refreshSavedAlbumsAndArtistsInternal(creds: YouTubeMusicCredentials) {
+    private suspend fun refreshSavedAlbumsAndArtistsInternal(
+        creds: YouTubeMusicCredentials,
+        expectedEpoch: Long,
+        expectedAccountId: String
+    ) {
         coroutineScope {
             val albumsDef = async {
                 val body = buildJsonObject {
@@ -751,6 +784,7 @@ class YouTubeMusicOnlineRepository @Inject constructor(
             }
             val artistsDef = async {
                 val list = mutableListOf<OnlineCatalogCard>()
+                var anySucceeded = false
                 for (browseId in listOf("FEmusic_library_corpus_track_artists", "FEmusic_library_corpus_artists")) {
                     val body = buildJsonObject {
                         put("context", YouTubeMusicInnerTubeParser.buildInnerTubeContext(creds.clientVersion, creds.visitorData))
@@ -758,6 +792,7 @@ class YouTubeMusicOnlineRepository @Inject constructor(
                     }
                     youtubeRepo.executeInnerTubePost("browse", creds, body, allowPublicFallback = false)
                         .getOrNull()?.let {
+                            anySucceeded = true
                             list.addAll(
                                 YouTubeMusicOnlineParser.parseLibraryCardsPage(it, OnlineItemType.ARTIST).first
                                     .map { card ->
@@ -767,10 +802,16 @@ class YouTubeMusicOnlineRepository @Inject constructor(
                             )
                         }
                 }
-                list.distinctBy { YouTubeMusicOnlineParser.canonicalArtistBrowseId(it.browseId) ?: it.title.lowercase() }
+                if (!anySucceeded) null
+                else list.distinctBy { YouTubeMusicOnlineParser.canonicalArtistBrowseId(it.browseId) ?: it.title.lowercase() }
             }
-            albumsDef.await()?.let { _savedAlbums.value = it }
-            artistsDef.await().takeIf { it.isNotEmpty() }?.let { _savedArtists.value = it }
+            val albums = albumsDef.await()
+            val artists = artistsDef.await()
+            if (youtubeRepo.sessionEpoch.value != expectedEpoch || youtubeRepo.currentActiveAccountId() != expectedAccountId) {
+                return@coroutineScope
+            }
+            if (albums != null) _savedAlbums.value = albums
+            if (artists != null) _savedArtists.value = artists
         }
     }
 
@@ -1278,9 +1319,13 @@ class YouTubeMusicOnlineRepository @Inject constructor(
         )
     }
 
-    private fun computeCredsFingerprint(creds: YouTubeMusicCredentials, isAuth: Boolean): String {
+    private fun computeCredsFingerprint(
+        accountId: String,
+        creds: YouTubeMusicCredentials,
+        isAuth: Boolean
+    ): String {
         return if (!isAuth) "guest"
-        else "${creds.sapisid}|${creds.pageId}|${creds.authUserIndex}"
+        else "$accountId|${creds.sapisid}|${creds.pageId}|${creds.authUserIndex}"
     }
 
     private fun enrichTrackWithLocalMatch(

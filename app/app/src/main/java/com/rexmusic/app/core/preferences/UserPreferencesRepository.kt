@@ -31,6 +31,7 @@ import com.rexmusic.app.domain.model.TrackSortOrder
 import com.rexmusic.app.domain.model.PendingYouTubeAuthState
 import com.rexmusic.app.domain.model.SavedOnlineCollection
 import com.rexmusic.app.data.youtube.YouTubeAccountVaultEngine
+import com.rexmusic.app.data.youtube.YouTubeSessionIsolationEngine
 import com.rexmusic.app.domain.model.YouTubeAccountSummary
 import com.rexmusic.app.domain.model.YouTubeMusicAccountSession
 import com.rexmusic.app.domain.model.YouTubeMusicCredentials
@@ -104,6 +105,9 @@ data class UserPreferencesSnapshot(
     val pinnedArtists: Map<String, Long> = emptyMap(),
     val killMusicOnExit: Boolean = false,
     val autoCheckUpdates: Boolean = true,
+    val updateNotificationsEnabled: Boolean = true,
+    val lastNotifiedUpdateCode: Int = 0,
+    val lastNotifiedUpdateName: String = "",
     val onlineModeEnabled: Boolean = false,
     val activeOnlineSource: String = "YOUTUBE_MUSIC",
     val firstLaunchSourcePickerDone: Boolean = false,
@@ -207,6 +211,8 @@ class UserPreferencesRepository @Inject constructor(
         val YTM_NEEDS_REAUTH = booleanPreferencesKey("ytm_needs_reauth")
         val YTM_SAVED_ACCOUNTS_JSON = stringPreferencesKey("ytm_saved_accounts_json")
         val YTM_ACTIVE_ACCOUNT_ID = stringPreferencesKey("ytm_active_account_id")
+        val YTM_ACCOUNT_PREFS_JSON = stringPreferencesKey("ytm_account_prefs_json")
+        val YTM_ROOM_OWNER_ACCOUNT_ID = stringPreferencesKey("ytm_room_owner_account_id")
 
         val YTM_PENDING_ACTIVE = booleanPreferencesKey("ytm_pending_auth_active")
         val YTM_PENDING_SOURCE = stringPreferencesKey("ytm_pending_auth_source")
@@ -229,6 +235,9 @@ class UserPreferencesRepository @Inject constructor(
         val PINNED_ARTISTS = stringSetPreferencesKey("pinned_artists_set")
         val KILL_MUSIC_ON_EXIT = booleanPreferencesKey("kill_music_on_exit")
         val AUTO_CHECK_UPDATES = booleanPreferencesKey("auto_check_updates")
+        val UPDATE_NOTIFICATIONS_ENABLED = booleanPreferencesKey("update_notifications_enabled")
+        val LAST_NOTIFIED_UPDATE_CODE = longPreferencesKey("last_notified_update_code")
+        val LAST_NOTIFIED_UPDATE_NAME = stringPreferencesKey("last_notified_update_name")
         val ONLINE_MODE_ENABLED = booleanPreferencesKey("online_mode_enabled")
         val ONLINE_STREAM_QUALITY = stringPreferencesKey("online_stream_quality")
         val LYRICS_PROVIDER = stringPreferencesKey("lyrics_provider_preference")
@@ -409,6 +418,9 @@ class UserPreferencesRepository @Inject constructor(
             pinnedArtists = decodePinnedMap(prefs.safeStringSet(Keys.PINNED_ARTISTS)),
             killMusicOnExit = prefs.safeBoolean(Keys.KILL_MUSIC_ON_EXIT) ?: false,
             autoCheckUpdates = prefs.safeBoolean(Keys.AUTO_CHECK_UPDATES) ?: true,
+            updateNotificationsEnabled = prefs.safeBoolean(Keys.UPDATE_NOTIFICATIONS_ENABLED) ?: true,
+            lastNotifiedUpdateCode = prefs.safeLong(Keys.LAST_NOTIFIED_UPDATE_CODE)?.toInt() ?: 0,
+            lastNotifiedUpdateName = prefs.safeString(Keys.LAST_NOTIFIED_UPDATE_NAME).orEmpty(),
             onlineModeEnabled = prefs.safeBoolean(Keys.ONLINE_MODE_ENABLED) ?: false,
             activeOnlineSource = prefs.safeString(Keys.ACTIVE_ONLINE_SOURCE)?.takeIf { it.isNotBlank() } ?: "YOUTUBE_MUSIC",
             firstLaunchSourcePickerDone = prefs.safeBoolean(Keys.FIRST_LAUNCH_SOURCE_PICKER_DONE) ?: false,
@@ -787,6 +799,171 @@ class UserPreferencesRepository @Inject constructor(
     suspend fun getYouTubeVaultState(): YouTubeAccountVaultEngine.VaultState =
         readYouTubeVault(safePrefsData.first())
 
+    suspend fun getYouTubeRoomOwnerAccountId(): String =
+        safePrefsData.first().safeString(Keys.YTM_ROOM_OWNER_ACCOUNT_ID).orEmpty()
+
+    suspend fun setYouTubeRoomOwnerAccountId(accountId: String) {
+        context.rexDataStore.edit { prefs ->
+            val clean = accountId.trim()
+            if (clean.isBlank()) prefs.remove(Keys.YTM_ROOM_OWNER_ACCOUNT_ID)
+            else prefs[Keys.YTM_ROOM_OWNER_ACCOUNT_ID] = clean
+        }
+    }
+
+    /**
+     * Runs the dynamic cross-account isolation audit across saved vault accounts, preference
+     * buckets, and the Room YouTube Music owner tag, repairing orphan buckets and dangling active
+     * pointers automatically. Caller wipes Room when `report.needsRoomWipe` is `true`.
+     */
+    suspend fun reconcileYouTubeIsolationState(
+        hasRoomRows: Boolean
+    ): YouTubeSessionIsolationEngine.IsolationAuditReport {
+        var report = YouTubeSessionIsolationEngine.IsolationAuditReport(
+            isClean = true,
+            activeAccountId = "",
+            roomOwnerAccountId = "",
+            needsRoomWipe = false,
+            needsOwnerStamp = false,
+            orphanBucketIds = emptyList(),
+            danglingActiveAccount = false,
+            issues = emptyList()
+        )
+        context.rexDataStore.edit { prefs ->
+            val rawActive = prefs[Keys.YTM_ACTIVE_ACCOUNT_ID].orEmpty()
+            val vault = readYouTubeVault(prefs)
+            val buckets = YouTubeSessionIsolationEngine.decodeBuckets(prefs[Keys.YTM_ACCOUNT_PREFS_JSON])
+            val roomOwner = prefs[Keys.YTM_ROOM_OWNER_ACCOUNT_ID].orEmpty()
+            val rawReport = YouTubeSessionIsolationEngine.buildAuditReport(
+                vault = vault,
+                roomOwnerAccountId = roomOwner,
+                hasRoomRows = hasRoomRows,
+                buckets = buckets
+            )
+            val danglingRaw = rawActive.isNotBlank() && vault.accounts.none { it.accountId == rawActive }
+            report = if (danglingRaw) {
+                rawReport.copy(
+                    isClean = false,
+                    danglingActiveAccount = true,
+                    issues = rawReport.issues + "Persisted active accountId '$rawActive' was dangling; repaired to '${vault.activeAccountId}'."
+                )
+            } else {
+                rawReport
+            }
+            val validIds = vault.accounts.mapTo(HashSet()) { it.accountId }
+            val pruned = YouTubeSessionIsolationEngine.pruneOrphanBuckets(buckets, validIds)
+            if (pruned.size != buckets.size) {
+                if (pruned.isEmpty()) prefs.remove(Keys.YTM_ACCOUNT_PREFS_JSON)
+                else prefs[Keys.YTM_ACCOUNT_PREFS_JSON] = YouTubeSessionIsolationEngine.encodeBuckets(pruned)
+            }
+            if (danglingRaw) {
+                writeActiveYouTubeAccountKeys(prefs, vault.activeAccount)
+                if (vault.accounts.isNotEmpty()) {
+                    prefs[Keys.YTM_SAVED_ACCOUNTS_JSON] = YouTubeAccountVaultEngine.encodeVault(vault.accounts)
+                } else {
+                    prefs.remove(Keys.YTM_SAVED_ACCOUNTS_JSON)
+                }
+            }
+            if (report.needsOwnerStamp && vault.activeAccountId.isNotBlank()) {
+                prefs[Keys.YTM_ROOM_OWNER_ACCOUNT_ID] = vault.activeAccountId
+            }
+        }
+        return report
+    }
+
+    private fun readGlobalIsolationSlices(prefs: Preferences): YouTubeSessionIsolationEngine.GlobalPreferenceSlices =
+        YouTubeSessionIsolationEngine.GlobalPreferenceSlices(
+            pinnedYtPlaylists = decodePinnedMap(prefs[Keys.PINNED_YT_PLAYLISTS]),
+            pinnedAlbums = decodePinnedMap(prefs[Keys.PINNED_ALBUMS]),
+            favoriteAlbumKeys = prefs[Keys.FAVORITE_ALBUM_KEYS] ?: emptySet(),
+            favoritePlaylistKeys = prefs[Keys.FAVORITE_PLAYLIST_KEYS] ?: emptySet(),
+            subscribedArtists = prefs[Keys.SUBSCRIBED_ARTISTS] ?: emptySet(),
+            pinnedArtists = decodePinnedMap(prefs[Keys.PINNED_ARTISTS]),
+            savedOnlineCollections = decodeSavedOnlineCollections(prefs[Keys.SAVED_ONLINE_COLLECTIONS_JSON])
+        )
+
+    private fun writeGlobalIsolationSlices(
+        prefs: androidx.datastore.preferences.core.MutablePreferences,
+        slices: YouTubeSessionIsolationEngine.GlobalPreferenceSlices
+    ) {
+        prefs[Keys.PINNED_YT_PLAYLISTS] = slices.pinnedYtPlaylists.entries.map { (k, ts) -> "$k|$ts" }.toSet()
+        prefs[Keys.PINNED_ALBUMS] = slices.pinnedAlbums.entries.map { (k, ts) -> "$k|$ts" }.toSet()
+        prefs[Keys.FAVORITE_ALBUM_KEYS] = slices.favoriteAlbumKeys
+        prefs[Keys.FAVORITE_PLAYLIST_KEYS] = slices.favoritePlaylistKeys
+        prefs[Keys.SUBSCRIBED_ARTISTS] = slices.subscribedArtists
+        prefs[Keys.PINNED_ARTISTS] = slices.pinnedArtists.entries.map { (k, ts) -> "$k|$ts" }.toSet()
+        prefs[Keys.SAVED_ONLINE_COLLECTIONS_JSON] = json.encodeToString(slices.savedOnlineCollections)
+    }
+
+    private fun swapAccountPreferenceBuckets(
+        prefs: androidx.datastore.preferences.core.MutablePreferences,
+        previousActiveId: String,
+        nextActiveId: String,
+        validAccountIds: Set<String>,
+        dropOutgoingBucket: Boolean
+    ) {
+        val buckets = YouTubeSessionIsolationEngine.decodeBuckets(prefs[Keys.YTM_ACCOUNT_PREFS_JSON]).toMutableMap()
+        val global = readGlobalIsolationSlices(prefs)
+        val outgoingBucket = if (previousActiveId.isNotBlank()) {
+            val prevTracked = buckets[previousActiveId]
+            YouTubeSessionIsolationEngine.extractYouTubeBucket(
+                global = global,
+                trackedArtistSubKeys = prevTracked?.ytSubscribedArtistKeys.orEmpty(),
+                trackedArtistPinKeys = prevTracked?.ytPinnedArtistKeys?.keys.orEmpty()
+            )
+        } else {
+            YouTubeSessionIsolationEngine.extractYouTubeBucket(global)
+        }
+
+        if (previousActiveId.isNotBlank()) {
+            if (dropOutgoingBucket) {
+                buckets.remove(previousActiveId)
+            } else {
+                buckets[previousActiveId] = outgoingBucket
+            }
+        }
+        val incomingBucket = if (nextActiveId.isNotBlank()) buckets[nextActiveId] else null
+        val swapped = YouTubeSessionIsolationEngine.swapYouTubeBucket(
+            global = global,
+            outgoing = outgoingBucket,
+            incoming = incomingBucket
+        )
+        writeGlobalIsolationSlices(prefs, swapped)
+
+        val pruned = YouTubeSessionIsolationEngine.pruneOrphanBuckets(buckets, validAccountIds)
+        if (pruned.isEmpty()) {
+            prefs.remove(Keys.YTM_ACCOUNT_PREFS_JSON)
+        } else {
+            prefs[Keys.YTM_ACCOUNT_PREFS_JSON] = YouTubeSessionIsolationEngine.encodeBuckets(pruned)
+        }
+    }
+
+    private fun syncActiveYouTubeBucketFromGlobal(
+        prefs: androidx.datastore.preferences.core.MutablePreferences,
+        extraTrackedSubArtistKey: String? = null,
+        removedSubArtistKey: String? = null,
+        extraTrackedPinArtistKey: String? = null,
+        removedPinArtistKey: String? = null
+    ) {
+        val activeId = readYouTubeVault(prefs).activeAccountId
+        if (activeId.isBlank()) return
+        val buckets = YouTubeSessionIsolationEngine.decodeBuckets(prefs[Keys.YTM_ACCOUNT_PREFS_JSON]).toMutableMap()
+        val prev = buckets[activeId]
+        val subKeys = prev?.ytSubscribedArtistKeys.orEmpty().toMutableSet().apply {
+            if (!extraTrackedSubArtistKey.isNullOrBlank()) add(extraTrackedSubArtistKey)
+            if (!removedSubArtistKey.isNullOrBlank()) remove(removedSubArtistKey)
+        }
+        val pinKeys = prev?.ytPinnedArtistKeys?.keys.orEmpty().toMutableSet().apply {
+            if (!extraTrackedPinArtistKey.isNullOrBlank()) add(extraTrackedPinArtistKey)
+            if (!removedPinArtistKey.isNullOrBlank()) remove(removedPinArtistKey)
+        }
+        buckets[activeId] = YouTubeSessionIsolationEngine.extractYouTubeBucket(
+            global = readGlobalIsolationSlices(prefs),
+            trackedArtistSubKeys = subKeys,
+            trackedArtistPinKeys = pinKeys
+        )
+        prefs[Keys.YTM_ACCOUNT_PREFS_JSON] = YouTubeSessionIsolationEngine.encodeBuckets(buckets)
+    }
+
     suspend fun saveYouTubeMusicSession(
         credentials: YouTubeMusicCredentials,
         account: YouTubeMusicAccountSession
@@ -802,6 +979,7 @@ class UserPreferencesRepository @Inject constructor(
         var result: Result<YouTubeAccountVaultEngine.StoredYouTubeAccount>? = null
         context.rexDataStore.edit { prefs ->
             val vault = readYouTubeVault(prefs)
+            val previousActiveId = vault.activeAccountId
             val upserted = YouTubeAccountVaultEngine.upsertAccount(
                 current = vault,
                 session = account,
@@ -809,8 +987,22 @@ class UserPreferencesRepository @Inject constructor(
                 activate = activate
             )
             upserted.onSuccess { (nextVault, stored) ->
+                if (previousActiveId != nextVault.activeAccountId) {
+                    swapAccountPreferenceBuckets(
+                        prefs = prefs,
+                        previousActiveId = previousActiveId,
+                        nextActiveId = nextVault.activeAccountId,
+                        validAccountIds = nextVault.accounts.mapTo(HashSet()) { it.accountId },
+                        dropOutgoingBucket = false
+                    )
+                }
                 prefs[Keys.YTM_SAVED_ACCOUNTS_JSON] = YouTubeAccountVaultEngine.encodeVault(nextVault.accounts)
                 writeActiveYouTubeAccountKeys(prefs, nextVault.activeAccount)
+                if (nextVault.activeAccountId.isNotBlank() &&
+                    (previousActiveId != nextVault.activeAccountId || prefs[Keys.YTM_ROOM_OWNER_ACCOUNT_ID].isNullOrBlank())
+                ) {
+                    prefs[Keys.YTM_ROOM_OWNER_ACCOUNT_ID] = nextVault.activeAccountId
+                }
                 prefs.remove(Keys.YTM_PENDING_ACTIVE)
                 prefs.remove(Keys.YTM_PENDING_URL)
                 prefs.remove(Keys.YTM_PENDING_CLEAR)
@@ -827,10 +1019,21 @@ class UserPreferencesRepository @Inject constructor(
         var activated: YouTubeAccountVaultEngine.StoredYouTubeAccount? = null
         context.rexDataStore.edit { prefs ->
             val vault = readYouTubeVault(prefs)
+            val previousActiveId = vault.activeAccountId
             val pair = YouTubeAccountVaultEngine.activateAccount(vault, accountId) ?: return@edit
             val (nextVault, target) = pair
+            if (previousActiveId != nextVault.activeAccountId) {
+                swapAccountPreferenceBuckets(
+                    prefs = prefs,
+                    previousActiveId = previousActiveId,
+                    nextActiveId = nextVault.activeAccountId,
+                    validAccountIds = nextVault.accounts.mapTo(HashSet()) { it.accountId },
+                    dropOutgoingBucket = false
+                )
+            }
             prefs[Keys.YTM_SAVED_ACCOUNTS_JSON] = YouTubeAccountVaultEngine.encodeVault(nextVault.accounts)
             writeActiveYouTubeAccountKeys(prefs, nextVault.activeAccount)
+            prefs[Keys.YTM_ROOM_OWNER_ACCOUNT_ID] = nextVault.activeAccountId
             activated = target
         }
         return activated
@@ -844,11 +1047,29 @@ class UserPreferencesRepository @Inject constructor(
         )
         context.rexDataStore.edit { prefs ->
             val vault = readYouTubeVault(prefs)
+            val previousActiveId = vault.activeAccountId
             removal = YouTubeAccountVaultEngine.removeAccount(vault, accountId)
+            val validIds = removal.updatedVault.accounts.mapTo(HashSet()) { it.accountId }
+            if (removal.removedWasActive || previousActiveId != removal.updatedVault.activeAccountId) {
+                swapAccountPreferenceBuckets(
+                    prefs = prefs,
+                    previousActiveId = previousActiveId,
+                    nextActiveId = removal.updatedVault.activeAccountId,
+                    validAccountIds = validIds,
+                    dropOutgoingBucket = removal.removedWasActive
+                )
+            } else {
+                val buckets = YouTubeSessionIsolationEngine.decodeBuckets(prefs[Keys.YTM_ACCOUNT_PREFS_JSON])
+                val pruned = YouTubeSessionIsolationEngine.pruneOrphanBuckets(buckets, validIds)
+                if (pruned.isEmpty()) prefs.remove(Keys.YTM_ACCOUNT_PREFS_JSON)
+                else prefs[Keys.YTM_ACCOUNT_PREFS_JSON] = YouTubeSessionIsolationEngine.encodeBuckets(pruned)
+            }
             if (removal.updatedVault.accounts.isEmpty()) {
                 prefs.remove(Keys.YTM_SAVED_ACCOUNTS_JSON)
+                prefs.remove(Keys.YTM_ROOM_OWNER_ACCOUNT_ID)
             } else {
                 prefs[Keys.YTM_SAVED_ACCOUNTS_JSON] = YouTubeAccountVaultEngine.encodeVault(removal.updatedVault.accounts)
+                prefs[Keys.YTM_ROOM_OWNER_ACCOUNT_ID] = removal.updatedVault.activeAccountId
             }
             writeActiveYouTubeAccountKeys(prefs, removal.updatedVault.activeAccount)
             if (removal.removedWasActive) {
@@ -902,7 +1123,17 @@ class UserPreferencesRepository @Inject constructor(
 
     suspend fun clearYouTubeMusicSession() {
         context.rexDataStore.edit { prefs ->
+            val previousActiveId = readYouTubeVault(prefs).activeAccountId
+            swapAccountPreferenceBuckets(
+                prefs = prefs,
+                previousActiveId = previousActiveId,
+                nextActiveId = "",
+                validAccountIds = emptySet(),
+                dropOutgoingBucket = true
+            )
             prefs.remove(Keys.YTM_SAVED_ACCOUNTS_JSON)
+            prefs.remove(Keys.YTM_ACCOUNT_PREFS_JSON)
+            prefs.remove(Keys.YTM_ROOM_OWNER_ACCOUNT_ID)
             writeActiveYouTubeAccountKeys(prefs, null)
             prefs.remove(Keys.YTM_PENDING_ACTIVE)
             prefs.remove(Keys.YTM_PENDING_URL)
@@ -1031,6 +1262,19 @@ class UserPreferencesRepository @Inject constructor(
         }
     }
 
+    suspend fun setUpdateNotificationsEnabled(enabled: Boolean) {
+        context.rexDataStore.edit {
+            it[Keys.UPDATE_NOTIFICATIONS_ENABLED] = enabled
+        }
+    }
+
+    suspend fun recordNotifiedUpdate(versionCode: Int, versionName: String) {
+        context.rexDataStore.edit {
+            it[Keys.LAST_NOTIFIED_UPDATE_CODE] = versionCode.toLong()
+            it[Keys.LAST_NOTIFIED_UPDATE_NAME] = versionName.trim()
+        }
+    }
+
     suspend fun setOnlineModeEnabled(enabled: Boolean) {
         context.rexDataStore.edit {
             it[Keys.ONLINE_MODE_ENABLED] = enabled
@@ -1069,27 +1313,80 @@ class UserPreferencesRepository @Inject constructor(
     }
 
     suspend fun setAlbumPinned(albumKey: String, pinned: Boolean, pinnedAtMs: Long) {
-        updatePinnedMap(Keys.PINNED_ALBUMS, albumKey, pinned, pinnedAtMs)
+        updatePinnedMap(Keys.PINNED_ALBUMS, albumKey, pinned, pinnedAtMs, syncYtBucket = YouTubeSessionIsolationEngine.isYouTubeAlbumKey(albumKey))
     }
 
-    suspend fun setArtistPinned(artistKey: String, pinned: Boolean, pinnedAtMs: Long) {
-        updatePinnedMap(Keys.PINNED_ARTISTS, artistKey, pinned, pinnedAtMs)
+    suspend fun setArtistPinned(
+        artistKey: String,
+        pinned: Boolean,
+        pinnedAtMs: Long,
+        isYouTubeArtist: Boolean? = null
+    ) {
+        val cleanKey = artistKey.trim()
+        if (cleanKey.isBlank()) return
+        context.rexDataStore.edit { prefs ->
+            val current = decodePinnedMap(prefs[Keys.PINNED_ARTISTS]).toMutableMap()
+            if (pinned) {
+                if (!current.containsKey(cleanKey)) current[cleanKey] = pinnedAtMs
+            } else {
+                current.remove(cleanKey)
+            }
+            prefs[Keys.PINNED_ARTISTS] = current.entries.map { (k, ts) -> "$k|$ts" }.toSet()
+            val belongsToYt = isYouTubeArtist ?: (
+                YouTubeSessionIsolationEngine.isYouTubeArtistCollectionKey(cleanKey) ||
+                    ((prefs[Keys.ONLINE_MODE_ENABLED] == true) && (prefs[Keys.ACTIVE_ONLINE_SOURCE] ?: "YOUTUBE_MUSIC") != "SPOTIFY")
+                )
+            if (belongsToYt) {
+                syncActiveYouTubeBucketFromGlobal(
+                    prefs = prefs,
+                    extraTrackedPinArtistKey = if (pinned) cleanKey else null,
+                    removedPinArtistKey = if (!pinned) cleanKey else null
+                )
+            }
+        }
     }
 
     suspend fun setYtPlaylistPinned(playlistId: String, pinned: Boolean, pinnedAtMs: Long) {
-        updatePinnedMap(Keys.PINNED_YT_PLAYLISTS, playlistId, pinned, pinnedAtMs)
+        updatePinnedMap(
+            Keys.PINNED_YT_PLAYLISTS,
+            playlistId,
+            pinned,
+            pinnedAtMs,
+            syncYtBucket = YouTubeSessionIsolationEngine.isYouTubePinnedPlaylistKey(playlistId)
+        )
     }
 
     suspend fun setAlbumFavorite(albumKey: String, favorite: Boolean) {
-        updateStringFlagSet(Keys.FAVORITE_ALBUM_KEYS, albumKey, favorite)
+        updateStringFlagSet(Keys.FAVORITE_ALBUM_KEYS, albumKey, favorite, syncYtBucket = YouTubeSessionIsolationEngine.isYouTubeAlbumKey(albumKey))
     }
 
     suspend fun setPlaylistFavorite(playlistKey: String, favorite: Boolean) {
-        updateStringFlagSet(Keys.FAVORITE_PLAYLIST_KEYS, playlistKey, favorite)
+        updateStringFlagSet(Keys.FAVORITE_PLAYLIST_KEYS, playlistKey, favorite, syncYtBucket = YouTubeSessionIsolationEngine.isYouTubePlaylistFavKey(playlistKey))
     }
 
-    suspend fun setArtistSubscribed(artistKey: String, subscribed: Boolean) {
-        updateStringFlagSet(Keys.SUBSCRIBED_ARTISTS, artistKey, subscribed)
+    suspend fun setArtistSubscribed(
+        artistKey: String,
+        subscribed: Boolean,
+        isYouTubeArtist: Boolean? = null
+    ) {
+        val cleanKey = artistKey.trim()
+        if (cleanKey.isBlank()) return
+        context.rexDataStore.edit { prefs ->
+            val next = (prefs[Keys.SUBSCRIBED_ARTISTS] ?: emptySet()).toMutableSet()
+            if (subscribed) next.add(cleanKey) else next.remove(cleanKey)
+            prefs[Keys.SUBSCRIBED_ARTISTS] = next
+            val belongsToYt = isYouTubeArtist ?: (
+                YouTubeSessionIsolationEngine.isYouTubeArtistCollectionKey(cleanKey) ||
+                    ((prefs[Keys.ONLINE_MODE_ENABLED] == true) && (prefs[Keys.ACTIVE_ONLINE_SOURCE] ?: "YOUTUBE_MUSIC") != "SPOTIFY")
+                )
+            if (belongsToYt) {
+                syncActiveYouTubeBucketFromGlobal(
+                    prefs = prefs,
+                    extraTrackedSubArtistKey = if (subscribed) cleanKey else null,
+                    removedSubArtistKey = if (!subscribed) cleanKey else null
+                )
+            }
+        }
     }
 
     suspend fun upsertSavedOnlineCollection(item: SavedOnlineCollection) {
@@ -1104,6 +1401,9 @@ class UserPreferencesRepository @Inject constructor(
                 current.add(0, item)
             }
             prefs[Keys.SAVED_ONLINE_COLLECTIONS_JSON] = json.encodeToString(current)
+            if (YouTubeSessionIsolationEngine.isYouTubeCollection(item)) {
+                syncActiveYouTubeBucketFromGlobal(prefs)
+            }
         }
     }
 
@@ -1111,16 +1411,21 @@ class UserPreferencesRepository @Inject constructor(
         val cleanKey = key.trim()
         if (cleanKey.isBlank()) return
         context.rexDataStore.edit { prefs ->
-            val current = decodeSavedOnlineCollections(prefs[Keys.SAVED_ONLINE_COLLECTIONS_JSON])
-                .filterNot { it.key == cleanKey }
+            val existing = decodeSavedOnlineCollections(prefs[Keys.SAVED_ONLINE_COLLECTIONS_JSON])
+            val removedItem = existing.firstOrNull { it.key == cleanKey }
+            val current = existing.filterNot { it.key == cleanKey }
             prefs[Keys.SAVED_ONLINE_COLLECTIONS_JSON] = json.encodeToString(current)
+            if (removedItem != null && YouTubeSessionIsolationEngine.isYouTubeCollection(removedItem)) {
+                syncActiveYouTubeBucketFromGlobal(prefs)
+            }
         }
     }
 
     private suspend fun updateStringFlagSet(
         key: Preferences.Key<Set<String>>,
         itemKey: String,
-        enabled: Boolean
+        enabled: Boolean,
+        syncYtBucket: Boolean = false
     ) {
         val cleanKey = itemKey.trim()
         if (cleanKey.isBlank()) return
@@ -1128,6 +1433,7 @@ class UserPreferencesRepository @Inject constructor(
             val next = (prefs[key] ?: emptySet()).toMutableSet()
             if (enabled) next.add(cleanKey) else next.remove(cleanKey)
             prefs[key] = next
+            if (syncYtBucket) syncActiveYouTubeBucketFromGlobal(prefs)
         }
     }
 
@@ -1142,7 +1448,8 @@ class UserPreferencesRepository @Inject constructor(
         key: Preferences.Key<Set<String>>,
         itemKey: String,
         pinned: Boolean,
-        pinnedAtMs: Long
+        pinnedAtMs: Long,
+        syncYtBucket: Boolean = false
     ) {
         val cleanKey = itemKey.trim()
         if (cleanKey.isBlank()) return
@@ -1156,6 +1463,7 @@ class UserPreferencesRepository @Inject constructor(
                 current.remove(cleanKey)
             }
             prefs[key] = current.entries.map { (k, ts) -> "$k|$ts" }.toSet()
+            if (syncYtBucket) syncActiveYouTubeBucketFromGlobal(prefs)
         }
     }
 

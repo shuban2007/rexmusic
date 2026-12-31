@@ -1,22 +1,21 @@
 {
-  "versionCode": 79,
-  "versionName": "1.0.62",
+  "versionCode": 80,
+  "versionName": "1.0.63",
   "publishedAt": "2026-12-31",
   "downloadPageUrl": "https://rexmusic.antideploy.app/download#beta-release",
-  "apkUrl": "https://github.com/shuban2007/rexmusic/releases/download/v1.0.62/RexMusic-1.0.62.apk",
-  "githubReleaseUrl": "https://github.com/shuban2007/rexmusic/releases/tag/v1.0.62",
-  "fileName": "RexMusic-1.0.62.apk",
-  "fileSizeLabel": "87.4 MB",
-  "channelLabel": "Matches Stable v1.0.62",
+  "apkUrl": "https://github.com/shuban2007/rexmusic/releases/download/v1.0.63/RexMusic-1.0.63.apk",
+  "githubReleaseUrl": "https://github.com/shuban2007/rexmusic/releases/tag/v1.0.63",
+  "fileName": "RexMusic-1.0.63.apk",
+  "fileSizeLabel": "87.0 MB",
+  "channelLabel": "Matches Stable v1.0.63",
   "minAndroid": "Android 8+",
   "targetSdk": 35,
-  "sha256": "ebdfec3319827feec9a55e7a2af5e19b720a828edd6f6758d72ed066cd5823a8",
+  "sha256": "712ddc95195850892f52ebe0fa0e0eb0ec0bbe45bee59558d8f24b1e22264c52",
   "releaseNotes": [
-    "Note: Current Beta matches Stable v1.0.62 until a newer beta build is uploaded.",
-    "Added Multi Google Account support inside the Google & YouTube Account card: tapping Switch opens an inline Saved Google Accounts dropdown holding up to 5 isolated YouTube Music sessions",
-    "Added YouTubeAccountVaultEngine to enforce the 5-account limit, advise signing out a saved account before adding a 6th, distinguish Brand Accounts by handle + pageId, and repair corrupted or duplicate vault entries",
-    "Added a dedicated Sign Out button on every saved account row in the Switch dropdown so any account can be removed independently with automatic fallback to the most recently used session",
-    "Enforced strict per-account session isolation across Room tables, synced playlists, WebView cookies, stream caches, and Home/Search/Detail state via sessionEpoch, with seamless migration from previous single-account logins",
-    "Updated fresh account sign-in to use Google's account chooser (prompt=select_account) so adding another Google account stays clean and error-free while re-authenticating an existing slot updates it in place"
+    "Note: Current Beta matches Stable v1.0.63 until a newer beta build is uploaded.",
+    "Added YouTubeSessionIsolationEngine to dynamically audit and isolate every saved Google account's Home feed, Room library owner tag, pinned YT playlists, saved albums, favorite playlists, and subscribed/pinned YT artists without ever merging or wiping Spotify or local library preferences",
+    "Added strict sessionEpoch + active accountId fencing and in-flight job cancellation across YouTubeMusicRepository, YouTubeMusicOnlineRepository, and OnlineMusicViewModel so switching accounts never lets an older sync or Home fetch overwrite the newly selected account",
+    "Added direct in-app APK Download & Install inside the Update dialog and Settings -> App Updates with live progress bar, SHA-256 integrity verification, Cancel/Retry, and FileProvider Android Package Installer launch (handling Android 8+ install permission cleanly)",
+    "Added background WorkManager update checks (every 6 hours when connected to the internet, even when the app is closed) with deduplicated Android update notifications featuring a direct Download APK action"
   ]
 }

@@ -372,6 +372,18 @@ class SettingsViewModel @Inject constructor(
         }
     }
 
+    fun setUpdateNotificationsEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            prefsRepo.setUpdateNotificationsEnabled(enabled)
+            if (enabled) {
+                com.rexmusic.app.service.AppUpdateCheckWorker.schedulePeriodic(context)
+                com.rexmusic.app.service.AppUpdateCheckWorker.enqueueImmediateCheck(context)
+            } else {
+                com.rexmusic.app.service.AppUpdateCheckWorker.cancelPeriodic(context)
+            }
+        }
+    }
+
     fun checkUpdatesOnAppLaunch() {
         viewModelScope.launch {
             appUpdateRepository.checkOnAppLaunch()
@@ -392,6 +404,21 @@ class SettingsViewModel @Inject constructor(
 
     fun dismissUpdatePopup() {
         appUpdateRepository.dismissPopupForLater()
+    }
+
+    fun startInAppAppUpdate(launchContext: Context = context) {
+        appUpdateRepository.startInAppDownload(launchContext)
+    }
+
+    fun cancelInAppAppUpdate() {
+        appUpdateRepository.cancelInAppDownload()
+    }
+
+    fun installDownloadedAppUpdate(launchContext: Context = context): Boolean =
+        appUpdateRepository.installDownloadedApk(launchContext)
+
+    fun showUpdatePromptFromNotification(autoStartDownload: Boolean, launchContext: Context = context) {
+        appUpdateRepository.showPromptFromNotification(autoStartDownload, launchContext)
     }
 
     fun openAppUpdate(launchContext: Context = context): Boolean =

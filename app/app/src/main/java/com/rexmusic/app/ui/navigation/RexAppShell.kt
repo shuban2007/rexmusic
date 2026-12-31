@@ -197,6 +197,9 @@ private object StartupSplashTracker {
 @Composable
 fun RexAppShell(
     openNowPlayingNonce: Long = 0L,
+    openUpdateNonce: Long = 0L,
+    autoDownloadUpdate: Boolean = false,
+    onUpdateNotificationConsumed: () -> Unit = {},
     widgetDestination: RexWidgetDestination? = null,
     widgetDestinationNonce: Long = 0L,
     onWidgetDestinationConsumed: () -> Unit = {},
@@ -265,6 +268,18 @@ fun RexAppShell(
                     launchSingleTop = true
                 }
             }
+        }
+    }
+
+    LaunchedEffect(openUpdateNonce) {
+        if (openUpdateNonce > 0L) {
+            StartupSplashTracker.completedOnce = true
+            showStartupSplash = false
+            settingsViewModel.showUpdatePromptFromNotification(
+                autoStartDownload = autoDownloadUpdate,
+                launchContext = context
+            )
+            onUpdateNotificationConsumed()
         }
     }
 
@@ -1200,8 +1215,13 @@ fun RexAppShell(
             }
 
             if (updateState.showPopupPrompt && updateState.hasUpdate && !showStartupSplash) {
+                val dlStatus = updateState.downloadStatus
+                val isDownloading = dlStatus == com.rexmusic.app.domain.model.ApkDownloadStatus.DOWNLOADING
+                val isVerifying = dlStatus == com.rexmusic.app.domain.model.ApkDownloadStatus.VERIFYING
+                val isReady = dlStatus == com.rexmusic.app.domain.model.ApkDownloadStatus.READY_TO_INSTALL
+                val needsInstallPerm = dlStatus == com.rexmusic.app.domain.model.ApkDownloadStatus.INSTALL_PERMISSION_REQUIRED
                 AlertDialog(
-                    onDismissRequest = { settingsViewModel.dismissUpdatePopup() },
+                    onDismissRequest = { if (!isDownloading && !isVerifying) settingsViewModel.dismissUpdatePopup() },
                     icon = {
                         Icon(
                             imageVector = Icons.Rounded.SystemUpdate,
@@ -1220,7 +1240,7 @@ fun RexAppShell(
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .heightIn(max = 260.dp)
+                                .heightIn(max = 280.dp)
                                 .verticalScroll(rememberScrollState()),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
@@ -1239,6 +1259,38 @@ fun RexAppShell(
                                 Text(
                                     text = metaLine,
                                     style = MaterialTheme.typography.labelMedium,
+                                    color = RexColors.EmeraldGlow
+                                )
+                            }
+                            if (isDownloading || isVerifying) {
+                                if (updateState.totalBytes > 0L && !isVerifying) {
+                                    LinearProgressIndicator(
+                                        progress = { updateState.downloadProgress.coerceIn(0f, 1f) },
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                    Text(
+                                        text = "Downloading ${com.rexmusic.app.domain.model.AppUpdateVersionComparator.formatBytes(updateState.downloadedBytes)} / ${com.rexmusic.app.domain.model.AppUpdateVersionComparator.formatBytes(updateState.totalBytes)} (${(updateState.downloadProgress * 100f).toInt()}%)",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = RexColors.IceCyan
+                                    )
+                                } else {
+                                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                                    Text(
+                                        text = if (isVerifying) "Verifying SHA-256 integrity..." else "Downloading APK...",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = RexColors.IceCyan
+                                    )
+                                }
+                            } else if (!updateState.downloadError.isNullOrBlank()) {
+                                Text(
+                                    text = updateState.downloadError.orEmpty(),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (needsInstallPerm) RexColors.WarmAmber else RexColors.CrimsonRose
+                                )
+                            } else if (isReady) {
+                                Text(
+                                    text = "Verified APK downloaded and ready to install.",
+                                    style = MaterialTheme.typography.bodySmall,
                                     color = RexColors.EmeraldGlow
                                 )
                             }
@@ -1265,19 +1317,39 @@ fun RexAppShell(
                     confirmButton = {
                         Button(
                             onClick = {
-                                val opened = settingsViewModel.openAppUpdate(context)
-                                if (!opened) {
-                                    settingsViewModel.dismissUpdatePopup()
+                                when {
+                                    isDownloading || isVerifying -> settingsViewModel.cancelInAppAppUpdate()
+                                    isReady || needsInstallPerm -> settingsViewModel.installDownloadedAppUpdate(context)
+                                    else -> settingsViewModel.startInAppAppUpdate(context)
                                 }
                             },
-                            colors = ButtonDefaults.buttonColors(containerColor = RexColors.EmeraldGlow)
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (isDownloading || isVerifying) RexColors.CrimsonRose else RexColors.EmeraldGlow
+                            )
                         ) {
-                            Text("Update", color = Color.White, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                text = when {
+                                    isDownloading || isVerifying -> "Cancel"
+                                    isReady -> "Install Now"
+                                    needsInstallPerm -> "Allow & Install"
+                                    dlStatus == com.rexmusic.app.domain.model.ApkDownloadStatus.ERROR -> "Retry Download"
+                                    else -> "Download & Install"
+                                },
+                                color = Color.White,
+                                fontWeight = FontWeight.SemiBold
+                            )
                         }
                     },
                     dismissButton = {
-                        TextButton(onClick = { settingsViewModel.dismissUpdatePopup() }) {
-                            Text("Later")
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            if (!isDownloading && !isVerifying) {
+                                TextButton(onClick = { settingsViewModel.openAppUpdate(context) }) {
+                                    Text("Browser")
+                                }
+                                TextButton(onClick = { settingsViewModel.dismissUpdatePopup() }) {
+                                    Text("Later")
+                                }
+                            }
                         }
                     }
                 )

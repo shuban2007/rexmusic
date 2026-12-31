@@ -18,6 +18,15 @@ data class RemoteAppVersionManifest(
     val beta: RemoteAppVersionManifest? = null
 )
 
+enum class ApkDownloadStatus {
+    IDLE,
+    DOWNLOADING,
+    VERIFYING,
+    READY_TO_INSTALL,
+    INSTALL_PERMISSION_REQUIRED,
+    ERROR
+}
+
 data class AppUpdateState(
     val currentVersionCode: Int = 0,
     val currentVersionName: String = "",
@@ -31,10 +40,17 @@ data class AppUpdateState(
     val fileSizeLabel: String? = null,
     val downloadPageUrl: String = AppUpdateVersionComparator.WEBSITE_DOWNLOAD_PAGE_URL,
     val apkUrl: String = "",
+    val sha256: String = "",
     val releaseNotes: List<String> = emptyList(),
     val lastCheckedAtMs: Long = 0L,
     val lastError: String? = null,
-    val showPopupPrompt: Boolean = false
+    val showPopupPrompt: Boolean = false,
+    val downloadStatus: ApkDownloadStatus = ApkDownloadStatus.IDLE,
+    val downloadProgress: Float = 0f,
+    val downloadedBytes: Long = 0L,
+    val totalBytes: Long = 0L,
+    val downloadedApkPath: String? = null,
+    val downloadError: String? = null
 )
 
 object AppUpdateVersionComparator {
@@ -237,5 +253,49 @@ object AppUpdateVersionComparator {
             downloadPageUrl = WEBSITE_DOWNLOAD_PAGE_URL,
             apkUrl = apkUrl
         )
+    }
+
+    fun sanitizeApkFileName(rawName: String?, versionName: String?): String {
+        val candidate = rawName?.trim().orEmpty()
+            .ifBlank { "RexMusic-${versionName?.trim().orEmpty().ifBlank { "latest" }}.apk" }
+        val safe = candidate.replace(Regex("""[^A-Za-z0-9._-]"""), "_")
+        return if (safe.endsWith(".apk", ignoreCase = true)) safe else "$safe.apk"
+    }
+
+    fun computeFileSha256Hex(file: java.io.File): String {
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+        file.inputStream().use { input ->
+            val buf = ByteArray(16 * 1024)
+            while (true) {
+                val read = input.read(buf)
+                if (read <= 0) break
+                digest.update(buf, 0, read)
+            }
+        }
+        return digest.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    fun verifyFileSha256(file: java.io.File, expectedHex: String?): Boolean {
+        val expected = expectedHex?.trim()?.lowercase().orEmpty()
+        if (expected.isBlank()) return true
+        if (!file.exists() || !file.isFile) return false
+        val actual = runCatching { computeFileSha256Hex(file) }.getOrNull() ?: return false
+        return actual.equals(expected, ignoreCase = true)
+    }
+
+    fun isDirectApkUrl(url: String?): Boolean {
+        val clean = url?.trim().orEmpty()
+        if (!clean.startsWith("https://", ignoreCase = true) && !clean.startsWith("http://", ignoreCase = true)) {
+            return false
+        }
+        val path = clean.substringBefore('?').substringBefore('#')
+        return path.endsWith(".apk", ignoreCase = true)
+    }
+
+    fun formatBytes(bytes: Long): String {
+        if (bytes <= 0L) return "0 MB"
+        val mb = bytes.toDouble() / (1024.0 * 1024.0)
+        return if (mb >= 10.0) String.format(java.util.Locale.US, "%.1f MB", mb)
+        else String.format(java.util.Locale.US, "%.2f MB", mb)
     }
 }

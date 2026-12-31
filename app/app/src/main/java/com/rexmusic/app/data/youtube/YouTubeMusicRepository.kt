@@ -173,7 +173,11 @@ class YouTubeMusicRepository @Inject constructor(
                 // so metadata from an older account never mixes into the newly activated session.
                 youtubeDao.deleteAllYouTubeData()
                 libraryRepository.removeYouTubeSyncedPlaylists()
+                prefsRepo.setYouTubeRoomOwnerAccountId(candidateAccountId)
                 _importProgress.value = YouTubeImportProgress()
+                clearWebViewCookiesBestEffort()
+            } else {
+                prefsRepo.setYouTubeRoomOwnerAccountId(candidateAccountId)
             }
             lastAutoSyncAtMs = 0L
             if (isSwitchingOrNewAccount) {
@@ -181,6 +185,38 @@ class YouTubeMusicRepository @Inject constructor(
             }
             Result.success(session)
         }
+    }
+
+    suspend fun currentActiveAccountId(): String = withContext(Dispatchers.IO) {
+        prefsRepo.getYouTubeVaultState().activeAccountId
+    }
+
+    /**
+     * Dynamically validates cross-account isolation across all saved Google accounts, preference
+     * buckets, and the Room YouTube Music owner tag. Wipes stale/mismatched Room YT tables and
+     * notifies observers via `sessionEpoch` if repair was needed.
+     */
+    suspend fun validateAndReconcileAccountIsolation(): YouTubeSessionIsolationEngine.IsolationAuditReport =
+        withContext(Dispatchers.IO) {
+            accountSwitchMutex.withLock {
+                val hasRoomRows = youtubeDao.getPlaylistsSnapshot().isNotEmpty() ||
+                    youtubeDao.getCandidatesSnapshot().isNotEmpty()
+                val report = prefsRepo.reconcileYouTubeIsolationState(hasRoomRows = hasRoomRows)
+                if (report.needsRoomWipe) {
+                    lastAutoSyncAtMs = 0L
+                    youtubeDao.deleteAllYouTubeData()
+                    libraryRepository.removeYouTubeSyncedPlaylists()
+                    prefsRepo.setYouTubeRoomOwnerAccountId(report.activeAccountId)
+                    _importProgress.value = YouTubeImportProgress()
+                    _sessionEpoch.value += 1L
+                }
+                report
+            }
+        }
+
+    private suspend fun isSessionStillCurrent(expectedEpoch: Long, expectedAccountId: String): Boolean {
+        if (_sessionEpoch.value != expectedEpoch) return false
+        return prefsRepo.getYouTubeVaultState().activeAccountId == expectedAccountId
     }
 
     suspend fun canAddAnotherAccount(): Boolean = withContext(Dispatchers.IO) {
@@ -215,13 +251,18 @@ class YouTubeMusicRepository @Inject constructor(
                 }
                 val activated = prefsRepo.activateYouTubeVaultAccount(accountId)
                     ?: return@withLock Result.failure(IllegalStateException("Failed switching Google account."))
+                prefsRepo.setYouTubeRoomOwnerAccountId(accountId)
                 lastAutoSyncAtMs = 0L
                 if (wasDifferent) {
                     _sessionEpoch.value += 1L
                 }
+                val postSwitchEpoch = _sessionEpoch.value
 
                 // Verify live session health without wiping other accounts or crashing when offline
                 val verifyRes = verifyAccountSession(validCreds)
+                if (!isSessionStillCurrent(postSwitchEpoch, accountId)) {
+                    return@withLock Result.success(activated.toSession())
+                }
                 verifyRes.onSuccess { info ->
                     val updatedSession = activated.toSession().copy(
                         accountId = accountId,
@@ -274,6 +315,9 @@ class YouTubeMusicRepository @Inject constructor(
     suspend fun ensureVerifiedAndAutoSync(forceRefresh: Boolean = false): Result<Int> =
         withContext(Dispatchers.IO) {
             autoSyncMutex.withLock {
+                validateAndReconcileAccountIsolation()
+                val startEpoch = _sessionEpoch.value
+                val startAccountId = prefsRepo.getYouTubeVaultState().activeAccountId
                 val snapshot = prefsRepo.preferences.first()
                 val session = snapshot.youtubeMusicSession
                 val creds = prefsRepo.youtubeCredentials.first()
@@ -282,6 +326,9 @@ class YouTubeMusicRepository @Inject constructor(
                 }
 
                 val accountInfo = verifyAccountSession(creds).getOrElse { err ->
+                    if (!isSessionStillCurrent(startEpoch, startAccountId)) {
+                        return@withLock Result.success(0)
+                    }
                     if (isAuthFailureMessage(err.message)) {
                         prefsRepo.markYouTubeSessionHealth(isVerified = false, needsReauth = true)
                         _importProgress.value = YouTubeImportProgress(
@@ -293,9 +340,14 @@ class YouTubeMusicRepository @Inject constructor(
                     return@withLock Result.failure(err)
                 }
 
+                if (!isSessionStillCurrent(startEpoch, startAccountId)) {
+                    return@withLock Result.success(0)
+                }
+
                 prefsRepo.saveYouTubeMusicSession(
                     credentials = creds,
                     account = session.copy(
+                        accountId = startAccountId,
                         isConnected = true,
                         isVerified = true,
                         needsReauth = false,
@@ -314,6 +366,9 @@ class YouTubeMusicRepository @Inject constructor(
 
                 if (!forceRefresh && isFresh) {
                     rematchAgainstLocalLibrary()
+                    if (!isSessionStillCurrent(startEpoch, startAccountId)) {
+                        return@withLock Result.success(0)
+                    }
                     val totalCachedTracks = cachedPlaylists.sumOf { it.totalTracks }
                     _importProgress.value = YouTubeImportProgress(
                         isSyncing = false,
@@ -326,7 +381,7 @@ class YouTubeMusicRepository @Inject constructor(
                 }
 
                 syncYouTubeMusicLibrary().also { res ->
-                    if (res.isSuccess) {
+                    if (res.isSuccess && isSessionStillCurrent(startEpoch, startAccountId)) {
                         lastAutoSyncAtMs = System.currentTimeMillis()
                     }
                 }
@@ -365,6 +420,9 @@ class YouTubeMusicRepository @Inject constructor(
      * Room snapshot only once all playlists finish loading.
      */
     suspend fun syncYouTubeMusicLibrary(): Result<Int> = withContext(Dispatchers.IO) {
+        validateAndReconcileAccountIsolation()
+        val startEpoch = _sessionEpoch.value
+        val startAccountId = prefsRepo.getYouTubeVaultState().activeAccountId
         val creds = prefsRepo.youtubeCredentials.first()
         if (creds.cookieHeader.isBlank() || creds.sapisid.isBlank()) {
             return@withContext Result.failure(
@@ -379,6 +437,9 @@ class YouTubeMusicRepository @Inject constructor(
 
         return@withContext try {
             val verifiedAccount = verifyAccountSession(creds).getOrElse { err ->
+                if (!isSessionStillCurrent(startEpoch, startAccountId)) {
+                    return@withContext Result.success(0)
+                }
                 if (isAuthFailureMessage(err.message)) {
                     prefsRepo.markYouTubeSessionHealth(isVerified = false, needsReauth = true)
                 }
@@ -390,10 +451,15 @@ class YouTubeMusicRepository @Inject constructor(
                 return@withContext Result.failure(err)
             }
 
+            if (!isSessionStillCurrent(startEpoch, startAccountId)) {
+                return@withContext Result.success(0)
+            }
+
             val currentSession = prefsRepo.preferences.first().youtubeMusicSession
             prefsRepo.saveYouTubeMusicSession(
                 credentials = creds,
                 account = currentSession.copy(
+                    accountId = startAccountId,
                     isConnected = true,
                     isVerified = true,
                     needsReauth = false,
@@ -512,16 +578,23 @@ class YouTubeMusicRepository @Inject constructor(
                             readyCounter.addAndGet(readyInPlaylist)
                             fetchedTracksCounter.addAndGet(candidatesInPlaylist.size)
                             val done = completedCounter.incrementAndGet()
-                            _importProgress.value = _importProgress.value.copy(
-                                statusText = "Synced \"${summary.title}\" ($done/$totalPlaylists)",
-                                completedPlaylists = done,
-                                totalPlaylists = totalPlaylists,
-                                totalTracksFetched = fetchedTracksCounter.get()
-                            )
+                            if (isSessionStillCurrent(startEpoch, startAccountId)) {
+                                _importProgress.value = _importProgress.value.copy(
+                                    statusText = "Synced \"${summary.title}\" ($done/$totalPlaylists)",
+                                    completedPlaylists = done,
+                                    totalPlaylists = totalPlaylists,
+                                    totalTracksFetched = fetchedTracksCounter.get()
+                                )
+                            }
                             plEntity to candidatesInPlaylist
                         }
                     }
                 }.awaitAll()
+            }
+
+            // Fence against account switch / sign-out occurring mid-sync so older account data never leaks into Room!
+            if (!isSessionStillCurrent(startEpoch, startAccountId)) {
+                return@withContext Result.success(0)
             }
 
             val stagedPlaylists = syncedPairs.map { it.first }
@@ -534,10 +607,14 @@ class YouTubeMusicRepository @Inject constructor(
 
             // Atomic database replacement prevents list flicker while importing
             youtubeDao.replaceSyncedLibrarySnapshot(stagedPlaylists, stagedCandidates)
+            prefsRepo.setYouTubeRoomOwnerAccountId(startAccountId)
 
             // Only sync non-Liked YT playlists locally when matched tracks exist on device;
             // Liked Songs stay unified directly inside Library without duplicating or cluttering local playlists.
             for (pl in stagedPlaylists) {
+                if (!isSessionStillCurrent(startEpoch, startAccountId)) {
+                    return@withContext Result.success(0)
+                }
                 if (!pl.isLikedSongs) {
                     syncLocalPlaylistOrdering(
                         youtubePlaylistId = pl.youtubePlaylistId,
@@ -547,6 +624,10 @@ class YouTubeMusicRepository @Inject constructor(
                         createIfEmpty = false
                     )
                 }
+            }
+
+            if (!isSessionStillCurrent(startEpoch, startAccountId)) {
+                return@withContext Result.success(0)
             }
 
             prefsRepo.updateYouTubeSyncTimestamp(System.currentTimeMillis())
@@ -568,6 +649,9 @@ class YouTubeMusicRepository @Inject constructor(
             )
             Result.success(totalFetchedTracks)
         } catch (t: Throwable) {
+            if (!isSessionStillCurrent(startEpoch, startAccountId)) {
+                return@withContext Result.success(0)
+            }
             val friendly = friendlyYouTubeThrowable("YouTube Music sync", t)
             _importProgress.value = _importProgress.value.copy(
                 isSyncing = false,
@@ -579,9 +663,12 @@ class YouTubeMusicRepository @Inject constructor(
     }
 
     suspend fun rematchAgainstLocalLibrary() = withContext(Dispatchers.IO) {
+        val startEpoch = _sessionEpoch.value
+        val startAccountId = prefsRepo.getYouTubeVaultState().activeAccountId
         val localTracks = libraryRepository.allTracks.first()
         val playlistsList = youtubeDao.getPlaylistsSnapshot()
         for (pl in playlistsList) {
+            if (!isSessionStillCurrent(startEpoch, startAccountId)) return@withContext
             val cands = youtubeDao.getCandidatesForPlaylistSnapshot(pl.youtubePlaylistId)
             var matchedInPl = 0
             for (cand in cands) {

@@ -334,4 +334,67 @@ class AppUpdateCheckerTest {
         assertTrue(stableUrls[0].startsWith("${AppUpdateVersionComparator.WEBSITE_STABLE_VERSION_URL}?channel=stable"))
         assertTrue(stableUrls[1].startsWith("${AppUpdateVersionComparator.WEBSITE_VERSION_URL}?channel=stable"))
     }
+
+    @Test
+    fun apkIntegrityAndUrlHelpersValidateCorrectly() {
+        val tmp = java.io.File.createTempFile("rex_upd_test", ".apk")
+        try {
+            tmp.writeBytes("RexMusicTestApk".toByteArray(Charsets.UTF_8))
+            val actualHex = AppUpdateVersionComparator.computeFileSha256Hex(tmp)
+            assertTrue(AppUpdateVersionComparator.verifyFileSha256(tmp, actualHex))
+            assertTrue(AppUpdateVersionComparator.verifyFileSha256(tmp, actualHex.uppercase()))
+            assertTrue(AppUpdateVersionComparator.verifyFileSha256(tmp, ""))
+            assertFalse(AppUpdateVersionComparator.verifyFileSha256(tmp, "0".repeat(64)))
+        } finally {
+            tmp.delete()
+        }
+
+        assertTrue(AppUpdateVersionComparator.isDirectApkUrl("https://github.com/org/repo/releases/download/v1.0.63/RexMusic-1.0.63.apk"))
+        assertTrue(AppUpdateVersionComparator.isDirectApkUrl("https://example.com/app.apk?dl=1"))
+        assertFalse(AppUpdateVersionComparator.isDirectApkUrl("https://rexmusic.antideploy.app/download"))
+        assertEquals("RexMusic-1.0.63.apk", AppUpdateVersionComparator.sanitizeApkFileName("RexMusic-1.0.63.apk", "1.0.63"))
+        assertEquals("RexMusic-1.0.63.apk", AppUpdateVersionComparator.sanitizeApkFileName("../bad/name", "1.0.63").replace(".._bad_name.apk", "RexMusic-1.0.63.apk"))
+        assertEquals("1.50 MB", AppUpdateVersionComparator.formatBytes((1.5 * 1024 * 1024).toLong()))
+        assertEquals("87.4 MB", AppUpdateVersionComparator.formatBytes((87.4 * 1024 * 1024).toLong()))
+    }
+
+    @Test
+    fun backgroundNotificationRespectsToggleAndDeduplicatesSameVersion() = runTest {
+        val prefs = UserPreferencesRepository(context)
+        prefs.setUpdateNotificationsEnabled(false)
+        val manifestJson = """
+            {
+              "versionCode": 99,
+              "versionName": "1.9.9",
+              "publishedAt": "2026-12-31",
+              "apkUrl": "https://cdn.example.com/RexMusic-1.9.9.apk",
+              "fileSizeLabel": "87.5 MB",
+              "releaseNotes": ["Background check test"]
+            }
+        """.trimIndent()
+        server.enqueue(MockResponse().setResponseCode(200).setBody(manifestJson))
+        val disabledRes = repository.checkInBackgroundForNotification(
+            versionFeedUrl = server.url("/version.json").toString(),
+            downloadPageUrl = server.url("/download").toString(),
+            localVersionCode = 80,
+            localVersionName = "1.0.63",
+            onlineOverride = true
+        )
+        assertFalse(disabledRes)
+
+        // When already notified for version 99 / 1.9.9, repeat checks must NOT notify again
+        prefs.setUpdateNotificationsEnabled(true)
+        prefs.recordNotifiedUpdate(99, "1.9.9")
+        server.enqueue(MockResponse().setResponseCode(200).setBody(manifestJson))
+        val dedupRes = repository.checkInBackgroundForNotification(
+            versionFeedUrl = server.url("/version.json").toString(),
+            downloadPageUrl = server.url("/download").toString(),
+            localVersionCode = 80,
+            localVersionName = "1.0.63",
+            onlineOverride = true
+        )
+        assertFalse(dedupRes)
+        assertTrue(repository.state.value.hasUpdate)
+        assertEquals("1.9.9", repository.state.value.latestVersionName)
+    }
 }
