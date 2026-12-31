@@ -1,21 +1,20 @@
-import { initAcousticStage } from '/js/acoustic-scene.js?v=1.0.22';
+import { initAcousticStage } from '/js/acoustic-scene.js?v=1.0.52';
 
 const DEFAULT_RELEASE = {
-  versionCode: 68,
-  versionName: '1.0.51',
-  publishedAt: '2026-12-30',
+  versionCode: 69,
+  versionName: '1.0.52',
+  publishedAt: '2026-12-31',
   downloadPageUrl: 'https://rexmusic.antideploy.app/download',
-  apkUrl: 'https://github.com/shuban2007/rexmusic/releases/download/v1.0.51/RexMusic-1.0.51.apk',
-  githubReleaseUrl: 'https://github.com/shuban2007/rexmusic/releases/tag/v1.0.51',
-  fileName: 'RexMusic-1.0.51.apk',
-  fileSizeLabel: '93.6 MB',
-  minAndroid: 'Android 8.0 – 15',
-  sha256: '0d17e1ebc3cbb707f2e97a22426eb0812ecdfe22adbd54fe8535392134e86866',
+  apkUrl: 'https://github.com/shuban2007/rexmusic/releases/download/v1.0.52/RexMusic-1.0.52.apk',
+  githubReleaseUrl: 'https://github.com/shuban2007/rexmusic/releases/tag/v1.0.52',
+  fileName: 'RexMusic-1.0.52.apk',
+  fileSizeLabel: 'TBD',
+  minAndroid: 'Android 8+',
+  sha256: 'PENDING_RELEASE_BUILD_SHA256',
   releaseNotes: [
-    "Honest Spotify rate-limit cooldown: removed the 90 s cap, persisted Retry-After across app restarts, and surfaced real wait times (seconds, minutes, or hours) with a clear Spotify-side note and one-tap Switch to YouTube Music button",
-    "Smart Spotify caching & minimal API usage: 30 min Home/collections/playlist disk cache, 15 min Artist Detail cache, 5 min Liked Songs guard, removed continuous polling, 2 min probe cooldown, 300 ms request spacing, and zero auto-retries on Spotify HTTP 429",
-    "Cleaned up Settings → Online Mode to keep only Go Online, YouTube Music / Spotify source selector, and streaming Quality; moved Share Listening Activity with Google into Google & YouTube Account and removed redundant session link",
-    "Set Vinyl Turntable as the default app theme on Auto (System Light/Dark) appearance for fresh installs while preserving existing users' saved theme choices"
+    "YouTube Music listening history fix: verified and restored authenticated playback and watchtime tracking pings so plays count accurately toward history and Recap while strictly respecting Share Listening Activity",
+    "Streamlined Audio Lab by removing the legacy DJ deck mixer and optional stem-separation pack, keeping seamless Crossfade, Gapless Playback, Auto-Skip Silence, Equalizer, and Per-Device Audio Lab Profiles",
+    "Updated compatibility labeling to Android 8+, refreshed open-source credits to match the app's actual dependencies, and cleaned up stale website and README copy"
   ],
 };
 
@@ -30,7 +29,7 @@ const SCREEN_CHAPTERS = [
       {
         label: 'Home View',
         src: '/assets/screenshots/HomePage.jpeg',
-        caption: 'Top Auto DJ & Device pills, Recently Added, Top Mixes, Daily Curated playlists, Wrapped Highlights, and mini player with Like toggle.',
+        caption: 'Device routing pill, Recently Added, Top Mixes, Daily Curated playlists, Wrapped Highlights, and mini player with Like toggle.',
         landscape: false,
       },
     ],
@@ -60,7 +59,7 @@ const SCREEN_CHAPTERS = [
       {
         label: 'Dark Anodized',
         src: '/assets/screenshots/TurnTablePlayer.jpeg',
-        caption: 'Dark studio platter with clickable tonearm play/pause, interactive vinyl drag-to-seek, hardware keycaps, and Auto Mix toggle.',
+        caption: 'Dark studio platter with clickable tonearm play/pause, interactive vinyl drag-to-seek, and hardware keycaps.',
         landscape: false,
       },
       {
@@ -129,21 +128,6 @@ const SCREEN_CHAPTERS = [
     ],
   },
   {
-    id: 'auto-dj',
-    title: 'AI Party DJ & Automix',
-    moodPrimary: '#10b981',
-    moodSecondary: '#3b82f6',
-    energy: 0.72,
-    variants: [
-      {
-        label: 'Deck A & B Mixer',
-        src: '/assets/screenshots/DJ-Mix.jpeg',
-        caption: 'Live Deck A / Deck B telemetry across online & offline tracks, seamless in-place crossfades, vibe matching, and optional 28.3 MB ONNX Stem Pack.',
-        landscape: false,
-      },
-    ],
-  },
-  {
     id: 'audio-lab',
     title: 'Audio Lab & Studio EQ',
     moodPrimary: '#eab308',
@@ -153,7 +137,7 @@ const SCREEN_CHAPTERS = [
       {
         label: 'Studio Equalizer',
         src: '/assets/screenshots/AudioLab.jpeg',
-        caption: 'Master Automix and Auto-Skip Silence toggles, 10-band graphic EQ, 5-band parametric EQ, normalization presets, and DSP stages.',
+        caption: 'Crossfade, Gapless Playback, and Auto-Skip Silence controls, 10-band graphic EQ, 5-band parametric EQ, normalization presets, and DSP stages.',
         landscape: false,
       },
     ],
@@ -367,7 +351,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     const ghReleaseUrl = (data.githubReleaseUrl || DEFAULT_RELEASE.githubReleaseUrl).trim();
 
     document.querySelectorAll('[data-version-badge]').forEach((el) => {
-      el.textContent = `v${version} • Android 8.0–15`;
+      el.textContent = `v${version} • ${data.minAndroid || 'Android 8+'}`;
     });
     document.querySelectorAll('[data-nav-cta-version]').forEach((el) => {
       el.textContent = `Get v${version}`;
@@ -442,20 +426,20 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   // Hydrate optional Beta Testing Channel card strictly from /version-beta.json cleanly without touching Stable card metadata
   const DEFAULT_BETA_RELEASE = {
-    versionCode: 68,
-    versionName: '1.0.51',
-    publishedAt: '2026-12-30',
-    apkUrl: 'https://github.com/shuban2007/rexmusic/releases/download/v1.0.51/RexMusic-1.0.51.apk',
-    githubReleaseUrl: 'https://github.com/shuban2007/rexmusic/releases/tag/v1.0.51',
-    fileSizeLabel: '93.6 MB',
-    channelLabel: 'Matches Stable v1.0.51',
-    sha256: '0d17e1ebc3cbb707f2e97a22426eb0812ecdfe22adbd54fe8535392134e86866',
+    versionCode: 69,
+    versionName: '1.0.52',
+    publishedAt: '2026-12-31',
+    apkUrl: 'https://github.com/shuban2007/rexmusic/releases/download/v1.0.52/RexMusic-1.0.52.apk',
+    githubReleaseUrl: 'https://github.com/shuban2007/rexmusic/releases/tag/v1.0.52',
+    fileSizeLabel: 'TBD',
+    minAndroid: 'Android 8+',
+    channelLabel: 'Matches Stable v1.0.52',
+    sha256: 'PENDING_RELEASE_BUILD_SHA256',
     releaseNotes: [
-      "Note: Current Beta matches Stable v1.0.51 until a newer beta build is uploaded.",
-      "Honest Spotify rate-limit cooldown: removed the 90 s cap, persisted Retry-After across app restarts, and surfaced real wait times (seconds, minutes, or hours) with a clear Spotify-side note and one-tap Switch to YouTube Music button",
-      "Smart Spotify caching & minimal API usage: 30 min Home/collections/playlist disk cache, 15 min Artist Detail cache, 5 min Liked Songs guard, removed continuous polling, 2 min probe cooldown, 300 ms request spacing, and zero auto-retries on Spotify HTTP 429",
-      "Cleaned up Settings → Online Mode to keep only Go Online, YouTube Music / Spotify source selector, and streaming Quality; moved Share Listening Activity with Google into Google & YouTube Account and removed redundant session link",
-      "Set Vinyl Turntable as the default app theme on Auto (System Light/Dark) appearance for fresh installs while preserving existing users' saved theme choices"
+      "Note: Current Beta matches Stable v1.0.52 until a newer beta build is uploaded.",
+      "YouTube Music listening history fix: verified and restored authenticated playback and watchtime tracking pings so plays count accurately toward history and Recap while strictly respecting Share Listening Activity",
+      "Streamlined Audio Lab by removing the legacy DJ deck mixer and optional stem-separation pack, keeping seamless Crossfade, Gapless Playback, Auto-Skip Silence, Equalizer, and Per-Device Audio Lab Profiles",
+      "Updated compatibility labeling to Android 8+, refreshed open-source credits to match the app's actual dependencies, and cleaned up stale website and README copy"
     ],
   };
 

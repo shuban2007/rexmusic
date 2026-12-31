@@ -1,20 +1,19 @@
 {
-  "versionCode": 68,
-  "versionName": "1.0.51",
-  "publishedAt": "2026-12-30",
+  "versionCode": 69,
+  "versionName": "1.0.52",
+  "publishedAt": "2026-12-31",
   "downloadPageUrl": "https://rexmusic.antideploy.app/download",
-  "apkUrl": "https://github.com/shuban2007/rexmusic/releases/download/v1.0.51/RexMusic-1.0.51.apk",
-  "githubReleaseUrl": "https://github.com/shuban2007/rexmusic/releases/tag/v1.0.51",
-  "fileName": "RexMusic-1.0.51.apk",
-  "fileSizeLabel": "93.6 MB",
-  "minAndroid": "Android 8.0 – 15",
+  "apkUrl": "https://github.com/shuban2007/rexmusic/releases/download/v1.0.52/RexMusic-1.0.52.apk",
+  "githubReleaseUrl": "https://github.com/shuban2007/rexmusic/releases/tag/v1.0.52",
+  "fileName": "RexMusic-1.0.52.apk",
+  "fileSizeLabel": "TBD",
+  "minAndroid": "Android 8+",
   "targetSdk": 35,
-  "sha256": "0d17e1ebc3cbb707f2e97a22426eb0812ecdfe22adbd54fe8535392134e86866",
+  "sha256": "PENDING_RELEASE_BUILD_SHA256",
   "releaseNotes": [
-    "Honest Spotify rate-limit cooldown: removed the 90 s cap, persisted Retry-After across app restarts, and surfaced real wait times (seconds, minutes, or hours) with a clear Spotify-side note and one-tap Switch to YouTube Music button",
-    "Smart Spotify caching & minimal API usage: 30 min Home/collections/playlist disk cache, 15 min Artist Detail cache, 5 min Liked Songs guard, removed continuous polling, 2 min probe cooldown, 300 ms request spacing, and zero auto-retries on Spotify HTTP 429",
-    "Cleaned up Settings → Online Mode to keep only Go Online, YouTube Music / Spotify source selector, and streaming Quality; moved Share Listening Activity with Google into Google & YouTube Account and removed redundant session link",
-    "Set Vinyl Turntable as the default app theme on Auto (System Light/Dark) appearance for fresh installs while preserving existing users' saved theme choices"
+    "YouTube Music listening history fix: verified and restored authenticated playback and watchtime tracking pings so plays count accurately toward history and Recap while strictly respecting Share Listening Activity",
+    "Streamlined Audio Lab by removing the legacy DJ deck mixer and optional stem-separation pack, keeping seamless Crossfade, Gapless Playback, Auto-Skip Silence, Equalizer, and Per-Device Audio Lab Profiles",
+    "Updated compatibility labeling to Android 8+, refreshed open-source credits to match the app's actual dependencies, and cleaned up stale website and README copy"
   ],
   "archived": [
     {
@@ -30,24 +29,23 @@
     }
   ],
   "beta": {
-    "versionCode": 68,
-    "versionName": "1.0.51",
-    "publishedAt": "2026-12-30",
+    "versionCode": 69,
+    "versionName": "1.0.52",
+    "publishedAt": "2026-12-31",
     "downloadPageUrl": "https://rexmusic.antideploy.app/download#beta-release",
-    "apkUrl": "https://github.com/shuban2007/rexmusic/releases/download/v1.0.51/RexMusic-1.0.51.apk",
-    "githubReleaseUrl": "https://github.com/shuban2007/rexmusic/releases/tag/v1.0.51",
-    "fileName": "RexMusic-1.0.51.apk",
-    "fileSizeLabel": "93.6 MB",
-    "channelLabel": "Matches Stable v1.0.51",
-    "minAndroid": "Android 8.0 – 15",
+    "apkUrl": "https://github.com/shuban2007/rexmusic/releases/download/v1.0.52/RexMusic-1.0.52.apk",
+    "githubReleaseUrl": "https://github.com/shuban2007/rexmusic/releases/tag/v1.0.52",
+    "fileName": "RexMusic-1.0.52.apk",
+    "fileSizeLabel": "TBD",
+    "channelLabel": "Matches Stable v1.0.52",
+    "minAndroid": "Android 8+",
     "targetSdk": 35,
-    "sha256": "0d17e1ebc3cbb707f2e97a22426eb0812ecdfe22adbd54fe8535392134e86866",
+    "sha256": "PENDING_RELEASE_BUILD_SHA256",
     "releaseNotes": [
-      "Note: Current Beta matches Stable v1.0.51 until a newer beta build is uploaded.",
-      "Honest Spotify rate-limit cooldown: removed the 90 s cap, persisted Retry-After across app restarts, and surfaced real wait times (seconds, minutes, or hours) with a clear Spotify-side note and one-tap Switch to YouTube Music button",
-      "Smart Spotify caching & minimal API usage: 30 min Home/collections/playlist disk cache, 15 min Artist Detail cache, 5 min Liked Songs guard, removed continuous polling, 2 min probe cooldown, 300 ms request spacing, and zero auto-retries on Spotify HTTP 429",
-      "Cleaned up Settings → Online Mode to keep only Go Online, YouTube Music / Spotify source selector, and streaming Quality; moved Share Listening Activity with Google into Google & YouTube Account and removed redundant session link",
-      "Set Vinyl Turntable as the default app theme on Auto (System Light/Dark) appearance for fresh installs while preserving existing users' saved theme choices"
+      "Note: Current Beta matches Stable v1.0.52 until a newer beta build is uploaded.",
+      "YouTube Music listening history fix: verified and restored authenticated playback and watchtime tracking pings so plays count accurately toward history and Recap while strictly respecting Share Listening Activity",
+      "Streamlined Audio Lab by removing the legacy DJ deck mixer and optional stem-separation pack, keeping seamless Crossfade, Gapless Playback, Auto-Skip Silence, Equalizer, and Per-Device Audio Lab Profiles",
+      "Updated compatibility labeling to Android 8+, refreshed open-source credits to match the app's actual dependencies, and cleaned up stale website and README copy"
     ]
   }
 }
