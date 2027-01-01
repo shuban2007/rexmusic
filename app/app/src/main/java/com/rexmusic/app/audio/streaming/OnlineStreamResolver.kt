@@ -6,9 +6,11 @@ import com.rexmusic.app.domain.model.OnlineStreamQuality
 import com.rexmusic.app.domain.model.ResolvedAudioStream
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.schabi.newpipe.extractor.MediaFormat
 import org.schabi.newpipe.extractor.NewPipe
 import org.schabi.newpipe.extractor.ServiceList
@@ -17,6 +19,8 @@ import org.schabi.newpipe.extractor.stream.AudioStream
 import org.schabi.newpipe.extractor.stream.DeliveryMethod
 import org.schabi.newpipe.extractor.stream.StreamInfo
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
+import kotlin.coroutines.resume
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -104,7 +108,8 @@ class OnlineStreamResolver @Inject constructor(
         skipInnerTubePrimary: Boolean = false,
         excludedClients: Set<String> = emptySet(),
         preferYtDlpPrimary: Boolean = false,
-        useSecondaryInnerTube: Boolean = false
+        useSecondaryInnerTube: Boolean = false,
+        strictSingleTier: Boolean = false
     ): Result<ResolvedAudioStream> = withContext(Dispatchers.IO) {
         val cleanId = videoId.trim()
         if (cleanId.isBlank()) {
@@ -140,7 +145,8 @@ class OnlineStreamResolver @Inject constructor(
                         skipInnerTubePrimary = skipInnerTubePrimary,
                         excludedClients = excludedClients,
                         preferYtDlpPrimary = preferYtDlpPrimary,
-                        useSecondaryInnerTube = useSecondaryInnerTube
+                        useSecondaryInnerTube = useSecondaryInnerTube,
+                        strictSingleTier = strictSingleTier
                     )
                 synchronized(cache) {
                     cache.put(cacheKey, resolved)
@@ -183,7 +189,8 @@ class OnlineStreamResolver @Inject constructor(
         skipInnerTubePrimary: Boolean,
         excludedClients: Set<String>,
         preferYtDlpPrimary: Boolean = false,
-        useSecondaryInnerTube: Boolean = false
+        useSecondaryInnerTube: Boolean = false,
+        strictSingleTier: Boolean = false
     ): ResolvedAudioStream = coroutineScope {
         var lastErr: Throwable? = null
         var firstSuccessMeta: ResolvedAudioStream? = null
@@ -199,9 +206,18 @@ class OnlineStreamResolver @Inject constructor(
             }
         }
 
-        // Spotify mode primary path: resolve actual audio stream through in-app yt-dlp first
+        fun preferUnpenalized(list: List<AudioCandidateDescriptor>): List<AudioCandidateDescriptor> {
+            val base = filterAcceptable(list)
+            val healthy = base.filter { desc ->
+                val cTag = clientTagFromUrl(desc.url)
+                cTag.isBlank() || cTag !in combinedExcluded
+            }
+            return healthy.ifEmpty { base }
+        }
+
+        // Spotify mode explicit override / recovery path: resolve via bundled yt-dlp with bounded timeout
         if (preferYtDlpPrimary) {
-            val ytDlpDescs = kotlinx.coroutines.withTimeoutOrNull(12_000L) {
+            val ytDlpDescs = withTimeoutOrNull(YT_DLP_TIMEOUT_MS) {
                 runCatching { ytDlpFallbackProvider?.invoke(videoId).orEmpty() }
                     .onFailure { if (lastErr == null) lastErr = it }
                     .getOrDefault(emptyList())
@@ -212,99 +228,138 @@ class OnlineStreamResolver @Inject constructor(
             }
         }
 
-        fun extractNewPipeWithOptionalIpv4(): Pair<ResolvedAudioStream, List<AudioCandidateDescriptor>>? {
-            return runCatching {
-                downloader.preferIpv4ForExtractor = false
-                extractViaNewPipeDescriptors(videoId)
-            }.onFailure { err ->
-                lastErr = err
-                if (isVerificationOrTransportError(err)) {
-                    runCatching {
-                        downloader.preferIpv4ForExtractor = true
-                        extractViaNewPipeDescriptors(videoId)
-                    }.onSuccess { pair ->
-                        return@extractNewPipeWithOptionalIpv4 pair
-                    }.onFailure { ipv4Err ->
-                        lastErr = ipv4Err
-                    }.also {
-                        downloader.preferIpv4ForExtractor = false
+        suspend fun extractNewPipeBoundedWithOptionalIpv4(): Pair<ResolvedAudioStream, List<AudioCandidateDescriptor>>? {
+            return withTimeoutOrNull(NEWPIPE_EXTRACTOR_TIMEOUT_MS) {
+                suspendCancellableCoroutine { cont ->
+                    val future = newPipeExecutor.submit {
+                        val out = runCatching {
+                            downloader.preferIpv4ForExtractor = false
+                            extractViaNewPipeDescriptors(videoId)
+                        }.recoverCatching { err ->
+                            lastErr = err
+                            if (isVerificationOrTransportError(err) && !Thread.currentThread().isInterrupted) {
+                                try {
+                                    downloader.preferIpv4ForExtractor = true
+                                    extractViaNewPipeDescriptors(videoId)
+                                } finally {
+                                    downloader.preferIpv4ForExtractor = false
+                                }
+                            } else {
+                                throw err
+                            }
+                        }.onFailure { err ->
+                            lastErr = err
+                        }.getOrNull()
+                        if (cont.isActive) cont.resume(out)
+                    }
+                    cont.invokeOnCancellation {
+                        future.cancel(true)
                     }
                 }
-            }.getOrNull()
+            }
         }
 
         suspend fun invokePrimaryInnerTube(exclude: Set<String>): List<AudioCandidateDescriptor> {
-            val exclProvider = innerTubeExcludedProvider
-            if (exclProvider != null) {
-                return runCatching { exclProvider.invoke(videoId, exclude) }
-                    .onFailure { if (lastErr == null) lastErr = it }
-                    .getOrDefault(emptyList())
-            }
-            return innerTubeFallbackProvider?.let { provider ->
-                runCatching { provider.invoke(videoId) }
-                    .onFailure { if (lastErr == null) lastErr = it }
-                    .getOrDefault(emptyList())
+            return withTimeoutOrNull(PRIMARY_INNERTUBE_TIMEOUT_MS) {
+                val exclProvider = innerTubeExcludedProvider
+                if (exclProvider != null) {
+                    runCatching { exclProvider.invoke(videoId, exclude) }
+                        .onFailure { if (lastErr == null) lastErr = it }
+                        .getOrDefault(emptyList())
+                } else {
+                    innerTubeFallbackProvider?.let { provider ->
+                        runCatching { provider.invoke(videoId) }
+                            .onFailure { if (lastErr == null) lastErr = it }
+                            .getOrDefault(emptyList())
+                    }.orEmpty()
+                }
             }.orEmpty()
         }
 
         suspend fun invokeSecondaryInnerTube(exclude: Set<String>): List<AudioCandidateDescriptor> {
             val sec = secondaryInnerTubeProvider ?: return emptyList()
-            return runCatching { sec.invoke(videoId, exclude) }
-                .onFailure { if (lastErr == null) lastErr = it }
-                .getOrDefault(emptyList())
-        }
-
-        // Tier 1 (Fastest path: Primary InnerTube racing client pool — 200-450ms)
-        if (collectedDescriptors.isEmpty() && !skipInnerTubePrimary && !useSecondaryInnerTube) {
-            val innerDescs = filterAcceptable(invokePrimaryInnerTube(combinedExcluded))
-            if (innerDescs.isNotEmpty()) {
-                collectedDescriptors.addAll(innerDescs)
-            }
-        }
-
-        // Tier 1B (Secondary InnerTube Runtime: independent HTTP pool + fresh visitorData + backup client matrix)
-        if (collectedDescriptors.isEmpty() && !skipInnerTubePrimary) {
-            val secondaryDescs = filterAcceptable(invokeSecondaryInnerTube(excludedClients))
-            if (secondaryDescs.isNotEmpty()) {
-                collectedDescriptors.addAll(secondaryDescs)
-            }
-        }
-
-        // Tier 2 (Fallback path): Run NewPipeExtractor v0.27.1 if InnerTube layers yielded no usable non-excluded streams
-        if (collectedDescriptors.isEmpty()) {
-            extractNewPipeWithOptionalIpv4()?.let { (meta, descs) ->
-                val usable = filterAcceptable(descs)
-                if (usable.isNotEmpty()) {
-                    firstSuccessMeta = meta
-                    collectedDescriptors.addAll(usable)
-                }
-            }
-        }
-
-        // Tier 3 (Emergency recovery): If NewPipe failed and InnerTube was skipped, try Secondary then Primary InnerTube, then bundled yt-dlp
-        if (collectedDescriptors.isEmpty() && skipInnerTubePrimary) {
-            val secondaryDescs = filterAcceptable(invokeSecondaryInnerTube(excludedClients))
-            if (secondaryDescs.isNotEmpty()) {
-                collectedDescriptors.addAll(secondaryDescs)
-            } else {
-                val primaryDescs = filterAcceptable(invokePrimaryInnerTube(excludedClients))
-                if (primaryDescs.isNotEmpty()) {
-                    collectedDescriptors.addAll(primaryDescs)
-                }
-            }
-        }
-
-        if (collectedDescriptors.isEmpty() && !preferYtDlpPrimary) {
-            val ytDlpDescs = kotlinx.coroutines.withTimeoutOrNull(12_000L) {
-                runCatching { ytDlpFallbackProvider?.invoke(videoId).orEmpty() }
+            return withTimeoutOrNull(SECONDARY_INNERTUBE_TIMEOUT_MS) {
+                runCatching { sec.invoke(videoId, exclude) }
                     .onFailure { if (lastErr == null) lastErr = it }
                     .getOrDefault(emptyList())
             }.orEmpty()
-            val usable = filterAcceptable(ytDlpDescs)
-            if (usable.isNotEmpty()) {
-                collectedDescriptors.addAll(usable)
-            } else if (ytDlpDescs.isNotEmpty()) {
-                collectedDescriptors.addAll(ytDlpDescs)
+        }
+
+        // Strict single-tier mode (used during recovery so each attempt stays fast and bounded)
+        if (strictSingleTier) {
+            when {
+                preferYtDlpPrimary -> Unit // already attempted above
+                useSecondaryInnerTube -> {
+                    val secDescs = preferUnpenalized(invokeSecondaryInnerTube(combinedExcluded))
+                    if (secDescs.isNotEmpty()) collectedDescriptors.addAll(secDescs)
+                }
+                skipInnerTubePrimary -> {
+                    extractNewPipeBoundedWithOptionalIpv4()?.let { (meta, descs) ->
+                        val usable = preferUnpenalized(descs)
+                        if (usable.isNotEmpty()) {
+                            firstSuccessMeta = meta
+                            collectedDescriptors.addAll(usable)
+                        }
+                    }
+                }
+                else -> {
+                    val innerDescs = preferUnpenalized(invokePrimaryInnerTube(combinedExcluded))
+                    if (innerDescs.isNotEmpty()) collectedDescriptors.addAll(innerDescs)
+                }
+            }
+        } else {
+            // Tier 1 (Fastest path: Primary InnerTube racing client pool — 200-450ms)
+            if (collectedDescriptors.isEmpty() && !skipInnerTubePrimary && !useSecondaryInnerTube) {
+                val innerDescs = preferUnpenalized(invokePrimaryInnerTube(combinedExcluded))
+                if (innerDescs.isNotEmpty()) {
+                    collectedDescriptors.addAll(innerDescs)
+                }
+            }
+
+            // Tier 1B (Secondary InnerTube Runtime: independent HTTP pool + fresh visitorData + backup client matrix)
+            if (collectedDescriptors.isEmpty() && !skipInnerTubePrimary) {
+                val secondaryDescs = preferUnpenalized(invokeSecondaryInnerTube(combinedExcluded))
+                if (secondaryDescs.isNotEmpty()) {
+                    collectedDescriptors.addAll(secondaryDescs)
+                }
+            }
+
+            // Tier 2 (Fallback path): Bounded NewPipeExtractor v0.27.1 if InnerTube layers yielded no usable streams
+            if (collectedDescriptors.isEmpty()) {
+                extractNewPipeBoundedWithOptionalIpv4()?.let { (meta, descs) ->
+                    val usable = preferUnpenalized(descs)
+                    if (usable.isNotEmpty()) {
+                        firstSuccessMeta = meta
+                        collectedDescriptors.addAll(usable)
+                    }
+                }
+            }
+
+            // Tier 3 (Emergency recovery): If NewPipe failed and InnerTube was skipped, try Secondary then Primary InnerTube, then bundled yt-dlp
+            if (collectedDescriptors.isEmpty() && skipInnerTubePrimary) {
+                val secondaryDescs = preferUnpenalized(invokeSecondaryInnerTube(combinedExcluded))
+                if (secondaryDescs.isNotEmpty()) {
+                    collectedDescriptors.addAll(secondaryDescs)
+                } else {
+                    val primaryDescs = preferUnpenalized(invokePrimaryInnerTube(combinedExcluded))
+                    if (primaryDescs.isNotEmpty()) {
+                        collectedDescriptors.addAll(primaryDescs)
+                    }
+                }
+            }
+
+            if (collectedDescriptors.isEmpty() && !preferYtDlpPrimary) {
+                val ytDlpDescs = withTimeoutOrNull(YT_DLP_TIMEOUT_MS) {
+                    runCatching { ytDlpFallbackProvider?.invoke(videoId).orEmpty() }
+                        .onFailure { if (lastErr == null) lastErr = it }
+                        .getOrDefault(emptyList())
+                }.orEmpty()
+                val usable = filterAcceptable(ytDlpDescs)
+                if (usable.isNotEmpty()) {
+                    collectedDescriptors.addAll(usable)
+                } else if (ytDlpDescs.isNotEmpty()) {
+                    collectedDescriptors.addAll(ytDlpDescs)
+                }
             }
         }
 
@@ -435,6 +490,23 @@ class OnlineStreamResolver @Inject constructor(
 
     companion object {
         private const val MAX_CACHE_TTL_MS = 35L * 60L * 1000L // 35 min keeps mobile/Wi-Fi CG-NAT URLs fresh
+        internal const val PRIMARY_INNERTUBE_TIMEOUT_MS = 3_200L
+        internal const val SECONDARY_INNERTUBE_TIMEOUT_MS = 3_800L
+        internal const val NEWPIPE_EXTRACTOR_TIMEOUT_MS = 6_000L
+        internal const val YT_DLP_TIMEOUT_MS = 10_000L
+
+        private val newPipeExecutor = Executors.newFixedThreadPool(2) { r ->
+            Thread(r, "rex-newpipe-extractor").apply { isDaemon = true }
+        }
+
+        private val FLAKY_OR_PO_TOKEN_CLIENTS = setOf(
+            "IOS",
+            "ANDROID",
+            "ANDROID_CREATOR",
+            "ANDROID_TESTSUITE",
+            "MWEB",
+            "TVHTML5_SIMPLY_EMBEDDED_PLAYER"
+        )
 
         fun clientTagFromUrl(url: String): String =
             runCatching { Uri.parse(url).getQueryParameter("c")?.uppercase() }.getOrNull().orEmpty()
@@ -447,11 +519,11 @@ class OnlineStreamResolver @Inject constructor(
                 .filter { it.mimeType.startsWith("audio/", ignoreCase = true) }
                 .ifEmpty { candidates }
 
-            // Prioritize full-song unrestricted clients (VISIONOS, TVHTML5, ANDROID_MUSIC, ANDROID_VR, WEB)
-            // over iOS / plain ANDROID URLs (capped at ~1 MB with 403 without PO tokens), keeping them strictly as fallback.
+            // Prioritize full-song unrestricted clients (VISIONOS, TVHTML5, ANDROID_MUSIC, ANDROID_VR, WEB_EMBEDDED_PLAYER, WEB_REMIX)
+            // over PO-token / mid-song-drop clients (IOS, ANDROID, ANDROID_CREATOR, ANDROID_TESTSUITE, MWEB), keeping them strictly as fallback.
             fun isUnrestrictedFullSongCandidate(desc: AudioCandidateDescriptor): Boolean {
                 val c = clientTagFromUrl(desc.url)
-                return c != "IOS" && c != "ANDROID"
+                return c !in FLAKY_OR_PO_TOKEN_CLIENTS
             }
 
             fun isStableOpusOrAac(desc: AudioCandidateDescriptor): Boolean =

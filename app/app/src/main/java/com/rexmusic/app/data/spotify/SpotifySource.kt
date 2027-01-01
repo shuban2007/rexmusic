@@ -310,7 +310,62 @@ class SpotifySource @Inject constructor(
 
     suspend fun likedTrackIdsSnapshot(): Set<String> = withContext(Dispatchers.IO) {
         val accountId = authManager.activeAccountId().orEmpty()
-        spotifyDao.getLikedSpotifyTrackIdsSnapshot(accountId).toHashSet()
+        val candidateIds = spotifyDao.getLikedSpotifyTrackIdsSnapshot(accountId).toHashSet()
+        val syncLikes = runCatching {
+            syncRepository?.getTrackLikesSnapshotForActiveSession(accountId).orEmpty()
+        }.getOrDefault(emptyList())
+        val pendingRemoveIds = syncLikes
+            .filter { it.syncState == SpotifySyncState.PENDING_REMOVE.name }
+            .map { it.trackId }
+            .toSet()
+        syncLikes
+            .filter { it.syncState != SpotifySyncState.PENDING_REMOVE.name }
+            .forEach { candidateIds.add(it.trackId) }
+        candidateIds.removeAll(pendingRemoveIds)
+        candidateIds
+    }
+
+    suspend fun findCanonicalSpotifyLikedId(track: Track): String? = withContext(Dispatchers.IO) {
+        val accountId = authManager.activeAccountId().orEmpty()
+        val candidates = spotifyDao.getCandidatesForPlaylistSnapshot(
+            SpotifyImportRepository.LIKED_SONGS_PLAYLIST_ID
+        ).filter { accountId.isBlank() || it.accountId.isBlank() || it.accountId == accountId }
+        val syncLikes = runCatching {
+            syncRepository?.getTrackLikesSnapshotForActiveSession(accountId).orEmpty()
+        }.getOrDefault(emptyList())
+        val snapshot = com.rexmusic.app.domain.library.LikedStateSyncEngine.buildSnapshot(
+            spotifyAccountId = accountId,
+            spotifyCandidateRefs = candidates.map {
+                com.rexmusic.app.domain.library.LikedStateSyncEngine.LikedTrackRef(
+                    id = it.spotifyTrackId,
+                    title = it.title,
+                    artist = it.artist,
+                    durationMs = it.durationMs
+                )
+            },
+            spotifySyncedOrPendingAddRefs = syncLikes
+                .filter { it.syncState != SpotifySyncState.PENDING_REMOVE.name }
+                .map {
+                    com.rexmusic.app.domain.library.LikedStateSyncEngine.LikedTrackRef(
+                        id = it.trackId,
+                        title = it.title,
+                        artist = it.artist,
+                        durationMs = it.durationMs
+                    )
+                },
+            spotifyPendingRemoveIds = syncLikes
+                .filter { it.syncState == SpotifySyncState.PENDING_REMOVE.name }
+                .map { it.trackId }
+                .toSet(),
+            youtubeLikedRefs = emptyList()
+        )
+        com.rexmusic.app.domain.library.LikedStateSyncEngine.findMatchingSpotifyLikedId(
+            snapshot = snapshot,
+            rawTrackId = track.resolvedSpotifyTrackId,
+            title = track.title,
+            artist = track.artist,
+            durationMs = track.durationMs
+        )
     }
 
     suspend fun ensureLibraryCollectionsLoaded(forceRefresh: Boolean = false) = withContext(Dispatchers.IO) {
@@ -2273,10 +2328,11 @@ class SpotifySource @Inject constructor(
 
     override suspend fun setTrackFavorite(track: Track, favorite: Boolean): Result<Boolean> =
         withContext(Dispatchers.IO) {
-            val spId = track.resolvedSpotifyTrackId ?: return@withContext Result.success(false)
+            var spId = track.resolvedSpotifyTrackId ?: return@withContext Result.success(false)
             val accountId = authManager.activeAccountId().orEmpty()
             if (spId.startsWith("dz_") || spId.startsWith("it_")) {
-                return@withContext Result.success(false)
+                val canonical = findCanonicalSpotifyLikedId(track) ?: return@withContext Result.success(false)
+                spId = canonical
             }
             if (spId.startsWith("ep:")) {
                 val epId = spId.removePrefix("ep:").trim()

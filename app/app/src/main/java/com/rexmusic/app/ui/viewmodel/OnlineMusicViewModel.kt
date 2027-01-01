@@ -45,6 +45,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -216,19 +217,93 @@ class OnlineMusicViewModel @Inject constructor(
     private val _statusMessage = MutableStateFlow<String?>(null)
     val statusMessage: StateFlow<String?> = _statusMessage.asStateFlow()
 
-    val likedVideoIds: StateFlow<Set<String>> = combine(
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    private val activeSpotifyTrackLikes = spotifySession
+        .map { it.spotifyUserId }
+        .distinctUntilChanged()
+        .flatMapLatest { spAccountId -> spotifySyncRepo.observeActiveTrackLikes(spAccountId) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val likedSnapshot: StateFlow<com.rexmusic.app.domain.library.LikedStateSyncEngine.LikedStateSnapshot> = combine(
+        spotifySession.map { it.spotifyUserId }.distinctUntilChanged(),
         syncedYouTubeCandidates,
-        spotifyImportRepo.allCandidates
-    ) { ytList, spList ->
-        buildSet {
-            ytList.asSequence()
-                .filter { it.playlistId == com.rexmusic.app.data.youtube.YouTubeMusicRepository.YTM_LIKED_SONGS_ID }
-                .forEach { add(it.videoId) }
-            spList.asSequence()
-                .filter { it.playlistSpotifyId == com.rexmusic.app.data.spotify.SpotifyImportRepository.LIKED_SONGS_PLAYLIST_ID }
-                .forEach { add("sp:${it.spotifyTrackId}") }
+        spotifyImportRepo.allCandidates,
+        activeSpotifyTrackLikes
+    ) { spAccountId, ytList, spCandidates, spSyncLikes ->
+        val likedCandidates = spCandidates.filter {
+            it.playlistSpotifyId == com.rexmusic.app.data.spotify.SpotifyImportRepository.LIKED_SONGS_PLAYLIST_ID
         }
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptySet())
+        val pendingRemoveIds = spSyncLikes
+            .filter { it.syncState == com.rexmusic.app.data.spotify.SpotifySyncState.PENDING_REMOVE.name }
+            .map { it.trackId }
+            .toSet()
+        com.rexmusic.app.domain.library.LikedStateSyncEngine.buildSnapshot(
+            spotifyAccountId = spAccountId,
+            spotifyCandidateRefs = likedCandidates.map {
+                com.rexmusic.app.domain.library.LikedStateSyncEngine.LikedTrackRef(
+                    id = it.spotifyTrackId,
+                    title = it.title,
+                    artist = it.artist,
+                    durationMs = it.durationMs
+                )
+            },
+            spotifySyncedOrPendingAddRefs = spSyncLikes
+                .filter { it.syncState != com.rexmusic.app.data.spotify.SpotifySyncState.PENDING_REMOVE.name }
+                .map {
+                    com.rexmusic.app.domain.library.LikedStateSyncEngine.LikedTrackRef(
+                        id = it.trackId,
+                        title = it.title,
+                        artist = it.artist,
+                        durationMs = it.durationMs
+                    )
+                },
+            spotifyPendingRemoveIds = pendingRemoveIds,
+            youtubeLikedRefs = ytList
+                .filter { it.playlistId == com.rexmusic.app.data.youtube.YouTubeMusicRepository.YTM_LIKED_SONGS_ID }
+                .map {
+                    com.rexmusic.app.domain.library.LikedStateSyncEngine.LikedTrackRef(
+                        id = it.videoId,
+                        title = it.title,
+                        artist = it.artist,
+                        durationMs = it.durationMs
+                    )
+                }
+        )
+    }.stateIn(
+        viewModelScope,
+        SharingStarted.WhileSubscribed(5000),
+        com.rexmusic.app.domain.library.LikedStateSyncEngine.LikedStateSnapshot.EMPTY
+    )
+
+    val likedVideoIds: StateFlow<Set<String>> = likedSnapshot
+        .map { snap ->
+            buildSet {
+                addAll(snap.youtubeIds)
+                snap.spotifyIds.forEach { add("sp:$it") }
+            }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptySet())
+
+    fun isOnlineTrackLiked(track: OnlineCatalogTrack): Boolean {
+        val snap = likedSnapshot.value
+        return if (track.videoId.startsWith("sp:")) {
+            com.rexmusic.app.domain.library.LikedStateSyncEngine.isSpotifyTrackLiked(
+                snapshot = snap,
+                rawTrackId = track.videoId,
+                title = track.title,
+                artist = track.artist,
+                durationMs = track.durationMs
+            )
+        } else {
+            com.rexmusic.app.domain.library.LikedStateSyncEngine.isYouTubeTrackLiked(
+                snapshot = snap,
+                rawVideoId = track.videoId,
+                title = track.title,
+                artist = track.artist,
+                durationMs = track.durationMs
+            )
+        }
+    }
 
     val pinnedAlbums: StateFlow<Map<String, Long>> = prefsRepo.preferences
         .map { it.pinnedAlbums }
@@ -1958,15 +2033,38 @@ class OnlineMusicViewModel @Inject constructor(
     }
 
     fun toggleOnlineTrackFavorite(track: OnlineCatalogTrack) {
-        val currentlyLiked = track.videoId in likedVideoIds.value
+        val snap = likedSnapshot.value
+        val matchedCanonicalId = if (track.videoId.startsWith("sp:")) {
+            com.rexmusic.app.domain.library.LikedStateSyncEngine.findMatchingSpotifyLikedId(
+                snapshot = snap,
+                rawTrackId = track.videoId,
+                title = track.title,
+                artist = track.artist,
+                durationMs = track.durationMs
+            )
+        } else {
+            com.rexmusic.app.domain.library.LikedStateSyncEngine.findMatchingYouTubeLikedId(
+                snapshot = snap,
+                rawVideoId = track.videoId,
+                title = track.title,
+                artist = track.artist,
+                durationMs = track.durationMs
+            )
+        }
+        val currentlyLiked = track.videoId in likedVideoIds.value || matchedCanonicalId != null
         val nextLiked = !currentlyLiked
         viewModelScope.launch {
             track.matchedLocalTrackId?.let { localId ->
                 runCatching { libraryRepository.toggleFavorite(localId, nextLiked) }
             }
             if (track.videoId.startsWith("sp:")) {
+                val baseTrack = track.toPlayableStreamTrack()
+                val resolvedTarget = if (!nextLiked && !matchedCanonicalId.isNullOrBlank() && matchedCanonicalId != baseTrack.resolvedSpotifyTrackId) {
+                    baseTrack.copy(spotifyTrackId = matchedCanonicalId)
+                } else baseTrack
                 playbackManager.updateFavoriteStateByOnlineId(track.videoId, nextLiked)
-                val ok = spotifySource.setTrackFavorite(track.toPlayableStreamTrack(), nextLiked).getOrDefault(false)
+                matchedCanonicalId?.let { playbackManager.updateFavoriteStateByOnlineId("sp:$it", nextLiked) }
+                val ok = spotifySource.setTrackFavorite(resolvedTarget, nextLiked).getOrDefault(false)
                 _statusMessage.value = when {
                     nextLiked && ok -> "Liked \"${track.title}\" on Spotify"
                     nextLiked -> "Liked \"${track.title}\" locally"
@@ -1980,9 +2078,13 @@ class OnlineMusicViewModel @Inject constructor(
                 }
                 return@launch
             }
+            val effectiveYtId = if (!nextLiked && !matchedCanonicalId.isNullOrBlank()) matchedCanonicalId else track.videoId
             playbackManager.updateFavoriteStateByOnlineId(track.videoId, nextLiked)
+            if (effectiveYtId != track.videoId) {
+                playbackManager.updateFavoriteStateByOnlineId(effectiveYtId, nextLiked)
+            }
             val res = youtubeRepo.rateTrack(
-                videoId = track.videoId,
+                videoId = effectiveYtId,
                 liked = nextLiked,
                 title = track.title,
                 artist = track.artist,

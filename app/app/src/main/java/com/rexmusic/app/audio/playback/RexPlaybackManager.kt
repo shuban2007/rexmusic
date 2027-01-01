@@ -36,7 +36,10 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -118,9 +121,107 @@ class RexPlaybackManager @Inject constructor(
     @Volatile
     private var spotifyAudioBridge: com.rexmusic.app.data.spotify.SpotifyAudioMatchBridge? = null
 
+    private val _likedSnapshot = MutableStateFlow(com.rexmusic.app.domain.library.LikedStateSyncEngine.LikedStateSnapshot.EMPTY)
+    private val recentOptimisticFavByTrackId = java.util.concurrent.ConcurrentHashMap<Long, Pair<Boolean, Long>>()
+    private var likedObserveJob: Job? = null
+
     @Inject
     fun attachSpotifySource(source: com.rexmusic.app.data.spotify.SpotifySource) {
         spotifySource = source
+    }
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    @Inject
+    fun attachLikedSyncDaos(
+        spotifyDao: com.rexmusic.app.data.dao.SpotifyImportDao,
+        spotifySyncDao: com.rexmusic.app.data.spotify.SpotifySyncDao,
+        youtubeDao: com.rexmusic.app.data.dao.YouTubeImportDao
+    ) {
+        likedObserveJob?.cancel()
+        likedObserveJob = scope.launch(Dispatchers.IO) {
+            prefsRepo.preferences
+                .map { it.spotifySession.spotifyUserId }
+                .distinctUntilChanged()
+                .flatMapLatest { spAccountId ->
+                    combine(
+                        spotifyDao.observeCandidatesForPlaylist(
+                            com.rexmusic.app.data.spotify.SpotifyImportRepository.LIKED_SONGS_PLAYLIST_ID
+                        ),
+                        spotifySyncDao.observeTrackLikesForActiveSession(spAccountId),
+                        youtubeDao.observeCandidatesForPlaylist(
+                            com.rexmusic.app.data.youtube.YouTubeMusicRepository.YTM_LIKED_SONGS_ID
+                        )
+                    ) { spCandidates, spLikes, ytCandidates ->
+                        val activeCandidates = spCandidates.filter {
+                            spAccountId.isBlank() || it.accountId.isBlank() || it.accountId == spAccountId
+                        }
+                        val pendingRemoveIds = spLikes
+                            .filter { it.syncState == com.rexmusic.app.data.spotify.SpotifySyncState.PENDING_REMOVE.name }
+                            .map { it.trackId }
+                            .toSet()
+                        com.rexmusic.app.domain.library.LikedStateSyncEngine.buildSnapshot(
+                            spotifyAccountId = spAccountId,
+                            spotifyCandidateRefs = activeCandidates.map {
+                                com.rexmusic.app.domain.library.LikedStateSyncEngine.LikedTrackRef(
+                                    id = it.spotifyTrackId,
+                                    title = it.title,
+                                    artist = it.artist,
+                                    durationMs = it.durationMs
+                                )
+                            },
+                            spotifySyncedOrPendingAddRefs = spLikes
+                                .filter { it.syncState != com.rexmusic.app.data.spotify.SpotifySyncState.PENDING_REMOVE.name }
+                                .map {
+                                    com.rexmusic.app.domain.library.LikedStateSyncEngine.LikedTrackRef(
+                                        id = it.trackId,
+                                        title = it.title,
+                                        artist = it.artist,
+                                        durationMs = it.durationMs
+                                    )
+                                },
+                            spotifyPendingRemoveIds = pendingRemoveIds,
+                            youtubeLikedRefs = ytCandidates.map {
+                                com.rexmusic.app.domain.library.LikedStateSyncEngine.LikedTrackRef(
+                                    id = it.videoId,
+                                    title = it.title,
+                                    artist = it.artist,
+                                    durationMs = it.durationMs
+                                )
+                            }
+                        )
+                    }
+                }
+                .collect { snapshot ->
+                    _likedSnapshot.value = snapshot
+                    reconcileQueueLikedStates(snapshot)
+                }
+        }
+    }
+
+    internal fun reconcileQueueLikedStates(
+        snapshot: com.rexmusic.app.domain.library.LikedStateSyncEngine.LikedStateSnapshot,
+        nowMs: Long = System.currentTimeMillis()
+    ) {
+        var changed = false
+        _queue.update { list ->
+            list.map { item ->
+                val optimistic = recentOptimisticFavByTrackId[item.id]
+                if (optimistic != null && nowMs - optimistic.second < OPTIMISTIC_FAV_GRACE_MS) {
+                    return@map item
+                } else if (optimistic != null) {
+                    recentOptimisticFavByTrackId.remove(item.id)
+                }
+                val resolvedFav = com.rexmusic.app.domain.library.LikedStateSyncEngine
+                    .resolveOnlineTrackLikedState(snapshot, item)
+                if (resolvedFav != null && item.isFavorite != resolvedFav) {
+                    changed = true
+                    item.copy(isFavorite = resolvedFav)
+                } else {
+                    item
+                }
+            }
+        }
+        if (changed) bumpTimelineSync()
     }
 
     @Inject
@@ -342,12 +443,20 @@ class RexPlaybackManager @Inject constructor(
 
             if (_queue.value.getOrNull(_currentIndex.value)?.id != track.id) return@launch
 
-            // Sync active-session liked badge cleanly without slowing track start
+            // Reconcile active-session liked badge (both true AND false!) cleanly without slowing track start
             if (track.isSpotifyStream) {
-                val likedSpIds = runCatching { spotifySource?.likedTrackIdsSnapshot() }.getOrNull().orEmpty()
-                val spId = track.resolvedSpotifyTrackId
-                val shouldBeFav = !spId.isNullOrBlank() && spId in likedSpIds
-                if (spId != null && shouldBeFav != track.isFavorite) {
+                val snap = _likedSnapshot.value
+                val shouldBeFav = if (snap.spotifyIds.isNotEmpty() || snap.spotifyPendingRemoveIds.isNotEmpty()) {
+                    com.rexmusic.app.domain.library.LikedStateSyncEngine.resolveOnlineTrackLikedState(snap, track)
+                        ?: false
+                } else {
+                    val likedSpIds = runCatching { spotifySource?.likedTrackIdsSnapshot() }.getOrNull().orEmpty()
+                    val spId = track.resolvedSpotifyTrackId
+                    !spId.isNullOrBlank() && spId in likedSpIds
+                }
+                val optimistic = recentOptimisticFavByTrackId[track.id]
+                val insideGrace = optimistic != null && System.currentTimeMillis() - optimistic.second < OPTIMISTIC_FAV_GRACE_MS
+                if (!insideGrace && shouldBeFav != track.isFavorite) {
                     _queue.update { list ->
                         val idx = _currentIndex.value
                         if (idx in list.indices && list[idx].id == track.id) {
@@ -356,13 +465,22 @@ class RexPlaybackManager @Inject constructor(
                     }
                     bumpTimelineSync()
                 }
-            } else if (track.resolvedYoutubeVideoId != null && !track.isFavorite) {
-                val likedYtIds = runCatching { youtubeOnlineRepo.likedVideoIdsSnapshot() }.getOrDefault(emptySet())
-                if (track.resolvedYoutubeVideoId in likedYtIds) {
+            } else if (track.resolvedYoutubeVideoId != null) {
+                val snap = _likedSnapshot.value
+                val shouldBeFav = if (snap.youtubeIds.isNotEmpty()) {
+                    com.rexmusic.app.domain.library.LikedStateSyncEngine.resolveOnlineTrackLikedState(snap, track)
+                        ?: false
+                } else {
+                    val likedYtIds = runCatching { youtubeOnlineRepo.likedVideoIdsSnapshot() }.getOrDefault(emptySet())
+                    track.resolvedYoutubeVideoId in likedYtIds
+                }
+                val optimistic = recentOptimisticFavByTrackId[track.id]
+                val insideGrace = optimistic != null && System.currentTimeMillis() - optimistic.second < OPTIMISTIC_FAV_GRACE_MS
+                if (!insideGrace && shouldBeFav != track.isFavorite) {
                     _queue.update { list ->
                         val idx = _currentIndex.value
                         if (idx in list.indices && list[idx].id == track.id) {
-                            list.toMutableList().apply { set(idx, list[idx].copy(isFavorite = true)) }
+                            list.toMutableList().apply { set(idx, list[idx].copy(isFavorite = shouldBeFav)) }
                         } else list
                     }
                     bumpTimelineSync()
@@ -1082,6 +1200,7 @@ class RexPlaybackManager @Inject constructor(
 
     fun updateFavoriteStateByOnlineId(onlineId: String, isFavorite: Boolean) {
         val cleanSp = if (onlineId.startsWith("sp:")) onlineId.removePrefix("sp:") else null
+        val now = System.currentTimeMillis()
         var changed = false
         _queue.update { curQueue ->
             curQueue.map { item ->
@@ -1090,9 +1209,12 @@ class RexPlaybackManager @Inject constructor(
                 } else {
                     !item.isSpotifyStream && item.resolvedYoutubeVideoId == onlineId
                 }
-                if (matches && item.isFavorite != isFavorite) {
-                    changed = true
-                    item.copy(isFavorite = isFavorite)
+                if (matches) {
+                    recentOptimisticFavByTrackId[item.id] = isFavorite to now
+                    if (item.isFavorite != isFavorite) {
+                        changed = true
+                        item.copy(isFavorite = isFavorite)
+                    } else item
                 } else item
             }
         }
@@ -1101,6 +1223,7 @@ class RexPlaybackManager @Inject constructor(
 
     fun setTrackFavorite(trackId: Long, isFavorite: Boolean) {
         val matchedTrack = _queue.value.firstOrNull { it.id == trackId }
+        recentOptimisticFavByTrackId[trackId] = isFavorite to System.currentTimeMillis()
         if (isFavorite && trackId in _dislikedTrackIds.value) {
             _dislikedTrackIds.value = _dislikedTrackIds.value - trackId
         }
@@ -1109,21 +1232,58 @@ class RexPlaybackManager @Inject constructor(
                 if (item.id == trackId) item.copy(isFavorite = isFavorite) else item
             }
         }
+        bumpTimelineSync()
         scope.launch(Dispatchers.IO) {
             if (trackId > 0L) {
                 libraryRepository.toggleFavorite(trackId, isFavorite)
             }
             val target = matchedTrack ?: _queue.value.firstOrNull { it.id == trackId }
+            val snap = _likedSnapshot.value
             if (target != null && target.isSpotifyStream) {
-                runCatching { spotifySource?.setTrackFavorite(target, isFavorite) }
+                val canonicalId = com.rexmusic.app.domain.library.LikedStateSyncEngine.findMatchingSpotifyLikedId(
+                    snapshot = snap,
+                    rawTrackId = target.resolvedSpotifyTrackId,
+                    title = target.title,
+                    artist = target.artist,
+                    durationMs = target.durationMs
+                )
+                val targetForApi = if (!isFavorite && !canonicalId.isNullOrBlank() && canonicalId != target.resolvedSpotifyTrackId) {
+                    target.copy(spotifyTrackId = canonicalId)
+                } else target
+                runCatching { spotifySource?.setTrackFavorite(targetForApi, isFavorite) }
             } else if (target != null && !target.resolvedYoutubeVideoId.isNullOrBlank() && isYouTubeSignedIn) {
-                runCatching { youtubeOnlineRepo.syncTrackFavoriteWithYouTube(target, isFavorite) }
+                val canonicalYtId = com.rexmusic.app.domain.library.LikedStateSyncEngine.findMatchingYouTubeLikedId(
+                    snapshot = snap,
+                    rawVideoId = target.resolvedYoutubeVideoId,
+                    title = target.title,
+                    artist = target.artist,
+                    durationMs = target.durationMs
+                )
+                val targetForApi = if (!isFavorite && !canonicalYtId.isNullOrBlank() && canonicalYtId != target.resolvedYoutubeVideoId) {
+                    target.copy(youtubeVideoId = canonicalYtId)
+                } else target
+                runCatching { youtubeOnlineRepo.syncTrackFavoriteWithYouTube(targetForApi, isFavorite) }
             }
         }
     }
 
     fun toggleCurrentFavorite() {
         val current = _queue.value.getOrNull(_currentIndex.value) ?: return
+        // Safety guard against stale unliked state: if Room/sync snapshot confirms this song is already liked,
+        // heal the badge to true immediately WITHOUT re-sending a brand-new ADD at position 0.
+        if (!current.isFavorite) {
+            val validatedLiked = com.rexmusic.app.domain.library.LikedStateSyncEngine
+                .resolveOnlineTrackLikedState(_likedSnapshot.value, current)
+            if (validatedLiked == true) {
+                _queue.update { curQueue ->
+                    curQueue.map { item ->
+                        if (item.id == current.id) item.copy(isFavorite = true) else item
+                    }
+                }
+                bumpTimelineSync()
+                return
+            }
+        }
         setTrackFavorite(current.id, !current.isFavorite)
     }
 
@@ -1687,5 +1847,9 @@ class RexPlaybackManager @Inject constructor(
         scope.launch(Dispatchers.IO) {
             prefsRepo.savePlaybackState(localQueueIds, curId, pos, shuffle, repeat)
         }
+    }
+
+    companion object {
+        private const val OPTIMISTIC_FAV_GRACE_MS = 2_500L
     }
 }

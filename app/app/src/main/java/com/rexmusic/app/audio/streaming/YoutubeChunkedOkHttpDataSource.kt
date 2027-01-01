@@ -22,7 +22,7 @@ import java.util.concurrent.TimeUnit
 /**
  * High-throughput chunked OkHttp [DataSource] tailored for YouTube `googlevideo.com` progressive
  * audio streams alongside standard HTTP sources:
- * - Splits unbounded `videoplayback` reads into bounded HTTP `Range` chunks (256 KB first chunk for
+ * - Splits unbounded `videoplayback` reads into bounded HTTP `Range` chunks (96 KB first chunk for
  *   snappy start, 512 KB steady-state) so YouTube CDN serves at full edge bandwidth without stalling.
  * - Shares pooled IPv4-preferred OkHttp clients across ExoPlayer opens so sockets never leak over long sessions.
  * - Retries transient chunk disconnects seamlessly at the exact byte cursor.
@@ -75,6 +75,7 @@ class YoutubeChunkedOkHttpDataSource(
     private var lastChunkWasTerminal = false
     private var knownTotalResourceLength = C.LENGTH_UNSET.toLong()
     private var transientRetryCount = 0
+    private var consecutiveEmptyChunks = 0
 
     @Throws(IOException::class)
     override fun open(dataSpec: DataSpec): Long {
@@ -90,6 +91,7 @@ class YoutubeChunkedOkHttpDataSource(
         preferIpv4Client = false
         lastChunkWasTerminal = false
         transientRetryCount = 0
+        consecutiveEmptyChunks = 0
 
         val initial = try {
             openNextChunk(dataSpec, isInitialOpen = true)
@@ -151,6 +153,7 @@ class YoutubeChunkedOkHttpDataSource(
             }
 
             if (readCount > 0) {
+                consecutiveEmptyChunks = 0
                 currentReadPosition += readCount
                 if (totalRemainingRequested != C.LENGTH_UNSET.toLong()) {
                     totalRemainingRequested -= readCount
@@ -170,9 +173,20 @@ class YoutubeChunkedOkHttpDataSource(
             if (knownTotalResourceLength != C.LENGTH_UNSET.toLong() && currentReadPosition >= knownTotalResourceLength) {
                 return C.RESULT_END_OF_INPUT
             }
+            val posBeforeNext = currentReadPosition
             val nextAvail = if (openNextChunkWithRetry(spec)) remainingInCurrentChunk else 0L
             if (nextAvail == 0L && lastChunkWasTerminal) {
                 return C.RESULT_END_OF_INPUT
+            }
+            if (nextAvail == 0L && currentReadPosition == posBeforeNext) {
+                consecutiveEmptyChunks++
+                if (consecutiveEmptyChunks >= MAX_EMPTY_NON_TERMINAL_CHUNKS) {
+                    throw HttpDataSource.HttpDataSourceException.createForIOException(
+                        EOFException("Stream returned repeated empty chunks at byte $currentReadPosition"),
+                        spec,
+                        HttpDataSource.HttpDataSourceException.TYPE_READ
+                    )
+                }
             }
         }
     }
@@ -210,6 +224,12 @@ class YoutubeChunkedOkHttpDataSource(
                 val res = openNextChunk(spec, isInitialOpen = false)
                 return res != 0L || !lastChunkWasTerminal
             } catch (ioe: IOException) {
+                if (ioe is HttpDataSource.InvalidResponseCodeException &&
+                    ioe.responseCode in NON_RETRYABLE_HTTP_CODES
+                ) {
+                    closeActiveChunkOnly()
+                    throw ioe
+                }
                 lastErr = ioe
                 closeActiveChunkOnly()
                 attempt++
@@ -285,7 +305,7 @@ class YoutubeChunkedOkHttpDataSource(
         val response = try {
             activeClient.newCall(reqBuilder.build()).execute()
         } catch (ioe: IOException) {
-            if (!preferIpv4Client) {
+            if (!preferIpv4Client && ioe !is HttpDataSource.InvalidResponseCodeException) {
                 preferIpv4Client = true
                 return openNextChunk(spec, isInitialOpen)
             }
@@ -437,8 +457,12 @@ class YoutubeChunkedOkHttpDataSource(
 
     companion object {
         const val INITIAL_CHUNK_BYTES = 96L * 1024L // 96 KB first read delivers near-instant audio start
-        const val DEFAULT_CHUNK_BYTES = 2L * 1024L * 1024L // 2 MB steady-state minimizes HTTP roundtrips & sustains CDN speed
+        const val DEFAULT_CHUNK_BYTES = 512L * 1024L // 512 KB steady-state prevents long CDN hangs on mobile/Wi-Fi
         private const val MAX_CHUNK_RETRIES = 2
+        private const val MAX_EMPTY_NON_TERMINAL_CHUNKS = 2
+        internal const val STREAM_CONNECT_TIMEOUT_SECONDS = 8L
+        internal const val STREAM_READ_TIMEOUT_SECONDS = 10L
+        internal const val STREAM_CALL_TIMEOUT_SECONDS = 15L
         private val TRANSIENT_RETRY_HTTP_CODES = setOf(408, 429, 500, 502, 503, 504)
         private val NON_RETRYABLE_HTTP_CODES = setOf(401, 403, 404, 410)
 
@@ -455,9 +479,9 @@ class YoutubeChunkedOkHttpDataSource(
                 .dns(ipv4FirstDns)
                 .connectionPool(ConnectionPool(16, 3, TimeUnit.MINUTES))
                 .retryOnConnectionFailure(true)
-                .connectTimeout(30, TimeUnit.SECONDS)
-                .readTimeout(30, TimeUnit.SECONDS)
-                .callTimeout(60, TimeUnit.SECONDS)
+                .connectTimeout(STREAM_CONNECT_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                .readTimeout(STREAM_READ_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                .callTimeout(STREAM_CALL_TIMEOUT_SECONDS, TimeUnit.SECONDS)
                 .followRedirects(true)
                 .followSslRedirects(true)
                 .build()
@@ -472,9 +496,9 @@ class YoutubeChunkedOkHttpDataSource(
                 .apply { interceptors().clear() }
                 .dns(strictV4Dns)
                 .retryOnConnectionFailure(true)
-                .connectTimeout(30, TimeUnit.SECONDS)
-                .readTimeout(30, TimeUnit.SECONDS)
-                .callTimeout(60, TimeUnit.SECONDS)
+                .connectTimeout(STREAM_CONNECT_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                .readTimeout(STREAM_READ_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                .callTimeout(STREAM_CALL_TIMEOUT_SECONDS, TimeUnit.SECONDS)
                 .build()
         }
 

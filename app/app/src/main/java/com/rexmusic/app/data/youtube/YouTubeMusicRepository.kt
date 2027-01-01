@@ -997,12 +997,20 @@ class YouTubeMusicRepository @Inject constructor(
             }
             if (liked) {
                 val existing = youtubeDao.getCandidatesForPlaylistSnapshot(YTM_LIKED_SONGS_ID)
-                if (existing.none { it.videoId == cleanId }) {
+                val normTargetKey = com.rexmusic.app.domain.library.LikedStateSyncEngine.buildNormalizedKey(title, artist)
+                val alreadyPresent = existing.any { cand ->
+                    cand.videoId == cleanId ||
+                        (normTargetKey.isNotBlank() &&
+                            com.rexmusic.app.domain.library.LikedStateSyncEngine.buildNormalizedKey(cand.title, cand.artist) == normTargetKey &&
+                            (durationMs <= 0L || cand.durationMs <= 0L || kotlin.math.abs(cand.durationMs - durationMs) <= 8_000L))
+                }
+                if (!alreadyPresent) {
+                    val minPos = existing.minOfOrNull { it.positionInPlaylist } ?: 0
                     val entity = YouTubeTrackCandidate(
                         id = "${YTM_LIKED_SONGS_ID}_${cleanId}_0",
                         videoId = cleanId,
                         playlistId = YTM_LIKED_SONGS_ID,
-                        positionInPlaylist = -existing.size - 1,
+                        positionInPlaylist = minPos - 1,
                         title = title.ifBlank { "Liked Track" },
                         artist = artist.ifBlank { "YouTube Music" },
                         album = album,

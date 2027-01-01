@@ -215,11 +215,39 @@ interface SpotifyImportDao {
     @Query("SELECT MIN(positionInPlaylist) FROM spotify_track_candidates WHERE playlistSpotifyId = :playlistId AND (:accountId = '' OR accountId = :accountId)")
     suspend fun getMinCandidatePosition(playlistId: String, accountId: String): Int?
 
+    @Query("SELECT * FROM spotify_track_candidates WHERE playlistSpotifyId = :playlistId AND spotifyTrackId = :spotifyTrackId AND (:accountId = '' OR accountId = :accountId) LIMIT 1")
+    suspend fun getCandidateInPlaylist(playlistId: String, spotifyTrackId: String, accountId: String): SpotifyTrackCandidateEntity?
+
     @Query("DELETE FROM spotify_track_candidates WHERE playlistSpotifyId = :playlistId AND (:accountId = '' OR accountId = :accountId)")
     suspend fun clearCandidatesForPlaylistAndAccount(playlistId: String, accountId: String)
 
     @Transaction
     suspend fun upsertLikedCandidateAtTop(candidate: SpotifyTrackCandidateEntity) {
+        val existing = getCandidateInPlaylist(
+            candidate.playlistSpotifyId,
+            candidate.spotifyTrackId,
+            candidate.accountId
+        ) ?: getCandidateInPlaylist(
+            candidate.playlistSpotifyId,
+            candidate.spotifyTrackId,
+            ""
+        )
+        if (existing != null) {
+            // Preserve the song's original Liked Songs position so re-affirming an old like never jumps it to the top!
+            upsertCandidate(
+                existing.copy(
+                    title = existing.title.ifBlank { candidate.title },
+                    artist = existing.artist.ifBlank { candidate.artist },
+                    album = existing.album.ifBlank { candidate.album },
+                    albumArtist = existing.albumArtist.ifBlank { candidate.albumArtist },
+                    durationMs = if (existing.durationMs > 0L) existing.durationMs else candidate.durationMs,
+                    artworkUrl = existing.artworkUrl?.takeIf { it.isNotBlank() } ?: candidate.artworkUrl,
+                    matchedLocalTrackId = existing.matchedLocalTrackId ?: candidate.matchedLocalTrackId,
+                    accountId = candidate.accountId.ifBlank { existing.accountId }
+                )
+            )
+            return
+        }
         deleteCandidateFromPlaylist(candidate.playlistSpotifyId, candidate.spotifyTrackId)
         val topPos = (getMinCandidatePosition(candidate.playlistSpotifyId, candidate.accountId) ?: 1) - 1
         upsertCandidate(candidate.copy(id = 0L, positionInPlaylist = topPos))

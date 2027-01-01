@@ -1,21 +1,21 @@
 {
-  "versionCode": 82,
-  "versionName": "1.0.65",
+  "versionCode": 83,
+  "versionName": "1.0.66",
   "publishedAt": "2027-01-01",
   "downloadPageUrl": "https://rexmusic.antideploy.app/download#beta-release",
-  "apkUrl": "https://github.com/shuban2007/rexmusic/releases/download/v1.0.65/RexMusic-1.0.65.apk",
-  "githubReleaseUrl": "https://github.com/shuban2007/rexmusic/releases/tag/v1.0.65",
-  "fileName": "RexMusic-1.0.65.apk",
+  "apkUrl": "https://github.com/shuban2007/rexmusic/releases/download/v1.0.66/RexMusic-1.0.66.apk",
+  "githubReleaseUrl": "https://github.com/shuban2007/rexmusic/releases/tag/v1.0.66",
+  "fileName": "RexMusic-1.0.66.apk",
   "fileSizeLabel": "87.1 MB",
-  "channelLabel": "Matches Stable v1.0.65",
+  "channelLabel": "Matches Stable v1.0.66",
   "minAndroid": "Android 8+",
   "targetSdk": 35,
-  "sha256": "ec7728c762c9865470f34718874953ccaab8faa39f76098104cbc722757e0419",
+  "sha256": "5d960d9721f0852beade4a9002247db648deae8afb4d8402b22adcc8d343d7f8",
   "releaseNotes": [
-    "Note: Current Beta matches Stable v1.0.65 until a newer beta build is uploaded.",
-    "Added SecondaryInnerTubeRuntime with an independent strict-IPv4 OkHttp pool, separate visitorData cache, and backup InnerTube client matrix (WEB_EMBEDDED_PLAYER, ANDROID_CREATOR, MWEB, ANDROID_TESTSUITE, TVHTML5_SIMPLY_EMBEDDED_PLAYER, WEB_REMIX) that takes over automatically if primary InnerTube is blocked or rate-limited",
-    "Added InnerTubeClientHealthTracker to automatically deprioritize clients returning repeated HTTP 403 or HTTP 429 blocks for 2 minutes so subsequent songs jump straight to healthy clients at full speed",
-    "Fixed HTTP 403 recovery in OnlineExoPlayerController and OnlineStreamResolver: instant 0ms hop to remaining non-failed clients already in memory, strict excludedClients filtering before racing so dead 403 URLs are never returned again, and clean escalation through Primary InnerTube -> Secondary InnerTube -> NewPipeExtractor -> bundled yt-dlp",
-    "Expanded bundled yt-dlp fallback player_client chain (visionos,web_embedded,tv,mweb,android_vr) and backup client User-Agent handling in YoutubeChunkedOkHttpDataSource"
+    "Note: Current Beta matches Stable v1.0.66 until a newer beta build is uploaded.",
+    "Fixed mid-song buffering stalls (10–15s freeze with no error) on both Spotify and YouTube Music: lowered steady-state stream chunks from 2 MB to 512 KB, tightened chunk connect/read/call timeouts (8s/10s/15s), stopped retrying HTTP 401/403/404/410 on subsequent chunks, and added an empty-chunk loop guard in YoutubeChunkedOkHttpDataSource",
+    "Bounded every stream recovery tier with strict timeouts (Primary InnerTube 3.2s, Secondary InnerTube 3.8s, interruptible NewPipeExtractor 6s, yt-dlp 10s, initial load 14s) and switched mid-song recovery to fast targeted tiers with 0ms alternate-client hops, immediate health penalties on stalling edges, and demotion of PO-token-capped clients (IOS, ANDROID, ANDROID_CREATOR, ANDROID_TESTSUITE, MWEB) below full-song clients",
+    "Added LikedStateSyncEngine to unify exact IDs and edition-safe title/artist/duration matching (±8s guard, keeping remixes/live/slowed versions separate) across Spotify's sync table, Liked Songs cache, and YouTube Music likes",
+    "Wired reactive two-way liked-state reconciliation across the Player, Mini Player, Android media notification, and both Home Screen widgets while guarding upsertLikedCandidateAtTop and enqueueTrackLike so already-liked songs never get overwritten or pushed to position 0 as brand-new likes"
   ]
 }

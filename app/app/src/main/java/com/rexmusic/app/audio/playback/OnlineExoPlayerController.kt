@@ -51,6 +51,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
@@ -501,14 +502,13 @@ class OnlineExoPlayerController @Inject constructor(
         val extractorsFactory = DefaultExtractorsFactory()
             .setConstantBitrateSeekingEnabled(true)
 
-        // Exponential retry (4 retries on transient I/O/socket timeouts), soft immediate handoff on 403/410
+        // Fast bounded retry (2 retries on transient I/O/socket timeouts), soft immediate handoff on 403/410
         val loadErrorPolicy = object : DefaultLoadErrorHandlingPolicy(MAX_LOAD_RETRY_COUNT) {
             override fun getRetryDelayMsFor(loadErrorInfo: LoadErrorHandlingPolicy.LoadErrorInfo): Long {
                 if (PlaybackExceptionHandler.isHttp403Or410(loadErrorInfo.exception)) {
                     return C.TIME_UNSET // Soft failure: skip retry loop & trigger dynamic URL refresh immediately
                 }
-                val shift = (loadErrorInfo.errorCount - 1).coerceIn(0, 5)
-                return minOf(500L shl shift, 10_000L)
+                return if (loadErrorInfo.errorCount <= 1) 300L else 800L
             }
         }
 
@@ -763,12 +763,14 @@ class OnlineExoPlayerController @Inject constructor(
             val prevPriority = runCatching { android.os.Process.getThreadPriority(android.os.Process.myTid()) }.getOrNull()
             runCatching { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_AUDIO) }
             val resolvedRes = try {
-                streamResolver.resolveAudioStream(
-                    videoId = videoId,
-                    quality = quality,
-                    forceRefresh = false,
-                    preferYtDlpPrimary = false
-                )
+                withTimeoutOrNull(INITIAL_RESOLVE_TIMEOUT_MS) {
+                    streamResolver.resolveAudioStream(
+                        videoId = videoId,
+                        quality = quality,
+                        forceRefresh = false,
+                        preferYtDlpPrimary = false
+                    )
+                } ?: Result.failure(java.net.SocketTimeoutException("Timed out resolving audio stream for ${track.title}."))
             } finally {
                 if (prevPriority != null) {
                     runCatching { android.os.Process.setThreadPriority(prevPriority) }
@@ -816,15 +818,16 @@ class OnlineExoPlayerController @Inject constructor(
             httpCode = httpCode,
             activeUrl = activeUrl,
             refreshAttemptsUsed = freshReextractAttempts,
-            maxRefreshAttempts = MAX_FRESH_REEXTRACT_ATTEMPTS
+            maxRefreshAttempts = MAX_FRESH_REEXTRACT_ATTEMPTS,
+            excludeActiveClientOnStall = hasReachedReadyForAttempt || forceFreshDueToExpiry
         )
         if (decision is PlaybackExceptionHandler.RecoveryDecision.RefreshStreamUrl) {
             decision.clientTagToExclude?.let { badClient ->
                 failedClientsThisTrack.add(badClient)
-                if (httpCode == 403 || httpCode == 410) {
+                if (httpCode == 403 || httpCode == 410 || httpCode == 429 || hasReachedReadyForAttempt) {
                     com.rexmusic.app.audio.streaming.InnerTubeClientHealthTracker.recordClient403OrBlock(
                         clientTag = badClient,
-                        immediatePenalty = false
+                        immediatePenalty = hasReachedReadyForAttempt || httpCode == 429
                     )
                 }
             }
@@ -838,10 +841,8 @@ class OnlineExoPlayerController @Inject constructor(
             }
         }
 
-        // 1. Instant 0ms client hop: try any DIFFERENT non-failed client already sitting in the current bundle!
-        // Only skip in-bundle candidates when the entire URL stalled post-ready without an HTTP 403/410 client code.
-        val allowInBundleHop = !forceFreshDueToExpiry || httpCode == 403 || httpCode == 410 || httpCode == 416
-        if (allowInBundleHop && resolved != null && fallbackCursor < resolved.fallbackUrls.size) {
+        // 1. Instant 0ms client hop: always try any DIFFERENT non-failed, unpenalized client in the current bundle!
+        if (resolved != null && fallbackCursor < resolved.fallbackUrls.size) {
             var chosenIndex = -1
             for (idx in fallbackCursor until resolved.fallbackUrls.size) {
                 val (candUrl, _) = resolved.fallbackUrls[idx]
@@ -869,14 +870,12 @@ class OnlineExoPlayerController @Inject constructor(
             }
         }
 
-        // 2. Escalating multi-runtime recovery:
-        //    0 -> Primary InnerTube (excluding failed clients)
-        //    1 -> Secondary InnerTube Runtime (independent pool + fresh visitorData + backup clients)
-        //    2 -> NewPipeExtractor v0.27.1 (excluding failed clients)
-        //    3 -> Bundled yt-dlp emergency extractor
-        //    4 -> Final Secondary InnerTube LOW clean retry
+        // 2. Bounded, single-tier escalating recovery (guaranteed terminal failure instead of silent infinite buffering):
+        //    0 -> Primary InnerTube (<= 5s, excluding failed clients)
+        //    1 -> Secondary InnerTube Runtime (<= 6s, excluding failed clients)
+        //    2 -> Bounded NewPipe + yt-dlp multi-tier (<= 12s, LOW quality)
         val videoId = track.resolvedYoutubeVideoId
-        if (!videoId.isNullOrBlank() && freshReextractAttempts < MAX_FRESH_REEXTRACT_ATTEMPTS) {
+        while (!videoId.isNullOrBlank() && freshReextractAttempts < MAX_FRESH_REEXTRACT_ATTEMPTS) {
             val attemptIdx = freshReextractAttempts
             freshReextractAttempts++
             _isBuffering.value = true
@@ -887,16 +886,24 @@ class OnlineExoPlayerController @Inject constructor(
                 else -> OnlineStreamQuality.LOW
             }
             currentQuality = fallbackQuality
-            val refreshed = streamResolver.resolveAudioStream(
-                videoId = videoId,
-                quality = fallbackQuality,
-                forceRefresh = true,
-                preferFallbackClients = true,
-                skipInnerTubePrimary = attemptIdx == 2,
-                excludedClients = if (attemptIdx >= 3) emptySet() else failedClientsThisTrack.toSet(),
-                preferYtDlpPrimary = attemptIdx == 3,
-                useSecondaryInnerTube = attemptIdx == 1 || attemptIdx >= 4
-            ).getOrNull()
+            val attemptTimeoutMs = when (attemptIdx) {
+                0 -> 5_000L
+                1 -> 6_000L
+                else -> 12_000L
+            }
+            val refreshed = withTimeoutOrNull(attemptTimeoutMs) {
+                streamResolver.resolveAudioStream(
+                    videoId = videoId,
+                    quality = fallbackQuality,
+                    forceRefresh = true,
+                    preferFallbackClients = true,
+                    skipInnerTubePrimary = attemptIdx == 2,
+                    excludedClients = if (attemptIdx >= 2) emptySet() else failedClientsThisTrack.toSet(),
+                    preferYtDlpPrimary = false,
+                    useSecondaryInnerTube = attemptIdx == 1,
+                    strictSingleTier = attemptIdx < 2
+                ).getOrNull()
+            }
             if (loadGeneration.get() != expectedGen) return
             if (refreshed != null && activeTrack?.resolvedYoutubeVideoId == videoId) {
                 activeResolved = refreshed
@@ -1108,12 +1115,13 @@ class OnlineExoPlayerController @Inject constructor(
     companion object {
         internal const val HIGH_QUALITY_FAST_FALLBACK_MS = 1_800L
         internal const val INITIAL_BUFFER_TIMEOUT_MS = 5_000L
+        internal const val INITIAL_RESOLVE_TIMEOUT_MS = 14_000L
         internal const val INCOMING_DECK_VOLUME_RAMP_MS = 180L
-        private const val BUFFER_STALL_TIMEOUT_MS = 5_000L
+        internal const val BUFFER_STALL_TIMEOUT_MS = 6_000L
         private const val LOAD_CONTROL_MIN_BUFFER_MS = 20_000
-        private const val MAX_LOAD_RETRY_COUNT = 4
+        internal const val MAX_LOAD_RETRY_COUNT = 2
         private const val MAX_IN_BUNDLE_FALLBACKS = 2
-        private const val MAX_FRESH_REEXTRACT_ATTEMPTS = 5
+        internal const val MAX_FRESH_REEXTRACT_ATTEMPTS = 3
         private const val STREAM_USER_AGENT =
             "Mozilla/5.0 (Linux; Android 14; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
 

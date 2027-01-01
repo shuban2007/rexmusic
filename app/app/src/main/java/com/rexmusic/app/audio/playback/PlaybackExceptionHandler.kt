@@ -32,7 +32,8 @@ object PlaybackExceptionHandler {
         httpCode: Int?,
         activeUrl: String?,
         refreshAttemptsUsed: Int,
-        maxRefreshAttempts: Int
+        maxRefreshAttempts: Int,
+        excludeActiveClientOnStall: Boolean = false
     ): RecoveryDecision {
         val activeClient = activeUrl?.let { OnlineStreamResolver.clientTagFromUrl(it) }
             ?.takeIf { it.isNotBlank() }
@@ -43,15 +44,16 @@ object PlaybackExceptionHandler {
             hasCause<IOException>(error) ||
             (error is PlaybackException && error.errorCode in RECOVERABLE_MEDIA3_CODES)
 
-        if (refreshAttemptsUsed < maxRefreshAttempts && (isSoftHttpExpiry || isTimeoutOrSslOrIo)) {
+        if (refreshAttemptsUsed < maxRefreshAttempts && (isSoftHttpExpiry || isTimeoutOrSslOrIo || excludeActiveClientOnStall)) {
             val friendlyReason = when {
                 httpCode == 403 || httpCode == 410 -> "Stream token expired (HTTP $httpCode); refreshing URL"
                 hasCause<SocketTimeoutException>(error) -> "Connection timed out; refreshing audio stream"
                 hasCause<SSLException>(error) -> "TLS handshake interrupted; refreshing audio stream"
+                excludeActiveClientOnStall -> "Stream stalled mid-track; switching to alternate edge"
                 else -> error.localizedMessage ?: "Audio stream interrupted; refreshing URL"
             }
             return RecoveryDecision.RefreshStreamUrl(
-                clientTagToExclude = if (isSoftHttpExpiry) activeClient else null,
+                clientTagToExclude = if (isSoftHttpExpiry || excludeActiveClientOnStall) activeClient else null,
                 reason = friendlyReason,
                 forceLowerQuality = refreshAttemptsUsed > 0
             )

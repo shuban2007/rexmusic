@@ -138,6 +138,14 @@ class SpotifySyncRepository @Inject constructor(
     fun observePendingMutationCount(accountId: String): kotlinx.coroutines.flow.Flow<Int> =
         syncDao.observePendingMutationCount(accountId)
 
+    fun observeActiveTrackLikes(accountId: String): kotlinx.coroutines.flow.Flow<List<TrackLikeEntity>> =
+        syncDao.observeTrackLikesForActiveSession(accountId)
+
+    suspend fun getTrackLikesSnapshotForActiveSession(accountId: String): List<TrackLikeEntity> =
+        withContext(Dispatchers.IO) {
+            syncDao.getTrackLikesSnapshotForActiveSession(accountId)
+        }
+
     // --- Optimistic Enqueue Helpers ---
 
     suspend fun enqueueTrackLike(
@@ -155,6 +163,43 @@ class SpotifySyncRepository @Inject constructor(
         val accountId = authManager.activeAccountId().orEmpty()
         val now = System.currentTimeMillis()
         if (liked) {
+            val existingLike = syncDao.getTrackLike(accountId, cleanId)
+                ?: syncDao.getTrackLike("", cleanId)
+            val existingCandidate = spotifyDao.getCandidateInPlaylist(
+                SpotifyImportRepository.LIKED_SONGS_PLAYLIST_ID,
+                cleanId,
+                accountId
+            ) ?: spotifyDao.getCandidateInPlaylist(
+                SpotifyImportRepository.LIKED_SONGS_PLAYLIST_ID,
+                cleanId,
+                ""
+            )
+            val alreadyLiked = (existingLike != null && existingLike.syncState != SpotifySyncState.PENDING_REMOVE.name) ||
+                (existingCandidate != null && existingLike?.syncState != SpotifySyncState.PENDING_REMOVE.name)
+            if (alreadyLiked) {
+                // Song is ALREADY in Liked Songs: preserve its original `addedAt` timestamp & position!
+                // Never emit a duplicate ADD mutation that would re-register an old like at the top.
+                if (existingCandidate == null) {
+                    spotifyDao.upsertLikedCandidateAtTop(
+                        SpotifyTrackCandidateEntity(
+                            spotifyTrackId = cleanId,
+                            playlistSpotifyId = SpotifyImportRepository.LIKED_SONGS_PLAYLIST_ID,
+                            positionInPlaylist = 0,
+                            title = title.ifBlank { existingLike?.title.orEmpty() },
+                            artist = artist.ifBlank { existingLike?.artist.orEmpty() },
+                            album = album.ifBlank { existingLike?.album.orEmpty() },
+                            durationMs = if (durationMs > 0L) durationMs else (existingLike?.durationMs ?: 0L),
+                            artworkUrl = artworkUrl ?: existingLike?.artworkUrl,
+                            matchedLocalTrackId = localTrackId,
+                            matchStatus = if (localTrackId != null) "EXACT_LOCAL" else "READY_TO_DOWNLOAD",
+                            sourceType = "SPOTIFY",
+                            accountId = accountId
+                        )
+                    )
+                }
+                _likeMutatedEvents.tryEmit(Unit)
+                return@withContext
+            }
             syncDao.upsertTrackLike(
                 TrackLikeEntity(
                     accountId = accountId,

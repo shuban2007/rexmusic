@@ -94,8 +94,14 @@ interface SpotifySyncDao {
     @Query("SELECT * FROM spotify_track_likes WHERE accountId = :accountId ORDER BY addedAt DESC")
     fun observeTrackLikes(accountId: String): Flow<List<TrackLikeEntity>>
 
+    @Query("SELECT * FROM spotify_track_likes WHERE accountId = :accountId OR (:accountId != '' AND accountId = '') ORDER BY addedAt DESC")
+    fun observeTrackLikesForActiveSession(accountId: String): Flow<List<TrackLikeEntity>>
+
     @Query("SELECT * FROM spotify_track_likes WHERE accountId = :accountId")
     suspend fun getTrackLikesSnapshot(accountId: String): List<TrackLikeEntity>
+
+    @Query("SELECT * FROM spotify_track_likes WHERE accountId = :accountId OR (:accountId != '' AND accountId = '')")
+    suspend fun getTrackLikesSnapshotForActiveSession(accountId: String): List<TrackLikeEntity>
 
     @Query("SELECT * FROM spotify_track_likes WHERE accountId = :accountId AND trackId = :trackId LIMIT 1")
     suspend fun getTrackLike(accountId: String, trackId: String): TrackLikeEntity?

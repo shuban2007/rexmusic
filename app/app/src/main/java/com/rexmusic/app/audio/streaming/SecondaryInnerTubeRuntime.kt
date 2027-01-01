@@ -228,6 +228,14 @@ class SecondaryInnerTubeRuntime @Inject constructor(
                 thirdPartyEmbedUrl = "https://www.youtube.com/embed/$cleanId"
             ),
             BackupClientProfile(
+                clientName = "WEB_REMIX",
+                clientVersion = "1.20250312.01.00",
+                origin = ytmOrigin,
+                headerClientId = "67",
+                userAgent = DESKTOP_UA,
+                includeAuth = true
+            ),
+            BackupClientProfile(
                 clientName = "ANDROID_CREATOR",
                 clientVersion = "24.30.100",
                 origin = wwwOrigin,
@@ -257,14 +265,6 @@ class SecondaryInnerTubeRuntime @Inject constructor(
                 headerClientId = "85",
                 userAgent = TV_UA,
                 thirdPartyEmbedUrl = "https://www.youtube.com/"
-            ),
-            BackupClientProfile(
-                clientName = "WEB_REMIX",
-                clientVersion = "1.20250312.01.00",
-                origin = ytmOrigin,
-                headerClientId = "67",
-                userAgent = DESKTOP_UA,
-                includeAuth = true
             )
         )
 
