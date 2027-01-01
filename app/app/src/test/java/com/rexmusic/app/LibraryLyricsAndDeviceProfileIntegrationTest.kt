@@ -393,8 +393,8 @@ class LibraryLyricsAndDeviceProfileIntegrationTest {
         prefsRepo.setAppThemeStyle(RexAppThemeStyle.LIQUID_GLASS)
         RexColors.applyPalette(RexAppThemeStyle.LIQUID_GLASS, isLightTheme = false)
         assertFalse(RexColors.isLightVinylMode)
-        assertEquals(androidx.compose.ui.graphics.Color(0xFF05070D), RexColors.Obsidian)
-        assertEquals(androidx.compose.ui.graphics.Color(0xFFF6F9FF), RexColors.TextPrimary)
+        assertEquals(androidx.compose.ui.graphics.Color(0xFF071D2B), RexColors.Obsidian)
+        assertEquals(androidx.compose.ui.graphics.Color(0xFFF4F8FC), RexColors.TextPrimary)
 
         // Material 3 + AMOLED Pure Black across all 3 themes + new Visualizer & Liquid Glass defaults
         assertEquals(1.0f, initial.visualizerIntensity, 0.001f)

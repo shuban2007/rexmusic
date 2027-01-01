@@ -517,6 +517,11 @@ fun RexLiquidButton(
                         }
                     } else null,
                     onDrawSurface = {
+                        val bottomAnchorBase = when {
+                            env.isLightTheme -> RexColors.LavenderCloudSecondary
+                            env.amoledPureBlack -> Color.Black
+                            else -> RexColors.DeepOceanBase
+                        }
                         if (tint.isSpecified) {
                             drawRect(tint, blendMode = BlendMode.Hue)
                             val midAlpha = if (tint.alpha < 0.25f) {
@@ -527,21 +532,22 @@ fun RexLiquidButton(
                             drawRect(
                                 Brush.verticalGradient(
                                     colors = listOf(
-                                        Color.White.copy(alpha = RexLiquidGlassTokens.BUTTON_TOP_SHEEN_ALPHA),
+                                        Color.White.copy(alpha = if (env.isLightTheme) 0.50f else RexLiquidGlassTokens.BUTTON_TOP_SHEEN_ALPHA),
                                         tint.copy(alpha = midAlpha),
                                         tint.copy(alpha = midAlpha * 0.6f)
-                                            .compositeOver(Color(0xFF040812))
+                                            .compositeOver(bottomAnchorBase)
                                             .copy(alpha = RexLiquidGlassTokens.BUTTON_BOTTOM_ANCHOR_ALPHA)
                                     )
                                 )
                             )
                         } else if (!surfaceColor.isSpecified) {
+                            val midTint = if (env.isLightTheme) RexColors.LavenderCloudSurface else if (env.amoledPureBlack) Color(0xFF0A0F18) else RexColors.DeepOceanMid
                             drawRect(
                                 Brush.verticalGradient(
                                     colors = listOf(
-                                        Color.White.copy(alpha = RexLiquidGlassTokens.BUTTON_TOP_SHEEN_ALPHA),
-                                        Color(0xFF0E182D).copy(alpha = RexLiquidGlassTokens.BUTTON_TINT_ALPHA),
-                                        Color(0xFF040812).copy(alpha = RexLiquidGlassTokens.BUTTON_BOTTOM_ANCHOR_ALPHA)
+                                        Color.White.copy(alpha = if (env.isLightTheme) 0.52f else RexLiquidGlassTokens.BUTTON_TOP_SHEEN_ALPHA),
+                                        midTint.copy(alpha = RexLiquidGlassTokens.BUTTON_TINT_ALPHA),
+                                        bottomAnchorBase.copy(alpha = RexLiquidGlassTokens.BUTTON_BOTTOM_ANCHOR_ALPHA)
                                     )
                                 )
                             )
@@ -735,6 +741,11 @@ fun RexLiquidIconCircle(
                             }
                         } else null,
                         onDrawSurface = {
+                            val bottomAnchorBase = when {
+                                env.isLightTheme -> RexColors.LavenderCloudSecondary
+                                env.amoledPureBlack -> Color.Black
+                                else -> RexColors.DeepOceanBase
+                            }
                             if (tint.isSpecified) {
                                 drawRect(tint, blendMode = BlendMode.Hue)
                                 val midAlpha = if (tint.alpha < 0.25f) {
@@ -745,10 +756,10 @@ fun RexLiquidIconCircle(
                                 drawRect(
                                     Brush.verticalGradient(
                                         colors = listOf(
-                                            Color.White.copy(alpha = RexLiquidGlassTokens.ICON_CIRCLE_TOP_SHEEN_ALPHA),
+                                            Color.White.copy(alpha = if (env.isLightTheme) 0.52f else RexLiquidGlassTokens.ICON_CIRCLE_TOP_SHEEN_ALPHA),
                                             tint.copy(alpha = midAlpha),
                                             tint.copy(alpha = midAlpha * 0.6f)
-                                                .compositeOver(Color(0xFF040812))
+                                                .compositeOver(bottomAnchorBase)
                                                 .copy(alpha = RexLiquidGlassTokens.ICON_CIRCLE_BOTTOM_ANCHOR_ALPHA)
                                         )
                                     )
@@ -761,9 +772,9 @@ fun RexLiquidIconCircle(
                                 drawRect(
                                     Brush.verticalGradient(
                                         colors = listOf(
-                                            Color.White.copy(alpha = RexLiquidGlassTokens.ICON_CIRCLE_TOP_SHEEN_ALPHA),
+                                            Color.White.copy(alpha = if (env.isLightTheme) 0.52f else RexLiquidGlassTokens.ICON_CIRCLE_TOP_SHEEN_ALPHA),
                                             surfaceColor.copy(alpha = midAlpha),
-                                            Color(0xFF040812).copy(alpha = RexLiquidGlassTokens.ICON_CIRCLE_BOTTOM_ANCHOR_ALPHA)
+                                            bottomAnchorBase.copy(alpha = RexLiquidGlassTokens.ICON_CIRCLE_BOTTOM_ANCHOR_ALPHA)
                                         )
                                     )
                                 )
@@ -1451,7 +1462,7 @@ private fun RowScope.RexLiquidDockTabContent(
 ) {
     val scaleProvider = LocalRexDockTabScale.current
     val activeColor = if (selected) {
-        if (LocalRexGlassEnv.current.isSolidNativeSurface) RexColors.TextPrimary else Color.White
+        if (LocalRexGlassEnv.current.isSolidNativeSurface || LocalRexGlassEnv.current.isLightTheme) RexColors.TextPrimary else Color.White
     } else {
         RexColors.TextSecondary
     }
@@ -1573,8 +1584,16 @@ fun RexLiquidBottomDock(
     val tabsBackdrop = rememberLayerBackdrop()
 
     val tabsCount = tabs.size.coerceAtLeast(1)
-    val containerTint = Color(0xFF0C1428).copy(alpha = 0.64f)
-    val qualityBarTint = Color(0xFF0B1324).copy(alpha = RexLiquidDockRefraction.BAR_TINT_ALPHA)
+    val containerTint = when {
+        env.isLightTheme -> RexColors.LavenderCloudSurface.copy(alpha = 0.72f)
+        env.amoledPureBlack -> Color(0xFF080C12).copy(alpha = 0.70f)
+        else -> RexColors.DeepOceanMid.copy(alpha = 0.64f)
+    }
+    val qualityBarTint = when {
+        env.isLightTheme -> RexColors.LavenderCloudSurface.copy(alpha = 0.56f)
+        env.amoledPureBlack -> Color(0xFF070B11).copy(alpha = RexLiquidDockRefraction.BAR_TINT_ALPHA)
+        else -> RexColors.DeepOceanMid.copy(alpha = RexLiquidDockRefraction.BAR_TINT_ALPHA)
+    }
     val dockShape = remember { Capsule() }
 
     val dockHeight = 62.dp
@@ -1705,12 +1724,17 @@ fun RexLiquidBottomDock(
                         scaleY = s
                     },
                     onDrawSurface = {
+                        val barBottomAnchor = when {
+                            env.isLightTheme -> RexColors.LavenderCloudSecondary.copy(alpha = 0.44f)
+                            env.amoledPureBlack -> Color.Black.copy(alpha = RexLiquidDockRefraction.BAR_BOTTOM_ANCHOR_ALPHA)
+                            else -> RexColors.DeepOceanBase.copy(alpha = RexLiquidDockRefraction.BAR_BOTTOM_ANCHOR_ALPHA)
+                        }
                         drawRect(
                             Brush.verticalGradient(
                                 colors = listOf(
-                                    Color.White.copy(alpha = RexLiquidDockRefraction.BAR_TOP_SHEEN_ALPHA),
+                                    Color.White.copy(alpha = if (env.isLightTheme) 0.56f else RexLiquidDockRefraction.BAR_TOP_SHEEN_ALPHA),
                                     qualityBarTint,
-                                    Color(0xFF040812).copy(alpha = RexLiquidDockRefraction.BAR_BOTTOM_ANCHOR_ALPHA)
+                                    barBottomAnchor
                                 )
                             )
                         )
@@ -1895,8 +1919,8 @@ fun RexLiquidBottomDock(
                                 drawRect(
                                     Brush.verticalGradient(
                                         colors = listOf(
-                                            Color.White.copy(alpha = (0.24f - p * 0.10f).coerceAtLeast(0.10f)),
-                                            Color(0xFF0B1324).copy(
+                                            Color.White.copy(alpha = if (env.isLightTheme) 0.62f else (0.24f - p * 0.10f).coerceAtLeast(0.10f)),
+                                            (if (env.isLightTheme) RexColors.LavenderCloudSurface else if (env.amoledPureBlack) Color(0xFF0A0F18) else RexColors.DeepOceanMid).copy(
                                                 alpha = (RexLiquidDockRefraction.PILL_CENTER_REST_ALPHA -
                                                     p * RexLiquidDockRefraction.PILL_CENTER_PRESS_DELTA_ALPHA)
                                                     .coerceAtLeast(0.16f)

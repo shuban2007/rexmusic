@@ -31,8 +31,8 @@ android {
         applicationId = "com.rexmusic.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 83
-        versionName = "1.0.66"
+        versionCode = 84
+        versionName = "1.0.67"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables.useSupportLibrary = true

@@ -299,7 +299,7 @@ class LiquidGlassDockNavTest {
 
         RexColors.applyPalette(RexAppThemeStyle.LIQUID_GLASS, isLightTheme = true, amoledPureBlack = false)
         assertFalse(RexColors.isLightVinylMode)
-        assertEquals(Color(0xFF05070D), RexColors.Obsidian)
-        assertEquals(Color(0xFF101829), RexColors.GlassSurface)
+        assertEquals(Color(0xFFF0EDFA), RexColors.Obsidian)
+        assertEquals(Color(0xFFF7F3FC), RexColors.GlassSurface)
     }
 }

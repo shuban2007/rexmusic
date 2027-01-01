@@ -228,7 +228,9 @@ fun RexCircleVisualizerArtworkStage(
                         clipPath(holePath, clipOp = ClipOp.Difference) {
                             for (layerIdx in 0..2) {
                                 val (ampScale, alphaScale, baseCol) = layerSpecs[layerIdx]
-                                val phaseShift = state.wavePhase * (if (layerIdx % 2 == 0) 1f else -1.18f) + layerIdx * 1.15f
+                                val phaseA = state.layerPhaseA(layerIdx)
+                                val phaseB = state.layerPhaseB(layerIdx)
+                                val phaseC = state.layerPhaseC(layerIdx)
                                 val baseR = coverRadius + (5.dp.toPx() + (2 - layerIdx) * 5.dp.toPx())
                                 val layerBoost = when (layerIdx) {
                                     0 -> state.bass * 0.65f + state.overall * 0.35f
@@ -238,10 +240,11 @@ fun RexCircleVisualizerArtworkStage(
                                 for (i in 0 until sampleCount) {
                                     val theta = (i.toFloat() / sampleCount) * twoPi
                                     val s = state.smoothedSamples[i]
+                                    // Every phase accumulator wraps strictly mod 2*PI with unit multiplier -> zero seam/jump!
                                     val harmonic =
-                                        0.50f * abs(sin(theta * 2f + phaseShift)) +
-                                        0.30f * abs(sin(theta * 3f - phaseShift * 0.72f)) +
-                                        0.20f * abs(cos(theta * 5f + phaseShift * 1.25f))
+                                        0.50f * abs(sin(theta * 2f + phaseA)) +
+                                        0.30f * abs(sin(theta * 3f - phaseB)) +
+                                        0.20f * abs(cos(theta * 5f + phaseC))
                                     val disp = maxOutward * 0.88f * ampScale *
                                         (0.14f + harmonic * (0.28f + 0.72f * (s * 0.65f + layerBoost * 0.55f)))
                                     val r = (baseR + disp).coerceAtMost(size.minDimension * 0.495f)
@@ -292,16 +295,19 @@ fun RexCircleVisualizerArtworkStage(
                         val paths = arrayOf(wavePath0, wavePath1, wavePath2)
 
                         for (ri in 0..2) {
-                            val phase = state.wavePhase * (when (ri) { 0 -> 1.0f; 1 -> -1.35f; else -> 1.65f }) + ri * 0.9f
+                            val phaseA = state.ribbonPhaseA(ri)
+                            val phaseB = state.ribbonPhaseB(ri)
+                            val phaseC = state.ribbonPhaseC(ri)
                             val radiusOffset = (8.dp.toPx() + ri * 4.dp.toPx())
                             val amp = when (ri) { 0 -> 0.82f; 1 -> 0.72f; else -> 0.56f }
                             for (i in 0 until sampleCount) {
                                 val theta = (i.toFloat() / sampleCount) * twoPi
                                 val s = state.smoothedSamples[i]
+                                // Unit-multiplier independent phase accumulators wrapped mod 2*PI -> seamless infinite loop!
                                 val ribbon =
-                                    0.46f * sin(theta * 3f + phase) +
-                                    0.32f * sin(theta * 5f - phase * 0.8f) +
-                                    0.22f * cos(theta * 7f + phase * 1.1f)
+                                    0.46f * sin(theta * 3f + phaseA) +
+                                    0.32f * sin(theta * 5f - phaseB) +
+                                    0.22f * cos(theta * 7f + phaseC)
                                 val disp = maxOutward * amp * (0.10f + 0.65f * s + 0.35f * abs(ribbon) * (0.25f + state.mid * 0.85f))
                                 val r = (coverRadius + radiusOffset + disp * 0.78f).coerceAtMost(size.minDimension * 0.492f)
                                 ptsX[i] = centerX + cos(theta) * r
@@ -387,6 +393,28 @@ internal class SmoothVisualizerState(private val sampleCount: Int) {
     var gradientPhase: Float = 0f
         private set
 
+    // Independent unit-multiplier phase accumulators wrapped strictly mod 2*PI so
+    // every sine/cosine harmonic is C-infinity continuous with zero wrap/loop jump.
+    private val layerPhasesA = floatArrayOf(0f, 1.15f, 2.30f)
+    private val layerPhasesB = floatArrayOf(0f, 0.83f, 1.66f)
+    private val layerPhasesC = floatArrayOf(0f, 1.44f, 2.88f)
+    private val ribbonPhasesA = floatArrayOf(0f, 0.90f, 1.80f)
+    private val ribbonPhasesB = floatArrayOf(0f, 0.72f, 1.44f)
+    private val ribbonPhasesC = floatArrayOf(0f, 0.99f, 1.98f)
+
+    fun layerPhaseA(idx: Int): Float = layerPhasesA[idx.coerceIn(0, 2)]
+    fun layerPhaseB(idx: Int): Float = layerPhasesB[idx.coerceIn(0, 2)]
+    fun layerPhaseC(idx: Int): Float = layerPhasesC[idx.coerceIn(0, 2)]
+    fun ribbonPhaseA(idx: Int): Float = ribbonPhasesA[idx.coerceIn(0, 2)]
+    fun ribbonPhaseB(idx: Int): Float = ribbonPhasesB[idx.coerceIn(0, 2)]
+    fun ribbonPhaseC(idx: Int): Float = ribbonPhasesC[idx.coerceIn(0, 2)]
+
+    private fun wrapTwoPi(angle: Float, twoPi: Float): Float {
+        var r = angle % twoPi
+        if (r < 0f) r += twoPi
+        return r
+    }
+
     fun step(
         raw: VisualizerFrame?,
         intensity: Float,
@@ -410,8 +438,24 @@ internal class SmoothVisualizerState(private val sampleCount: Int) {
         breatheScale = smoothExp(breatheScale, targetScale, dt, attackRate = 18f, releaseRate = 6.5f)
 
         val twoPi = (2.0 * PI).toFloat()
-        wavePhase = (wavePhase + dt * (0.95f + bass * 1.9f)) % twoPi
-        gradientPhase = (gradientPhase + dt * 1.4f) % twoPi
+        val baseOmega = 0.95f + bass * 1.9f
+        wavePhase = wrapTwoPi(wavePhase + dt * baseOmega, twoPi)
+        gradientPhase = wrapTwoPi(gradientPhase + dt * 1.4f, twoPi)
+
+        // Advance each harmonic accumulator by its own angular velocity and wrap mod 2*PI individually
+        for (idx in 0..2) {
+            val layerSign = if (idx % 2 == 0) 1f else -1.18f
+            val layerSpeed = baseOmega * layerSign
+            layerPhasesA[idx] = wrapTwoPi(layerPhasesA[idx] + dt * layerSpeed, twoPi)
+            layerPhasesB[idx] = wrapTwoPi(layerPhasesB[idx] + dt * (layerSpeed * 0.72f), twoPi)
+            layerPhasesC[idx] = wrapTwoPi(layerPhasesC[idx] + dt * (layerSpeed * 1.25f), twoPi)
+
+            val ribbonMult = when (idx) { 0 -> 1.0f; 1 -> -1.35f; else -> 1.65f }
+            val ribbonSpeed = baseOmega * ribbonMult
+            ribbonPhasesA[idx] = wrapTwoPi(ribbonPhasesA[idx] + dt * ribbonSpeed, twoPi)
+            ribbonPhasesB[idx] = wrapTwoPi(ribbonPhasesB[idx] + dt * (ribbonSpeed * 0.80f), twoPi)
+            ribbonPhasesC[idx] = wrapTwoPi(ribbonPhasesC[idx] + dt * (ribbonSpeed * 1.10f), twoPi)
+        }
 
         val bands = raw?.bands
         val half = sampleCount / 2

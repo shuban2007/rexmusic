@@ -175,40 +175,82 @@ fun RexAmbientBackground(
         return
     }
 
-    val base = if (amoledPureBlack) Color(0xFF000000) else Color(0xFF05070D)
+    // Liquid Glass dedicated background (NO album-art gradient):
+    // • Light Mode -> Lavender Cloud (#F0EDFA, #E8EEFA, #F7F3FC)
+    // • Dark Mode + AMOLED ON -> True Pure Black (#000000)
+    // • Dark Mode + AMOLED OFF -> Deep Ocean (#071D2B, #102F48, #172B49)
+    if (env.isLightTheme) {
+        Canvas(modifier = modifier.fillMaxSize()) {
+            drawRect(
+                brush = Brush.verticalGradient(
+                    colors = listOf(
+                        RexColors.LavenderCloudSurface,
+                        RexColors.LavenderCloudBase,
+                        RexColors.LavenderCloudSecondary
+                    )
+                )
+            )
+            drawRect(
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        RexColors.LavenderCloudSurface.copy(alpha = 0.85f),
+                        Color.Transparent
+                    ),
+                    center = Offset(size.width * 0.18f, size.height * 0.12f),
+                    radius = size.maxDimension * 0.72f
+                )
+            )
+            drawRect(
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        RexColors.LavenderCloudSecondary.copy(alpha = 0.90f),
+                        Color.Transparent
+                    ),
+                    center = Offset(size.width * 0.82f, size.height * 0.82f),
+                    radius = size.maxDimension * 0.78f
+                )
+            )
+        }
+        return
+    }
+    if (amoledPureBlack) {
+        Box(
+            modifier = modifier
+                .fillMaxSize()
+                .background(RexColors.PureBlack)
+        )
+        return
+    }
     Canvas(modifier = modifier.fillMaxSize()) {
-        drawRect(color = base)
         drawRect(
-            brush = Brush.radialGradient(
+            brush = Brush.verticalGradient(
                 colors = listOf(
-                    accentColor.copy(alpha = 0.40f),
-                    accentColor.copy(alpha = 0.14f),
-                    Color.Transparent
-                ),
-                center = Offset(size.width * 0.20f, size.height * 0.14f),
-                radius = size.maxDimension * 0.78f
+                    RexColors.DeepOceanBase,
+                    Color(0xFF0A2436),
+                    RexColors.DeepOceanBase
+                )
             )
         )
         drawRect(
             brush = Brush.radialGradient(
                 colors = listOf(
-                    RexColors.IceCyan.copy(alpha = 0.20f),
-                    RexColors.IceCyan.copy(alpha = 0.05f),
+                    RexColors.DeepOceanMid.copy(alpha = 0.85f),
+                    RexColors.DeepOceanMid.copy(alpha = 0.25f),
                     Color.Transparent
                 ),
-                center = Offset(size.width * 0.78f, size.height * 0.28f),
-                radius = size.maxDimension * 0.54f
+                center = Offset(size.width * 0.22f, size.height * 0.16f),
+                radius = size.maxDimension * 0.76f
             )
         )
         drawRect(
             brush = Brush.radialGradient(
                 colors = listOf(
-                    RexColors.NeonViolet.copy(alpha = 0.30f),
-                    RexColors.NeonViolet.copy(alpha = 0.09f),
+                    RexColors.DeepOceanSurface.copy(alpha = 0.82f),
+                    RexColors.DeepOceanSurface.copy(alpha = 0.24f),
                     Color.Transparent
                 ),
-                center = Offset(size.width * 0.84f, size.height * 0.72f),
-                radius = size.maxDimension * 0.72f
+                center = Offset(size.width * 0.80f, size.height * 0.76f),
+                radius = size.maxDimension * 0.74f
             )
         )
     }
@@ -231,11 +273,21 @@ fun RexGlassCard(
             onLongClick = onLongClick
         )
     } else Modifier
+    val env = LocalRexGlassEnv.current
+    val resolvedTint = when {
+        env.isLiquidGlass && env.isLightTheme && (tint.red < 0.14f && tint.green < 0.20f && tint.blue < 0.34f) ->
+            RexColors.LavenderCloudSurface.copy(alpha = 0.68f)
+        env.isLiquidGlass && !env.amoledPureBlack && tint == Color(0xFF0E1628).copy(alpha = 0.56f) ->
+            RexColors.DeepOceanMid.copy(alpha = 0.56f)
+        env.isLiquidGlass && env.amoledPureBlack && tint == Color(0xFF0E1628).copy(alpha = 0.56f) ->
+            Color(0xFF0A0F18).copy(alpha = 0.62f)
+        else -> tint
+    }
     Box(
         modifier = modifier
             .adaptiveLiquidGlass(
                 shape = shape,
-                tint = tint,
+                tint = resolvedTint,
                 blurRadius = RexLiquidGlassTokens.CARD_BLUR_DP.dp,
                 refractionHeight = RexLiquidGlassTokens.CARD_REFRACTION_HEIGHT_DP.dp,
                 refractionAmount = RexLiquidGlassTokens.CARD_REFRACTION_AMOUNT_DP.dp,
@@ -269,8 +321,10 @@ fun RexArtwork(
                 else -> listOf(Color(0xFF313338), Color(0xFF242528))
             }
         )
+    } else if (env.isLightTheme) {
+        Brush.linearGradient(colors = listOf(RexColors.LavenderCloudSurface, RexColors.LavenderCloudSecondary))
     } else {
-        Brush.linearGradient(colors = listOf(Color(0xFF162238), Color(0xFF0B111E)))
+        Brush.linearGradient(colors = listOf(RexColors.DeepOceanSurface, RexColors.DeepOceanBase))
     }
     Box(
         modifier = modifier
@@ -453,6 +507,13 @@ fun FloatingMiniPlayer(
 ) {
     val env = LocalRexGlassEnv.current
 
+    val miniTint = when {
+        env.isLiquidGlass && env.isLightTheme -> RexColors.LavenderCloudSurface.copy(alpha = 0.72f)
+        env.isLiquidGlass && env.amoledPureBlack -> Color(0xFF080C12).copy(alpha = RexLiquidGlassTokens.SHEET_TINT_QUALITY_ALPHA)
+        env.isLiquidGlass -> RexColors.DeepOceanMid.copy(alpha = RexLiquidGlassTokens.SHEET_TINT_QUALITY_ALPHA)
+        else -> Color(0xFF0B1324).copy(alpha = RexLiquidGlassTokens.SHEET_TINT_QUALITY_ALPHA)
+    }
+
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -460,7 +521,7 @@ fun FloatingMiniPlayer(
             .padding(horizontal = if (compact) 4.dp else 12.dp)
             .adaptiveLiquidGlass(
                 shape = RoundedRectangle(if (compact) 22.dp else 24.dp),
-                tint = Color(0xFF0B1324).copy(alpha = RexLiquidGlassTokens.SHEET_TINT_QUALITY_ALPHA),
+                tint = miniTint,
                 blurRadius = RexLiquidGlassTokens.OVERLAY_BLUR_DP.dp,
                 refractionHeight = RexLiquidGlassTokens.OVERLAY_REFRACTION_HEIGHT_DP.dp,
                 refractionAmount = RexLiquidGlassTokens.OVERLAY_REFRACTION_AMOUNT_DP.dp,
@@ -610,7 +671,8 @@ private fun MiniPlayerProgressBar(
 ) {
     val positionMs by positionFlow.collectAsStateWithLifecycle()
     val progress = if (durationMs > 0L) (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f
-    val trackBg = if (LocalRexGlassEnv.current.isVinylStudio) {
+    val env = LocalRexGlassEnv.current
+    val trackBg = if (env.isVinylStudio || (env.isLiquidGlass && env.isLightTheme)) {
         RexColors.TextSecondary.copy(alpha = 0.20f)
     } else {
         Color.White.copy(alpha = 0.1f)

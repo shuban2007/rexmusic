@@ -269,8 +269,9 @@ fun PlayerScreen(
             .background(
                 when {
                     parentEnv.isVinylStudio || parentEnv.isMaterial3 -> RexColors.Obsidian
+                    parentEnv.isLightTheme -> RexColors.LavenderCloudBase
                     parentEnv.amoledPureBlack -> Color.Black
-                    else -> Color(0xFF040710)
+                    else -> RexColors.DeepOceanBase
                 }
             )
     ) {
@@ -336,7 +337,8 @@ fun PlayerScreen(
                 onDownloadClick = { playbackViewModel.downloadCurrentTrack() }
             )
         } else {
-            // Layer 1 (Captured): Apple Music full-bleed blurred album art background + top/bottom glass contrast scrims
+            // Layer 1 (Captured): Dedicated Liquid Glass Deep Ocean / Lavender Cloud / AMOLED background
+            // (NO album-art blur/gradient — crisp, pure theme canvas behind live glass controls!)
             val supportsRenderEffect = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && isRenderEffectSupported()
             val bgCaptureModifier = when (parentEnv.quality) {
                 LiquidGlassQuality.FULL_REFRACTION -> Modifier.layerBackdrop(playerBackdrop)
@@ -352,38 +354,14 @@ fun PlayerScreen(
                     accentColor = parentEnv.accentColor,
                     amoledPureBlack = parentEnv.amoledPureBlack
                 )
+            }
 
-                val artworkUri = track?.artworkUri
-                if (!artworkUri.isNullOrBlank()) {
-                    AsyncImage(
-                        model = ImageRequest.Builder(context)
-                            .data(artworkUri)
-                            .size(360)
-                            .crossfade(true)
-                            .build(),
-                        contentDescription = null,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .blur(36.dp)
-                            .alpha(0.76f)
-                    )
-                }
-
-                // Apple Music style dreamy multi-stop blur vignette for legible top & bottom controls
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(
-                            Brush.verticalGradient(
-                                0.0f to Color.Black.copy(alpha = 0.62f),
-                                0.18f to Color.Black.copy(alpha = 0.22f),
-                                0.52f to Color.Black.copy(alpha = 0.16f),
-                                0.74f to Color.Black.copy(alpha = 0.56f),
-                                1.0f to Color.Black.copy(alpha = 0.88f)
-                            )
-                        )
-                )
+            val lgInk = if (playerEnv.isLightTheme) RexColors.LavenderCloudInk else Color.White
+            val lgInkSub = if (playerEnv.isLightTheme) RexColors.LavenderCloudInkSecondary else Color.White.copy(alpha = 0.72f)
+            val lgGlassButtonTint = when {
+                playerEnv.isLightTheme -> RexColors.LavenderCloudSurface.copy(alpha = 0.68f)
+                playerEnv.amoledPureBlack -> Color(0xFF080C12).copy(alpha = RexLiquidGlassTokens.SHEET_TINT_QUALITY_ALPHA)
+                else -> RexColors.DeepOceanMid.copy(alpha = RexLiquidGlassTokens.SHEET_TINT_QUALITY_ALPHA)
             }
 
             // Layer 2 (Foreground Siblings): Live Liquid Glass Controls sampling Layer 1 cleanly
@@ -426,10 +404,10 @@ fun PlayerScreen(
                             RexLiquidIconCircle(
                                 onClick = onClose,
                                 size = 38.dp,
-                                surfaceColor = Color(0xFF101829).copy(alpha = RexLiquidGlassTokens.SHEET_TINT_QUALITY_ALPHA),
+                                surfaceColor = lgGlassButtonTint,
                                 isOverlaySurface = true
                             ) {
-                                Icon(Icons.Rounded.KeyboardArrowDown, "Collapse", tint = Color.White, modifier = Modifier.size(22.dp))
+                                Icon(Icons.Rounded.KeyboardArrowDown, "Collapse", tint = lgInk, modifier = Modifier.size(22.dp))
                             }
 
                             Row(
@@ -442,13 +420,13 @@ fun PlayerScreen(
                                 Text(
                                     text = if (isCrossfading) "CROSSFADING" else "NOW PLAYING",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = if (isCrossfading) RexColors.EmeraldGlow else Color.White.copy(alpha = 0.72f)
+                                    color = if (isCrossfading) RexColors.EmeraldGlow else lgInkSub
                                 )
-                                Text("•", style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.48f))
+                                Text("•", style = MaterialTheme.typography.labelSmall, color = lgInkSub.copy(alpha = 0.68f))
                                 Text(
                                     text = cleanSourceLabel,
                                     style = MaterialTheme.typography.labelLarge,
-                                    color = Color.White,
+                                    color = lgInk,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -457,7 +435,7 @@ fun PlayerScreen(
                             RexLiquidIconCircle(
                                 onClick = onOpenAudioLab,
                                 size = 38.dp,
-                                surfaceColor = Color(0xFF101829).copy(alpha = RexLiquidGlassTokens.SHEET_TINT_QUALITY_ALPHA),
+                                surfaceColor = lgGlassButtonTint,
                                 isOverlaySurface = true
                             ) {
                                 Icon(Icons.Rounded.Equalizer, "Audio Lab", tint = playerEnv.accentColor, modifier = Modifier.size(20.dp))
@@ -501,7 +479,7 @@ fun PlayerScreen(
                                         durationMs = durationMs,
                                         isPlaying = uiState.isPlaying,
                                         trackId = track?.id ?: -1L,
-                                        isLightSurface = false,
+                                        isLightSurface = playerEnv.isLightTheme,
                                         accentColor = playerEnv.accentColor,
                                         reducedMotion = playerEnv.reducedMotion,
                                         karaokeModeEnabled = karaokeModeEnabled,
@@ -576,10 +554,10 @@ fun PlayerScreen(
                             RexLiquidIconCircle(
                                 onClick = onClose,
                                 size = 44.dp,
-                                surfaceColor = Color(0xFF101829).copy(alpha = RexLiquidGlassTokens.SHEET_TINT_QUALITY_ALPHA),
+                                surfaceColor = lgGlassButtonTint,
                                 isOverlaySurface = true
                             ) {
-                                Icon(Icons.Rounded.KeyboardArrowDown, "Collapse", tint = Color.White, modifier = Modifier.size(26.dp))
+                                Icon(Icons.Rounded.KeyboardArrowDown, "Collapse", tint = lgInk, modifier = Modifier.size(26.dp))
                             }
 
                             Column(
@@ -591,12 +569,12 @@ fun PlayerScreen(
                                 Text(
                                     text = if (isCrossfading) "CROSSFADING" else "NOW PLAYING",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = if (isCrossfading) RexColors.EmeraldGlow else Color.White.copy(alpha = 0.72f)
+                                    color = if (isCrossfading) RexColors.EmeraldGlow else lgInkSub
                                 )
                                 Text(
                                     text = cleanSourceLabel,
                                     style = MaterialTheme.typography.labelLarge,
-                                    color = Color.White,
+                                    color = lgInk,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -605,7 +583,7 @@ fun PlayerScreen(
                             RexLiquidIconCircle(
                                 onClick = onOpenAudioLab,
                                 size = 44.dp,
-                                surfaceColor = Color(0xFF101829).copy(alpha = RexLiquidGlassTokens.SHEET_TINT_QUALITY_ALPHA),
+                                surfaceColor = lgGlassButtonTint,
                                 isOverlaySurface = true
                             ) {
                                 Icon(Icons.Rounded.Equalizer, "Audio Lab", tint = playerEnv.accentColor, modifier = Modifier.size(22.dp))
@@ -643,7 +621,7 @@ fun PlayerScreen(
                                 durationMs = durationMs,
                                 isPlaying = uiState.isPlaying,
                                 trackId = track?.id ?: -1L,
-                                isLightSurface = false,
+                                isLightSurface = playerEnv.isLightTheme,
                                 accentColor = playerEnv.accentColor,
                                 reducedMotion = playerEnv.reducedMotion,
                                 karaokeModeEnabled = karaokeModeEnabled,
@@ -690,6 +668,12 @@ fun PlayerScreen(
         }
         }
 
+        val noticeTint = when {
+            parentEnv.isLightTheme -> RexColors.LavenderCloudSurface.copy(alpha = 0.78f)
+            parentEnv.amoledPureBlack -> Color(0xFF080C12).copy(alpha = RexLiquidGlassTokens.NOTICE_PILL_TINT_QUALITY_ALPHA)
+            else -> RexColors.DeepOceanMid.copy(alpha = RexLiquidGlassTokens.NOTICE_PILL_TINT_QUALITY_ALPHA)
+        }
+        val noticeInk = if (parentEnv.isLightTheme) RexColors.LavenderCloudInk else Color.White
         AnimatedVisibility(
             visible = playerNotice != null,
             enter = fadeIn() + slideInVertically { -it / 2 },
@@ -705,7 +689,7 @@ fun PlayerScreen(
                         modifier = Modifier
                             .adaptiveLiquidGlass(
                                 shape = Capsule(),
-                                tint = Color(0xFF101829).copy(alpha = RexLiquidGlassTokens.NOTICE_PILL_TINT_QUALITY_ALPHA),
+                                tint = noticeTint,
                                 borderAlpha = 0.28f,
                                 blurRadius = RexLiquidGlassTokens.OVERLAY_BLUR_DP.dp,
                                 refractionHeight = RexLiquidGlassTokens.OVERLAY_REFRACTION_HEIGHT_DP.dp,
@@ -721,7 +705,7 @@ fun PlayerScreen(
                         Text(
                             text = playerNotice.orEmpty(),
                             style = MaterialTheme.typography.labelMedium,
-                            color = Color.White,
+                            color = noticeInk,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -750,10 +734,10 @@ fun PlayerScreen(
         BackHandler(enabled = showQueueSheet) {
             showQueueSheet = false
         }
-        val qPrimary = if (parentEnv.isVinylStudio) RexColors.TextPrimary else Color.White
-        val qSecondary = if (parentEnv.isVinylStudio) RexColors.TextSecondary else Color.White.copy(alpha = 0.72f)
-        val qBorderNeutral = if (parentEnv.isVinylStudio) RexColors.SpecularBorder else Color.White.copy(alpha = 0.16f)
-        val qNeutralBg = if (parentEnv.isVinylStudio) RexColors.TextSecondary.copy(alpha = 0.10f) else Color.White.copy(alpha = 0.08f)
+        val qPrimary = if (parentEnv.isVinylStudio || parentEnv.isLightTheme) RexColors.TextPrimary else Color.White
+        val qSecondary = if (parentEnv.isVinylStudio || parentEnv.isLightTheme) RexColors.TextSecondary else Color.White.copy(alpha = 0.72f)
+        val qBorderNeutral = if (parentEnv.isVinylStudio || parentEnv.isLightTheme) RexColors.SpecularBorder else Color.White.copy(alpha = 0.16f)
+        val qNeutralBg = if (parentEnv.isVinylStudio || parentEnv.isLightTheme) RexColors.TextSecondary.copy(alpha = 0.10f) else Color.White.copy(alpha = 0.08f)
         AnimatedVisibility(
             visible = showQueueSheet,
             enter = fadeIn(tween(180)),
@@ -1206,12 +1190,21 @@ private fun PlayerControlConsole(
         com.rexmusic.app.ui.viewmodel.TrackDownloadActionState.AVAILABLE,
     onDownloadClick: () -> Unit = {}
 ) {
+    val consoleInk = if (playerEnv.isLightTheme) RexColors.LavenderCloudInk else Color.White
+    val consoleInkSub = if (playerEnv.isLightTheme) RexColors.LavenderCloudInkSecondary else Color.White.copy(alpha = 0.78f)
+    val consoleTrackBg = if (playerEnv.isLightTheme) RexColors.LavenderCloudInk.copy(alpha = 0.14f) else Color.White.copy(alpha = 0.24f)
+    val consoleSurfaceTint = when {
+        playerEnv.isLightTheme -> RexColors.LavenderCloudSurface.copy(alpha = 0.68f)
+        playerEnv.amoledPureBlack -> Color(0xFF080C12).copy(alpha = RexLiquidGlassTokens.SHEET_TINT_QUALITY_ALPHA)
+        else -> RexColors.DeepOceanMid.copy(alpha = RexLiquidGlassTokens.SHEET_TINT_QUALITY_ALPHA)
+    }
+
     Column(
         modifier = modifier
             .fillMaxWidth()
             .adaptiveLiquidGlass(
                 shape = RoundedRectangle(if (compact) 26.dp else 30.dp),
-                tint = Color(0xFF0A101D).copy(alpha = RexLiquidGlassTokens.SHEET_TINT_QUALITY_ALPHA),
+                tint = consoleSurfaceTint,
                 borderAlpha = 0.28f,
                 blurRadius = RexLiquidGlassTokens.OVERLAY_BLUR_DP.dp,
                 refractionHeight = RexLiquidGlassTokens.OVERLAY_REFRACTION_HEIGHT_DP.dp,
@@ -1237,7 +1230,7 @@ private fun PlayerControlConsole(
                     text = track?.title ?: "Select a song to play",
                     style = if (compact) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineSmall,
                     fontWeight = FontWeight.Bold,
-                    color = Color.White,
+                    color = consoleInk,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = if (canOpenAlbum) {
@@ -1256,14 +1249,14 @@ private fun PlayerControlConsole(
                 if (track != null) {
                     ClickableArtistNamesRow(
                         rawArtist = track.artist,
-                        textColor = Color.White.copy(alpha = 0.84f),
+                        textColor = consoleInkSub,
                         style = if (compact) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.titleMedium,
                         onArtistClick = onArtistClick,
                         trailingIcon = {
                             Icon(
                                 imageVector = Icons.Rounded.ChevronRight,
                                 contentDescription = "Open Artist Page",
-                                tint = Color.White.copy(alpha = 0.64f),
+                                tint = consoleInkSub.copy(alpha = 0.80f),
                                 modifier = Modifier.size(if (compact) 16.dp else 18.dp)
                             )
                         }
@@ -1272,7 +1265,7 @@ private fun PlayerControlConsole(
                     Text(
                         text = "RexMusic Audiophile Engine",
                         style = if (compact) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.titleMedium,
-                        color = Color.White.copy(alpha = 0.82f),
+                        color = consoleInkSub,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -1307,7 +1300,7 @@ private fun PlayerControlConsole(
                                 Icon(
                                     imageVector = Icons.Rounded.Download,
                                     contentDescription = "Download Song",
-                                    tint = Color.White.copy(alpha = 0.72f),
+                                    tint = consoleInkSub,
                                     modifier = Modifier.size(20.dp)
                                 )
                             }
@@ -1322,7 +1315,7 @@ private fun PlayerControlConsole(
                         Icon(
                             imageVector = if (track.isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
                             contentDescription = if (track.isFavorite) "Remove from Favorites" else "Add to Favorites",
-                            tint = if (track.isFavorite) RexColors.CrimsonRose else Color.White.copy(alpha = 0.78f),
+                            tint = if (track.isFavorite) RexColors.CrimsonRose else consoleInkSub,
                             modifier = Modifier.graphicsLayer {
                                 scaleX = heartScale
                                 scaleY = heartScale
@@ -1379,19 +1372,19 @@ private fun PlayerControlConsole(
                 Icon(
                     Icons.Rounded.Shuffle,
                     "Shuffle",
-                    tint = if (uiState.shuffleEnabled) playerEnv.accentColor else Color.White.copy(alpha = 0.7f)
+                    tint = if (uiState.shuffleEnabled) playerEnv.accentColor else consoleInkSub
                 )
             }
             IconButton(
                 onClick = { playbackViewModel.skipPrevious() },
                 modifier = Modifier.size(if (compact) 44.dp else 50.dp)
             ) {
-                Icon(Icons.Rounded.SkipPrevious, "Previous", tint = Color.White, modifier = Modifier.size(if (compact) 30.dp else 36.dp))
+                Icon(Icons.Rounded.SkipPrevious, "Previous", tint = consoleInk, modifier = Modifier.size(if (compact) 30.dp else 36.dp))
             }
             RexLiquidIconCircle(
                 onClick = { playbackViewModel.togglePlayPause() },
                 size = if (compact) 56.dp else 70.dp,
-                tint = playerEnv.accentColor.copy(alpha = 0.70f),
+                tint = playerEnv.accentColor.copy(alpha = 0.78f),
                 elevatedShadow = true,
                 isOverlaySurface = true
             ) {
@@ -1406,18 +1399,18 @@ private fun PlayerControlConsole(
                 onClick = { playbackViewModel.skipNext() },
                 modifier = Modifier.size(if (compact) 44.dp else 50.dp)
             ) {
-                Icon(Icons.Rounded.SkipNext, "Next", tint = Color.White, modifier = Modifier.size(if (compact) 30.dp else 36.dp))
+                Icon(Icons.Rounded.SkipNext, "Next", tint = consoleInk, modifier = Modifier.size(if (compact) 30.dp else 36.dp))
             }
             IconButton(onClick = { playbackViewModel.cycleRepeatMode() }) {
                 Icon(
                     imageVector = if (uiState.repeatMode == RepeatMode.ONE) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
                     contentDescription = "Repeat",
-                    tint = if (uiState.repeatMode != RepeatMode.OFF) playerEnv.accentColor else Color.White.copy(alpha = 0.7f)
+                    tint = if (uiState.repeatMode != RepeatMode.OFF) playerEnv.accentColor else consoleInkSub
                 )
             }
         }
 
-        // Volume Slider right below Play/Pause controls
+        // Volume Slider right below Play/Pause controls (extra end spacing keeps 100% label clear of thumb overhang)
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -1435,7 +1428,7 @@ private fun PlayerControlConsole(
                 Icon(
                     imageVector = volIcon,
                     contentDescription = "Mute / Unmute Volume",
-                    tint = if (mediaVolumeFraction <= 0.01f) Color.White.copy(alpha = 0.5f) else RexColors.IceCyan,
+                    tint = if (mediaVolumeFraction <= 0.01f) consoleInkSub else RexColors.IceCyan,
                     modifier = Modifier.size(18.dp)
                 )
             }
@@ -1445,16 +1438,20 @@ private fun PlayerControlConsole(
                 onValueChange = onVolumeChange,
                 onValueChangeFinished = onVolumeChangeFinished,
                 activeColor = RexColors.IceCyan,
-                trackColor = Color.White.copy(alpha = 0.24f),
+                trackColor = consoleTrackBg,
                 isOverlaySurface = true,
-                modifier = Modifier.weight(1f)
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(start = 10.dp, end = 16.dp)
             )
 
             Text(
                 text = "${(mediaVolumeFraction * 100).toInt()}%",
                 style = MaterialTheme.typography.labelSmall,
-                color = Color.White.copy(alpha = 0.72f),
-                modifier = Modifier.width(34.dp)
+                color = consoleInkSub,
+                maxLines = 1,
+                textAlign = androidx.compose.ui.text.style.TextAlign.End,
+                modifier = Modifier.widthIn(min = 40.dp)
             )
         }
 
@@ -1465,14 +1462,14 @@ private fun PlayerControlConsole(
             verticalAlignment = Alignment.CenterVertically
         ) {
             TextButton(onClick = onOpenLyrics, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 2.dp)) {
-                Icon(Icons.Rounded.Lyrics, null, tint = Color.White, modifier = Modifier.size(18.dp))
+                Icon(Icons.Rounded.Lyrics, null, tint = consoleInk, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
-                Text("Lyrics", color = Color.White)
+                Text("Lyrics", color = consoleInk)
             }
             TextButton(onClick = onShowQueue, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 2.dp)) {
-                Icon(Icons.AutoMirrored.Rounded.QueueMusic, null, tint = Color.White, modifier = Modifier.size(18.dp))
+                Icon(Icons.AutoMirrored.Rounded.QueueMusic, null, tint = consoleInk, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
-                Text("Queue (${uiState.queue.size})", color = Color.White)
+                Text("Queue (${uiState.queue.size})", color = consoleInk)
             }
         }
     }
@@ -1497,6 +1494,9 @@ private fun PlayerSeekBarSection(
         (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
     }
 
+    val seekEnv = LocalRexGlassEnv.current
+    val seekTrackColor = if (seekEnv.isLightTheme) RexColors.LavenderCloudInk.copy(alpha = 0.14f) else Color.White.copy(alpha = 0.22f)
+    val seekTimeColor = if (seekEnv.isLightTheme) RexColors.LavenderCloudInkSecondary else Color.White.copy(alpha = 0.78f)
     Column(modifier = Modifier.fillMaxWidth()) {
         RexLiquidSlider(
             value = effectiveFraction,
@@ -1509,7 +1509,7 @@ private fun PlayerSeekBarSection(
                 isScrubbing = false
             },
             activeColor = accentColor,
-            trackColor = Color.White.copy(alpha = 0.22f),
+            trackColor = seekTrackColor,
             isOverlaySurface = true,
             modifier = Modifier.fillMaxWidth()
         )
@@ -1528,13 +1528,13 @@ private fun PlayerSeekBarSection(
             Text(
                 text = formatDurationMs(shownPos),
                 style = MaterialTheme.typography.labelSmall,
-                color = Color.White.copy(alpha = 0.72f),
+                color = seekTimeColor,
                 modifier = Modifier.padding(vertical = 2.dp)
             )
             Text(
                 text = rightLabel,
                 style = MaterialTheme.typography.labelSmall,
-                color = Color.White.copy(alpha = 0.80f),
+                color = seekTimeColor,
                 modifier = Modifier
                     .clip(RoundedCornerShape(8.dp))
                     .clickable { showRemainingTime = !showRemainingTime }

@@ -55,11 +55,21 @@ import dev.chrisbanes.haze.rememberHazeState
 object RexColors {
     val PureBlack = Color(0xFF000000)
 
-    var Obsidian by mutableStateOf(Color(0xFF05070D))
+    // Liquid Glass dedicated palettes (Deep Ocean dark • Lavender Cloud light)
+    val DeepOceanBase = Color(0xFF071D2B)
+    val DeepOceanMid = Color(0xFF102F48)
+    val DeepOceanSurface = Color(0xFF172B49)
+    val LavenderCloudBase = Color(0xFFF0EDFA)
+    val LavenderCloudSecondary = Color(0xFFE8EEFA)
+    val LavenderCloudSurface = Color(0xFFF7F3FC)
+    val LavenderCloudInk = Color(0xFF1A152E)
+    val LavenderCloudInkSecondary = Color(0xFF5A5470)
+
+    var Obsidian by mutableStateOf(DeepOceanBase)
         private set
-    var DeepSlate by mutableStateOf(Color(0xFF0C1220))
+    var DeepSlate by mutableStateOf(DeepOceanMid)
         private set
-    var GlassSurface by mutableStateOf(Color(0xFF101829))
+    var GlassSurface by mutableStateOf(DeepOceanSurface)
         private set
     var ElectricBlue by mutableStateOf(Color(0xFF2D9CFF))
         private set
@@ -91,10 +101,24 @@ object RexColors {
         if (isLightVinylMode != nextLight) isLightVinylMode = nextLight
 
         when {
+            themeStyle == RexAppThemeStyle.LIQUID_GLASS && isLightTheme -> {
+                if (Obsidian != LavenderCloudBase) Obsidian = LavenderCloudBase
+                if (DeepSlate != LavenderCloudSecondary) DeepSlate = LavenderCloudSecondary
+                if (GlassSurface != LavenderCloudSurface) GlassSurface = LavenderCloudSurface
+                if (ElectricBlue != Color(0xFF2B6FE8)) ElectricBlue = Color(0xFF2B6FE8)
+                if (IceCyan != Color(0xFF0C7CA5)) IceCyan = Color(0xFF0C7CA5)
+                if (NeonViolet != Color(0xFF6348DC)) NeonViolet = Color(0xFF6348DC)
+                if (EmeraldGlow != Color(0xFF0D8F61)) EmeraldGlow = Color(0xFF0D8F61)
+                if (WarmAmber != Color(0xFFC26900)) WarmAmber = Color(0xFFC26900)
+                if (CrimsonRose != Color(0xFFD62B54)) CrimsonRose = Color(0xFFD62B54)
+                if (TextPrimary != LavenderCloudInk) TextPrimary = LavenderCloudInk
+                if (TextSecondary != LavenderCloudInkSecondary) TextSecondary = LavenderCloudInkSecondary
+                if (SpecularBorder != Color(0x66FFFFFF)) SpecularBorder = Color(0x66FFFFFF)
+            }
             themeStyle == RexAppThemeStyle.LIQUID_GLASS -> {
-                val base = if (amoledPureBlack) PureBlack else Color(0xFF05070D)
-                val slate = if (amoledPureBlack) Color(0xFF05070C) else Color(0xFF0C1220)
-                val glass = if (amoledPureBlack) Color(0xFF0A0F1A) else Color(0xFF101829)
+                val base = if (amoledPureBlack) PureBlack else DeepOceanBase
+                val slate = if (amoledPureBlack) Color(0xFF05080D) else DeepOceanMid
+                val glass = if (amoledPureBlack) Color(0xFF0A0F18) else DeepOceanSurface
                 if (Obsidian != base) Obsidian = base
                 if (DeepSlate != slate) DeepSlate = slate
                 if (GlassSurface != glass) GlassSurface = glass
@@ -104,9 +128,9 @@ object RexColors {
                 if (EmeraldGlow != Color(0xFF2FE6A6)) EmeraldGlow = Color(0xFF2FE6A6)
                 if (WarmAmber != Color(0xFFFFB547)) WarmAmber = Color(0xFFFFB547)
                 if (CrimsonRose != Color(0xFFFF4D6D)) CrimsonRose = Color(0xFFFF4D6D)
-                if (TextPrimary != Color(0xFFF6F9FF)) TextPrimary = Color(0xFFF6F9FF)
-                if (TextSecondary != Color(0xFFA2B1C8)) TextSecondary = Color(0xFFA2B1C8)
-                if (SpecularBorder != Color(0x36FFFFFF)) SpecularBorder = Color(0x36FFFFFF)
+                if (TextPrimary != Color(0xFFF4F8FC)) TextPrimary = Color(0xFFF4F8FC)
+                if (TextSecondary != Color(0xFFA8C2D4)) TextSecondary = Color(0xFFA8C2D4)
+                if (SpecularBorder != Color(0x3CFFFFFF)) SpecularBorder = Color(0x3CFFFFFF)
             }
             themeStyle == RexAppThemeStyle.MATERIAL_3 && isLightTheme -> {
                 if (Obsidian != Color(0xFFF7F9FC)) Obsidian = Color(0xFFF7F9FC)
@@ -238,14 +262,10 @@ fun RexMusicTheme(
     val overlayHaze = rememberHazeState()
 
     val systemInDark = isSystemInDarkTheme()
-    val resolvedIsLight = if (themeStyle == RexAppThemeStyle.VINYL_STUDIO || themeStyle == RexAppThemeStyle.MATERIAL_3) {
-        when (themeColorMode) {
-            RexThemeColorMode.SYSTEM -> !systemInDark
-            RexThemeColorMode.LIGHT -> true
-            RexThemeColorMode.DARK -> false
-        }
-    } else {
-        false
+    val resolvedIsLight = when (themeColorMode) {
+        RexThemeColorMode.SYSTEM -> !systemInDark
+        RexThemeColorMode.LIGHT -> true
+        RexThemeColorMode.DARK -> false
     }
 
     RexColors.applyPalette(themeStyle, resolvedIsLight, amoledPureBlack)
@@ -257,21 +277,39 @@ fun RexMusicTheme(
         themeStyle == RexAppThemeStyle.VINYL_STUDIO -> if (resolvedIsLight) Color(0xFF222326) else Color(0xFFE8EAEE)
         themeStyle == RexAppThemeStyle.MATERIAL_3 && resolvedIsLight -> Color(0xFF1A73E8)
         themeStyle == RexAppThemeStyle.MATERIAL_3 -> Color(0xFF8AB4F8)
+        themeStyle == RexAppThemeStyle.LIQUID_GLASS && resolvedIsLight -> Color(0xFF5B48D9)
+        themeStyle == RexAppThemeStyle.LIQUID_GLASS -> Color(0xFF2D9CFF)
         else -> accentColor
     }
 
     val scheme = when {
+        themeStyle == RexAppThemeStyle.LIQUID_GLASS && resolvedIsLight -> lightColorScheme(
+            primary = effectiveAccent,
+            onPrimary = Color.White,
+            secondary = RexColors.IceCyan,
+            onSecondary = Color.White,
+            tertiary = RexColors.NeonViolet,
+            background = RexColors.LavenderCloudBase,
+            onBackground = RexColors.LavenderCloudInk,
+            surface = RexColors.LavenderCloudSecondary,
+            onSurface = RexColors.LavenderCloudInk,
+            surfaceVariant = RexColors.LavenderCloudSurface,
+            onSurfaceVariant = RexColors.LavenderCloudInkSecondary,
+            outline = Color(0xFFCFC8E8),
+            outlineVariant = Color(0xFFE0DAF2),
+            error = RexColors.CrimsonRose
+        )
         themeStyle == RexAppThemeStyle.LIQUID_GLASS -> darkColorScheme(
-            primary = accentColor,
+            primary = effectiveAccent,
             onPrimary = Color.White,
             secondary = RexColors.IceCyan,
             onSecondary = Color.Black,
             tertiary = RexColors.NeonViolet,
-            background = if (amoledPureBlack) RexColors.PureBlack else RexColors.Obsidian,
+            background = if (amoledPureBlack) RexColors.PureBlack else RexColors.DeepOceanBase,
             onBackground = RexColors.TextPrimary,
-            surface = if (amoledPureBlack) Color(0xFF060912) else RexColors.DeepSlate,
+            surface = if (amoledPureBlack) Color(0xFF05080D) else RexColors.DeepOceanMid,
             onSurface = RexColors.TextPrimary,
-            surfaceVariant = RexColors.GlassSurface,
+            surfaceVariant = if (amoledPureBlack) Color(0xFF0A0F18) else RexColors.DeepOceanSurface,
             onSurfaceVariant = RexColors.TextSecondary,
             error = RexColors.CrimsonRose
         )
@@ -517,17 +555,17 @@ object RexLiquidGlassTokens {
     const val PERF_INNER_SHEEN_TOP_ALPHA = 0.14f
     const val PERF_INNER_SHEEN_BOTTOM_ALPHA = 0.04f
 
-    val PERF_DARK_SLATE_TOP = Color(0xFF1A253A)
-    val PERF_DARK_SLATE_MID = Color(0xFF111A2B)
-    val PERF_DARK_SLATE_BOTTOM = Color(0xFF0A101D)
+    val PERF_DARK_SLATE_TOP = Color(0xFF172B49)
+    val PERF_DARK_SLATE_MID = Color(0xFF102F48)
+    val PERF_DARK_SLATE_BOTTOM = Color(0xFF071D2B)
 
-    val PERF_AMOLED_SLATE_TOP = Color(0xFF141C2B)
-    val PERF_AMOLED_SLATE_MID = Color(0xFF0B111C)
-    val PERF_AMOLED_SLATE_BOTTOM = Color(0xFF05080F)
+    val PERF_AMOLED_SLATE_TOP = Color(0xFF101620)
+    val PERF_AMOLED_SLATE_MID = Color(0xFF070A0F)
+    val PERF_AMOLED_SLATE_BOTTOM = Color(0xFF020305)
 
-    val PERF_LIGHT_FROST_TOP = Color(0xFFF6F8FC)
-    val PERF_LIGHT_FROST_MID = Color(0xFFEDF1F8)
-    val PERF_LIGHT_FROST_BOTTOM = Color(0xFFE3E9F4)
+    val PERF_LIGHT_FROST_TOP = Color(0xFFF7F3FC)
+    val PERF_LIGHT_FROST_MID = Color(0xFFF0EDFA)
+    val PERF_LIGHT_FROST_BOTTOM = Color(0xFFE8EEFA)
 
     fun resolveQualityMidAlpha(tintAlpha: Float, isOverlaySurface: Boolean): Float {
         val factor = if (isOverlaySurface) QUALITY_MID_TINT_OVERLAY_FACTOR else QUALITY_MID_TINT_CARD_FACTOR
@@ -818,18 +856,33 @@ fun Modifier.adaptiveLiquidGlass(
                             } else {
                                 RexLiquidGlassTokens.QUALITY_TOP_SHEEN_CARD_ALPHA
                             }
-                            val midAlpha = RexLiquidGlassTokens.resolveQualityMidAlpha(tint.alpha, isOverlaySurface)
-                            val bottomAnchor = if (isOverlaySurface) {
-                                RexLiquidGlassTokens.QUALITY_BOTTOM_ANCHOR_OVERLAY_ALPHA
+                            val resolvedTint = if (env.isLightTheme && (tint.red < 0.14f && tint.green < 0.20f && tint.blue < 0.34f)) {
+                                RexColors.LavenderCloudSurface
                             } else {
-                                RexLiquidGlassTokens.QUALITY_BOTTOM_ANCHOR_CARD_ALPHA
+                                tint
+                            }
+                            val midAlpha = if (env.isLightTheme) {
+                                (resolvedTint.alpha * 0.72f).coerceIn(0.42f, 0.62f)
+                            } else {
+                                RexLiquidGlassTokens.resolveQualityMidAlpha(resolvedTint.alpha, isOverlaySurface)
+                            }
+                            val bottomAnchor = when {
+                                env.isLightTheme -> RexColors.LavenderCloudSecondary.copy(alpha = 0.44f)
+                                env.amoledPureBlack -> Color.Black.copy(
+                                    alpha = if (isOverlaySurface) RexLiquidGlassTokens.QUALITY_BOTTOM_ANCHOR_OVERLAY_ALPHA
+                                    else RexLiquidGlassTokens.QUALITY_BOTTOM_ANCHOR_CARD_ALPHA
+                                )
+                                else -> RexColors.DeepOceanBase.copy(
+                                    alpha = if (isOverlaySurface) RexLiquidGlassTokens.QUALITY_BOTTOM_ANCHOR_OVERLAY_ALPHA
+                                    else RexLiquidGlassTokens.QUALITY_BOTTOM_ANCHOR_CARD_ALPHA
+                                )
                             }
                             drawRect(
                                 Brush.verticalGradient(
                                     colors = listOf(
-                                        Color.White.copy(alpha = topSheen),
-                                        tint.copy(alpha = midAlpha),
-                                        Color(0xFF040812).copy(alpha = bottomAnchor)
+                                        Color.White.copy(alpha = if (env.isLightTheme) 0.56f else topSheen),
+                                        resolvedTint.copy(alpha = midAlpha),
+                                        bottomAnchor
                                     )
                                 )
                             )

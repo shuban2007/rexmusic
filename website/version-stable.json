@@ -1,19 +1,19 @@
 {
-  "versionCode": 83,
-  "versionName": "1.0.66",
+  "versionCode": 84,
+  "versionName": "1.0.67",
   "publishedAt": "2027-01-01",
   "downloadPageUrl": "https://rexmusic.antideploy.app/download",
-  "apkUrl": "https://github.com/shuban2007/rexmusic/releases/download/v1.0.66/RexMusic-1.0.66.apk",
-  "githubReleaseUrl": "https://github.com/shuban2007/rexmusic/releases/tag/v1.0.66",
-  "fileName": "RexMusic-1.0.66.apk",
+  "apkUrl": "https://github.com/shuban2007/rexmusic/releases/download/v1.0.67/RexMusic-1.0.67.apk",
+  "githubReleaseUrl": "https://github.com/shuban2007/rexmusic/releases/tag/v1.0.67",
+  "fileName": "RexMusic-1.0.67.apk",
   "fileSizeLabel": "87.1 MB",
   "minAndroid": "Android 8+",
   "targetSdk": 35,
-  "sha256": "5d960d9721f0852beade4a9002247db648deae8afb4d8402b22adcc8d343d7f8",
+  "sha256": "5b6cdd56cbf5aa0a71a2ca4c36564a81be65bbf4da2ebab0d68540670e84d97b",
   "releaseNotes": [
-    "Fixed mid-song buffering stalls (10–15s freeze with no error) on both Spotify and YouTube Music: lowered steady-state stream chunks from 2 MB to 512 KB, tightened chunk connect/read/call timeouts (8s/10s/15s), stopped retrying HTTP 401/403/404/410 on subsequent chunks, and added an empty-chunk loop guard in YoutubeChunkedOkHttpDataSource",
-    "Bounded every stream recovery tier with strict timeouts (Primary InnerTube 3.2s, Secondary InnerTube 3.8s, interruptible NewPipeExtractor 6s, yt-dlp 10s, initial load 14s) and switched mid-song recovery to fast targeted tiers with 0ms alternate-client hops, immediate health penalties on stalling edges, and demotion of PO-token-capped clients (IOS, ANDROID, ANDROID_CREATOR, ANDROID_TESTSUITE, MWEB) below full-song clients",
-    "Added LikedStateSyncEngine to unify exact IDs and edition-safe title/artist/duration matching (±8s guard, keeping remixes/live/slowed versions separate) across Spotify's sync table, Liked Songs cache, and YouTube Music likes",
-    "Wired reactive two-way liked-state reconciliation across the Player, Mini Player, Android media notification, and both Home Screen widgets while guarding upsertLikedCandidateAtTop and enqueueTrackLike so already-liked songs never get overwritten or pushed to position 0 as brand-new likes"
+    "Replaced the Liquid Glass album-art gradient background with dedicated Deep Ocean dark (#071D2B, #102F48, #172B49) and Lavender Cloud light (#F0EDFA, #E8EEFA, #F7F3FC) palettes across the app, Player, Mini Player, and Bottom Dock while leaving Vinyl Turntable and Material 3 untouched",
+    "Enabled full Light/Dark/System and AMOLED Mode support on Liquid Glass: Dark mode switches cleanly between Deep Ocean (AMOLED off) and true pure black #000000 (AMOLED on), and Light mode renders Lavender Cloud with matched dark ink and pearlescent glass surfaces",
+    "Added extra horizontal padding around the volume slider inside the Liquid Glass player console so the 100% label never overlaps or crowds the slider knob when dragged to maximum",
+    "Fixed choppy looping on the circular album-art visualizers (Layered Waves and Wave Stroke) by replacing wrapped non-integer phase multipliers with independent continuous 2π-wrapped phase accumulators while preserving the smooth bass zoom-in/out motion"
   ]
 }

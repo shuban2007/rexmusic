@@ -303,7 +303,8 @@ fun SettingsScreen(
                         "Material 3 • ${prefs.themeColorMode.label}" + if (prefs.amoledPureBlack) " • AMOLED" else ""
                     RexAppThemeStyle.LIQUID_GLASS -> {
                         val modeLabel = if (prefs.liquidGlassQuality == LiquidGlassQuality.FULL_REFRACTION) "Quality" else "Performance"
-                        "Liquid Glass • $modeLabel • ${prefs.albumVisualizerStyle.canonical().label}"
+                        val amoledTag = if (prefs.amoledPureBlack && !env.isLightTheme) " • AMOLED" else ""
+                        "Liquid Glass • ${prefs.themeColorMode.label}$amoledTag • $modeLabel"
                     }
                 },
                 badge = when (prefs.appThemeStyle) {
@@ -881,7 +882,7 @@ fun SettingsScreen(
                                             }
                                             if (prefs.appThemeStyle == RexAppThemeStyle.LIQUID_GLASS) {
                                                 Text(
-                                                    text = "Controls Light/Dark on Vinyl & Material 3 (Widgets have their own card)",
+                                                    text = "Dark uses Deep Ocean (#071D2B) • Light uses Lavender Cloud (#F0EDFA)",
                                                     style = MaterialTheme.typography.bodySmall,
                                                     color = RexColors.TextSecondary
                                                 )
@@ -920,7 +921,11 @@ fun SettingsScreen(
                                             // AMOLED Pure Black is now available across ALL 3 themes (Vinyl, Material 3 & Liquid Glass)
                                             ToggleRow(
                                                 title = "AMOLED Mode",
-                                                subtitle = "True #000000 pure-black canvas across Dark modes of all 3 themes",
+                                                subtitle = if (prefs.appThemeStyle == RexAppThemeStyle.LIQUID_GLASS) {
+                                                    "Pure #000000 canvas in Dark mode (Deep Ocean when off)"
+                                                } else {
+                                                    "True #000000 pure-black canvas across Dark modes of all 3 themes"
+                                                },
                                                 checked = prefs.amoledPureBlack,
                                                 onCheckedChange = viewModel::setAmoledPureBlack
                                             )
@@ -2095,8 +2100,11 @@ private fun settingsCardTint(
     legacyAlpha: Float,
     glassWeight: Float
 ): Color = if (env.isLiquidGlass) {
-    val base = if (env.amoledPureBlack) Color(0xFF080D18) else Color(0xFF0E1628)
-    accent.copy(alpha = glassWeight).compositeOver(base).copy(alpha = 0.56f)
+    when {
+        env.isLightTheme -> accent.copy(alpha = glassWeight * 0.42f).compositeOver(RexColors.LavenderCloudSurface).copy(alpha = 0.68f)
+        env.amoledPureBlack -> accent.copy(alpha = glassWeight).compositeOver(Color(0xFF080C12)).copy(alpha = 0.60f)
+        else -> accent.copy(alpha = glassWeight).compositeOver(RexColors.DeepOceanMid).copy(alpha = 0.56f)
+    }
 } else {
     accent.copy(alpha = legacyAlpha)
 }
